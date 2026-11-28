@@ -1,0 +1,31 @@
+{
+  "module_name": "adt-comfyui-pack",
+  "version": "0.2.0",
+  "license": "MIT",
+  "templates": [
+    {
+      "name": "wf_01_qwen_edit_2511_recipe",
+      "title": "ADT Portrait Recipe (Qwen-Image-Edit-2511 + 3D OpenPose/Depth)",
+      "file": "workflows/wf_01_qwen_edit_2511_recipe.json",
+      "models": ["Qwen-Image-Edit-2511"]
+    },
+    {
+      "name": "wf_02_wan22_fun_camera_81f",
+      "title": "ADT 81-Frame Wan2.2 Camera Control (RealEstate10K Trajectory)",
+      "file": "workflows/wf_02_wan22_fun_camera_81f.json",
+      "models": ["Wan2.2-Fun-Camera"]
+    },
+    {
+      "name": "wf_03_wan22_animate_pose",
+      "title": "ADT Proportion-Safe Animated Pose Video (Wan2.2-Animate-14B)",
+      "file": "workflows/wf_03_wan22_animate_pose.json",
+      "models": ["Wan2.2-Animate-14B"]
+    },
+    {
+      "name": "wf_04_character_sheet_6expr",
+      "title": "ADT Multi-View & 3x2 Expression Sheet",
+      "file": "workflows/wf_04_character_sheet_6expr.json",
+      "models": ["Qwen-Image-Edit-2511"]
+    }
+  ]
+}

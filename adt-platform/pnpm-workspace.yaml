@@ -1,6 +1,7 @@
 packages:
   - "packages/*"
   - "apps/*"
+  - "data/*"
   - "directus/extensions/*/*"
   - "integrations/*"
   - "../adt-open/packages/*"

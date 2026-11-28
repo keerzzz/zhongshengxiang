@@ -1,0 +1,10 @@
+{
+  "last_node_id": 3,
+  "last_link_id": 2,
+  "nodes": [
+    { "id": 1, "type": "LoadImage", "title": "ADT Character Reference", "widgets_values": ["controls/character_front.png"] },
+    { "id": 2, "type": "QwenImageEdit2511Sampler", "title": "3x2 Six-Expression Grid (Qwen-Image-Edit-2511)", "widgets_values": ["3x2 character expression sheet, consistent age and hair", 28, 4.0] },
+    { "id": 3, "type": "SaveImage", "title": "Save 3x2 Sheet", "widgets_values": ["adt_expr_3x2"] }
+  ],
+  "links": [[1, 1, 0, 2, 0, "IMAGE"], [2, 2, 0, 3, 0, "IMAGE"]]
+}

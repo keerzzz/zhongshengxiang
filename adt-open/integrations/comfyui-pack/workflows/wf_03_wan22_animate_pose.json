@@ -1,0 +1,11 @@
+{
+  "last_node_id": 4,
+  "last_link_id": 3,
+  "nodes": [
+    { "id": 1, "type": "LoadImage", "title": "ADT Character Sheet", "widgets_values": ["controls/character_ref.png"] },
+    { "id": 2, "type": "VHS_LoadVideo", "title": "ADT 3D Skeleton OpenPose MP4", "widgets_values": ["controls/openpose_whitebox.mp4"] },
+    { "id": 3, "type": "Wan22Animate14BSampler", "title": "Wan2.2-Animate-14B (Apache-2.0)", "widgets_values": [16, 81] },
+    { "id": 4, "type": "VHS_VideoCombine", "title": "Save Animated Clip", "widgets_values": [16, "video/h264-mp4"] }
+  ],
+  "links": [[1, 1, 0, 3, 0, "IMAGE"], [2, 2, 0, 3, 1, "IMAGE"], [3, 3, 0, 4, 0, "IMAGE"]]
+}
