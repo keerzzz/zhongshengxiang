@@ -1,0 +1,34 @@
+{
+  "name": "@adt/canvas-engine",
+  "version": "0.2.0",
+  "description": "Browser-safe infinite storyboard graph, WebGL viewport pool, and 16-bit multi-channel exporter",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "browser": "./dist/index.js",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "node scripts/wrap-upng.mjs && tsc -p tsconfig.json",
+    "typecheck": "node scripts/wrap-upng.mjs && tsc --noEmit -p tsconfig.json",
+    "pretest": "pnpm build",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@adt/core": "workspace:*",
+    "@adt/schema": "workspace:*",
+    "@adt/ui-tokens": "workspace:*",
+    "pako": "^2.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.0"
+  }
+}

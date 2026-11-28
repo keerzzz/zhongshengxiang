@@ -1,0 +1,8 @@
+{
+  "upstream_repo": "https://github.com/photopea/UPNG.js",
+  "pinned_commit": "88f504b6577b726975f593caa38ba85d327c7c1f",
+  "license": "MIT",
+  "vendor_file": "src/vendor/UPNG.js",
+  "sha256": "39213412bc9945002588f5e12adfc555c63d314874bba1dbed5be802b1c86ed2",
+  "why_pinned": "npm upng-js@2.1.0 omits UPNG.encodeLL and outputs 8-bit PNG; upstream commit 88f504b exports encodeLL supporting lossless 16-bit grayscale (colorType=0, bitDepth=16)."
+}

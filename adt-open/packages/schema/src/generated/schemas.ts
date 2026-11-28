@@ -2257,17 +2257,57 @@ export const SCHEMA_DOCUMENTS = [
               ]
             },
             "pose": {
-              "type": [
-                "object",
-                "string",
-                "null"
+              "anyOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "id"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "view": {
+                      "type": "string"
+                    },
+                    "layer": {
+                      "type": "string"
+                    }
+                  }
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
               ]
             },
             "scene": {
-              "type": [
-                "object",
-                "string",
-                "null"
+              "anyOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "id"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "variant": {
+                      "type": "string"
+                    },
+                    "view": {
+                      "type": "string"
+                    }
+                  }
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
               ]
             },
             "style": {
@@ -2451,9 +2491,24 @@ export const SCHEMA_DOCUMENTS = [
                 ]
               },
               "motion": {
-                "type": [
-                  "object",
-                  "null"
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "id"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "time_offset_s": {
+                        "type": "number"
+                      }
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
                 ]
               },
               "expression": {
