@@ -1,20 +1,20 @@
-# 众生相（ADT）目录级代码所有权（启用分支保护 Require Code Owner Reviews 前请映射团队名）
+# 众生相（ADT）目录级代码所有权
 
 # 全局宪章、架构真源与工作流安全边界
-*                           @adt-org/arch-owners
-/AGENTS.md                  @adt-org/arch-owners @adt-org/security-compliance
-/docs/                      @adt-org/arch-owners
-/.github/                   @adt-org/arch-owners @adt-org/security-compliance
-/.githooks/                 @adt-org/arch-owners @adt-org/security-compliance
-/scripts/git/               @adt-org/arch-owners @adt-org/security-compliance
+*                           @keerzzz
+/AGENTS.md                  @keerzzz
+/docs/                      @keerzzz
+/.github/                   @keerzzz
+/.githooks/                 @keerzzz
+/scripts/git/               @keerzzz
 
 # 开源核心仓边界（Apache-2.0 / MIT / CC BY 4.0）
-/adt-open/                  @adt-org/open-core-maintainers
-/adt-open/packages/schema/  @adt-org/arch-owners @adt-org/open-core-maintainers
-/adt-open/packages/core/    @adt-org/arch-owners @adt-org/open-core-maintainers
-/adt-open/scripts/          @adt-org/security-compliance @adt-org/open-core-maintainers
+/adt-open/                  @keerzzz
+/adt-open/packages/schema/  @keerzzz
+/adt-open/packages/core/    @keerzzz
+/adt-open/scripts/          @keerzzz
 
 # 商业专有仓边界（Directus / Workers / Web / Mini）
-/adt-platform/              @adt-org/platform-backend
-/adt-platform/workers/      @adt-org/ai-workers @adt-org/security-compliance
-/adt-platform/scripts/      @adt-org/security-compliance @adt-org/ai-workers
+/adt-platform/              @keerzzz
+/adt-platform/workers/      @keerzzz
+/adt-platform/scripts/      @keerzzz

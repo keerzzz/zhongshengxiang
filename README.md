@@ -1,9 +1,37 @@
 # 众生相（ADT）· AI 短剧多样人物与 3D 镜头参考模板库
 
-面向竖屏 AI 短剧创作者与编导智能体的**通用、可商用、全年龄 × 多体型 × 多物种**参考模板库与 **3D 镜头模板编译器**。
+> **All-Age Diverse Character & 3D Camera Template Compiler for Vertical AI Short Drama**
 
-- **核心定位**：把 `人物 × 服装 × 姿势/动作 × 场景 × 画风 × 3D镜头` 标准化为可检索、可在无限画布组合摆位、可确定性编译多平台提示词与多通道控制图的资产包。
-- **商业边界（Open Core）**：**只卖模板（主题套装 / Pro 会员导出 / B 端模板 API），不做在线生成**。底层协议、镜头判定引擎与离线画布 Lite 开源（Apache-2.0），全维度素材、月更平台词表、高清控制图/白模视频导出、Pro 上传图片拆解与商用授权证书收费。
+[![Open Core License](https://img.shields.io/badge/adt--open-Apache--2.0-blue.svg)](file:///home/keer/workspace/zhongshengxiang/adt-open/LICENSE)
+[![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933.svg)](https://nodejs.org/)
+[![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB.svg)](https://www.python.org/)
+[![Protocol](https://img.shields.io/badge/ADT%20Protocol-v0.2-orange.svg)](file:///home/keer/workspace/zhongshengxiang/docs/01_%E5%8D%8F%E8%AE%AE%E8%A7%84%E8%8C%83_ADT%E4%B8%8E%E6%99%BA%E8%83%BD%E4%BD%93%E5%8D%8F%E8%AE%AE.md)
+
+面向竖屏 AI 短剧创作者与编导智能体的**通用、可商用、全年龄 × 多体型 × 多物种**参考模板库与 **3D 镜头模板编译器**（适配 ComfyUI / ControlNet / OpenPose / Wan-Fun / 可灵 / 即梦 Seedance / Vidu / MCP Agent）。
+
+- **核心定位**：把 `人物 × 服装 × 姿势/动作 × 场景 × 画风 × 3D镜头` 标准化为可检索、可在无限画布组合摆位、可确定性编译多平台提示词与多通道控制图（OpenPose / Depth / Normal / Canny / Mask / RealEstate10K）的资产包。
+- **商业边界（Open Core）**：**只卖模板（主题套装 / Pro 会员导出 / B 端模板 API），不做在线生成**。底层协议、镜头判定引擎与离线画布 Lite 位于 `adt-open/`（Apache-2.0），商业服务、资产管线与平台词表位于 `adt-platform/`（私有）。
+- **仓库拓扑**：私有全量主仓 `keerzzz/zhongshengxiang`；后续对外发布的纯开源镜像仓约定为 `keerzzz/zhongshengxiang-open`。
+
+---
+
+## 快速开始（当前已交付 W1 核心引擎）
+
+```bash
+# 1. 初始化本地企业级 Git Hooks 与提交流程
+./scripts/git/setup-git.sh
+
+# 2. TypeScript 构建、类型检查、单元测试与开源许可门禁
+pnpm --dir adt-open install --frozen-lockfile
+pnpm --dir adt-open build && pnpm --dir adt-open typecheck && pnpm --dir adt-open test
+pnpm --dir adt-open license:check
+
+# 3. CLI 校验示例资产与 Stage/Recipe 固件
+node adt-open/packages/schema/dist/cli.js adt-open/packages/schema/fixtures/valid/*.json
+
+# 4. 商业模型白名单校验（RSK-LIC-02）
+python3 adt-platform/scripts/check_model_lock.py
+```
 
 ---
 

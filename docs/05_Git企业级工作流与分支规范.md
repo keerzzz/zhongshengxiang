@@ -16,7 +16,7 @@ date: 2026-11-28
 
 - **统一真源与原子联动**：`AGENTS.md`、`docs/`、`adt-open/`（Apache-2.0）与 `adt-platform/`（商业专有）位于同一 Git 历史内，一次 PR 即可原子完成“协议 Schema 修改 → TS/Python 双端引擎 → 商业 Worker/后端消费”。
 - **边界硬隔离**：通过 [check-open-core-boundary.mjs](file:///home/keer/workspace/zhongshengxiang/scripts/git/check-open-core-boundary.mjs) 与 [ci-license-clean.mjs](file:///home/keer/workspace/zhongshengxiang/adt-open/scripts/ci-license-clean.mjs) 在本地 Hook 与 CI 阻断任何反向依赖与传染性许可证混入。
-- **托管安全提醒（技术债声明）**：根仓库包含专有目录 `adt-platform/`，**必须托管在私有（Private）远端**；对外发布开源版本时，仅允许通过 [export-adt-open.sh](file:///home/keer/workspace/zhongshengxiang/scripts/git/export-adt-open.sh) 拆出 `adt-open/` 独立历史后推送至公开仓库。
+- **托管安全提醒（技术债声明）**：根仓库 `keerzzz/zhongshengxiang` 包含专有目录 `adt-platform/`，**必须托管在私有（Private）远端**；对外发布公开开源镜像时，命名约定为 `keerzzz/zhongshengxiang-open`，且仅允许通过 [export-adt-open.sh](file:///home/keer/workspace/zhongshengxiang/scripts/git/export-adt-open.sh) 拆出 `adt-open/` 独立历史后推送。
 
 ---
 
