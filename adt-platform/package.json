@@ -7,9 +7,9 @@
     "node": ">=22.0.0"
   },
   "scripts": {
-    "build": "pnpm -r --filter '@adt/canvas-engine...' build && pnpm -r --filter './data/*' --filter './packages/*' build && pnpm -r --filter './directus/extensions/*/*' --filter './apps/*' build",
-    "typecheck": "pnpm -r --filter './data/*' --filter './packages/*' --filter './directus/extensions/*/*' --filter './apps/*' typecheck",
-    "test": "pnpm -r --filter './data/*' --filter './packages/*' --filter './directus/extensions/*/*' --filter './apps/*' test",
+    "build": "pnpm -r --filter '@adt/canvas-engine...' build && pnpm -r --filter './data/*' --filter './packages/*' build && pnpm -r --filter './directus/extensions/*/*' --filter './integrations/*' --filter './apps/*' build",
+    "typecheck": "pnpm -r --filter './data/*' --filter './packages/*' --filter './directus/extensions/*/*' --filter './integrations/*' --filter './apps/*' typecheck",
+    "test": "pnpm -r --filter './data/*' --filter './packages/*' --filter './directus/extensions/*/*' --filter './integrations/*' --filter './apps/*' test",
     "check:model-lock": "python3 scripts/check_model_lock.py"
   }
 }
