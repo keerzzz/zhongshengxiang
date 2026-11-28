@@ -171,6 +171,9 @@ jobs:
 
       - name: Test workers/common & AIGC compliance lint
         run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          fi
           uv venv --clear /tmp/ci-workers-venv --python 3.12
           uv pip install --python /tmp/ci-workers-venv/bin/python -e adt-open/packages/schema/python -e adt-open/packages/core/python -e adt-platform/workers/common pytest
           /tmp/ci-workers-venv/bin/pytest -v adt-platform/workers/common/tests adt-platform/scripts/test_check_model_lock.py
