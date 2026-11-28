@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "adt-worker-common"
+version = "0.2.0"
+description = "Shared compliance labeling (GB 45438-2025), AIGC verifier, and S3 helpers for ADT Python workers"
+requires-python = ">=3.12"
+dependencies = [
+    "adt-schema",
+    "adt-core",
+    "pillow>=10.4.0",
+    "cryptography>=43.0.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["adt_worker_common*"]
