@@ -1,0 +1,5 @@
+众生相（ADT）最小合规离线样例包（free-v1-sample）
+
+许可与署名（CC BY 4.0 / CC0-1.0）：
+- 参考模板来自 众生相 ADT 模板库 (https://adt.zhongshengxiang.cn/packs/free-v1)
+- 所有样本均经协议 Schema 与未成年保护规则（RSK-MIN-01）静态校验，仅作工作流与智能体离线调用验收使用。
