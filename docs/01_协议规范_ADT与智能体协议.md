@@ -15,7 +15,7 @@ license: Apache-2.0
 4. **溯源与合规标识协议（Provenance & GB 45438 Protocol）**：国标显隐式标识与 C2PA 内容凭证规范；
 5. **智能体交互协议（Agent Protocol）**：面向外部导演/漫剧智能体（MCP、Agent Skill、A2A、REST API）与内部研发/质检智能体的标准工具契约。
 
-> **唯一真源原则**：本协议的机器可读定义为 `packages/schema/` 下的 JSON Schema（Draft 2020-12）。TypeScript 类型、Zod 校验器、Python Pydantic v2 模型、Directus 字段校验及 MCP 工具入参均由该 Schema 自动生成，禁止在各端手写分叉定义。
+> **唯一真源原则**：本协议的机器可读定义为 `packages/schema/` 下的 JSON Schema（Draft 2020-12）。TypeScript 类型、Zod 校验器、Python Pydantic v2 模型、Directus 字段校验及 MCP 工具入参均由该 Schema 自动生成，禁止在各端手写分叉定义。前端 UI、3D 视口投影与无限画布交互约束以仓库根目录 [DESIGN.md](file:///home/keer/workspace/zhongshengxiang/DESIGN.md) 为准。
 
 ---
 

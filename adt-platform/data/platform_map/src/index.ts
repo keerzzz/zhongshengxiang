@@ -32,9 +32,9 @@ export const COMMERCIAL_PLATFORM_MAP_2026_11: PlatformVocabularyMap = {
       pull_out: { zh: "镜头拉远（dolly_out）", en: "smooth camera pull out (dolly out)" },
     }),
     seedance: withMoveOverrides({
-      push_in: { zh: "参照胶囊白模匀速推进", en: "follow capsule whitebox camera push in" },
-      arc_left: { zh: "参照胶囊白模向左环绕运镜", en: "orbit left following capsule whitebox reference" },
-      arc_right: { zh: "参照胶囊白模向右环绕运镜", en: "orbit right following capsule whitebox reference" },
+      push_in: { zh: "推进", en: "camera push in" },
+      arc_left: { zh: "向左环绕运镜", en: "orbit left" },
+      arc_right: { zh: "向右环绕运镜", en: "orbit right" },
     }),
     vidu: withMoveOverrides({
       // Explicitly disambiguate Vidu: "推" maps to optical zoom-in rather than physical dolly translation
