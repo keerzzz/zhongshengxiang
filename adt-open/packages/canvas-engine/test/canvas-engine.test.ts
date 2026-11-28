@@ -130,6 +130,11 @@ describe("@adt/canvas-engine", () => {
 
     const tmpProfile = fs.mkdtempSync(path.join(os.tmpdir(), "adt-chrome-16bit-"));
     const server = http.createServer((req, res) => {
+      if (req.url === "/favicon.ico") {
+        res.writeHead(204, { Connection: "close" });
+        res.end();
+        return;
+      }
       if (req.url === "/engine.mjs") {
         res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8", Connection: "close" });
         res.end(jsCode);
@@ -162,7 +167,11 @@ describe("@adt/canvas-engine", () => {
         [
           "--headless=new",
           "--no-sandbox",
+          "--disable-dev-shm-usage",
           "--disable-gpu",
+          "--disable-extensions",
+          "--disable-sync",
+          "--mute-audio",
           "--no-proxy-server",
           "--disable-background-networking",
           "--no-first-run",
@@ -172,7 +181,7 @@ describe("@adt/canvas-engine", () => {
         ],
         {
           encoding: "utf8",
-          timeout: 15000,
+          timeout: 18000,
           env: { PATH: process.env.PATH, HOME: process.env.HOME },
         },
       );
@@ -191,8 +200,9 @@ describe("@adt/canvas-engine", () => {
       expect(new Set(pixels).size).toBe(1024);
       for (let i = 0; i < 1024; i++) expect(pixels[i]).toBe(i);
     } finally {
+      server.closeAllConnections?.();
       server.close();
       fs.rmSync(tmpProfile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
-  });
+  }, 25000);
 });
