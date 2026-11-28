@@ -1,0 +1,97 @@
+{
+  "审查日期": "2026-11-28",
+  "范围": "只读工程审查；在隔离副本复跑源码测试、消费端与编码器探针。未启动生产服务。",
+  "归档锚点": {
+    "git": "e1cbc9dd3f453bad1e9c0044e68448352bda6a62",
+    "与该提交比对相同的已复跑子目录跟踪文件数": 73,
+    "计划_SHA256": "5a623243593d3d58e95d575a3a1b3b73a3adcfa8dfb5a4a9ebfc63898b85c069",
+    "协议_SHA256": "fd66fb7b3d0f3333945a6e0a1ee351d1f9adc13dc343c4f4c64e5b39cfc1e32f",
+    "资料包_SHA256": "51e2a48c61f0079964318b88b4472e898a34cb3528340fd0f2d8e680df8f6002",
+    "zip_CRC": "PASS",
+    "zip_普通文件数": 263
+  },
+  "需求编号对账": {
+    "原PRD唯一编号": 59,
+    "矩阵唯一编号": 64,
+    "漏列": [],
+    "新增": [
+      "F-v2-01",
+      "F-v2-02",
+      "F-v2-03",
+      "F-v2-04",
+      "F-v2-05"
+    ],
+    "重复归属": {
+      "F-65": 2
+    }
+  },
+  "源码验证": {
+    "Node": "v22.23.5",
+    "pnpm": "10.34.1",
+    "Python": "Python 3.12.3",
+    "TS命令": "pnpm exec turbo run build typecheck test --force",
+    "turbo": "6 successful, 6 total",
+    "命中缓存": 0,
+    "Vitest": [
+      "@adt/schema:test:  ✓ test/schema.test.ts (2 tests) 110ms",
+      "@adt/core:test:  ✓ test/core.test.ts (9 tests) 18ms"
+    ],
+    "Pytest": "4 passed in 0.47s",
+    "fixtures": {
+      "valid": 7,
+      "invalid": 6
+    },
+    "镜头几何全输出双端比对": {
+      "输入数": 5,
+      "一致数": 5,
+      "数值容差_绝对值小于": 1e-05,
+      "语义": "非数值字段、键集合和数组长度需相同；共享样例不是人工标注结果"
+    }
+  },
+  "发布物探针": {
+    "Python_wheel": "adt_schema-0.2.0-py3-none-any.whl",
+    "wheel_JSON数": 0,
+    "干净非editable安装后的import退出码": 1,
+    "import末行": "FileNotFoundError: Could not locate schemas directory for adt_schema",
+    "浏览器验证器ESM构建退出码": 1,
+    "无法解析的Node模块": [
+      "node:fs",
+      "node:path",
+      "node:url"
+    ]
+  },
+  "许可门禁": {
+    "开源脚本输出": "[ci-license-clean] PASSED: 0 forbidden licenses or dependencies in adt-open.",
+    "模型脚本输出": "[check_model_lock] PASSED: 9 whitelisted models verified.",
+    "模型条目数": 9,
+    "64位十六进制摘要数": 0,
+    "占位符条目": [
+      "qwen-image-edit-2511",
+      "qwen-image-layered",
+      "wan2.2-animate-14b",
+      "qwen3-tts-voicedesign",
+      "rtmlib-dwpose",
+      "da3-small",
+      "moge-2",
+      "birefnet",
+      "ace-step-1.5"
+    ]
+  },
+  "编码器隔离试验": {
+    "npm": {
+      "npm_version": "2.1.0",
+      "encodeLL": "undefined",
+      "ihdr_bit_depth": 8,
+      "ihdr_color_type": 2
+    },
+    "上游提交": "88f504b6577b726975f593caa38ba85d327c7c1f",
+    "上游encodeLL_输入": "大端 uint16 灰度，0–1023，各值一次，1024×1；Node 中加载上游浏览器脚本及 pako，未使用 WebGL",
+    "上游PNG_IHDR": {
+      "位深": 16,
+      "颜色类型": 0
+    },
+    "独立解码不同灰度值": 1024,
+    "与输入不同的像素数": 0,
+    "上游样张_SHA256": "5686539d6581a7c295a9b77dbdafb7e4468bf8d7e5dda97b50eac01eb1deb7f1"
+  }
+}
