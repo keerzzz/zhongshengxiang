@@ -62,9 +62,24 @@ export class AdtApiClient {
       if (!Number.isNaN(parsed)) this.onQuotaRemaining(parsed);
     }
 
-    const payload = await res.json();
+    const payload = (await res.json()) as Record<string, unknown>;
     if (!res.ok) {
-      throw new AdtApiProblemError(payload as ApiProblemDetails);
+      const normalized: ApiProblemDetails & Record<string, unknown> = {
+        ...payload,
+        type: typeof payload.type === "string" ? payload.type : "about:blank",
+        title: typeof payload.title === "string" ? payload.title : res.statusText || `HTTP ${res.status}`,
+        status: typeof payload.status === "number" ? payload.status : res.status,
+        detail:
+          typeof payload.detail === "string"
+            ? payload.detail
+            : typeof payload.reason === "string"
+              ? payload.reason
+              : typeof payload.error === "string"
+                ? payload.error
+                : JSON.stringify(payload),
+        ...(typeof payload.rule_code === "string" ? { rule_code: payload.rule_code } : {}),
+      };
+      throw new AdtApiProblemError(normalized);
     }
     return payload as T;
   }
@@ -108,5 +123,68 @@ export class AdtApiClient {
 
   submitComplaint(input: { reporter_contact: string; target_asset_id: string; reason: string; evidence_urls?: string[] }) {
     return this.request<{ complaint_id: string; status: string; sla_hours: number }>("POST", "/v1/complaints", input);
+  }
+
+  getAsset(id: string) {
+    return this.request<Record<string, unknown>>("GET", `/v1/assets/${encodeURIComponent(id)}`);
+  }
+
+  semanticSearch(input: { query?: string; vector_768?: number[]; limit?: number }) {
+    return this.request<{ mode: string; items: Array<Record<string, unknown>> }>(
+      "POST",
+      "/v1/search/semantic",
+      input,
+    );
+  }
+
+  requestExport(input: { target_id: string; format?: string; cost?: number }) {
+    return this.request<{ status: string; produce_id: string; target_id: string; format: string }>(
+      "POST",
+      "/v1/exports",
+      input,
+    );
+  }
+
+  submitDecompose(input: {
+    owner_user_id?: string;
+    consent_declared: boolean;
+    suspected_minor?: boolean;
+    content_safe?: boolean;
+  }) {
+    return this.request<{
+      job_id: string;
+      status: string;
+      visibility: string;
+      privacy_downgraded: boolean;
+      retained_modalities: string[];
+    }>("POST", "/v1/decompose", input);
+  }
+
+  getPacks() {
+    return this.request<{ packs: Array<Record<string, unknown>> }>("GET", "/v1/packs");
+  }
+
+  getUsage() {
+    return this.request<{ key: Record<string, unknown> | null }>("GET", "/v1/usage");
+  }
+
+  createOrder(input: {
+    order_id?: string;
+    user_id: string;
+    buyer_display: string;
+    sku: string;
+    license_tier?: "personal" | "commercial" | "enterprise";
+    amount_cents: number;
+    asset_ids?: string[];
+  }) {
+    return this.request<Record<string, unknown>>("POST", "/v1/orders", input);
+  }
+
+  refundOrder(orderId: string) {
+    return this.request<{ order: Record<string, unknown>; certificate_revoked: boolean }>(
+      "POST",
+      "/v1/refunds",
+      { order_id: orderId },
+    );
   }
 }

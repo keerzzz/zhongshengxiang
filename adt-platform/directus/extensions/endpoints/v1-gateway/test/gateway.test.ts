@@ -6,6 +6,7 @@ import {
   ALLOWED_V1_ROUTES,
   assertRouteAllowedByRskBiz01,
   compileStageHandler,
+  decomposeRequestHandler,
   meteredExportHandler,
   preflightRecipeHandler,
 } from "../src/gateway.js";
@@ -108,5 +109,23 @@ describe("@adt/directus-v1-gateway", () => {
       { limiter, enqueueExport: async () => undefined },
     );
     expect(exhausted.status).toBe(402);
+  });
+
+  it("enforces RSK-BIO-01 consent, blocks face embeddings, and flags minor downgrade on POST /v1/decompose", () => {
+    const noConsent = decomposeRequestHandler({ suspected_minor: false }, "usr_pro_1");
+    expect(noConsent.status).toBe(422);
+    expect((noConsent.body as { rule_code: string }).rule_code).toBe("BIO_ERR_CONSENT_REQUIRED");
+
+    const faceEmbed = decomposeRequestHandler({ consent_declared: true, face_embedding: [0.1] }, "usr_pro_1");
+    expect(faceEmbed.status).toBe(422);
+    expect((faceEmbed.body as { rule_code: string }).rule_code).toBe("BIO_ERR_FACE_EMBEDDING_FORBIDDEN");
+
+    const minorRes = decomposeRequestHandler({ consent_declared: true, suspected_minor: true }, "usr_pro_1");
+    expect(minorRes.status).toBe(202);
+    expect(minorRes.body).toMatchObject({
+      privacy_downgraded: true,
+      retained_modalities: ["skeleton_2d_133", "skeleton_3d_vrm", "depth_16bit"],
+      visibility: "private",
+    });
   });
 });
