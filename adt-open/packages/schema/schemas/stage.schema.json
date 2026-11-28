@@ -30,7 +30,19 @@
           "character": { "type": ["string", "null"] },
           "outfit": { "type": ["string", "null"] },
           "pose": { "type": ["string", "null"] },
-          "motion": { "type": ["object", "null"] },
+          "motion": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": ["id"],
+                "properties": {
+                  "id": { "type": "string" },
+                  "time_offset_s": { "type": "number" }
+                }
+              },
+              { "type": "null" }
+            ]
+          },
           "expression": { "type": ["string", "null"] },
           "transform": {
             "type": "object",

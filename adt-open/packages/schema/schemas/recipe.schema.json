@@ -14,8 +14,36 @@
       "properties": {
         "character": { "type": ["string", "null"] },
         "outfit": { "type": ["string", "null"] },
-        "pose": { "type": ["object", "string", "null"] },
-        "scene": { "type": ["object", "string", "null"] },
+        "pose": {
+          "anyOf": [
+            {
+              "type": "object",
+              "required": ["id"],
+              "properties": {
+                "id": { "type": "string" },
+                "view": { "type": "string" },
+                "layer": { "type": "string" }
+              }
+            },
+            { "type": "string" },
+            { "type": "null" }
+          ]
+        },
+        "scene": {
+          "anyOf": [
+            {
+              "type": "object",
+              "required": ["id"],
+              "properties": {
+                "id": { "type": "string" },
+                "variant": { "type": "string" },
+                "view": { "type": "string" }
+              }
+            },
+            { "type": "string" },
+            { "type": "null" }
+          ]
+        },
         "style": { "type": ["string", "null"] },
         "camera": { "type": ["string", "null"] },
         "motion": { "type": ["string", "null"] },
