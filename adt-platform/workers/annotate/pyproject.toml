@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "adt-worker-annotate"
+version = "0.2.0"
+description = "Auto-QC gate (minor anti-adultification, finger count, AIGC readback) & 768-dim embedding helpers"
+requires-python = ">=3.12"
+dependencies = [
+    "adt-worker-common",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["adt_worker_annotate*"]
