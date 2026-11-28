@@ -5,6 +5,9 @@ import { describe, expect, it } from "vitest";
 import { validateAgentMcpInput, validateAny } from "../src/index.js";
 
 const fixturesDir = path.resolve(import.meta.dirname, "../fixtures");
+const invalidExpectations = JSON.parse(
+  fs.readFileSync(path.join(fixturesDir, "invalid_expectations.json"), "utf8"),
+) as Record<string, string[]>;
 
 function loadAll(sub: string): Array<[string, Record<string, unknown>]> {
   const dir = path.join(fixturesDir, sub);
@@ -25,14 +28,15 @@ describe("@adt/schema parity fixtures (20+ valid, 15+ invalid)", () => {
     }
   });
 
-  it("rejects all >= 15 negative invariant fixtures with structured error paths", () => {
+  it("rejects all >= 15 negative invariant fixtures with exact expected business error paths", () => {
     const invalid = loadAll("invalid");
     expect(invalid.length).toBeGreaterThanOrEqual(15);
+    expect(Object.keys(invalidExpectations).sort()).toEqual(invalid.map(([name]) => name).sort());
     for (const [name, payload] of invalid) {
       const res = validateAny(payload);
       expect(res.ok, `${name} unexpectedly passed!`).toBe(false);
-      expect(res.errors.length, `${name} missing error details`).toBeGreaterThan(0);
-      expect(res.errors[0].path.startsWith("/"), `${name} invalid path: ${res.errors[0].path}`).toBe(true);
+      const actualPaths = [...new Set(res.errors.map((e) => e.path))].sort();
+      expect(actualPaths, `${name} business error path mismatch`).toEqual([...invalidExpectations[name]].sort());
     }
   });
 
@@ -45,7 +49,7 @@ describe("@adt/schema parity fixtures (20+ valid, 15+ invalid)", () => {
     expect(badMcp.errors[0].path).toBe("/format");
   });
 
-  it("bundles cleanly for browser ESM without node:* builtins and passes all fixtures", async () => {
+  it("bundles cleanly for browser ESM without node:* builtins and matches expected business paths", async () => {
     const distEntry = path.resolve(import.meta.dirname, "../dist/index.js");
     const result = await build({
       stdin: {
@@ -76,6 +80,8 @@ describe("@adt/schema parity fixtures (20+ valid, 15+ invalid)", () => {
     for (const [name, payload] of loadAll("invalid")) {
       const r = browserMod.validateAny(payload);
       expect(r.ok, `browser bundle accepted invalid ${name}`).toBe(false);
+      const actualPaths = [...new Set(r.errors.map((e) => e.path))].sort();
+      expect(actualPaths, `browser bundle ${name} path mismatch`).toEqual([...invalidExpectations[name]].sort());
     }
   });
 });

@@ -61,7 +61,7 @@ jobs:
           uv venv --clear /tmp/rel-wheel-venv --python 3.12
           uv pip install --python /tmp/rel-wheel-venv/bin/python /tmp/rel-wheels/adt_schema-*.whl /tmp/rel-wheels/adt_core-*.whl pytest
           /tmp/rel-wheel-venv/bin/pytest -v adt-open/packages/schema/python/tests adt-open/packages/core/python/tests
-          ADT_PYTHON_BIN=/tmp/rel-wheel-venv/bin/python node adt-open/scripts/ci-license-clean.mjs
+          ADT_PYTHON_BIN=/tmp/rel-wheel-venv/bin/python node adt-open/scripts/ci-license-clean.mjs --require-python
 
       - name: Generate release manifest & SHA256SUMS
         run: |

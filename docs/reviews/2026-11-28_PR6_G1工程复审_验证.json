@@ -1,0 +1,110 @@
+{
+  "date": "2026-11-28",
+  "pr": 6,
+  "head_and_checks": {
+    "checks": [
+      "SUCCESS",
+      "SUCCESS",
+      "SUCCESS"
+    ],
+    "headRefOid": "1bb9e48175985586aa3c03e776991e6d5f2f4d41",
+    "state": "OPEN"
+  },
+  "base": "8f6f7da29185a233f2f7db092af7666af6984edf",
+  "env": {
+    "node": "v22.23.5",
+    "python": "Python 3.12.3",
+    "chrome": "Google Chrome 158.0.8127.88"
+  },
+  "vitest": [
+    "@adt/schema:test:  ✓ test/schema.test.ts (4 tests) 518ms",
+    "@adt/core:test:  ✓ test/core.test.ts (35 tests) 67ms"
+  ],
+  "pytest": [
+    "5 passed in 0.19s",
+    "2 passed in 0.01s"
+  ],
+  "schema_files_in_wheel_equal_source": true,
+  "wheel_schema_count": 25,
+  "fixtures": {
+    "valid": 21,
+    "invalid": 16,
+    "outcomes_match_browser_node_wheel": true,
+    "cli_invalid_exit_codes": {
+      "1": 16
+    },
+    "primary_paths_equal": true,
+    "different_raw_path_sets": [
+      "01_child_strong_body.json",
+      "02_teen_non_general_rating.json",
+      "03_child_conflict_motion.json",
+      "04_real_voice_missing_consent.json",
+      "06_ccby_missing_credit.json",
+      "07_infant_strong_body.json",
+      "08_child_violence_not_none.json",
+      "09_teen_minor_safe_false.json"
+    ],
+    "extra_certificate_empty_root": {
+      "ts": {
+        "ok": false,
+        "errors": [
+          [
+            "/type",
+            "enum"
+          ]
+        ]
+      },
+      "wheel": {
+        "ok": false,
+        "errors": [
+          [
+            "/assets_merkle_root",
+            "pattern"
+          ]
+        ]
+      }
+    }
+  },
+  "geometry": {
+    "same": 30,
+    "total": 30,
+    "max_delta": 0,
+    "gate_counts": {
+      "vertical_crop_9x16": 28,
+      "horizontal_16x9": 2
+    }
+  },
+  "runtime_deps": {
+    "runtime_packages": 12,
+    "transitive_only": [
+      "annotated-types",
+      "attrs",
+      "jsonschema-specifications",
+      "pydantic-core",
+      "referencing",
+      "rpds-py",
+      "typing-extensions",
+      "typing-inspection"
+    ]
+  },
+  "model_gate_exit_codes": {
+    "default": 0,
+    "p1-alpha": 1,
+    "unknown_batch": 0
+  },
+  "isolated_wrong_file_fixture_exit_codes": {
+    "manifest_only": 0,
+    "with_actual_file": 1
+  },
+  "isolated_schema_evolution_probe": {
+    "generated_docs_in_sync": true,
+    "ts_valid": true,
+    "py_exception": "ValidationError",
+    "py_field": [
+      "subject",
+      "display_label"
+    ],
+    "TS_types_and_Pydantic_models_unchanged": true
+  },
+  "clean_schema_test_before_build_error": "✘ [ERROR] Could not resolve \"$REVIEW_TMP/clean-test/adt-open/packages/schema/dist/index.js\""
+}

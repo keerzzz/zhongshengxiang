@@ -74,9 +74,10 @@ const badChildSlap = JSON.parse(
   fs.readFileSync(path.join(schemaFixturesDir, "invalid/03_child_conflict_motion.json"), "utf8"),
 ) as AdtCardEnvelope;
 
-describe("@adt/core adt-shot-rules@0.2 golden vectors (30 dual-runtime parity vectors)", () => {
-  it("has at least 30 calibrated geometric parity vectors", () => {
-    expect(vectors.vectors.length).toBeGreaterThanOrEqual(30);
+describe("@adt/core adt-shot-rules@0.2 golden vectors (30+ 9x16 vertical + 16x9 dual-runtime parity)", () => {
+  it("has at least 30 vertical 9x16 geometric parity vectors", () => {
+    const verticalCount = vectors.vectors.filter((v) => v.stage.camera.gate.fit === "vertical_crop_9x16").length;
+    expect(verticalCount).toBeGreaterThanOrEqual(30);
   });
 
   for (const vec of vectors.vectors) {

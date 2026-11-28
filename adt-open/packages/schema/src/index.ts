@@ -70,7 +70,10 @@ function runValidator<T>(schemaUri: string, payload: unknown): ValidationResult<
   if (ok) {
     return { ok: true, data: payload as T, errors: [] };
   }
-  const errors: ValidationErrorDetail[] = (validate.errors ?? []).map((e) => ({
+  const rawErrors = validate.errors ?? [];
+  const leafErrors = rawErrors.filter((e) => e.keyword !== "if");
+  const effectiveErrors = leafErrors.length > 0 ? leafErrors : rawErrors;
+  const errors: ValidationErrorDetail[] = effectiveErrors.map((e) => ({
     path: e.instancePath || "/",
     message: e.message ?? "validation failed",
     keyword: e.keyword,
@@ -131,10 +134,11 @@ export function validateAny(payload: unknown): ValidationResult<unknown> {
     return { ok: false, errors: [{ path: "/", message: "Payload must be an object", keyword: "type" }] };
   }
   const obj = payload as Record<string, unknown>;
-  if (obj.bundle_format && obj.produce_id) return validateManifest(obj);
+  const has = (k: string) => Object.hasOwn(obj, k);
+  if (has("bundle_format") && has("produce_id")) return validateManifest(obj);
   if (obj.type === "recipe") return validateRecipe(obj);
   if (obj.type === "pack") return validatePack(obj);
-  if (obj.certificate_id && obj.assets_merkle_root) return validateCertificate(obj);
-  if (!obj.type && obj.camera && obj.actors) return validateStage(obj);
+  if (has("certificate_id") && has("assets_merkle_root")) return validateCertificate(obj);
+  if (!has("type") && has("camera") && has("actors")) return validateStage(obj);
   return validateCard(obj);
 }

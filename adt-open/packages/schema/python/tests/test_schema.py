@@ -9,6 +9,7 @@ from adt_schema import (
 )
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
+INVALID_EXPECTATIONS = json.loads((FIXTURES / "invalid_expectations.json").read_text(encoding="utf-8"))
 
 
 def test_valid_fixtures():
@@ -22,11 +23,14 @@ def test_valid_fixtures():
 def test_invalid_fixtures():
     files = sorted((FIXTURES / "invalid").glob("*.json"))
     assert len(files) >= 15
+    assert sorted(INVALID_EXPECTATIONS.keys()) == sorted(f.name for f in files)
     for f in files:
         res = validate_any(json.loads(f.read_text(encoding="utf-8")))
         assert not res.ok, f"{f.name} unexpectedly passed!"
-        assert len(res.errors) > 0, f"{f.name} missing error entries"
-        assert res.errors[0].path.startswith("/")
+        actual_paths = sorted({e.path for e in res.errors})
+        assert actual_paths == sorted(INVALID_EXPECTATIONS[f.name]), (
+            f"{f.name}: expected {INVALID_EXPECTATIONS[f.name]}, got {actual_paths}"
+        )
 
 
 def test_pack_certificate_and_mcp_schemas():

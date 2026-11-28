@@ -101,9 +101,11 @@ jobs:
         working-directory: adt-open
         run: node packages/schema/dist/cli.js packages/schema/fixtures/valid/*.json
 
-      - name: License isolation gate (RSK-LIC-01)
+      - name: License isolation gate & transitive Python test (RSK-LIC-01)
         working-directory: adt-open
-        run: pnpm license:check
+        run: |
+          node scripts/test-ci-license-clean.mjs
+          pnpm license:check
 
   adt-python-parity:
     name: Python Parity & RSK-LIC-02 Model Lock
@@ -133,4 +135,4 @@ jobs:
           uv pip install --python /tmp/ci-wheel-venv/bin/python /tmp/ci-wheels/adt_schema-*.whl /tmp/ci-wheels/adt_core-*.whl pytest
           (cd /tmp && /tmp/ci-wheel-venv/bin/python -c "import adt_schema, adt_core; assert 'site-packages' in adt_schema.__file__")
           /tmp/ci-wheel-venv/bin/pytest -v adt-open/packages/schema/python/tests adt-open/packages/core/python/tests
-          ADT_PYTHON_BIN=/tmp/ci-wheel-venv/bin/python node adt-open/scripts/ci-license-clean.mjs
+          ADT_PYTHON_BIN=/tmp/ci-wheel-venv/bin/python node adt-open/scripts/ci-license-clean.mjs --require-python

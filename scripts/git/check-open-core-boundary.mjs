@@ -2,12 +2,15 @@
 /**
  * Shared Open Core boundary validator (RSK-LIC-01 / single-direction DAG):
  * Ensures adt-open never imports or references private adt-platform modules.
+ * Supports `--root <dir>` for validating an exported subtree worktree directly.
  */
 import fs from "node:fs";
 import path from "node:path";
 
-const ROOT = path.resolve(import.meta.dirname, "../..");
-const ADT_OPEN = path.join(ROOT, "adt-open");
+const args = process.argv.slice(2);
+const rootIdx = args.indexOf("--root");
+const DEFAULT_OPEN = path.resolve(import.meta.dirname, "../..", "adt-open");
+const ADT_OPEN = rootIdx >= 0 && args[rootIdx + 1] ? path.resolve(args[rootIdx + 1]) : DEFAULT_OPEN;
 
 const FORBIDDEN_IMPORTS = [
   /@adt\/api-client\b/,
@@ -45,7 +48,7 @@ function walk(dir) {
 
 const violations = [];
 for (const file of walk(ADT_OPEN)) {
-  const rel = path.relative(ROOT, file);
+  const rel = path.relative(ADT_OPEN, file);
   const lines = fs.readFileSync(file, "utf8").split(/\r?\n/);
   lines.forEach((line, idx) => {
     for (const pattern of FORBIDDEN_IMPORTS) {
@@ -61,4 +64,4 @@ if (violations.length > 0) {
   process.exit(1);
 }
 
-console.log("[check-open-core-boundary] PASSED: adt-open has zero reverse references to adt-platform.");
+console.log(`[check-open-core-boundary] PASSED (${ADT_OPEN}): 0 reverse references to adt-platform.`);

@@ -21,6 +21,7 @@
     "codegen:check": "node scripts/generate-schemas.mjs --check",
     "build": "node scripts/generate-schemas.mjs && tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
+    "pretest": "pnpm build",
     "test": "vitest run"
   },
   "dependencies": {

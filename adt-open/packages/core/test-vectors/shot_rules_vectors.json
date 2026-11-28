@@ -1,5 +1,5 @@
 {
-  "note": "30 deterministic geometric parity vectors for TS/Python dual-runtime verification (<1e-5). Not manual TA human-labeled storyboard ground truth (scheduled for W2 calibration).",
+  "note": "32 deterministic geometric parity vectors (30 vertical_crop_9x16 + 2 horizontal_16x9) for TS/Python verification (<1e-5). Not manual TA human-labeled storyboard ground truth.",
   "vectors": [
     {
       "name": "01_sitting_4yo_girl_push_in_FS_to_MS",
@@ -3979,6 +3979,330 @@
           "vfov_deg": [
             37.85,
             37.85
+          ],
+          "roll_deg": [
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "name": "31_vertical_three_shot_wide_24mm",
+      "stage": {
+        "scene": {
+          "id": "adt:scene:courtyard:1",
+          "variant": "day_clear"
+        },
+        "subject_slot": "B",
+        "actors": [
+          {
+            "slot": "A",
+            "body": "adt:body:young-m-standard:1",
+            "transform": {
+              "pos": [
+                -0.55,
+                0.0,
+                -4.5
+              ],
+              "rot_y_deg": 10.0,
+              "scale": 1.0
+            }
+          },
+          {
+            "slot": "B",
+            "body": "adt:body:child-f-standard:1",
+            "transform": {
+              "pos": [
+                0.0,
+                0.0,
+                -4.4
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          },
+          {
+            "slot": "C",
+            "body": "adt:body:young-f-standard:1",
+            "transform": {
+              "pos": [
+                0.55,
+                0.0,
+                -4.6
+              ],
+              "rot_y_deg": -10.0,
+              "scale": 1.0
+            }
+          }
+        ],
+        "camera": {
+          "gate": {
+            "sensor_mm": [
+              36,
+              24
+            ],
+            "fit": "vertical_crop_9x16"
+          },
+          "fps": 16,
+          "frames": 49,
+          "keyframes": [
+            {
+              "frame": 0,
+              "t_s": 0.0,
+              "focal_mm": 24.0,
+              "pos": [
+                0.0,
+                1.3,
+                0.0
+              ],
+              "look_at": [
+                0.0,
+                1.0,
+                -4.5
+              ],
+              "roll_deg": 0.0
+            }
+          ]
+        },
+        "safe_area": {
+          "subtitle_bottom": 0.18,
+          "ui_top": 0.08
+        }
+      },
+      "landmarks": {
+        "A": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        },
+        "B": {
+          "height_m": 1.05,
+          "head_to_body": 5.0,
+          "posture": "standing"
+        },
+        "C": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        }
+      },
+      "expected": {
+        "shot_size_start": "LS",
+        "shot_size_end": "LS",
+        "framing": "three_shot",
+        "angle_start": "eye_level",
+        "dutch": false,
+        "lens_band": "medium",
+        "primary_move": "static"
+      },
+      "expected_full": {
+        "rule_version": "adt-shot-rules@0.2",
+        "shot_size_start": "LS",
+        "shot_size_end": "LS",
+        "framing": "three_shot",
+        "angle_start": "eye_level",
+        "angle_end": "eye_level",
+        "dutch": false,
+        "lens_band": "medium",
+        "moves": [
+          {
+            "primitive": "static",
+            "speed": "slow",
+            "magnitude": 0
+          }
+        ],
+        "metrics": {
+          "lowest_visible_landmark": [
+            "foot",
+            "foot"
+          ],
+          "subject_height_in_frame": [
+            0.2342,
+            0.2342
+          ],
+          "elevation_deg": [
+            4.48,
+            4.48
+          ],
+          "eq_focal_ff_mm": [
+            37.7,
+            37.7
+          ],
+          "vfov_deg": [
+            53.13,
+            53.13
+          ],
+          "roll_deg": [
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "name": "32_vertical_group_four_standing_ls",
+      "stage": {
+        "scene": {
+          "id": "adt:scene:courtyard:1",
+          "variant": "day_clear"
+        },
+        "subject_slot": "A",
+        "actors": [
+          {
+            "slot": "A",
+            "body": "adt:body:young-m-standard:1",
+            "transform": {
+              "pos": [
+                -0.9,
+                0.0,
+                -6.5
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          },
+          {
+            "slot": "B",
+            "body": "adt:body:young-f-standard:1",
+            "transform": {
+              "pos": [
+                -0.3,
+                0.0,
+                -6.6
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          },
+          {
+            "slot": "C",
+            "body": "adt:body:child-f-standard:1",
+            "transform": {
+              "pos": [
+                0.3,
+                0.0,
+                -6.4
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          },
+          {
+            "slot": "D",
+            "body": "adt:body:elder-m-slim:1",
+            "transform": {
+              "pos": [
+                0.9,
+                0.0,
+                -6.6
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          }
+        ],
+        "camera": {
+          "gate": {
+            "sensor_mm": [
+              36,
+              24
+            ],
+            "fit": "vertical_crop_9x16"
+          },
+          "fps": 16,
+          "frames": 49,
+          "keyframes": [
+            {
+              "frame": 0,
+              "t_s": 0.0,
+              "focal_mm": 20.0,
+              "pos": [
+                0.0,
+                1.4,
+                0.0
+              ],
+              "look_at": [
+                0.0,
+                1.0,
+                -6.5
+              ],
+              "roll_deg": 0.0
+            }
+          ]
+        },
+        "safe_area": {
+          "subtitle_bottom": 0.18,
+          "ui_top": 0.08
+        }
+      },
+      "landmarks": {
+        "A": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        },
+        "B": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        },
+        "C": {
+          "height_m": 1.05,
+          "head_to_body": 5.0,
+          "posture": "standing"
+        },
+        "D": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        }
+      },
+      "expected": {
+        "shot_size_start": "LS",
+        "shot_size_end": "LS",
+        "framing": "group",
+        "angle_start": "eye_level",
+        "dutch": false,
+        "lens_band": "wide",
+        "primary_move": "static"
+      },
+      "expected_full": {
+        "rule_version": "adt-shot-rules@0.2",
+        "shot_size_start": "LS",
+        "shot_size_end": "LS",
+        "framing": "group",
+        "angle_start": "eye_level",
+        "angle_end": "eye_level",
+        "dutch": false,
+        "lens_band": "wide",
+        "moves": [
+          {
+            "primitive": "static",
+            "speed": "slow",
+            "magnitude": 0
+          }
+        ],
+        "metrics": {
+          "lowest_visible_landmark": [
+            "foot",
+            "foot"
+          ],
+          "subject_height_in_frame": [
+            0.223,
+            0.223
+          ],
+          "elevation_deg": [
+            -2.14,
+            -2.14
+          ],
+          "eq_focal_ff_mm": [
+            31.4,
+            31.4
+          ],
+          "vfov_deg": [
+            61.93,
+            61.93
           ],
           "roll_deg": [
             0.0,

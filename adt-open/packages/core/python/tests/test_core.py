@@ -33,7 +33,8 @@ def _assert_parity(actual, expected, ctx: str):
 
 
 def test_shot_rules_golden_vectors_parity():
-    assert len(VECTORS) >= 30
+    vertical_count = sum(1 for v in VECTORS if v["stage"]["camera"]["gate"]["fit"] == "vertical_crop_9x16")
+    assert vertical_count >= 30
     for vec in VECTORS:
         stage = vec["stage"]
         lm_map = {}

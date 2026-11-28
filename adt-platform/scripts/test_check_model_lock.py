@@ -1,4 +1,4 @@
-"""Unit tests for batch-aware SHA-256 enforcement in check_model_lock.py."""
+"""Unit tests for dev manifest hygiene & strict production batch file SHA-256 verification."""
 from __future__ import annotations
 
 import hashlib
@@ -8,7 +8,7 @@ import tempfile
 from check_model_lock import verify_model_lock
 
 
-def test_active_or_targeted_batch_rejects_placeholder_hash():
+def test_dev_manifest_allows_deferred_and_rejects_active_placeholder():
     with tempfile.TemporaryDirectory() as tmp:
         lock = Path(tmp) / "lock.toml"
         lock.write_text(
@@ -31,16 +31,11 @@ sha256_lock = "PENDING_P1_ALPHA"
         assert any("lacks a valid 64-hex sha256_lock" in e for e in errors)
 
         lock.write_text(lock.read_text(encoding="utf-8").replace('status = "active"', 'status = "deferred"'), encoding="utf-8")
-        # Dormant future model does not block W1...
         ok_default, _, _ = verify_model_lock(lock)
         assert ok_default
-        # ...but fails immediately when p1-alpha batch starts!
-        ok_batch, batch_errors, _ = verify_model_lock(lock, required_batch="p1-alpha")
-        assert not ok_batch
-        assert any("p1-alpha" in e for e in batch_errors)
 
 
-def test_real_sha256_on_disk_passes_and_tamper_fails():
+def test_batch_mode_requires_known_non_empty_batch_and_verified_files():
     with tempfile.TemporaryDirectory() as tmp:
         weights_dir = Path(tmp) / "weights"
         weights_dir.mkdir()
@@ -65,11 +60,31 @@ sha256_lock = "{digest}"
 """,
             encoding="utf-8",
         )
+
+        # Unknown batch must fail even when weights_dir is given
+        ok_unknown, unk_errs, _ = verify_model_lock(lock, required_batch="nonexistent", weights_dir=weights_dir)
+        assert not ok_unknown
+        assert any("No models registered" in e for e in unk_errs)
+
+        # Production batch without --weights-dir must fail (cannot pass without hashing real files)
+        ok_no_dir, no_dir_errs, _ = verify_model_lock(lock, required_batch="p1-beta")
+        assert not ok_no_dir
+        assert any("requires '--weights-dir'" in e for e in no_dir_errs)
+
+        # Matching file on disk passes and increments files_verified
         ok, errors, counts = verify_model_lock(lock, required_batch="p1-beta", weights_dir=weights_dir)
         assert ok, errors
-        assert counts["hashed"] == 1
+        assert counts["batch_matched"] == 1
+        assert counts["files_verified"] == 1
 
+        # Missing file on disk fails
+        weight.unlink()
+        ok_missing, miss_errs, _ = verify_model_lock(lock, required_batch="p1-beta", weights_dir=weights_dir)
+        assert not ok_missing
+        assert any("missing on disk" in e for e in miss_errs)
+
+        # Mismatched file bytes fails
         weight.write_bytes(b"tampered-bytes")
-        ok_bad, bad_errors, _ = verify_model_lock(lock, required_batch="p1-beta", weights_dir=weights_dir)
+        ok_bad, bad_errs, _ = verify_model_lock(lock, required_batch="p1-beta", weights_dir=weights_dir)
         assert not ok_bad
-        assert any("SHA-256 mismatch" in e for e in bad_errors)
+        assert any("SHA-256 mismatch" in e for e in bad_errs)
