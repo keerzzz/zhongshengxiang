@@ -20,10 +20,22 @@ describe("@adt/canvas-lite offline studio", () => {
     expect(pf.ok).toBe(true);
 
     const elderStage = createInitialStage("adt:character:elder-li:1");
+    elderStage.scene.variant = "night_lamp";
+    elderStage.props = [{ id: "adt:prop:wooden-cane:1", state: "held", attach_to: "A.rightHand" }];
+    elderStage.actors[0] = {
+      ...elderStage.actors[0],
+      expression: "adt:expression:warm-smile:1",
+      motion: { id: "adt:motion:gentle-stroll:1", time_offset_s: 0.6 },
+    };
     const elderDerived = evaluateStage(elderStage);
     const elderPrompt = compileStagePrompt(elderStage, elderDerived, ASSETS_BY_ID, { platform: "general" });
     expect(elderPrompt.zh).toContain("75岁中国老年男性");
+    expect(elderPrompt.zh).toContain("温和舒展的微笑");
+    expect(elderPrompt.zh).toContain("灯笼微明夜色庭院");
+    expect(elderPrompt.zh).toContain("右手拄深棕色木质老式拐杖");
     expect(OFFLINE_CARDS.some((c) => !c.rating.minor_safe)).toBe(true);
+    expect(OFFLINE_CARDS.some((c) => c.type === "expression")).toBe(true);
+    expect(OFFLINE_CARDS.some((c) => c.type === "prop")).toBe(true);
   });
 
   it("exports true 16-bit PNG with single AIGC metadata chunk offline", () => {

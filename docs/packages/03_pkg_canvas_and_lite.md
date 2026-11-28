@@ -5,7 +5,9 @@ repo: adt-open
 license: Apache-2.0
 ---
 
-# `@adt/ui-tokens`、`@adt/canvas-engine` 与 `apps/canvas-lite` 规范说明
+# `@adt/ui-tokens`、`@adt/canvas-engine`、`@adt/studio-ui` 与 `apps/canvas-lite` 规范说明
+
+> **设计交互与视觉真源**：组件外观、主题 `color-scheme`、`@xyflow/react` DAG 无限画布、`Three.js` 五通道视口及底部播放时间轴，统一以 [DESIGN.md](file:///home/keer/workspace/zhongshengxiang/DESIGN.md) 为准。
 
 ## 1. 模块组成与关系
 这三个包共同构成前端核心创作层，全部位于公开仓库 `adt-open`（Apache-2.0），确保社区可独立离线运行 `canvas-lite`，同时商业主站 `apps/web` 直接复用 `@adt/canvas-engine` 挂载全量云端素材与 Pro 能力：

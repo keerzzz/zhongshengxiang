@@ -4,6 +4,8 @@ import type { AdtCardEnvelope, AdtRecipe, StagePayload } from "@adt/schema";
 import { describe, expect, it } from "vitest";
 import {
   alignWanFrameCount,
+  buildCatalogCsv,
+  buildSkillMarkdown,
   compileStagePrompt,
   defaultLandmarksForActor,
   evaluateStage,
@@ -158,5 +160,143 @@ describe("@adt/core prompt compiler, compliance, trajectory & shortcode", () => 
     expect(simplified.length).toBe(2);
     const code = generateShortCode("character", "adt:character:xiaoman:1");
     expect(isValidShortCode(code)).toBe(true);
+  });
+
+  it("compiles flat/nested outfits, actor pose, scene variants, co-framing positions, capsule gating & shot notes", () => {
+    const vec3 = vectors.vectors[2];
+    const lm3 = {
+      A: defaultLandmarksForActor(vec3.stage.actors[0], 1.75, 7.5, "standing"),
+      B: defaultLandmarksForActor(vec3.stage.actors[1], 1.65, 7.0, "standing"),
+    };
+    const d3 = evaluateStage(vec3.stage, lm3);
+    const flatOutfitCard: AdtCardEnvelope = {
+      ...xiaomanCard,
+      id: "adt:outfit:flat-hanfu:1",
+      type: "outfit",
+      outfit: { prompt_zh: "浅青色宋制褙子", prompt_en: "celadon Song dynasty beizi" },
+    };
+    const poseCard: AdtCardEnvelope = {
+      ...xiaomanCard,
+      id: "adt:pose:greet:1",
+      type: "pose",
+      title: { zh: "拱手垂立回眸", en: "Standing Turn & Gaze" },
+    };
+    const sceneCard: AdtCardEnvelope = {
+      ...xiaomanCard,
+      id: "adt:scene:living:1",
+      type: "scene",
+      title: { zh: "暖光现代客厅", en: "Warm Modern Living Room" },
+      scene: { variants: [{ key: "day_clear", prompt_zh: "午后窗边暖光客厅", prompt_en: "sunlit living room" }] },
+    };
+    const stageLinked: StagePayload = {
+      ...vec3.stage,
+      scene: { id: sceneCard.id, variant: "day_clear" },
+      actors: [
+        { ...vec3.stage.actors[0], outfit: flatOutfitCard.id, pose: poseCard.id, transform: { pos: [-0.45, 0, -2], rot_y_deg: 24, scale: 1 } },
+        { ...vec3.stage.actors[1], outfit: flatOutfitCard.id, pose: poseCard.id, transform: { pos: [0.45, 0, -2], rot_y_deg: -24, scale: 1 } },
+      ],
+    };
+    const compiled = compileStagePrompt(
+      stageLinked,
+      d3,
+      {
+        [xiaomanCard.id]: xiaomanCard,
+        [flatOutfitCard.id]: flatOutfitCard,
+        [poseCard.id]: poseCard,
+        [sceneCard.id]: sceneCard,
+      },
+      { platform: "seedance", capsuleMode: false, note: "两人相视一笑" },
+    );
+    expect(compiled.zh).toContain("浅青色宋制褙子");
+    expect(compiled.zh).toContain("拱手垂立回眸");
+    expect(compiled.zh).toContain("午后窗边暖光客厅");
+    expect(compiled.zh).not.toContain("(day_clear)");
+    expect(compiled.zh).not.toContain("（day_clear）");
+    expect(compiled.zh).toContain("画面左侧");
+    expect(compiled.zh).toContain("画面右侧");
+    expect(compiled.zh).toContain("剧情备注：两人相视一笑");
+    expect(compiled.zh).not.toContain("参照胶囊白模");
+
+    const withCapsule = compileStagePrompt(
+      stageLinked,
+      d3,
+      { [sceneCard.id]: sceneCard },
+      { platform: "seedance", capsuleMode: true },
+    );
+    expect(withCapsule.zh).toContain("参照胶囊白模");
+
+    // Verify Yaw viewpoint (90° profile, 180° back), Pitch KF0->KFn angle change, and framing composition
+    const yawBackStage: StagePayload = {
+      ...stageLinked,
+      actors: [
+        { ...vec3.stage.actors[0], transform: { pos: [0, 0, -2.0], rot_y_deg: 0, scale: 1 } },
+        { ...vec3.stage.actors[1], transform: { pos: [0.35, 0, -2.0], rot_y_deg: -15, scale: 1 } },
+      ],
+      camera: {
+        ...stageLinked.camera,
+        keyframes: [
+          { frame: 0, t_s: 0, focal_mm: 24, pos: [2.8, 1.3, -2.0], look_at: [0, 1.0, -2.0], roll_deg: 0, easing: "linear" },
+          { frame: 80, t_s: 5.0, focal_mm: 24, pos: [0, 0.3, -4.8], look_at: [0, 1.0, -2.0], roll_deg: 0, easing: "linear" },
+        ],
+      },
+    };
+    const lmYaw = {
+      A: defaultLandmarksForActor(yawBackStage.actors[0], 1.75, 7.5, "standing"),
+      B: defaultLandmarksForActor(yawBackStage.actors[1], 1.65, 7.0, "standing"),
+    };
+    const dYaw = evaluateStage(yawBackStage, lmYaw);
+    const outYaw = compileStagePrompt(yawBackStage, dYaw, { [sceneCard.id]: sceneCard });
+    expect(outYaw.zh).toContain("正侧面视角转背面视角");
+    expect(outYaw.zh).toContain("平视至仰拍");
+    expect(outYaw.zh).toContain("双人同框构图");
+
+    const exprCard: AdtCardEnvelope = {
+      ...xiaomanCard,
+      id: "adt:expression:warm-smile:1",
+      type: "expression",
+      title: { zh: "柔和亲切微笑", en: "Warm Gentle Smile" },
+      expression: { emotion: "joy", intensity: 2, prompt: { zh: "温和舒展的微笑", en: "warm gentle smile" } },
+    };
+    const motionCard: AdtCardEnvelope = {
+      ...xiaomanCard,
+      id: "adt:motion:gentle-stroll:1",
+      type: "motion",
+      title: { zh: "舒缓同行漫步", en: "Gentle Stroll" },
+      motion: { conflict_flag: false },
+    };
+    const propCard: AdtCardEnvelope = {
+      ...xiaomanCard,
+      id: "adt:prop:wooden-cane:1",
+      type: "prop",
+      title: { zh: "深棕木质拐杖", en: "Wooden Cane" },
+      prop: { states: [{ key: "held", prompt_zh: "右手拄深棕色木质老式拐杖", prompt_en: "holding wooden cane in right hand" }] },
+    };
+    const propStage: StagePayload = {
+      ...stageLinked,
+      props: [{ id: propCard.id, state: "held", attach_to: "A.rightHand" }],
+      actors: [
+        { ...stageLinked.actors[0], expression: exprCard.id, motion: { id: motionCard.id, time_offset_s: 0.8 } },
+        stageLinked.actors[1],
+      ],
+    };
+    const propCompiled = compileStagePrompt(propStage, d3, {
+      [xiaomanCard.id]: xiaomanCard,
+      [sceneCard.id]: sceneCard,
+      [exprCard.id]: exprCard,
+      [motionCard.id]: motionCard,
+      [propCard.id]: propCard,
+    });
+    expect(propCompiled.zh).toContain("舒缓同行漫步（0.8s切入）");
+    expect(propCompiled.zh).toContain("温和舒展的微笑");
+    expect(propCompiled.zh).toContain("道具交互：右手拄深棕色木质老式拐杖");
+    expect(propCompiled.en).toContain("Gentle Stroll (at 0.8s)");
+    expect(propCompiled.en).toContain("props: holding wooden cane in right hand");
+
+    const skillMd = buildSkillMarkdown("unit-skill", "unit test skill", [
+      { code: "S01", durationSec: 5.0, shotSize: "MWS", promptZh: propCompiled.zh, promptEn: propCompiled.en },
+    ]);
+    expect(skillMd).toContain("Timeline Storyboard Shots");
+    expect(skillMd).toContain("MWS");
+    expect(buildCatalogCsv([xiaomanCard])).toContain(`LOCK-${xiaomanCard.short_code}`);
   });
 });

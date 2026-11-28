@@ -179,8 +179,8 @@
 ## 1. 代码栈与双仓架构基线
 
 - **TypeScript（`Node 22 LTS` + `pnpm` + `Turborepo`）**：
-  - `adt-open`（Apache-2.0）：`@adt/schema`（JSON Schema Draft 2020-12 唯一真源）、`@adt/core`（零 DOM 纯函数引擎）、`@adt/ui-tokens`、`@adt/canvas-engine`（`LeaferJS` 无限画布 + `Three.js/R3F/@pixiv/three-vrm` 视口池 + WebCodecs 导出）、`apps/canvas-lite`、`@adt/mcp-server`、`@adt/agent-skill`、`integrations/comfyui-pack`（MIT）。
-  - `adt-platform`（商业专有，单向依赖 `adt-open` 包）：`@adt/api-client`、`apps/web`（`Next.js` SSG 营销/商店页 + `React 19 / Vite` 画布/提示词/拆解 SPA）、`apps/mini`（`Taro` 微信小程序）、`directus/`（Directus 12 快照 + TypeScript `hooks/endpoints`）、`integrations/toonflow-plugin`、`data/platform_map`。
+  - `adt-open`（Apache-2.0）：`@adt/schema`（JSON Schema Draft 2020-12 唯一真源）、`@adt/core`（零 DOM 纯函数引擎）、`@adt/ui-tokens`、`@adt/canvas-engine`（分镜图模型 + 视口池 + WebCodecs/16-bit PNG 导出）、`@adt/studio-ui`（`shadcn/ui` New York 原语 + `@xyflow/react` 无限画布 + `Three.js` 3D 视口与时间轴）、`apps/canvas-lite`、`@adt/mcp-server`、`@adt/agent-skill`、`integrations/comfyui-pack`（MIT）。
+  - `adt-platform`（商业专有，单向依赖 `adt-open` 包）：`@adt/api-client`、`apps/web`（`Next.js` SSG 营销/商店页 + `React 19 / Vite` 画布/提示词/拆解 SPA）、`apps/mini`（`Taro` 微信小程序，保留 `LeaferJS`/2D 预览，不跑 WebGL 3D）、`directus/`（Directus 12 快照 + TypeScript `hooks/endpoints`）、`integrations/toonflow-plugin`、`data/platform_map`。
 - **Python 3.12（`uv` Workspace + `Celery` + `Valkey`）**：
   - 位于 `adt-platform/workers/`：`common`、`render`（`Blender 4.2+` 无头子进程）、`annotate`、`stylize`（仅内部批处理）、`decompose`（仅 Pro 参考图拆解）、`package`。
 
@@ -208,4 +208,5 @@
 - 系统架构：[docs/02_系统架构设计_v2.md](file:///home/keer/workspace/zhongshengxiang/docs/02_系统架构设计_v2.md)
 - 闭环实施：[docs/03_闭环流程完整实施方案.md](file:///home/keer/workspace/zhongshengxiang/docs/03_闭环流程完整实施方案.md)
 - 实施计划：[docs/04_完整工程实施计划.md](file:///home/keer/workspace/zhongshengxiang/docs/04_完整工程实施计划.md)
+- UI与3D设计：[DESIGN.md](file:///home/keer/workspace/zhongshengxiang/DESIGN.md)（前端组件、`@xyflow/react` 无限画布、`Three.js` 3D 视口与时间轴唯一设计契约）
 - 子包规范：[docs/packages/00_仓库与包全景说明.md](file:///home/keer/workspace/zhongshengxiang/docs/packages/00_仓库与包全景说明.md) 及同目录 `01`–`07` 子文档。

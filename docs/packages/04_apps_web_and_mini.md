@@ -7,6 +7,8 @@ license: Proprietary
 
 # `@adt/api-client`、`apps/web` 与 `apps/mini` 规范说明
 
+> **设计交互与视觉真源**：`apps/web` 的界面色彩、组件变体、无限画布悬浮交互与 3D 导演视口标准统一遵循 [DESIGN.md](file:///home/keer/workspace/zhongshengxiang/DESIGN.md)；路由视图按 `src/pages/*` 模块化拆分，禁止重新堆回单文件 `App.tsx`。
+
 ## 1. `@adt/api-client`（跨端类型安全 SDK）
 - 根据 Directus 自定义端点导出的 `openapi-v1.json`，使用 `openapi-typescript` + 轻量 `fetch` 适配器自动生成，同时兼容浏览器 `fetch` 与 Taro 小程序 `Taro.request`。
 - 内置能力：JWT 自动刷新、API Key 调试注入、RFC 9457 `ProblemDetails` 统一异常解析、`X-Quota-Remaining` 实时配额状态回调。

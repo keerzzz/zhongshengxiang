@@ -8,3 +8,4 @@ export * from "./compliance/preflight.js";
 export * from "./trajectory/realestate10k.js";
 export * from "./trajectory/gltf-camera.js";
 export * from "./shortcode/base32.js";
+export * from "./skill/skill-bundle.js";
