@@ -1,0 +1,32 @@
+{
+  "name": "@adt/canvas-lite",
+  "version": "0.2.0",
+  "description": "Offline Apache-2.0 storyboard canvas & 16-bit control map exporter (zero backend dependencies)",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "typecheck": "tsc --noEmit",
+    "pretest": "pnpm build",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@adt/canvas-engine": "workspace:*",
+    "@adt/core": "workspace:*",
+    "@adt/schema": "workspace:*",
+    "@adt/ui-tokens": "workspace:*",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.7.3",
+    "vite": "^6.0.0",
+    "vitest": "^3.0.0"
+  }
+}
