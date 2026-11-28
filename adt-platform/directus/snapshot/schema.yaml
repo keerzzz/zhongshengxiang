@@ -1,0 +1,44 @@
+version: 1
+directus: "12"
+vendor: postgres
+snapshot_note: "Canonical 13-collection + 1-view contract synced with adt-platform/directus/migrations/003_core_schema.sql"
+collections:
+  - collection: adt_license_registry
+    primary_key: id
+    meta:
+      note: "Third-party source license registry verified before asset ingestion"
+  - collection: adt_assets
+    primary_key: id
+    constraints:
+      - chk_adt_assets_minor_safety
+    indexes:
+      - idx_adt_assets_facets
+      - idx_adt_assets_owner
+      - idx_adt_assets_search_tsv
+      - idx_adt_assets_clip_vec
+  - collection: adt_asset_files
+    primary_key: id
+  - collection: adt_qc_tasks
+    primary_key: id
+  - collection: adt_packs
+    primary_key: id
+  - collection: adt_recipes
+    primary_key: id
+  - collection: adt_projects
+    primary_key: id
+  - collection: adt_favorites
+    primary_key: id
+  - collection: adt_orders
+    primary_key: id
+  - collection: adt_certificates
+    primary_key: id
+  - collection: adt_api_keys
+    primary_key: id
+  - collection: adt_audit_exports
+    primary_key: produce_id
+  - collection: adt_complaints
+    primary_key: id
+  - collection: adt_synonym_rules
+    primary_key: term
+views:
+  - v_adt_human_grid_coverage
