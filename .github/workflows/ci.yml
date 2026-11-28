@@ -179,4 +179,5 @@ jobs:
           uv venv --clear /tmp/ci-workers-venv --python 3.12
           uv pip install --python /tmp/ci-workers-venv/bin/python -e adt-open/packages/schema/python -e adt-open/packages/core/python -e adt-platform/workers/common -e adt-platform/workers/package -e adt-platform/workers/render -e adt-platform/workers/annotate -e adt-platform/workers/stylize -e adt-platform/workers/decompose pytest
           /tmp/ci-workers-venv/bin/pytest -v adt-platform/workers/common/tests adt-platform/workers/package/tests adt-platform/workers/render/tests adt-platform/workers/annotate/tests adt-platform/workers/stylize/tests adt-platform/workers/decompose/tests adt-platform/scripts/test_check_model_lock.py
+          /tmp/ci-workers-venv/bin/python adt-platform/scripts/verify_worker_closed_loop.py
           /tmp/ci-workers-venv/bin/python -m adt_worker_common.ci_aigc_label_lint --scan-code-dir adt-platform

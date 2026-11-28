@@ -44,4 +44,31 @@ describe("@adt/api-client", () => {
     await expect(client.preflightRecipe({})).rejects.toThrow(AdtApiProblemError);
     expect(seenQuota).toBe(41);
   });
+
+  it("exposes decompose, export, semantic search, orders & refunds methods", async () => {
+    const client = new AdtApiClient({
+      baseUrl: "https://api.adt.local",
+      apiKey: "adt_test_x",
+      fetchImpl: async (input) => {
+        const u = String(input);
+        if (u.endsWith("/v1/decompose")) {
+          return new Response(
+            JSON.stringify({
+              job_id: "dec_1",
+              status: "queued",
+              visibility: "private",
+              privacy_downgraded: true,
+              retained_modalities: ["skeleton_2d_133"],
+            }),
+            { status: 202 },
+          );
+        }
+        return new Response(JSON.stringify({ packs: [] }), { status: 200 });
+      },
+    });
+    const dec = await client.submitDecompose({ owner_user_id: "u1", consent_declared: true, suspected_minor: true });
+    expect(dec.privacy_downgraded).toBe(true);
+    const packs = await client.getPacks();
+    expect(packs.packs).toEqual([]);
+  });
 });

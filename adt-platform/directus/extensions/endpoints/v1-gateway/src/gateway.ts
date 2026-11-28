@@ -245,3 +245,67 @@ export async function meteredExportHandler(
     return problemDetails(502, "export-dispatch-failed", "Export Dispatch Failed", `Quota refunded (${restored} remaining): ${msg}`, "GW_ERR_DISPATCH", restored, req.rateLimitPerMin);
   }
 }
+
+const FORBIDDEN_DECOMPOSE_KEYS = new Set([
+  "face_embedding",
+  "face_vector",
+  "arcface_embedding",
+  "insightface_vector",
+  "biometric_id",
+  "facial_identity",
+]);
+
+/**
+ * RSK-BIO-01 decompose gateway guard: requires explicit consent declaration,
+ * forbids facial identity vector extraction, and marks suspected minors for privacy downgrade.
+ */
+export function decomposeRequestHandler(
+  rawBody: Record<string, unknown>,
+  ownerUserId: string,
+): GatewayHttpResponse {
+  if (!ownerUserId.trim()) {
+    return problemDetails(401, "unauthorized", "Authentication Required", "Pro decompose requires an authenticated user.", "BIO_ERR_AUTH");
+  }
+  if (rawBody.consent_declared !== true) {
+    return problemDetails(
+      422,
+      "consent-required",
+      "Portrait Right Declaration Required",
+      "Real-person reference decomposition requires consent_declared=true (RSK-BIO-01).",
+      "BIO_ERR_CONSENT_REQUIRED",
+    );
+  }
+  if (rawBody.content_safe === false) {
+    return problemDetails(422, "content-safety-rejected", "Content Safety Rejected", "Reference upload rejected by safety filter.", "BIO_ERR_UNSAFE_CONTENT");
+  }
+  for (const key of Object.keys(rawBody)) {
+    if (FORBIDDEN_DECOMPOSE_KEYS.has(key.toLowerCase()) || rawBody.extract_face_embedding === true) {
+      return problemDetails(
+        422,
+        "biometric-forbidden",
+        "Facial Biometric Extraction Forbidden",
+        "RSK-BIO-01 prohibits extracting or storing facial biometric identity vectors.",
+        "BIO_ERR_FACE_EMBEDDING_FORBIDDEN",
+      );
+    }
+  }
+
+  const suspectedMinor = Boolean(rawBody.suspected_minor);
+  const jobId = `dec_${Math.random().toString(36).slice(2, 10)}`;
+  return okResponse(
+    {
+      job_id: jobId,
+      status: "queued",
+      owner_user_id: ownerUserId,
+      visibility: "private",
+      privacy_downgraded: suspectedMinor,
+      retained_modalities: suspectedMinor
+        ? ["skeleton_2d_133", "skeleton_3d_vrm", "depth_16bit"]
+        : ["rgba_layers", "skeleton_2d_133", "skeleton_3d_vrm", "depth_16bit", "camera_derived"],
+      retention_days: 30,
+    },
+    0,
+    60,
+    202,
+  );
+}

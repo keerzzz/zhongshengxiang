@@ -70,7 +70,7 @@ describe("@adt/web commercial portal", () => {
     try {
       await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
       const addr = server.address() as { port: number };
-      const { stdout: dom } = await execFileAsync(
+      const { stdout: dom, stderr } = await execFileAsync(
         chromeBin,
         [
           "--headless=new",
@@ -83,25 +83,29 @@ describe("@adt/web commercial portal", () => {
           "--no-proxy-server",
           "--disable-background-networking",
           "--no-first-run",
-          "--virtual-time-budget=2500",
+          "--virtual-time-budget=1500",
           `--user-data-dir=${tmpProfile}`,
           "--dump-dom",
           `http://127.0.0.1:${addr.port}/`,
         ],
         {
           encoding: "utf8",
-          timeout: 18000,
+          timeout: 45000,
+          killSignal: "SIGKILL",
           env: { PATH: process.env.PATH, HOME: process.env.HOME },
         },
       );
+      expect(dom.length, `Chrome returned empty DOM. stderr: ${stderr}`).toBeGreaterThan(0);
       expect(dom).toContain("众生相 ADT 商业模板与 API 平台");
       expect(dom).toContain("44 格人物维度覆盖率热力图");
       expect(dom).toContain("参考图拆解(Pro)");
       expect(dom).toContain("质检与投诉后台");
+      expect(dom).toContain("无限分镜画布");
+      expect(dom).toContain("首页角色实时白模预览画布");
     } finally {
       server.closeAllConnections?.();
       server.close();
       fs.rmSync(tmpProfile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
-  }, 25000);
+  }, 60000);
 });
