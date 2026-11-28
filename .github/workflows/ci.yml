@@ -81,6 +81,10 @@ jobs:
         working-directory: adt-open
         run: pnpm install --frozen-lockfile
 
+      - name: Verify generated schema module has zero diff
+        working-directory: adt-open
+        run: pnpm --filter @adt/schema codegen:check
+
       - name: Build packages
         working-directory: adt-open
         run: pnpm build
@@ -89,7 +93,7 @@ jobs:
         working-directory: adt-open
         run: pnpm typecheck
 
-      - name: Run unit tests
+      - name: Run unit & browser ESM bundle tests
         working-directory: adt-open
         run: pnpm test
 
@@ -113,11 +117,20 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Verify model whitelist lock (RSK-LIC-02)
-        run: python3 adt-platform/scripts/check_model_lock.py
-
-      - name: Run Python schema & core parity tests
+      - name: Verify model whitelist & hash gate tests (RSK-LIC-02)
         run: |
-          uv venv .venv --python 3.12
-          uv pip install --python .venv/bin/python -e adt-open/packages/schema/python -e adt-open/packages/core/python pytest
-          .venv/bin/pytest -v adt-open/packages/schema/python/tests adt-open/packages/core/python/tests
+          uv venv --clear .venv --python 3.12
+          uv pip install --python .venv/bin/python pytest
+          .venv/bin/pytest -v adt-platform/scripts/test_check_model_lock.py
+          .venv/bin/python adt-platform/scripts/check_model_lock.py
+
+      - name: Build non-editable Python wheels & test in isolated consumer venv
+        run: |
+          rm -rf /tmp/ci-wheels /tmp/ci-wheel-venv
+          uv build --wheel adt-open/packages/schema/python --out-dir /tmp/ci-wheels
+          uv build --wheel adt-open/packages/core/python --out-dir /tmp/ci-wheels
+          uv venv --clear /tmp/ci-wheel-venv --python 3.12
+          uv pip install --python /tmp/ci-wheel-venv/bin/python /tmp/ci-wheels/adt_schema-*.whl /tmp/ci-wheels/adt_core-*.whl pytest
+          (cd /tmp && /tmp/ci-wheel-venv/bin/python -c "import adt_schema, adt_core; assert 'site-packages' in adt_schema.__file__")
+          /tmp/ci-wheel-venv/bin/pytest -v adt-open/packages/schema/python/tests adt-open/packages/core/python/tests
+          ADT_PYTHON_BIN=/tmp/ci-wheel-venv/bin/python node adt-open/scripts/ci-license-clean.mjs

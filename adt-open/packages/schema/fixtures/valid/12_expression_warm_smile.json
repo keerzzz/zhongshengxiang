@@ -1,0 +1,82 @@
+{
+  "adt_version": "0.2",
+  "id": "adt:expression:warm-smile:1",
+  "short_code": "E5T7W3Y",
+  "type": "expression",
+  "tier": "free",
+  "title": {
+    "zh": "温和微笑",
+    "en": "Warm Smile"
+  },
+  "tags": [
+    "微笑",
+    "柔和"
+  ],
+  "subject": {
+    "species": "human",
+    "age_band": "young",
+    "age_years": 25,
+    "gender": "female",
+    "body_type": "standard",
+    "skeleton_family": "human_adult",
+    "head_to_body": 7.5,
+    "height_m": 1.68
+  },
+  "rating": {
+    "content_rating": "general",
+    "minor_safe": true,
+    "violence": "none"
+  },
+  "files": [
+    {
+      "role": "image",
+      "format": "png",
+      "uri": "s3://adt-assets/expression/E5T7W3Y.png"
+    }
+  ],
+  "license": {
+    "spdx": "CC0-1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source_url": "https://adt.zhongshengxiang.cn/assets/self",
+    "authors": [
+      "ADT Template Library"
+    ],
+    "commercial": "allowed",
+    "conditions": [],
+    "redistribute": true,
+    "modification": "allowed",
+    "credit": "optional",
+    "ai_use": {
+      "as_reference": true,
+      "train": false
+    },
+    "verified_by": "usr_legal_01",
+    "verified_at": "2026-11-28"
+  },
+  "provenance": {
+    "origin": "self_rendered",
+    "ai_generated": false,
+    "content_id": "ADT-20261128-000100",
+    "gb45438": {
+      "label_explicit": false,
+      "producer": "ADT000000000000000000000001",
+      "content_id": "ADT-20261128-000100"
+    }
+  },
+  "qc": {
+    "status": "pass",
+    "reject_reason": null
+  },
+  "expression": {
+    "emotion": "joy",
+    "intensity": 2,
+    "facs_au": [
+      "AU6",
+      "AU12"
+    ],
+    "prompt": {
+      "zh": "温和自然的微笑眼神专注",
+      "en": "warm natural gentle smile"
+    }
+  }
+}

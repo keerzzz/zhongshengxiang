@@ -1,0 +1,92 @@
+{
+  "canvas_node_id": "frame_shot_01",
+  "next_shot_ids": [
+    "frame_shot_02"
+  ],
+  "scene": {
+    "id": "adt:scene:courtyard:1",
+    "variant": "day_clear"
+  },
+  "style": "adt:style:guofeng:1",
+  "subject_slot": "A",
+  "secondary_slots": [
+    "B"
+  ],
+  "actors": [
+    {
+      "slot": "A",
+      "body": "adt:body:child-f-standard:1",
+      "character": "adt:character:xiaoman:1",
+      "transform": {
+        "pos": [
+          0.0,
+          0.0,
+          -2.0
+        ],
+        "rot_y_deg": 15.0,
+        "scale": 1.0
+      }
+    }
+  ],
+  "camera": {
+    "gate": {
+      "sensor_mm": [
+        36,
+        24
+      ],
+      "fit": "vertical_crop_9x16",
+      "effective_mm": [
+        13.5,
+        24.0
+      ]
+    },
+    "fps": 16,
+    "frames": 81,
+    "duration_s": 5.0,
+    "keyframes": [
+      {
+        "frame": 0,
+        "t_s": 0.0,
+        "focal_mm": 35.0,
+        "pos": [
+          0.0,
+          0.95,
+          0.25
+        ],
+        "look_at": [
+          0.0,
+          0.5,
+          -2.0
+        ],
+        "roll_deg": 0.0,
+        "easing": "easeInOutCubic"
+      },
+      {
+        "frame": 80,
+        "t_s": 5.0,
+        "focal_mm": 35.0,
+        "pos": [
+          0.0,
+          0.88,
+          -0.85
+        ],
+        "look_at": [
+          0.0,
+          0.72,
+          -2.0
+        ],
+        "roll_deg": 0.0,
+        "easing": "linear"
+      }
+    ],
+    "override": {
+      "field": "shot_size_start",
+      "value": "CU",
+      "reason": ""
+    }
+  },
+  "safe_area": {
+    "subtitle_bottom": 0.18,
+    "ui_top": 0.08
+  }
+}

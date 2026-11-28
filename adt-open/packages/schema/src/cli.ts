@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
-import { validateCard, validateManifest, validateRecipe, validateStage } from "./index.js";
+import { validateAny } from "./index.js";
 
 const targets = process.argv.slice(2);
 if (targets.length === 0) {
@@ -27,12 +27,8 @@ let checked = 0;
 for (const target of targets) {
   for (const file of collectJson(target)) {
     checked++;
-    const payload = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
-    let res;
-    if (payload.bundle_format && payload.produce_id) res = validateManifest(payload);
-    else if (payload.type === "recipe") res = validateRecipe(payload);
-    else if (!payload.type && payload.camera && payload.actors) res = validateStage(payload);
-    else res = validateCard(payload);
+    const payload = JSON.parse(fs.readFileSync(file, "utf8")) as unknown;
+    const res = validateAny(payload);
 
     if (!res.ok) {
       failed++;

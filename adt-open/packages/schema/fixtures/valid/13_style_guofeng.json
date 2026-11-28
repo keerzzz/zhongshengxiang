@@ -1,0 +1,75 @@
+{
+  "adt_version": "0.2",
+  "id": "adt:style:guofeng:1",
+  "short_code": "Y8B4C6D",
+  "type": "style",
+  "tier": "free",
+  "title": {
+    "zh": "国风工笔写意",
+    "en": "Guofeng Ink Wash Realism"
+  },
+  "tags": [
+    "国风",
+    "写实"
+  ],
+  "subject": {
+    "species": "na",
+    "age_band": "na",
+    "gender": "na",
+    "body_type": "na",
+    "skeleton_family": "na"
+  },
+  "rating": {
+    "content_rating": "general",
+    "minor_safe": true,
+    "violence": "none"
+  },
+  "files": [
+    {
+      "role": "image",
+      "format": "png",
+      "uri": "s3://adt-assets/style/Y8B4C6D.png"
+    }
+  ],
+  "license": {
+    "spdx": "CC0-1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source_url": "https://adt.zhongshengxiang.cn/assets/self",
+    "authors": [
+      "ADT Template Library"
+    ],
+    "commercial": "allowed",
+    "conditions": [],
+    "redistribute": true,
+    "modification": "allowed",
+    "credit": "optional",
+    "ai_use": {
+      "as_reference": true,
+      "train": false
+    },
+    "verified_by": "usr_legal_01",
+    "verified_at": "2026-11-28"
+  },
+  "provenance": {
+    "origin": "self_rendered",
+    "ai_generated": false,
+    "content_id": "ADT-20261128-000100",
+    "gb45438": {
+      "label_explicit": false,
+      "producer": "ADT000000000000000000000001",
+      "content_id": "ADT-20261128-000100"
+    }
+  },
+  "qc": {
+    "status": "pass",
+    "reject_reason": null
+  },
+  "style": {
+    "key": "guofeng",
+    "prompt_template": {
+      "zh": "电影级国风古装质感，自然柔和光影",
+      "en": "cinematic Chinese period film aesthetic, soft natural lighting"
+    },
+    "negative": "lowres, blurry, deformed"
+  }
+}

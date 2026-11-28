@@ -1,9 +1,7 @@
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import Ajv2020Module from "ajv/dist/2020.js";
 import addFormatsModule from "ajv-formats";
 import type { ValidateFunction } from "ajv";
+import { SCHEMA_DOCUMENTS } from "./generated/schemas.js";
 import type { AdtCardEnvelope, AdtRecipe, CardType, StagePayload } from "./types.js";
 
 export * from "./types.js";
@@ -20,29 +18,14 @@ export interface ValidationResult<T> {
   errors: ValidationErrorDetail[];
 }
 
+export type AgentMcpToolName =
+  | "searchAssetsInput"
+  | "getAssetInput"
+  | "preflightCheckInput"
+  | "compileStageInput"
+  | "exportBundleInput";
+
 const SCHEMA_BASE_URI = "https://adt.zhongshengxiang.cn/schemas/0.2";
-
-function resolveSchemasDir(): string {
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  const candidates = [
-    path.resolve(here, "../schemas"),
-    path.resolve(here, "../../schemas"),
-  ];
-  for (const dir of candidates) {
-    if (fs.existsSync(dir)) return dir;
-  }
-  throw new Error("Could not locate @adt/schema schemas directory");
-}
-
-function collectJsonFiles(dir: string): string[] {
-  const files: string[] = [];
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) files.push(...collectJsonFiles(full));
-    else if (entry.name.endsWith(".json")) files.push(full);
-  }
-  return files;
-}
 
 const Ajv2020Ctor = (Ajv2020Module as unknown as { default?: typeof Ajv2020Module }).default ?? Ajv2020Module;
 const addFormats = (addFormatsModule as unknown as { default?: typeof addFormatsModule }).default ?? addFormatsModule;
@@ -54,10 +37,8 @@ const ajv = new (Ajv2020Ctor as unknown as new (opts: Record<string, unknown>) =
 
 (addFormats as unknown as (instance: unknown) => void)(ajv);
 
-const schemasDir = resolveSchemasDir();
-for (const file of collectJsonFiles(schemasDir)) {
-  const raw = JSON.parse(fs.readFileSync(file, "utf8")) as object;
-  ajv.addSchema(raw);
+for (const doc of SCHEMA_DOCUMENTS) {
+  ajv.addSchema(doc.schema);
 }
 
 const CARD_TYPE_TO_FILE: Record<CardType, string> = {
@@ -129,5 +110,31 @@ export function validatePack(payload: unknown): ValidationResult<Record<string, 
 }
 
 export function validateCertificate(payload: unknown): ValidationResult<Record<string, unknown>> {
-  return runValidator<Record<string, unknown>>(`${SCHEMA_BASE_URI}/pack-and-cert.schema.json#/$defs/certificate`, payload);
+  return runValidator<Record<string, unknown>>(
+    `${SCHEMA_BASE_URI}/pack-and-cert.schema.json#/$defs/certificate`,
+    payload,
+  );
+}
+
+export function validateAgentMcpInput(
+  toolName: AgentMcpToolName,
+  payload: unknown,
+): ValidationResult<Record<string, unknown>> {
+  return runValidator<Record<string, unknown>>(
+    `${SCHEMA_BASE_URI}/agent-mcp.schema.json#/$defs/${toolName}`,
+    payload,
+  );
+}
+
+export function validateAny(payload: unknown): ValidationResult<unknown> {
+  if (!payload || typeof payload !== "object") {
+    return { ok: false, errors: [{ path: "/", message: "Payload must be an object", keyword: "type" }] };
+  }
+  const obj = payload as Record<string, unknown>;
+  if (obj.bundle_format && obj.produce_id) return validateManifest(obj);
+  if (obj.type === "recipe") return validateRecipe(obj);
+  if (obj.type === "pack") return validatePack(obj);
+  if (obj.certificate_id && obj.assets_merkle_root) return validateCertificate(obj);
+  if (!obj.type && obj.camera && obj.actors) return validateStage(obj);
+  return validateCard(obj);
 }

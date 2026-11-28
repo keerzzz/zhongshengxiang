@@ -1,0 +1,78 @@
+{
+  "adt_version": "0.2",
+  "id": "adt:voice:elder-gentle:1",
+  "short_code": "V6R3T9W",
+  "type": "voice",
+  "tier": "pack",
+  "title": {
+    "zh": "温和沧桑老爷爷音色",
+    "en": "Gentle Elder Male Voice"
+  },
+  "tags": [
+    "老年",
+    "男声",
+    "虚构"
+  ],
+  "subject": {
+    "species": "human",
+    "age_band": "elder",
+    "age_years": 74,
+    "gender": "male",
+    "body_type": "na",
+    "skeleton_family": "na"
+  },
+  "rating": {
+    "content_rating": "general",
+    "minor_safe": true,
+    "violence": "none"
+  },
+  "files": [
+    {
+      "role": "preview_audio",
+      "format": "wav",
+      "uri": "s3://adt-assets/voice/elder-gentle.wav"
+    }
+  ],
+  "license": {
+    "spdx": "CC0-1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source_url": "https://adt.zhongshengxiang.cn/assets/self",
+    "authors": [
+      "ADT Template Library"
+    ],
+    "commercial": "allowed",
+    "conditions": [],
+    "redistribute": true,
+    "modification": "allowed",
+    "credit": "optional",
+    "ai_use": {
+      "as_reference": true,
+      "train": false
+    },
+    "verified_by": "usr_legal_01",
+    "verified_at": "2026-11-28"
+  },
+  "provenance": {
+    "origin": "self_rendered",
+    "ai_generated": false,
+    "content_id": "ADT-20261128-000100",
+    "gb45438": {
+      "label_explicit": false,
+      "producer": "ADT000000000000000000000001",
+      "content_id": "ADT-20261128-000100"
+    }
+  },
+  "qc": {
+    "status": "pass",
+    "reject_reason": null
+  },
+  "voice": {
+    "age_band": "elder",
+    "gender": "male",
+    "timbre_tags": ["温和", "沧桑"],
+    "emotions": ["neutral", "warm"],
+    "is_synthetic": true,
+    "real_person_consent": null,
+    "samples": ["s3://adt-assets/voice/elder-gentle.wav"]
+  }
+}

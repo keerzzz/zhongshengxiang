@@ -31,8 +31,34 @@ const vectors = JSON.parse(
       lens_band: string;
       primary_move: string;
     };
+    expected_full: Record<string, unknown>;
   }>;
 };
+
+function assertParity(actual: unknown, expected: unknown, ctx: string): void {
+  if (typeof expected === "number") {
+    expect(typeof actual, `${ctx} type`).toBe("number");
+    expect(Math.abs((actual as number) - expected), `${ctx} numeric delta`).toBeLessThan(1e-5);
+    return;
+  }
+  if (Array.isArray(expected)) {
+    expect(Array.isArray(actual), `${ctx} array`).toBe(true);
+    expect((actual as unknown[]).length, `${ctx} length`).toBe(expected.length);
+    expected.forEach((item, idx) => assertParity((actual as unknown[])[idx], item, `${ctx}[${idx}]`));
+    return;
+  }
+  if (expected && typeof expected === "object") {
+    expect(actual && typeof actual === "object", `${ctx} object`).toBe(true);
+    const aObj = actual as Record<string, unknown>;
+    const eObj = expected as Record<string, unknown>;
+    expect(Object.keys(aObj).sort(), `${ctx} keys`).toEqual(Object.keys(eObj).sort());
+    for (const k of Object.keys(eObj)) {
+      assertParity(aObj[k], eObj[k], `${ctx}.${k}`);
+    }
+    return;
+  }
+  expect(actual, ctx).toBe(expected);
+}
 
 const schemaFixturesDir = path.resolve(import.meta.dirname, "../../schema/fixtures");
 const xiaomanCard = JSON.parse(
@@ -48,7 +74,11 @@ const badChildSlap = JSON.parse(
   fs.readFileSync(path.join(schemaFixturesDir, "invalid/03_child_conflict_motion.json"), "utf8"),
 ) as AdtCardEnvelope;
 
-describe("@adt/core adt-shot-rules@0.2 golden vectors", () => {
+describe("@adt/core adt-shot-rules@0.2 golden vectors (30 dual-runtime parity vectors)", () => {
+  it("has at least 30 calibrated geometric parity vectors", () => {
+    expect(vectors.vectors.length).toBeGreaterThanOrEqual(30);
+  });
+
   for (const vec of vectors.vectors) {
     it(`evaluates ${vec.name}`, () => {
       const lmMap: Record<string, ReturnType<typeof defaultLandmarksForActor>> = {};
@@ -65,6 +95,7 @@ describe("@adt/core adt-shot-rules@0.2 golden vectors", () => {
       expect(derived.dutch).toBe(vec.expected.dutch);
       expect(derived.lens_band).toBe(vec.expected.lens_band);
       expect(derived.moves[0].primitive).toBe(vec.expected.primary_move);
+      assertParity(derived, vec.expected_full, vec.name);
     });
   }
 });

@@ -21,6 +21,7 @@ node adt-open/scripts/ci-license-clean.mjs
 python3 adt-platform/scripts/check_model_lock.py
 
 if [[ -d "adt-open/node_modules" ]]; then
+  pnpm --dir adt-open --filter @adt/schema codegen:check
   pnpm --dir adt-open build
   pnpm --dir adt-open typecheck
   pnpm --dir adt-open test
