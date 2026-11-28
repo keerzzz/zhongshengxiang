@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adt.zhongshengxiang.cn/schemas/0.2/common/provenance.schema.json",
+  "title": "ADT Provenance & GB 45438-2025 Labeling",
+  "type": "object",
+  "required": ["origin", "ai_generated", "content_id", "gb45438"],
+  "properties": {
+    "origin": {
+      "type": "string",
+      "enum": ["self_rendered", "ai_generated", "third_party", "hand_made"]
+    },
+    "ai_generated": { "type": "boolean" },
+    "generator": {
+      "type": ["object", "null"],
+      "properties": {
+        "model": { "type": "string" },
+        "version": { "type": "string" },
+        "license": { "type": "string" },
+        "provider": { "type": "string" },
+        "filing_no": { "type": ["string", "null"] }
+      }
+    },
+    "ingredients": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "content_id": {
+      "type": "string",
+      "pattern": "^ADT-[0-9]{8}-[0-9]{6}$"
+    },
+    "c2pa_manifest": { "type": ["string", "null"] },
+    "gb45438": {
+      "type": "object",
+      "required": ["label_explicit", "producer", "content_id"],
+      "properties": {
+        "label_explicit": { "type": "boolean" },
+        "producer": { "type": "string", "minLength": 1 },
+        "content_id": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

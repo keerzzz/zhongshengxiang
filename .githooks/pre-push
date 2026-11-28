@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(git rev-parse --show-toplevel)"
+cd "$ROOT_DIR"
+
+# Block direct pushes to protected branches unless explicitly overridden by a release maintainer
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [[ "$remote_ref" == "refs/heads/main" || "$remote_ref" == "refs/heads/master" ]]; then
+    if [[ "${ADT_ALLOW_MAIN_PUSH:-0}" != "1" ]]; then
+      echo "[pre-push] BLOCKED: Direct push to protected branch '$remote_ref' is prohibited."
+      echo "  Open a Pull Request on GitHub instead (or use ADT_ALLOW_MAIN_PUSH=1 for initial repo bootstrap)."
+      exit 1
+    fi
+  fi
+done
+
+# Full deterministic verification suite prior to push
+node scripts/git/check-open-core-boundary.mjs
+node adt-open/scripts/ci-license-clean.mjs
+python3 adt-platform/scripts/check_model_lock.py
+
+if [[ -d "adt-open/node_modules" ]]; then
+  pnpm --dir adt-open build
+  pnpm --dir adt-open typecheck
+  pnpm --dir adt-open test
+  node adt-open/packages/schema/dist/cli.js adt-open/packages/schema/fixtures/valid/*.json
+fi
+
+PYTEST_BIN=""
+if [[ -x "/tmp/adt-py-venv/bin/pytest" ]]; then
+  PYTEST_BIN="/tmp/adt-py-venv/bin/pytest"
+elif command -v pytest >/dev/null 2>&1; then
+  PYTEST_BIN="$(command -v pytest)"
+fi
+
+if [[ -n "$PYTEST_BIN" ]]; then
+  "$PYTEST_BIN" -q adt-open/packages/schema/python/tests adt-open/packages/core/python/tests
+else
+  echo "[pre-push] NOTE: local pytest venv not found; Python parity checks will run in GitHub Actions."
+fi
+
+echo "[pre-push] PASSED: All compliance gates and test suites succeeded."

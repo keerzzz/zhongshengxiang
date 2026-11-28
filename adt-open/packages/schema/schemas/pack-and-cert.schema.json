@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adt.zhongshengxiang.cn/schemas/0.2/pack-and-cert.schema.json",
+  "title": "ADT Pack & License Certificate",
+  "$defs": {
+    "pack": {
+      "type": "object",
+      "required": ["adt_version", "type", "sku", "title", "assets", "formats", "license_tiers_cny"],
+      "properties": {
+        "adt_version": { "type": "string", "enum": ["0.2"] },
+        "type": { "const": "pack" },
+        "sku": { "type": "string", "pattern": "^PK-[A-Z0-9-]+$" },
+        "title": { "$ref": "https://adt.zhongshengxiang.cn/schemas/0.2/common/identifier.schema.json#/$defs/bilingualText" },
+        "assets": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "formats": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "license_tiers_cny": {
+          "type": "object",
+          "required": ["personal", "commercial", "enterprise"],
+          "properties": {
+            "personal": { "type": "number", "minimum": 0 },
+            "commercial": { "type": "number", "minimum": 0 },
+            "enterprise": { "type": "number", "minimum": 0 }
+          }
+        },
+        "hit_rate_benchmark": { "type": "object" },
+        "license_resolved": { "type": "object" }
+      }
+    },
+    "certificate": {
+      "type": "object",
+      "required": ["certificate_id", "order_id", "buyer_uid", "buyer_display", "tier", "sku", "assets_merkle_root", "asset_ids", "issued_at", "verify_url", "signature"],
+      "properties": {
+        "certificate_id": { "type": "string", "pattern": "^LC-[0-9]{8}-[0-9]{6}$" },
+        "order_id": { "type": "string" },
+        "buyer_uid": { "type": "string" },
+        "buyer_display": { "type": "string" },
+        "tier": { "type": "string", "enum": ["personal", "commercial", "enterprise"] },
+        "sku": { "type": "string" },
+        "assets_merkle_root": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+        "asset_ids": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "issued_at": { "type": "string" },
+        "verify_url": { "type": "string" },
+        "signature": { "type": "string", "pattern": "^ed25519:.+" }
+      }
+    }
+  }
+}

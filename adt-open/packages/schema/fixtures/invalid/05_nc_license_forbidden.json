@@ -1,0 +1,41 @@
+{
+  "adt_version": "0.2",
+  "id": "adt:pose:nc-license:1",
+  "short_code": "P3C3D4E",
+  "type": "pose",
+  "tier": "free",
+  "title": { "zh": "违规NC非商用许可", "en": "Invalid NC License" },
+  "tags": ["站姿"],
+  "subject": {
+    "species": "human",
+    "age_band": "young",
+    "gender": "female",
+    "body_type": "standard",
+    "skeleton_family": "human_adult"
+  },
+  "rating": { "content_rating": "general", "minor_safe": true, "violence": "none" },
+  "files": [],
+  "license": {
+    "spdx": "CC-BY-NC-4.0",
+    "license_url": "https://creativecommons.org/licenses/by-nc/4.0/",
+    "source_url": "https://example.com",
+    "authors": ["Someone"],
+    "commercial": "non_commercial",
+    "conditions": [],
+    "redistribute": false,
+    "modification": "allowed",
+    "credit": "required",
+    "credit_text": "Someone",
+    "ai_use": { "as_reference": true, "train": false },
+    "verified_by": "u1",
+    "verified_at": "2026-11-27"
+  },
+  "provenance": {
+    "origin": "third_party",
+    "ai_generated": false,
+    "content_id": "ADT-20261127-999005",
+    "gb45438": { "label_explicit": false, "producer": "ADT01", "content_id": "ADT-20261127-999005" }
+  },
+  "qc": { "status": "pass" },
+  "pose": { "category": "daily", "action_tag": "stand", "persons": 1, "views": ["front"], "layers": ["clay"] }
+}

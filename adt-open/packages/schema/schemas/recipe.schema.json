@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adt.zhongshengxiang.cn/schemas/0.2/recipe.schema.json",
+  "title": "ADT Recipe Composition",
+  "type": "object",
+  "required": ["adt_version", "type", "id", "short_code", "slots", "target"],
+  "properties": {
+    "adt_version": { "type": "string", "enum": ["0.2"] },
+    "type": { "const": "recipe" },
+    "id": { "$ref": "https://adt.zhongshengxiang.cn/schemas/0.2/common/identifier.schema.json#/$defs/canonicalId" },
+    "short_code": { "$ref": "https://adt.zhongshengxiang.cn/schemas/0.2/common/identifier.schema.json#/$defs/shortCode" },
+    "slots": {
+      "type": "object",
+      "properties": {
+        "character": { "type": ["string", "null"] },
+        "outfit": { "type": ["string", "null"] },
+        "pose": { "type": ["object", "string", "null"] },
+        "scene": { "type": ["object", "string", "null"] },
+        "style": { "type": ["string", "null"] },
+        "camera": { "type": ["string", "null"] },
+        "motion": { "type": ["string", "null"] },
+        "stage": { "type": ["string", "null"] },
+        "extra_refs": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "target": {
+      "type": "object",
+      "required": ["aspect"],
+      "properties": {
+        "aspect": { "type": "string", "enum": ["9:16", "16:9"] },
+        "platforms": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "prompt_compiled": { "type": ["object", "null"] },
+    "tier_resolved": { "type": ["string", "null"], "enum": ["free", "pro", "pack", null] },
+    "license_resolved": { "type": ["object", "null"] },
+    "preflight": { "type": ["object", "null"] }
+  }
+}

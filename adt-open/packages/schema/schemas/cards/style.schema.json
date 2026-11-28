@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adt.zhongshengxiang.cn/schemas/0.2/cards/style.schema.json",
+  "title": "ADT Style Card",
+  "allOf": [{ "$ref": "https://adt.zhongshengxiang.cn/schemas/0.2/common/envelope.schema.json" }],
+  "required": ["style"],
+  "properties": {
+    "type": { "const": "style" },
+    "style": {
+      "type": "object",
+      "required": ["key", "prompt_template", "negative"],
+      "properties": {
+        "key": { "type": "string", "minLength": 1 },
+        "prompt_template": { "$ref": "https://adt.zhongshengxiang.cn/schemas/0.2/common/identifier.schema.json#/$defs/bilingualText" },
+        "negative": { "type": "string" },
+        "recommended_models": { "type": "array", "items": { "type": "object" } },
+        "loras": { "type": "array", "items": { "type": "object" } }
+      },
+      "additionalProperties": false
+    }
+  }
+}

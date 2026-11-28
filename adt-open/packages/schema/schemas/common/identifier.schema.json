@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adt.zhongshengxiang.cn/schemas/0.2/common/identifier.schema.json",
+  "title": "ADT Identifiers",
+  "$defs": {
+    "cardType": {
+      "type": "string",
+      "enum": [
+        "character",
+        "body",
+        "outfit",
+        "pose",
+        "motion",
+        "scene",
+        "prop",
+        "expression",
+        "voice",
+        "style",
+        "shot",
+        "camera",
+        "transition",
+        "stage"
+      ]
+    },
+    "canonicalId": {
+      "type": "string",
+      "pattern": "^adt:(character|body|outfit|pose|motion|scene|prop|expression|voice|style|shot|camera|transition|stage|recipe|pack):[a-z0-9]+(?:-[a-z0-9]+)*:[1-9][0-9]*$"
+    },
+    "shortCode": {
+      "type": "string",
+      "pattern": "^[CBOPMSREVHYKTGGXZ][0-9A-HJKMNP-TV-Z]{6}$"
+    },
+    "bilingualText": {
+      "type": "object",
+      "required": ["zh", "en"],
+      "properties": {
+        "zh": { "type": "string", "minLength": 1 },
+        "en": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    }
+  }
+}

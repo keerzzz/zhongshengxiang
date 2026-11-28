@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adt.zhongshengxiang.cn/schemas/0.2/cards/voice.schema.json",
+  "title": "ADT Voice Card",
+  "allOf": [
+    { "$ref": "https://adt.zhongshengxiang.cn/schemas/0.2/common/envelope.schema.json" },
+    {
+      "if": {
+        "properties": {
+          "voice": {
+            "properties": { "is_synthetic": { "const": false } },
+            "required": ["is_synthetic"]
+          }
+        },
+        "required": ["voice"]
+      },
+      "then": {
+        "properties": {
+          "voice": {
+            "properties": {
+              "real_person_consent": {
+                "type": "string",
+                "pattern": "^s3://.+\\.(pdf|png|jpg|jpeg)$"
+              }
+            },
+            "required": ["real_person_consent"]
+          }
+        }
+      }
+    }
+  ],
+  "required": ["voice"],
+  "properties": {
+    "type": { "const": "voice" },
+    "voice": {
+      "type": "object",
+      "required": ["age_band", "gender", "is_synthetic"],
+      "properties": {
+        "age_band": { "type": "string" },
+        "gender": { "type": "string", "enum": ["male", "female", "na"] },
+        "timbre_tags": { "type": "array", "items": { "type": "string" } },
+        "emotions": { "type": "array", "items": { "type": "string" } },
+        "is_synthetic": { "type": "boolean" },
+        "real_person_consent": { "type": ["string", "null"] },
+        "generator_recipe": { "type": "object" },
+        "samples": { "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": false
+    }
+  }
+}

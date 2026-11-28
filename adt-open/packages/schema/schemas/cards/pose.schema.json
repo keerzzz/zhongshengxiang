@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adt.zhongshengxiang.cn/schemas/0.2/cards/pose.schema.json",
+  "title": "ADT Pose Card",
+  "allOf": [{ "$ref": "https://adt.zhongshengxiang.cn/schemas/0.2/common/envelope.schema.json" }],
+  "required": ["pose"],
+  "properties": {
+    "type": { "const": "pose" },
+    "pose": {
+      "type": "object",
+      "required": ["category", "action_tag", "persons", "views", "layers"],
+      "properties": {
+        "category": { "type": "string" },
+        "action_tag": { "type": "string" },
+        "persons": { "type": "integer", "minimum": 1, "maximum": 4 },
+        "interaction": { "type": ["string", "null"] },
+        "views": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "layers": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "keypoints_format": { "type": ["string", "null"] },
+        "keypoints_2d": { "type": "object" },
+        "bone_rotations_vrm": { "type": "object" },
+        "camera_5view": { "type": "object" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

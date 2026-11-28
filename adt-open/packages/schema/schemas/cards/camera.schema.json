@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adt.zhongshengxiang.cn/schemas/0.2/cards/camera.schema.json",
+  "title": "ADT Camera Move Preset Card",
+  "allOf": [{ "$ref": "https://adt.zhongshengxiang.cn/schemas/0.2/common/envelope.schema.json" }],
+  "required": ["camera"],
+  "properties": {
+    "type": { "const": "camera" },
+    "camera": {
+      "type": "object",
+      "required": ["primitives", "speed"],
+      "properties": {
+        "primitives": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "speed": { "type": "string", "enum": ["slow", "medium", "fast", "static"] },
+        "trajectory_preset": { "type": "object" },
+        "platform_map_key": { "type": ["string", "null"] }
+      },
+      "additionalProperties": false
+    }
+  }
+}

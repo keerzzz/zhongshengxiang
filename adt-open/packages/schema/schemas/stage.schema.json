@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adt.zhongshengxiang.cn/schemas/0.2/stage.schema.json",
+  "title": "ADT 3D Stage Layout Payload",
+  "type": "object",
+  "required": ["scene", "subject_slot", "actors", "camera", "safe_area"],
+  "properties": {
+    "canvas_node_id": { "type": ["string", "null"] },
+    "next_shot_ids": { "type": "array", "items": { "type": "string" } },
+    "scene": {
+      "type": "object",
+      "required": ["id", "variant"],
+      "properties": {
+        "id": { "$ref": "https://adt.zhongshengxiang.cn/schemas/0.2/common/identifier.schema.json#/$defs/canonicalId" },
+        "variant": { "type": "string" }
+      }
+    },
+    "style": { "type": ["string", "null"] },
+    "subject_slot": { "type": "string", "minLength": 1 },
+    "secondary_slots": { "type": "array", "items": { "type": "string" } },
+    "actors": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["slot", "body", "transform"],
+        "properties": {
+          "slot": { "type": "string", "minLength": 1 },
+          "body": { "$ref": "https://adt.zhongshengxiang.cn/schemas/0.2/common/identifier.schema.json#/$defs/canonicalId" },
+          "character": { "type": ["string", "null"] },
+          "outfit": { "type": ["string", "null"] },
+          "pose": { "type": ["string", "null"] },
+          "motion": { "type": ["object", "null"] },
+          "expression": { "type": ["string", "null"] },
+          "transform": {
+            "type": "object",
+            "required": ["pos", "rot_y_deg"],
+            "properties": {
+              "pos": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+              "rot_y_deg": { "type": "number" },
+              "scale": { "type": "number", "exclusiveMinimum": 0 }
+            }
+          }
+        }
+      }
+    },
+    "props": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "state"],
+        "properties": {
+          "id": { "type": "string" },
+          "state": { "type": "string" },
+          "attach_to": { "type": ["string", "null"] },
+          "transform_local": { "type": ["object", "null"] }
+        }
+      }
+    },
+    "camera": {
+      "type": "object",
+      "required": ["gate", "fps", "frames", "keyframes"],
+      "properties": {
+        "gate": {
+          "type": "object",
+          "required": ["sensor_mm", "fit"],
+          "properties": {
+            "sensor_mm": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+            "fit": { "type": "string", "enum": ["vertical_crop_9x16", "horizontal_16x9"] },
+            "effective_mm": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 }
+          }
+        },
+        "fps": { "type": "integer", "minimum": 1 },
+        "frames": { "type": "integer", "minimum": 1 },
+        "duration_s": { "type": "number", "exclusiveMinimum": 0 },
+        "keyframes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["frame", "t_s", "focal_mm", "pos", "look_at", "roll_deg"],
+            "properties": {
+              "frame": { "type": "integer", "minimum": 0 },
+              "t_s": { "type": "number", "minimum": 0 },
+              "focal_mm": { "type": "number", "minimum": 8, "maximum": 300 },
+              "pos": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+              "look_at": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+              "roll_deg": { "type": "number" },
+              "easing": { "type": "string" }
+            }
+          }
+        },
+        "derived": { "type": ["object", "null"] },
+        "override": {
+          "type": ["object", "null"],
+          "required": ["field", "value", "reason"],
+          "properties": {
+            "field": { "type": "string" },
+            "value": {},
+            "reason": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    "safe_area": {
+      "type": "object",
+      "required": ["subtitle_bottom", "ui_top"],
+      "properties": {
+        "subtitle_bottom": { "type": "number" },
+        "ui_top": { "type": "number" }
+      }
+    },
+    "prompt_locks": { "type": "object" }
+  }
+}

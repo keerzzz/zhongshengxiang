@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adt.zhongshengxiang.cn/schemas/0.2/cards/motion.schema.json",
+  "title": "ADT Motion Card",
+  "allOf": [
+    { "$ref": "https://adt.zhongshengxiang.cn/schemas/0.2/common/envelope.schema.json" },
+    {
+      "if": {
+        "properties": {
+          "subject": {
+            "properties": { "age_band": { "enum": ["infant", "child", "teen"] } },
+            "required": ["age_band"]
+          }
+        },
+        "required": ["subject"]
+      },
+      "then": {
+        "properties": {
+          "motion": {
+            "properties": { "conflict_flag": { "const": false } },
+            "required": ["conflict_flag"]
+          }
+        }
+      }
+    }
+  ],
+  "required": ["motion"],
+  "properties": {
+    "type": { "const": "motion" },
+    "motion": {
+      "type": "object",
+      "required": ["category", "action_tag", "persons", "duration_s", "fps", "frames", "rig_standard", "conflict_flag"],
+      "properties": {
+        "category": { "type": "string" },
+        "action_tag": { "type": "string" },
+        "emotion": { "type": ["string", "null"] },
+        "persons": { "type": "integer", "minimum": 1 },
+        "duration_s": { "type": "number", "exclusiveMinimum": 0 },
+        "fps": { "type": "integer", "minimum": 1 },
+        "frames": { "type": "integer", "minimum": 1 },
+        "loop": { "type": "boolean" },
+        "rig_standard": { "type": "string" },
+        "age_fit": { "type": "array", "items": { "type": "string" } },
+        "conflict_flag": { "type": "boolean" },
+        "retarget_source": { "type": ["string", "null"] },
+        "tracks": { "type": "object" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

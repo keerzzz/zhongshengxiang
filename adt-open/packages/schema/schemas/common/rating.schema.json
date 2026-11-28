@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adt.zhongshengxiang.cn/schemas/0.2/common/rating.schema.json",
+  "title": "ADT Content Safety Rating",
+  "type": "object",
+  "required": ["content_rating", "minor_safe", "violence"],
+  "properties": {
+    "content_rating": {
+      "type": "string",
+      "enum": ["general", "teen"]
+    },
+    "minor_safe": {
+      "type": "boolean"
+    },
+    "violence": {
+      "type": "string",
+      "enum": ["none", "mild", "stylized"]
+    }
+  },
+  "additionalProperties": false
+}

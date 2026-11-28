@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adt.zhongshengxiang.cn/schemas/0.2/cards/transition.schema.json",
+  "title": "ADT Transition Card",
+  "allOf": [{ "$ref": "https://adt.zhongshengxiang.cn/schemas/0.2/common/envelope.schema.json" }],
+  "required": ["transition"],
+  "properties": {
+    "type": { "const": "transition" },
+    "transition": {
+      "type": "object",
+      "required": ["kind", "duration_s"],
+      "properties": {
+        "kind": { "type": "string" },
+        "duration_s": { "type": "number", "exclusiveMinimum": 0 },
+        "gl_transition_name": { "type": ["string", "null"] },
+        "ffmpeg_xfade": { "type": ["string", "null"] },
+        "otio_uri": { "type": ["string", "null"] }
+      },
+      "additionalProperties": false
+    }
+  }
+}

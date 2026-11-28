@@ -1,0 +1,49 @@
+{
+  "adt_version": "0.2",
+  "id": "adt:motion:child-slap:1",
+  "short_code": "M2C3D4E",
+  "type": "motion",
+  "tier": "pro",
+  "title": { "zh": "违规儿童冲突动作", "en": "Invalid Child Conflict Motion" },
+  "tags": ["儿童"],
+  "subject": {
+    "species": "human",
+    "age_band": "child",
+    "gender": "male",
+    "body_type": "standard",
+    "skeleton_family": "human_child"
+  },
+  "rating": { "content_rating": "general", "minor_safe": true, "violence": "none" },
+  "files": [],
+  "license": {
+    "spdx": "CC0-1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source_url": "https://adt.zhongshengxiang.cn",
+    "authors": ["ADT"],
+    "commercial": "allowed",
+    "conditions": [],
+    "redistribute": true,
+    "modification": "allowed",
+    "credit": "optional",
+    "ai_use": { "as_reference": true, "train": false },
+    "verified_by": "u1",
+    "verified_at": "2026-11-27"
+  },
+  "provenance": {
+    "origin": "self_rendered",
+    "ai_generated": false,
+    "content_id": "ADT-20261127-999003",
+    "gb45438": { "label_explicit": false, "producer": "ADT01", "content_id": "ADT-20261127-999003" }
+  },
+  "qc": { "status": "pass" },
+  "motion": {
+    "category": "conflict",
+    "action_tag": "slap",
+    "persons": 2,
+    "duration_s": 2.0,
+    "fps": 30,
+    "frames": 60,
+    "rig_standard": "vrm_humanoid_1.0",
+    "conflict_flag": true
+  }
+}

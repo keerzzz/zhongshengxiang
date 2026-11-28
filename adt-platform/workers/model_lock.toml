@@ -1,0 +1,77 @@
+# Production Model & Asset Whitelist Lockfile (RSK-LIC-02)
+# Only audited commercial-safe models/assets may appear here.
+# Any NC, Research-only, SMPL/MANO/FLAME/InsightFace/FLUX.1-dev/Qwen-2.1 item is strictly forbidden.
+
+[policy]
+forbidden_patterns = [
+  "smpl", "smplx", "smpl-x", "smil", "mano", "flame", "agora",
+  "insightface", "antelopev2", "instantid", "pulid", "infiniteyou",
+  "flux.1-dev", "flux-dev", "kontext-dev", "qwen-image-2.1",
+  "depth-anything-v2-large", "depth-anything-v2-giant", "da3-large", "da3-giant",
+  "dust3r", "mast3r", "f5-tts", "spark-tts", "chattts", "xtts",
+  "mmaudio", "musicgen", "thinksound", "x-pose", "superanimal"
+]
+
+[[models]]
+key = "qwen-image-edit-2511"
+repo = "Qwen/Qwen-Image-Edit-2511"
+license = "Apache-2.0"
+purpose = "Internal offline stylization & character sheet generation"
+sha256_lock = "PENDING_P1_BETA_DOWNLOAD"
+
+[[models]]
+key = "qwen-image-layered"
+repo = "Qwen/Qwen-Image-Layered"
+license = "Apache-2.0"
+purpose = "Pro upload image RGBA decomposition (workers/decompose)"
+sha256_lock = "PENDING_P2_DOWNLOAD"
+
+[[models]]
+key = "wan2.2-animate-14b"
+repo = "Wan-AI/Wan2.2-Animate-14B"
+license = "Apache-2.0"
+purpose = "Internal motion reference video generation"
+sha256_lock = "PENDING_P2_DOWNLOAD"
+
+[[models]]
+key = "qwen3-tts-voicedesign"
+repo = "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"
+license = "Apache-2.0"
+purpose = "Synthetic fictional voice creation (all ages)"
+sha256_lock = "PENDING_P2_DOWNLOAD"
+
+[[models]]
+key = "rtmlib-dwpose"
+repo = "yzd-v/DWPose"
+license = "Apache-2.0"
+purpose = "2D pose detection for decompose & annotate"
+sha256_lock = "PENDING_P1_BETA_DOWNLOAD"
+
+[[models]]
+key = "da3-small"
+repo = "ByteDance-Seed/Depth-Anything-3"
+variant = "DA3-SMALL"
+license = "Apache-2.0"
+purpose = "Depth estimation in decompose worker"
+sha256_lock = "PENDING_P1_BETA_DOWNLOAD"
+
+[[models]]
+key = "moge-2"
+repo = "Ruicheng/moge-2-vitl-normal"
+license = "MIT"
+purpose = "Normal & FOV estimation for perspective matching"
+sha256_lock = "PENDING_P1_BETA_DOWNLOAD"
+
+[[models]]
+key = "birefnet"
+repo = "ZhengPeng7/BiRefNet"
+license = "MIT"
+purpose = "Foreground matting in decompose worker"
+sha256_lock = "PENDING_P2_DOWNLOAD"
+
+[[models]]
+key = "ace-step-1.5"
+repo = "ACE-Step/Ace-Step1.5"
+license = "MIT"
+purpose = "Internal BGM template generation"
+sha256_lock = "PENDING_P2_DOWNLOAD"

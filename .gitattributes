@@ -1,0 +1,35 @@
+# Normalize all line endings to LF across Linux/macOS/Windows/Docker
+* text=auto eol=lf
+
+# Source & Config
+*.ts text eol=lf diff=typescript
+*.tsx text eol=lf diff=typescript
+*.js text eol=lf
+*.mjs text eol=lf
+*.cjs text eol=lf
+*.json text eol=lf
+*.py text eol=lf diff=python
+*.toml text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.sql text eol=lf
+*.md text eol=lf diff=markdown
+*.sh text eol=lf
+.githooks/* text eol=lf
+
+# Generated Lockfiles (collapse noisy diffs on PRs)
+pnpm-lock.yaml linguist-generated=true
+uv.lock linguist-generated=true
+
+# Binary Assets
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.mp4 binary
+*.webm binary
+*.glb binary
+*.gltf binary
+*.blend binary
+*.woff2 binary
+*.pdf binary

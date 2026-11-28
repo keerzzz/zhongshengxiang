@@ -1,0 +1,16 @@
+[project]
+name = "adt-workers"
+version = "0.1.0"
+description = "Python 3.12 async & offline rendering/annotation/stylize/decompose/package workers for ADT"
+requires-python = ">=3.12"
+dependencies = [
+    "adt-schema",
+    "adt-core",
+]
+
+[tool.uv.workspace]
+members = ["common"]
+
+[tool.uv.sources]
+adt-schema = { path = "../../adt-open/packages/schema/python", editable = true }
+adt-core = { path = "../../adt-open/packages/core/python", editable = true }

@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adt.zhongshengxiang.cn/schemas/0.2/cards/shot.schema.json",
+  "title": "ADT Shot Grammar Card",
+  "allOf": [{ "$ref": "https://adt.zhongshengxiang.cn/schemas/0.2/common/envelope.schema.json" }],
+  "required": ["shot"],
+  "properties": {
+    "type": { "const": "shot" },
+    "shot": {
+      "type": "object",
+      "required": ["size", "angle", "aspect", "safe_area"],
+      "properties": {
+        "size": { "type": "string", "enum": ["ECU", "CU", "MCU", "MS", "MWS", "FS", "LS", "ELS"] },
+        "angle": { "type": "string", "enum": ["eye_level", "high", "low", "overhead", "aerial", "worm"] },
+        "aspect": { "type": "string", "enum": ["9:16", "16:9"] },
+        "safe_area": {
+          "type": "object",
+          "required": ["subtitle_bottom", "ui_top"],
+          "properties": {
+            "subtitle_bottom": { "type": "number", "minimum": 0, "maximum": 0.4 },
+            "ui_top": { "type": "number", "minimum": 0, "maximum": 0.3 },
+            "action_right": { "type": "number", "minimum": 0, "maximum": 0.3 }
+          }
+        },
+        "role": { "type": ["string", "null"] },
+        "duration_s": { "type": ["number", "null"] },
+        "fountain_snippet": { "type": ["string", "null"] }
+      },
+      "additionalProperties": false
+    }
+  }
+}

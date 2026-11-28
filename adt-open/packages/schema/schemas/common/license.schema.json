@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adt.zhongshengxiang.cn/schemas/0.2/common/license.schema.json",
+  "title": "ADT License Tracking Object",
+  "type": "object",
+  "required": [
+    "spdx",
+    "license_url",
+    "source_url",
+    "authors",
+    "commercial",
+    "conditions",
+    "redistribute",
+    "modification",
+    "credit",
+    "ai_use",
+    "verified_by",
+    "verified_at"
+  ],
+  "properties": {
+    "spdx": {
+      "type": "string",
+      "minLength": 2,
+      "not": {
+        "anyOf": [
+          { "pattern": "-[nN][cC]($|[^a-zA-Z])" },
+          { "const": "NOASSERTION" },
+          { "const": "NONE" }
+        ]
+      }
+    },
+    "license_url": { "type": "string", "minLength": 1 },
+    "license_snapshot": { "type": ["string", "null"] },
+    "source_url": { "type": "string", "minLength": 1 },
+    "authors": {
+      "type": "array",
+      "items": { "type": "string" },
+      "minItems": 1
+    },
+    "commercial": {
+      "type": "string",
+      "enum": ["allowed", "allowed_with_conditions", "image_only", "non_commercial"]
+    },
+    "conditions": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "redistribute": { "type": "boolean" },
+    "modification": {
+      "type": "string",
+      "enum": ["allowed", "prohibited"]
+    },
+    "credit": {
+      "type": "string",
+      "enum": ["required", "optional"]
+    },
+    "credit_text": {
+      "type": ["string", "null"]
+    },
+    "ai_use": {
+      "type": "object",
+      "required": ["as_reference", "train"],
+      "properties": {
+        "as_reference": { "type": "boolean" },
+        "train": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "verified_by": { "type": "string", "minLength": 1 },
+    "verified_at": { "type": "string", "minLength": 8 }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "spdx": { "const": "CC-BY-4.0" } },
+        "required": ["spdx"]
+      },
+      "then": {
+        "properties": {
+          "credit": { "const": "required" },
+          "credit_text": { "type": "string", "minLength": 5 }
+        },
+        "required": ["credit", "credit_text"]
+      }
+    }
+  ],
+  "additionalProperties": false
+}

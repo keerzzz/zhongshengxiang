@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adt.zhongshengxiang.cn/schemas/0.2/cards/body.schema.json",
+  "title": "ADT Body Card",
+  "allOf": [{ "$ref": "https://adt.zhongshengxiang.cn/schemas/0.2/common/envelope.schema.json" }],
+  "required": ["body"],
+  "properties": {
+    "type": { "const": "body" },
+    "body": {
+      "type": "object",
+      "required": ["generator", "rig_standard", "meshes"],
+      "properties": {
+        "generator": { "type": "string", "enum": ["mpfb2", "anny", "custom"] },
+        "macro_params": { "type": "object" },
+        "rig_standard": { "type": "string", "enum": ["vrm_humanoid_1.0", "ap10k_17", "custom"] },
+        "landmark_map": { "type": "object" },
+        "anatomical_landmarks": {
+          "type": "object",
+          "properties": {
+            "eye_line_ratio": { "type": "number", "minimum": 0.3, "maximum": 0.7 },
+            "posture_preset": { "type": "string" }
+          }
+        },
+        "meshes": {
+          "type": "object",
+          "required": ["web_proxy_glb"],
+          "properties": {
+            "high_glb": { "type": ["string", "null"] },
+            "web_proxy_glb": { "type": "string", "minLength": 1 },
+            "capsule_glb": { "type": ["string", "null"] }
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

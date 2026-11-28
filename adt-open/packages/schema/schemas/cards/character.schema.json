@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adt.zhongshengxiang.cn/schemas/0.2/cards/character.schema.json",
+  "title": "ADT Character Card",
+  "allOf": [{ "$ref": "https://adt.zhongshengxiang.cn/schemas/0.2/common/envelope.schema.json" }],
+  "required": ["character"],
+  "properties": {
+    "type": { "const": "character" },
+    "character": {
+      "type": "object",
+      "required": ["name", "anchors", "views"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "anchors": {
+          "type": "object",
+          "required": ["lock_phrase_zh", "lock_phrase_en"],
+          "properties": {
+            "lock_phrase_zh": { "type": "string", "minLength": 1 },
+            "lock_phrase_en": { "type": "string", "minLength": 1 },
+            "negative_lock": { "type": ["string", "null"] },
+            "face": { "type": "object" },
+            "hair": { "type": "object" }
+          }
+        },
+        "variables_default": {
+          "type": "object",
+          "properties": {
+            "outfit": { "type": ["string", "null"] },
+            "voice": { "type": ["string", "null"] },
+            "body": { "type": ["string", "null"] }
+          }
+        },
+        "views": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "expression_sheet": { "type": ["string", "null"] },
+        "style_variants": { "type": "object" },
+        "vrm_uri": { "type": ["string", "null"] }
+      },
+      "additionalProperties": false
+    }
+  }
+}

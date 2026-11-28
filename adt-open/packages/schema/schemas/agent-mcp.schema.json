@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adt.zhongshengxiang.cn/schemas/0.2/agent-mcp.schema.json",
+  "title": "ADT MCP Tools Input Schemas",
+  "$defs": {
+    "searchAssetsInput": {
+      "type": "object",
+      "properties": {
+        "type": { "$ref": "https://adt.zhongshengxiang.cn/schemas/0.2/common/identifier.schema.json#/$defs/cardType" },
+        "age_band": { "type": "string", "enum": ["infant", "child", "teen", "young", "middle", "elder", "na"] },
+        "gender": { "type": "string", "enum": ["male", "female", "na"] },
+        "body_type": { "type": "string", "enum": ["slim", "standard", "strong", "plump", "na"] },
+        "species": { "type": "string", "enum": ["human", "animal", "anthro", "creature", "mecha", "na"] },
+        "style": { "type": "string" },
+        "query": { "type": "string" },
+        "tier": { "type": "string", "enum": ["free", "pro", "pack"] },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 100, "default": 20 }
+      },
+      "additionalProperties": false
+    },
+    "getAssetInput": {
+      "type": "object",
+      "required": ["id_or_code"],
+      "properties": { "id_or_code": { "type": "string", "minLength": 1 } },
+      "additionalProperties": false
+    },
+    "preflightCheckInput": {
+      "type": "object",
+      "required": ["recipe_or_stage"],
+      "properties": { "recipe_or_stage": { "type": "object" } },
+      "additionalProperties": false
+    },
+    "compileStageInput": {
+      "type": "object",
+      "required": ["stage"],
+      "properties": {
+        "stage": { "$ref": "https://adt.zhongshengxiang.cn/schemas/0.2/stage.schema.json" },
+        "platforms": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["general", "kling", "seedance", "vidu", "wan", "higgsfield"] }
+        }
+      },
+      "additionalProperties": false
+    },
+    "exportBundleInput": {
+      "type": "object",
+      "required": ["target_id", "format"],
+      "properties": {
+        "target_id": { "type": "string", "minLength": 1 },
+        "format": {
+          "type": "string",
+          "enum": ["charx", "comfyui", "skill", "otio", "stage_controls", "platform_kling", "platform_seedance", "platform_vidu"]
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "adt_version": "0.2",
+  "type": "recipe",
+  "id": "adt:recipe:palace-xiaoman-01:1",
+  "short_code": "X8M2N4P",
+  "slots": {
+    "character": "adt:character:xiaoman:1",
+    "outfit": "adt:outfit:kid-overalls-red:1",
+    "pose": { "id": "adt:pose:sit-chair-01:1", "view": "three_quarter", "layer": "openpose" },
+    "scene": { "id": "adt:scene:courtyard:1", "variant": "day_clear", "view": "cam_wide_main" },
+    "style": "adt:style:guofeng:1"
+  },
+  "target": { "aspect": "9:16", "platforms": ["general", "kling", "seedance"] }
+}

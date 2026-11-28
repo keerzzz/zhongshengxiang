@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adt.zhongshengxiang.cn/schemas/0.2/common/subject.schema.json",
+  "title": "ADT Subject Dimension Grid",
+  "type": "object",
+  "required": ["species", "age_band", "gender", "body_type", "skeleton_family"],
+  "properties": {
+    "species": {
+      "type": "string",
+      "enum": ["human", "animal", "anthro", "creature", "mecha", "na"]
+    },
+    "age_band": {
+      "type": "string",
+      "enum": ["infant", "child", "teen", "young", "middle", "elder", "na"]
+    },
+    "age_years": {
+      "type": ["number", "null"],
+      "minimum": 0,
+      "maximum": 120
+    },
+    "gender": {
+      "type": "string",
+      "enum": ["male", "female", "na"]
+    },
+    "body_type": {
+      "type": "string",
+      "enum": ["slim", "standard", "strong", "plump", "na"]
+    },
+    "skeleton_family": {
+      "type": "string",
+      "enum": [
+        "human_adult",
+        "human_child",
+        "human_infant",
+        "quadruped",
+        "bird",
+        "serpent",
+        "mecha",
+        "custom",
+        "na"
+      ]
+    },
+    "head_to_body": {
+      "type": ["number", "null"],
+      "minimum": 1.5,
+      "maximum": 10.0
+    },
+    "height_m": {
+      "type": ["number", "null"],
+      "minimum": 0.1,
+      "maximum": 50.0
+    },
+    "ethnicity_hint": {
+      "type": ["string", "null"]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "age_band": { "enum": ["infant", "child"] }
+        },
+        "required": ["age_band"]
+      },
+      "then": {
+        "properties": {
+          "body_type": { "not": { "const": "strong" } }
+        }
+      }
+    }
+  ],
+  "additionalProperties": false
+}

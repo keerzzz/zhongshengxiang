@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adt.zhongshengxiang.cn/schemas/0.2/cards/expression.schema.json",
+  "title": "ADT Expression Card",
+  "allOf": [{ "$ref": "https://adt.zhongshengxiang.cn/schemas/0.2/common/envelope.schema.json" }],
+  "required": ["expression"],
+  "properties": {
+    "type": { "const": "expression" },
+    "expression": {
+      "type": "object",
+      "required": ["emotion", "intensity", "prompt"],
+      "properties": {
+        "emotion": { "type": "string" },
+        "intensity": { "type": "integer", "minimum": 1, "maximum": 3 },
+        "facs_au": { "type": "array", "items": { "type": "string" } },
+        "arkit52": { "type": "object" },
+        "vrm_preset": { "type": ["string", "null"] },
+        "danbooru_tags": { "type": "array", "items": { "type": "string" } },
+        "prompt": { "$ref": "https://adt.zhongshengxiang.cn/schemas/0.2/common/identifier.schema.json#/$defs/bilingualText" },
+        "grid6_uri": { "type": ["string", "null"] }
+      },
+      "additionalProperties": false
+    }
+  }
+}

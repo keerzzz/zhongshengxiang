@@ -1,0 +1,55 @@
+{
+  "adt_version": "0.2",
+  "id": "adt:motion:walk-with-cane:1",
+  "short_code": "M5T2V8W",
+  "type": "motion",
+  "tier": "pro",
+  "title": { "zh": "老人拄拐慢走", "en": "Elder Walking Slowly with Cane" },
+  "tags": ["老年", "行走"],
+  "subject": {
+    "species": "human",
+    "age_band": "elder",
+    "gender": "male",
+    "body_type": "slim",
+    "skeleton_family": "human_adult"
+  },
+  "rating": { "content_rating": "general", "minor_safe": true, "violence": "none" },
+  "files": [
+    { "role": "bvh", "format": "bvh", "uri": "s3://adt-assets/motion/walk-cane.bvh" }
+  ],
+  "license": {
+    "spdx": "CC-BY-4.0",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "source_url": "https://zenodo.org/record/8127870",
+    "authors": ["Ian Mason (100STYLE)"],
+    "commercial": "allowed",
+    "conditions": ["attribution"],
+    "redistribute": true,
+    "modification": "allowed",
+    "credit": "required",
+    "credit_text": "The 100STYLE Dataset - Ian Mason",
+    "ai_use": { "as_reference": true, "train": false },
+    "verified_by": "usr_legal_01",
+    "verified_at": "2026-11-27"
+  },
+  "provenance": {
+    "origin": "third_party",
+    "ai_generated": false,
+    "content_id": "ADT-20261127-000004",
+    "gb45438": { "label_explicit": false, "producer": "ADT000000000000000000000001", "content_id": "ADT-20261127-000004" }
+  },
+  "qc": { "status": "pass", "reject_reason": null },
+  "motion": {
+    "category": "elder_specific",
+    "action_tag": "walk_with_cane",
+    "emotion": "calm",
+    "persons": 1,
+    "duration_s": 3.2,
+    "fps": 30,
+    "frames": 96,
+    "loop": true,
+    "rig_standard": "vrm_humanoid_1.0",
+    "age_fit": ["elder"],
+    "conflict_flag": false
+  }
+}

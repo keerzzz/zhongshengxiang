@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adt.zhongshengxiang.cn/schemas/0.2/manifest.schema.json",
+  "title": "ADT Bundle Manifest (adt-manifest.json)",
+  "type": "object",
+  "required": ["adt_version", "bundle_format", "produce_id", "created_at", "ingredients", "license_resolved", "files"],
+  "properties": {
+    "adt_version": { "type": "string", "enum": ["0.2"] },
+    "bundle_format": { "type": "string" },
+    "produce_id": { "type": "string", "pattern": "^ADT-[0-9]{8}-[0-9]{6}$" },
+    "created_at": { "type": "string" },
+    "ingredients": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "spdx"],
+        "properties": {
+          "id": { "type": "string" },
+          "sha256": { "type": ["string", "null"] },
+          "spdx": { "type": "string" }
+        }
+      }
+    },
+    "license_resolved": { "type": "object" },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "sha256", "bytes"],
+        "properties": {
+          "path": { "type": "string" },
+          "sha256": { "type": "string" },
+          "bytes": { "type": "integer", "minimum": 0 },
+          "gb45438_verified": { "type": "boolean" }
+        }
+      }
+    }
+  }
+}

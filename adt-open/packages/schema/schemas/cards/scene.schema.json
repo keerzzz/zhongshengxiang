@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adt.zhongshengxiang.cn/schemas/0.2/cards/scene.schema.json",
+  "title": "ADT Scene Card",
+  "allOf": [{ "$ref": "https://adt.zhongshengxiang.cn/schemas/0.2/common/envelope.schema.json" }],
+  "required": ["scene"],
+  "properties": {
+    "type": { "const": "scene" },
+    "scene": {
+      "type": "object",
+      "required": ["genre", "indoor", "variants"],
+      "properties": {
+        "genre": { "type": "string" },
+        "era_style": { "type": ["string", "null"] },
+        "indoor": { "type": "boolean" },
+        "scale_ref": { "type": "object" },
+        "camera_presets": { "type": "array", "items": { "type": "object" } },
+        "variants": { "type": "array", "items": { "type": "object" }, "minItems": 1 },
+        "props_fixed": { "type": "array", "items": { "type": "object" } },
+        "panorama_exr": { "type": ["string", "null"] },
+        "scene_glb": { "type": ["string", "null"] }
+      },
+      "additionalProperties": false
+    }
+  }
+}

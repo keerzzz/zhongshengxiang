@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adt.zhongshengxiang.cn/schemas/0.2/common/envelope.schema.json",
+  "title": "ADT Universal Asset Card Envelope",
+  "type": "object",
+  "required": [
+    "adt_version",
+    "id",
+    "short_code",
+    "type",
+    "tier",
+    "title",
+    "tags",
+    "subject",
+    "rating",
+    "files",
+    "license",
+    "provenance",
+    "qc"
+  ],
+  "properties": {
+    "adt_version": { "type": "string", "enum": ["0.2"] },
+    "id": { "$ref": "https://adt.zhongshengxiang.cn/schemas/0.2/common/identifier.schema.json#/$defs/canonicalId" },
+    "short_code": { "$ref": "https://adt.zhongshengxiang.cn/schemas/0.2/common/identifier.schema.json#/$defs/shortCode" },
+    "type": { "$ref": "https://adt.zhongshengxiang.cn/schemas/0.2/common/identifier.schema.json#/$defs/cardType" },
+    "tier": { "type": "string", "enum": ["free", "pro", "pack"] },
+    "packs": { "type": "array", "items": { "type": "string" }, "default": [] },
+    "title": { "$ref": "https://adt.zhongshengxiang.cn/schemas/0.2/common/identifier.schema.json#/$defs/bilingualText" },
+    "tags": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "subject": { "$ref": "https://adt.zhongshengxiang.cn/schemas/0.2/common/subject.schema.json" },
+    "rating": { "$ref": "https://adt.zhongshengxiang.cn/schemas/0.2/common/rating.schema.json" },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["role", "format", "uri"],
+        "properties": {
+          "role": { "type": "string" },
+          "view": { "type": ["string", "null"] },
+          "format": { "type": "string" },
+          "uri": { "type": "string" },
+          "preview_uri": { "type": ["string", "null"] },
+          "width": { "type": ["integer", "null"] },
+          "height": { "type": ["integer", "null"] },
+          "bytes": { "type": ["integer", "null"] },
+          "sha256": { "type": ["string", "null"] }
+        },
+        "additionalProperties": false
+      }
+    },
+    "license": { "$ref": "https://adt.zhongshengxiang.cn/schemas/0.2/common/license.schema.json" },
+    "provenance": { "$ref": "https://adt.zhongshengxiang.cn/schemas/0.2/common/provenance.schema.json" },
+    "qc": {
+      "type": "object",
+      "required": ["status"],
+      "properties": {
+        "status": { "type": "string", "enum": ["pending", "pass", "rejected"] },
+        "auto_checks": { "type": ["object", "null"] },
+        "reject_reason": {
+          "type": ["string", "null"],
+          "enum": [
+            null,
+            "minor_mislabeled_adult",
+            "sexual_suggestive",
+            "anatomy_error",
+            "camera_view_mismatch",
+            "finger_count_error",
+            "license_unclear"
+          ]
+        },
+        "reviewer": { "type": ["string", "null"] },
+        "reviewed_at": { "type": ["string", "null"] }
+      },
+      "additionalProperties": false
+    },
+    "x_ext": { "type": "object" }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "subject": {
+            "properties": { "age_band": { "enum": ["infant", "child", "teen"] } },
+            "required": ["age_band"]
+          }
+        },
+        "required": ["subject"]
+      },
+      "then": {
+        "properties": {
+          "rating": {
+            "properties": {
+              "content_rating": { "const": "general" },
+              "minor_safe": { "const": true },
+              "violence": { "const": "none" }
+            },
+            "required": ["content_rating", "minor_safe", "violence"]
+          },
+          "tags": {
+            "items": {
+              "not": {
+                "enum": [
+                  "sexy", "lingerie", "swimwear_revealing", "slap", "shove",
+                  "fight", "bullying", "domineering_ceo", "scheming", "性感", "擦边", "霸凌", "扇耳光", "推搡"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

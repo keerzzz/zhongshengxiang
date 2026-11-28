@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adt.zhongshengxiang.cn/schemas/0.2/cards/stage-card.schema.json",
+  "title": "ADT Stage Template Card",
+  "allOf": [{ "$ref": "https://adt.zhongshengxiang.cn/schemas/0.2/common/envelope.schema.json" }],
+  "required": ["stage"],
+  "properties": {
+    "type": { "const": "stage" },
+    "stage": { "$ref": "https://adt.zhongshengxiang.cn/schemas/0.2/stage.schema.json" }
+  }
+}

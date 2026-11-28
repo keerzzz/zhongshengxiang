@@ -1,0 +1,16 @@
+[project]
+name = "adt-schema"
+version = "0.2.0"
+description = "Python Pydantic v2 & JSON Schema Draft 2020-12 validators for ADT Protocol v0.2"
+requires-python = ">=3.12"
+dependencies = [
+    "jsonschema>=4.23.0",
+    "pydantic>=2.9.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["adt_schema"]

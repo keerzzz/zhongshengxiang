@@ -1,0 +1,50 @@
+{
+  "adt_version": "0.2",
+  "id": "adt:body:elder-m-slim:1",
+  "short_code": "B3M8N2P",
+  "type": "body",
+  "tier": "free",
+  "title": { "zh": "75岁瘦体型老年男性基准体", "en": "75yo Slim Elder Male Base Body" },
+  "tags": ["老年", "基准身体"],
+  "subject": {
+    "species": "human",
+    "age_band": "elder",
+    "age_years": 75,
+    "gender": "male",
+    "body_type": "slim",
+    "skeleton_family": "human_adult",
+    "head_to_body": 7.0,
+    "height_m": 1.65
+  },
+  "rating": { "content_rating": "general", "minor_safe": true, "violence": "none" },
+  "files": [
+    { "role": "web_proxy_glb", "format": "glb", "uri": "s3://adt-assets/body/elder-m-slim/proxy.glb" }
+  ],
+  "license": {
+    "spdx": "CC0-1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source_url": "https://github.com/makehumancommunity/mpfb2",
+    "authors": ["ADT Self Rendered via MPFB2"],
+    "commercial": "allowed",
+    "conditions": [],
+    "redistribute": true,
+    "modification": "allowed",
+    "credit": "optional",
+    "ai_use": { "as_reference": true, "train": false },
+    "verified_by": "usr_legal_01",
+    "verified_at": "2026-11-27"
+  },
+  "provenance": {
+    "origin": "self_rendered",
+    "ai_generated": false,
+    "content_id": "ADT-20261127-000002",
+    "gb45438": { "label_explicit": false, "producer": "ADT000000000000000000000001", "content_id": "ADT-20261127-000002" }
+  },
+  "qc": { "status": "pass", "reject_reason": null },
+  "body": {
+    "generator": "mpfb2",
+    "macro_params": { "age": 0.92, "gender": 1.0, "weight": 0.25, "muscle": 0.2 },
+    "rig_standard": "vrm_humanoid_1.0",
+    "meshes": { "web_proxy_glb": "s3://adt-assets/body/elder-m-slim/proxy.glb" }
+  }
+}

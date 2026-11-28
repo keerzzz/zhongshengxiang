@@ -1,0 +1,37 @@
+name: 缺陷报告 (Bug Report)
+description: 报告协议校验、镜头判定、渲染导出或工程门禁中的确定性故障
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: 请提供可追溯的原始信号（fact），避免主观猜测；涉几何判定问题请附 `Stage` JSON 或黄金向量编号。
+  - type: dropdown
+    id: component
+    attributes:
+      label: 受影响模块
+      options:
+        - adt-open / @adt/schema (TS & Python)
+        - adt-open / @adt/core (adt-shot-rules / compiler / compliance)
+        - adt-open / canvas-engine & canvas-lite
+        - adt-platform / directus & API 网关
+        - adt-platform / workers (render / annotate / stylize / decompose / package)
+        - Git Workflow / CI 门禁
+    validations:
+      required: true
+  - type: textarea
+    id: facts
+    attributes:
+      label: 复现步骤与原始输出 (Facts)
+      description: 贴出输入 JSON、运行命令与完整报错/日志
+      placeholder: |
+        1. 执行命令：...
+        2. 实际输出：...
+        3. 预期输出：...
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: 运行环境版本
+      placeholder: "Node v24 / Python 3.12 / OS / Commit SHA"

@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adt.zhongshengxiang.cn/schemas/0.2/cards/outfit.schema.json",
+  "title": "ADT Outfit Card",
+  "allOf": [{ "$ref": "https://adt.zhongshengxiang.cn/schemas/0.2/common/envelope.schema.json" }],
+  "required": ["outfit"],
+  "properties": {
+    "type": { "const": "outfit" },
+    "outfit": {
+      "type": "object",
+      "required": ["category", "prompt", "views"],
+      "properties": {
+        "category": { "type": "string" },
+        "era": { "type": ["string", "null"] },
+        "gender_fit": { "type": "array", "items": { "type": "string" } },
+        "age_fit": { "type": "array", "items": { "type": "string" } },
+        "structure_tags": { "type": "array", "items": { "type": "string" } },
+        "prompt": { "$ref": "https://adt.zhongshengxiang.cn/schemas/0.2/common/identifier.schema.json#/$defs/bilingualText" },
+        "color_palette": { "type": "array", "items": { "type": "string" } },
+        "views": { "type": "array", "items": { "type": "string" } },
+        "vrm_wearable_glb": { "type": ["string", "null"] }
+      },
+      "additionalProperties": false
+    }
+  }
+}

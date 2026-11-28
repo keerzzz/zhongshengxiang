@@ -1,0 +1,45 @@
+{
+  "adt_version": "0.2",
+  "id": "adt:voice:real-no-consent:1",
+  "short_code": "V2C3D4E",
+  "type": "voice",
+  "tier": "pro",
+  "title": { "zh": "违规真人音色无授权书", "en": "Invalid Real Voice Without Consent" },
+  "tags": ["配音"],
+  "subject": {
+    "species": "human",
+    "age_band": "young",
+    "gender": "female",
+    "body_type": "standard",
+    "skeleton_family": "na"
+  },
+  "rating": { "content_rating": "general", "minor_safe": true, "violence": "none" },
+  "files": [],
+  "license": {
+    "spdx": "CC0-1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source_url": "https://adt.zhongshengxiang.cn",
+    "authors": ["ADT"],
+    "commercial": "allowed",
+    "conditions": [],
+    "redistribute": true,
+    "modification": "allowed",
+    "credit": "optional",
+    "ai_use": { "as_reference": true, "train": false },
+    "verified_by": "u1",
+    "verified_at": "2026-11-27"
+  },
+  "provenance": {
+    "origin": "third_party",
+    "ai_generated": false,
+    "content_id": "ADT-20261127-999004",
+    "gb45438": { "label_explicit": false, "producer": "ADT01", "content_id": "ADT-20261127-999004" }
+  },
+  "qc": { "status": "pass" },
+  "voice": {
+    "age_band": "young",
+    "gender": "female",
+    "is_synthetic": false,
+    "real_person_consent": null
+  }
+}

@@ -1,0 +1,27 @@
+name: 需求或架构提案 (Feature / RFC)
+description: 提交新功能、协议修订或 WBS 阶段开发任务
+title: "[Feat]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: motivation
+    attributes:
+      label: 业务底层意图 (Why)
+      description: 明确“为什么要做”、目标用户与验收标准，禁止仅描述表面实现。
+    validations:
+      required: true
+  - type: dropdown
+    id: repo_boundary
+    attributes:
+      label: 仓库归属 (Open Core Boundary)
+      options:
+        - adt-open（Apache-2.0，纯开源核心/通用能力）
+        - adt-platform（商业专有，平台服务/付费功能）
+        - docs / infra（架构文档或共享基础设施）
+    validations:
+      required: true
+  - type: textarea
+    id: compliance
+    attributes:
+      label: 风险条目与架构影响分析
+      description: 说明是否触及 RSK-BIZ-01 / RSK-LIC-01 / RSK-LIC-02 / RSK-MIN-01 / RSK-BIO-01 / RSK-GEO-01 / RSK-AIGC-01。

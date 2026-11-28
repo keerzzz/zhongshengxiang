@@ -1,0 +1,40 @@
+{
+  "adt_version": "0.2",
+  "id": "adt:body:child-f-strong:1",
+  "short_code": "B2C3D4E",
+  "type": "body",
+  "tier": "free",
+  "title": { "zh": "违规幼童强壮体型", "en": "Invalid Child Strong Body" },
+  "tags": ["儿童"],
+  "subject": {
+    "species": "human",
+    "age_band": "child",
+    "gender": "female",
+    "body_type": "strong",
+    "skeleton_family": "human_child"
+  },
+  "rating": { "content_rating": "general", "minor_safe": true, "violence": "none" },
+  "files": [],
+  "license": {
+    "spdx": "CC0-1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source_url": "https://adt.zhongshengxiang.cn",
+    "authors": ["ADT"],
+    "commercial": "allowed",
+    "conditions": [],
+    "redistribute": true,
+    "modification": "allowed",
+    "credit": "optional",
+    "ai_use": { "as_reference": true, "train": false },
+    "verified_by": "u1",
+    "verified_at": "2026-11-27"
+  },
+  "provenance": {
+    "origin": "self_rendered",
+    "ai_generated": false,
+    "content_id": "ADT-20261127-999001",
+    "gb45438": { "label_explicit": false, "producer": "ADT01", "content_id": "ADT-20261127-999001" }
+  },
+  "qc": { "status": "pass" },
+  "body": { "generator": "mpfb2", "rig_standard": "vrm_humanoid_1.0", "meshes": { "web_proxy_glb": "s3://a.glb" } }
+}

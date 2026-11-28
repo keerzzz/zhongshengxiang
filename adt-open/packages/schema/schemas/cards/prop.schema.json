@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adt.zhongshengxiang.cn/schemas/0.2/cards/prop.schema.json",
+  "title": "ADT Prop Card",
+  "allOf": [{ "$ref": "https://adt.zhongshengxiang.cn/schemas/0.2/common/envelope.schema.json" }],
+  "required": ["prop"],
+  "properties": {
+    "type": { "const": "prop" },
+    "prop": {
+      "type": "object",
+      "required": ["category", "hand_held", "states"],
+      "properties": {
+        "category": { "type": "string" },
+        "hand_held": { "type": "boolean" },
+        "default_attach_bone": { "type": ["string", "null"] },
+        "states": { "type": "array", "items": { "type": "object" }, "minItems": 1 }
+      },
+      "additionalProperties": false
+    }
+  }
+}
