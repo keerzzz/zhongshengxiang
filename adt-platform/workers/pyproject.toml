@@ -9,7 +9,7 @@ dependencies = [
 ]
 
 [tool.uv.workspace]
-members = ["common", "package", "render", "annotate"]
+members = ["common", "package", "render", "annotate", "stylize", "decompose"]
 
 [tool.uv.sources]
 adt-schema = { path = "../../adt-open/packages/schema/python", editable = true }
@@ -18,3 +18,5 @@ adt-worker-common = { workspace = true }
 adt-worker-package = { workspace = true }
 adt-worker-render = { workspace = true }
 adt-worker-annotate = { workspace = true }
+adt-worker-stylize = { workspace = true }
+adt-worker-decompose = { workspace = true }
