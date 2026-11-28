@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "adt-worker-stylize"
+version = "0.2.0"
+description = "Internal-only offline stylization, 3x2 expression splitting, fictional voice DSP isolation & GB 45438 output gate"
+requires-python = ">=3.12"
+dependencies = [
+    "adt-schema",
+    "adt-core",
+    "adt-worker-common",
+    "pillow>=10.4.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["adt_worker_stylize*"]

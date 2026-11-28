@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "adt-worker-decompose"
+version = "0.2.0"
+description = "Online Pro reference decomposition pipeline enforcing RSK-BIO-01 privacy, minor downgrade, and adt_core shot estimation"
+requires-python = ">=3.12"
+dependencies = [
+    "adt-schema",
+    "adt-core",
+    "adt-worker-common",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["adt_worker_decompose*"]
