@@ -136,3 +136,42 @@ jobs:
           (cd /tmp && /tmp/ci-wheel-venv/bin/python -c "import adt_schema, adt_core; assert 'site-packages' in adt_schema.__file__")
           /tmp/ci-wheel-venv/bin/pytest -v adt-open/packages/schema/python/tests adt-open/packages/core/python/tests
           ADT_PYTHON_BIN=/tmp/ci-wheel-venv/bin/python node adt-open/scripts/ci-license-clean.mjs --require-python
+
+  adt-platform-backend:
+    name: adt-platform Directus Hooks & Workers Common (RSK-AIGC-01)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm 10
+        uses: pnpm/action-setup@v6
+        with:
+          version: "10.34.1"
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "pnpm"
+          cache-dependency-path: "adt-platform/pnpm-lock.yaml"
+
+      - name: Build & test Directus hooks
+        working-directory: adt-platform
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+          pnpm typecheck
+          pnpm test
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+
+      - name: Test workers/common & AIGC compliance lint
+        run: |
+          uv venv --clear /tmp/ci-workers-venv --python 3.12
+          uv pip install --python /tmp/ci-workers-venv/bin/python -e adt-open/packages/schema/python -e adt-open/packages/core/python -e adt-platform/workers/common pytest
+          /tmp/ci-workers-venv/bin/pytest -v adt-platform/workers/common/tests adt-platform/scripts/test_check_model_lock.py
+          /tmp/ci-workers-venv/bin/python -m adt_worker_common.ci_aigc_label_lint --scan-code-dir adt-platform
