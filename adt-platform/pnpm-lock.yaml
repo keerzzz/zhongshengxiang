@@ -87,6 +87,28 @@ importers:
         specifier: ^3.0.0
         version: 3.2.7(@types/node@22.20.7)
 
+  apps/mini:
+    dependencies:
+      '@adt/api-client':
+        specifier: workspace:*
+        version: link:../../packages/api-client
+      '@adt/core':
+        specifier: workspace:*
+        version: link:../../../adt-open/packages/core
+      '@adt/schema':
+        specifier: workspace:*
+        version: link:../../../adt-open/packages/schema
+      '@adt/ui-tokens':
+        specifier: workspace:*
+        version: link:../../../adt-open/packages/ui-tokens
+    devDependencies:
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.0.0
+        version: 3.2.7(@types/node@22.20.7)
+
   apps/web:
     dependencies:
       '@adt/api-client':
@@ -223,6 +245,28 @@ importers:
         version: 5.9.3
       vitest:
         specifier: ^3.0.9
+        version: 3.2.7(@types/node@22.20.7)
+
+  integrations/toonflow-plugin:
+    dependencies:
+      '@adt/api-client':
+        specifier: workspace:*
+        version: link:../../packages/api-client
+      '@adt/core':
+        specifier: workspace:*
+        version: link:../../../adt-open/packages/core
+      '@adt/platform-maps':
+        specifier: workspace:*
+        version: link:../../data/platform_map
+      '@adt/schema':
+        specifier: workspace:*
+        version: link:../../../adt-open/packages/schema
+    devDependencies:
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.0.0
         version: 3.2.7(@types/node@22.20.7)
 
   packages/api-client:
