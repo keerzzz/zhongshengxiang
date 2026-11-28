@@ -111,6 +111,29 @@ export function encodeDepth16Png(
   return out;
 }
 
+/**
+ * Encodes 8-bit RGBA PNG (colorType=6, bitDepth=8) using pinned UPNG.js@88f504b encodeLL
+ * with optional single GB 45438 implicit AIGC JSON tEXt chunk.
+ */
+export function encodeRgbaPng(
+  rgba: Uint8Array | Uint8ClampedArray,
+  width: number,
+  height: number,
+  options?: { aigcMeta?: Record<string, unknown> },
+): Uint8Array {
+  const expected = width * height * 4;
+  if (rgba.length !== expected) {
+    throw new Error(`Expected ${expected} RGBA bytes (${width}x${height}x4), got ${rgba.length}`);
+  }
+  const copy = new Uint8Array(rgba);
+  const rawBuf = encodeLL([copy.buffer], width, height, 3, 1, 8);
+  let out = new Uint8Array(rawBuf);
+  if (options?.aigcMeta) {
+    out = insertTextChunkBeforeIend(out, "AIGC", JSON.stringify(options.aigcMeta));
+  }
+  return out;
+}
+
 export interface InspectedPng {
   width: number;
   height: number;

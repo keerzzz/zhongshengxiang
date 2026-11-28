@@ -1,6 +1,7 @@
 import {
   build16BitDepthExport,
   decodeDepth16Pixels,
+  exportWhiteboxMp4,
   type ChannelView,
 } from "@adt/canvas-engine";
 import { compileStagePrompt, evaluateStage, runPreflight } from "@adt/core";
@@ -13,10 +14,13 @@ import {
   StudioWorkspace,
   ThemeToggle,
   appendShotToChainTail,
+  buildMultiChannelControlZip,
+  buildOtioTimelineJson,
   buildSequenceExportBundle,
   buildSkillPackBundle,
   deriveActorVisualMetas,
   parseStoryboardProjectJson,
+  triggerBinaryDownload,
   triggerSequencePackageDownload,
   triggerSkillPackDownload,
   useStudioTheme,
@@ -35,8 +39,9 @@ import { AdminQcPage, DeveloperPage } from "./pages/DeveloperAndAdminPage.js";
 import { HomeWizardPage } from "./pages/HomeWizardPage.js";
 import { LibraryPage } from "./pages/LibraryPage.js";
 import { PacksAndVerifyPage } from "./pages/PacksAndVerifyPage.js";
+import { PromptsMatrixPage } from "./pages/PromptsMatrixPage.js";
 
-type WebPage = "home" | "library" | "studio" | "decompose" | "packs" | "developer" | "admin";
+type WebPage = "home" | "studio" | "prompts" | "library" | "decompose" | "packs" | "developer" | "admin";
 type PlatformKey = "general" | "kling" | "seedance" | "vidu" | "wan" | "higgsfield";
 
 const MINOR_BANDS = new Set(["infant", "child", "teen"]);
@@ -320,6 +325,53 @@ export function App() {
     );
   };
 
+  const handleExportMultiChannel = (timelineIds: string[]) => {
+    const timelineShotSet = new Set(timelineIds);
+    const anyPro = shots.some((s) => timelineShotSet.has(s.id) && stageContainsProAsset(s.stage));
+    if (anyPro) {
+      proGateDialogRef.current?.showModal();
+      return;
+    }
+    const zip = buildMultiChannelControlZip(shots, timelineIds, {
+      projectTitle: "adt-web-controls",
+      capsuleMode,
+      assetsById: COMMERCIAL_ASSETS_BY_ID,
+      compileShotPrompt: (shotItem) =>
+        compileStagePrompt(shotItem.stage, evaluateStage(shotItem.stage), COMMERCIAL_ASSETS_BY_ID, {
+          platform,
+          vocabularyMap: COMMERCIAL_PLATFORM_MAP_2026_11,
+          capsuleMode,
+          note: shotItem.note,
+        }),
+    });
+    triggerBinaryDownload(zip.zipBytes, "adt-web-controls-5ch.zip", "application/zip");
+    setStudioExportMsg(`已导出 ${zip.clipCount} 镜 5 通道控制图包（16-bit 深度 + ScanNet 法线 + OpenPose + 线稿 + 白模 + .otio）。`);
+  };
+
+  const handleExportOtio = (timelineIds: string[]) => {
+    const otioJson = buildOtioTimelineJson(shots, timelineIds, "adt-web-sequence");
+    triggerBinaryDownload(otioJson, "adt-web-sequence.otio", "application/json");
+    setStudioExportMsg("已导出 OpenTimelineIO 时间线（adt-web-sequence.otio）。");
+  };
+
+  const handleExportMp4 = async (timelineIds: string[]) => {
+    const timelineShotSet = new Set(timelineIds);
+    const anyPro = shots.some((s) => timelineShotSet.has(s.id) && stageContainsProAsset(s.stage));
+    if (anyPro) {
+      proGateDialogRef.current?.showModal();
+      return;
+    }
+    const res = await exportWhiteboxMp4(stage, { capsuleMode });
+    if (res.ok && res.mp4) {
+      triggerBinaryDownload(
+        res.mp4,
+        `${activeShot.code}-${capsuleMode ? "whitebox_capsule" : "whitebox_clay"}.mp4`,
+        "video/mp4",
+      );
+    }
+    setStudioExportMsg(res.message);
+  };
+
   const handleImportProjectFile = async (file: File | undefined) => {
     if (!file) return;
     const res = parseStoryboardProjectJson(await file.text(), validateStage);
@@ -357,6 +409,7 @@ export function App() {
             [
               ["home", "首页与捏人向导"],
               ["studio", "无限分镜画布"],
+              ["prompts", "提示词矩阵"],
               ["library", "素材库与配方 Dock"],
               ["decompose", "参考图拆解(Pro)"],
               ["packs", "主题套装预约与验真"],
@@ -464,6 +517,9 @@ export function App() {
             onExport={handlePreviewOrExport}
             onExportSequence={handleExportSequencePackage}
             onExportSkill={handleExportSkillPackage}
+            onExportMultiChannel={handleExportMultiChannel}
+            onExportOtio={handleExportOtio}
+            onExportMp4={handleExportMp4}
             onImportProject={handleImportProjectFile}
             onCopyPrompt={() => navigator.clipboard?.writeText(compiled.zh)}
             compileOneShotPrompt={(shotItem) =>
@@ -527,13 +583,28 @@ export function App() {
           />
         )}
 
+        {page === "prompts" && (
+          <PromptsMatrixPage
+            shots={shotsWithStatus}
+            activeShotId={activeShotId}
+            onSelectShot={setActiveShotId}
+            assetsById={COMMERCIAL_ASSETS_BY_ID}
+            capsuleMode={capsuleMode}
+            onUpdateStage={(targetShotId, updater) =>
+              setShots((prev) => prev.map((s) => (s.id === targetShotId ? { ...s, stage: updater(s.stage) } : s)))
+            }
+          />
+        )}
+
         {page === "library" && (
           <LibraryPage
             ageFilter={ageFilter}
             onChangeAgeFilter={setAgeFilter}
             filteredCards={filteredCards}
+            assetsById={COMMERCIAL_ASSETS_BY_ID}
             recipeSlots={recipeSlots}
             onAddRecipeSlot={(id) => setRecipeSlots((prev) => Array.from(new Set([...prev, id])))}
+            onClearRecipeSlots={() => setRecipeSlots([])}
             onOpenInStudio={(c) => {
               if (c.type === "character") selectCharacterInStage(c.id);
               setPage("studio");

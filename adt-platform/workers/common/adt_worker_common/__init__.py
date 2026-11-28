@@ -21,16 +21,30 @@ from .model_policy import (
     load_model_lock_policy,
     validate_whitelisted_models,
 )
+from .cloud_api import (
+    DEFAULT_DASHSCOPE_BASE_URL,
+    CloudApiConfigError,
+    CloudApiRequestError,
+    DashScopeConfig,
+    call_qwen_image_edit_api,
+    call_qwen_image_layered_api,
+)
 
 __all__ = [
+    "DEFAULT_DASHSCOPE_BASE_URL",
     "DEFAULT_DEV_PRODUCER_CODE_27",
     "DEFAULT_MODEL_LOCK_PATH",
     "AigcComplianceError",
     "AigcMetadataEnvelope",
+    "CloudApiConfigError",
+    "CloudApiRequestError",
+    "DashScopeConfig",
     "MediaComplianceReport",
     "ModelPolicyError",
     "WhitelistedModelSpec",
     "build_aigc_payload",
+    "call_qwen_image_edit_api",
+    "call_qwen_image_layered_api",
     "compute_sha256_hex",
     "load_model_lock_policy",
     "sign_aigc_digest",

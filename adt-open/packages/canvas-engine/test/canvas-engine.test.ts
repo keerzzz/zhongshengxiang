@@ -12,9 +12,13 @@ import { describe, expect, it } from "vitest";
 import {
   StoryboardGraph,
   WebGLViewportPool,
+  buildMultiChannelControlExport,
   decodeDepth16Pixels,
   encodeDepth16Png,
+  exportWhiteboxMp4,
   flipScanNetNormalRChannel,
+  inspectPng,
+  muxAvcToMp4,
   stampExplicitCornerBadgeRgba,
 } from "../src/index.js";
 
@@ -205,4 +209,53 @@ describe("@adt/canvas-engine", () => {
       fs.rmSync(tmpProfile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   }, 25000);
+
+  it("exports 5 aligned control map PNGs with ScanNet R-flip & muxes valid MP4 container", async () => {
+    const sampleStage: StagePayload = {
+      canvas_node_id: "shot_mc_01",
+      scene: { id: "adt:scene:courtyard:1", variant: "day_clear" },
+      subject_slot: "A",
+      actors: [
+        {
+          slot: "A",
+          character: "adt:character:xiaoman:1",
+          body: "adt:body:child-f-standard:1",
+          transform: { pos: [0, 0, -2.0], rot_y_deg: 0, scale: 1 },
+        },
+      ],
+      camera: {
+        gate: { sensor_mm: [36, 24], fit: "vertical_crop_9x16", effective_mm: [13.5, 24] },
+        fps: 16,
+        frames: 81,
+        duration_s: 5.0,
+        keyframes: [
+          { frame: 0, t_s: 0, focal_mm: 35, pos: [0, 1.1, 0.2], look_at: [0, 0.7, -2.0], roll_deg: 0, easing: "linear" },
+        ],
+      },
+    };
+    const mc = buildMultiChannelControlExport(sampleStage, { width: 135, height: 240, capsuleMode: true });
+    expect(decodeDepth16Pixels(mc.depth16Png).meta.bitDepth).toBe(16);
+    expect(inspectPng(mc.normalPng).aigcChunks).toHaveLength(1);
+    expect(inspectPng(mc.openposePng).bitDepth).toBe(8);
+    expect(inspectPng(mc.lineartPng).bitDepth).toBe(8);
+    expect(inspectPng(mc.clayPng).bitDepth).toBe(8);
+    expect(JSON.parse(mc.depthMetaJson).mode).toBe("inverse_linear");
+
+    const mp4 = muxAvcToMp4({
+      width: 270,
+      height: 480,
+      fps: 16,
+      chunks: [{ data: new Uint8Array([0, 0, 0, 2, 0x65, 0x88]), isKey: true }],
+      aigcJson: '{"Label":"1"}',
+    });
+    const txt = new TextDecoder().decode(mp4);
+    expect(txt).toContain("ftyp");
+    expect(txt).toContain("avc1");
+    expect(txt).toContain("moov");
+    expect(txt).toContain("AIGC");
+
+    const unsupported = await exportWhiteboxMp4(sampleStage, { capsuleMode: true });
+    expect(unsupported.ok).toBe(false);
+    expect(unsupported.reason).toBe("webcodecs_unsupported");
+  });
 });

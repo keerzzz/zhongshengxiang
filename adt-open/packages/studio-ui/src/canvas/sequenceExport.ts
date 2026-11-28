@@ -1,4 +1,4 @@
-import { build16BitDepthExport, decodeDepth16Pixels } from "@adt/canvas-engine";
+import { build16BitDepthExport, buildMultiChannelControlExport, decodeDepth16Pixels } from "@adt/canvas-engine";
 import {
   buildCatalogCsv,
   buildCompileShotScript,
@@ -562,13 +562,153 @@ export function buildSkillPackBundle(
   };
 }
 
-export function triggerSkillPackDownload(zipBytes: Uint8Array, skillName = "adt-storyboard-skill"): void {
+export function triggerBinaryDownload(bytes: Uint8Array | string, filename: string, mimeType: string): void {
   if (typeof document === "undefined") return;
-  const blob = new Blob([new Uint8Array(zipBytes)], { type: "application/zip" });
+  const blob =
+    typeof bytes === "string"
+      ? new Blob([bytes], { type: mimeType })
+      : new Blob([new Uint8Array(bytes)], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `${skillName}.zip`;
+  a.download = filename;
   a.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+export function triggerSkillPackDownload(zipBytes: Uint8Array, skillName = "adt-storyboard-skill"): void {
+  triggerBinaryDownload(zipBytes, `${skillName}.zip`, "application/zip");
+}
+
+/**
+ * Builds an OpenTimelineIO (.otio) Timeline.1 JSON document with zero AGPL dependencies.
+ */
+export function buildOtioTimelineJson(
+  shots: StoryboardShotItem[],
+  timelineIds: string[],
+  projectTitle = "adt-storyboard",
+): string {
+  const { segments } = buildTimelineSegments(timelineIds, shots);
+  const fps = segments[0]?.shot.stage.camera.fps || 16;
+  const otioClips = segments.map((seg) => {
+    const durationFrames = Math.max(1, Math.round(seg.durationSec * fps));
+    const derived = evaluateStage(seg.shot.stage);
+    return {
+      OTIO_SCHEMA: "Clip.2",
+      name: seg.shot.code,
+      source_range: {
+        OTIO_SCHEMA: "TimeRange.1",
+        start_time: { OTIO_SCHEMA: "RationalTime.1", value: 0.0, rate: fps },
+        duration: { OTIO_SCHEMA: "RationalTime.1", value: durationFrames, rate: fps },
+      },
+      media_reference: {
+        OTIO_SCHEMA: "ExternalReference.1",
+        target_url: `controls/${seg.shot.code}/first_frame.png`,
+      },
+      metadata: {
+        adt: {
+          shot_id: seg.shot.id,
+          shot_size: derived.shot_size_start,
+          transition_out: seg.shot.transitionLabel ?? "cut",
+          note: seg.shot.note ?? "",
+        },
+      },
+    };
+  });
+
+  const doc = {
+    OTIO_SCHEMA: "Timeline.1",
+    name: projectTitle,
+    tracks: {
+      OTIO_SCHEMA: "Stack.1",
+      name: "tracks",
+      children: [
+        {
+          OTIO_SCHEMA: "Track.1",
+          name: "V1-ControlWhitebox",
+          kind: "Video",
+          children: otioClips,
+        },
+      ],
+    },
+  };
+  return JSON.stringify(doc, null, 2) + "\n";
+}
+
+export interface MultiChannelZipResult {
+  zipBytes: Uint8Array;
+  clipCount: number;
+  filePaths: string[];
+}
+
+/**
+ * Packages 5-channel control maps (16-bit depth, ScanNet normal, OpenPose, lineart, clay/capsule)
+ * + RealEstate10k trajectories + `.otio` timeline + compiled prompts into a single `.zip`.
+ */
+export function buildMultiChannelControlZip(
+  shots: StoryboardShotItem[],
+  timelineIds: string[],
+  options: {
+    projectTitle?: string;
+    capsuleMode?: boolean;
+    assetsById?: Record<string, AdtCardEnvelope | undefined>;
+    compileShotPrompt?: (shot: StoryboardShotItem) => { zh: string; en: string };
+  } = {},
+): MultiChannelZipResult {
+  const projectTitle = options.projectTitle ?? "adt-controls";
+  const { segments } = buildTimelineSegments(timelineIds, shots);
+  const fallbackAssets = (options.assetsById ?? {}) as Record<string, AdtCardEnvelope>;
+  const entries: Array<{ path: string; data: string | Uint8Array }> = [];
+  const trajBlocks: string[] = [];
+  const promptsCompiled: Array<{ code: string; id: string; zh: string; en: string }> = [];
+
+  segments.forEach((seg, idx) => {
+    const code = seg.shot.code;
+    const mc = buildMultiChannelControlExport(seg.shot.stage, { capsuleMode: options.capsuleMode });
+    entries.push(
+      { path: `${projectTitle}/controls/${code}/depth_16bit.png`, data: mc.depth16Png },
+      { path: `${projectTitle}/controls/${code}/depth_meta.json`, data: mc.depthMetaJson + "\n" },
+      { path: `${projectTitle}/controls/${code}/normal_scannet.png`, data: mc.normalPng },
+      { path: `${projectTitle}/controls/${code}/openpose.png`, data: mc.openposePng },
+      { path: `${projectTitle}/controls/${code}/lineart.png`, data: mc.lineartPng },
+      { path: `${projectTitle}/controls/${code}/first_frame.png`, data: mc.clayPng },
+    );
+
+    const traj = exportRealEstate10k(seg.shot.stage.camera, { target: "wan_fun" });
+    trajBlocks.push(`# CLIP ${idx + 1} ${code}\n${traj}`);
+
+    const prompt = options.compileShotPrompt
+      ? options.compileShotPrompt(seg.shot)
+      : compileStagePrompt(seg.shot.stage, mc.derived, fallbackAssets, { platform: "general", note: seg.shot.note });
+    promptsCompiled.push({ code, id: seg.shot.id, zh: prompt.zh, en: prompt.en });
+  });
+
+  entries.push(
+    { path: `${projectTitle}/camera_realestate10k.txt`, data: trajBlocks.join("\n\n") + "\n" },
+    { path: `${projectTitle}/timeline.otio`, data: buildOtioTimelineJson(shots, timelineIds, projectTitle) },
+    { path: `${projectTitle}/prompts_compiled.json`, data: JSON.stringify(promptsCompiled, null, 2) + "\n" },
+    {
+      path: `${projectTitle}/adt-manifest.json`,
+      data:
+        JSON.stringify(
+          {
+            adt_version: "0.2",
+            bundle_format: "stage_controls",
+            capsule_mode: Boolean(options.capsuleMode),
+            clip_count: segments.length,
+            generated_at: new Date().toISOString(),
+            gb45438_notice: "全部控制图已烙印右下角 >=5% 短边 AI生成 角标与唯一 AIGC 元数据块（GB 45438-2025）",
+          },
+          null,
+          2,
+        ) + "\n",
+    },
+  );
+
+  const zipBytes = createStoreZip(entries);
+  return {
+    zipBytes,
+    clipCount: segments.length,
+    filePaths: entries.map((e) => e.path),
+  };
 }

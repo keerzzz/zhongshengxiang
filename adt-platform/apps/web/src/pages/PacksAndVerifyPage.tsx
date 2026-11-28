@@ -1,6 +1,7 @@
 import { Button, Card, CardContent, CardHeader, CardTitle } from "@adt/studio-ui";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { W8_SEED_PACKS } from "../data/platform-seed.js";
+import { callGatewayWithFallback, formatApiError } from "../lib/api.js";
 
 export function PacksAndVerifyPage({ onAnnounce }: { onAnnounce: (msg: string) => void }) {
   const [rsvSku, setRsvSku] = useState<string>(W8_SEED_PACKS[0].sku);
@@ -38,7 +39,7 @@ export function PacksAndVerifyPage({ onAnnounce }: { onAnnounce: (msg: string) =
     });
   }, []);
 
-  const handleReservationSubmit = (e: FormEvent<HTMLFormElement>) => {
+  const handleReservationSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = e.currentTarget;
     if (!form.checkValidity()) {
@@ -47,7 +48,26 @@ export function PacksAndVerifyPage({ onAnnounce }: { onAnnounce: (msg: string) =
       firstInvalid?.focus();
       return;
     }
-    setRsvNotice(`已登记 ${rsvSku}（${rsvTier}）W8 免费预约意向，联系邮箱：${rsvContact}（不涉及收款）`);
+    try {
+      const res = await callGatewayWithFallback(
+        (client) =>
+          client.createReservation({
+            sku: rsvSku,
+            contact: rsvContact,
+            tier_interest: rsvTier,
+          }),
+        () => ({
+          reservation_id: `rsv_local_${Date.now().toString(36)}`,
+          mode: "reservation_only",
+          amount_cents: 0,
+        }),
+      );
+      setRsvNotice(
+        `已登记 ${rsvSku}（${rsvTier}）W8 免费预约意向（${res.source} · ${res.data.reservation_id}），联系邮箱：${rsvContact}（不涉及收款）`,
+      );
+    } catch (err) {
+      setRsvNotice(formatApiError(err));
+    }
   };
 
   return (
@@ -188,7 +208,24 @@ export function PacksAndVerifyPage({ onAnnounce }: { onAnnounce: (msg: string) =
             </div>
             <Button
               variant="secondary"
-              onClick={() => setCertResult(`GET /v1/certificates/${certInput} -> 待连接后端数据库，格式校验通过`)}
+              onClick={async () => {
+                try {
+                  const res = await callGatewayWithFallback(
+                    (client) => client.verifyCertificate(certInput.trim()),
+                    () => ({
+                      valid: /^(CERT|LC)-[A-Z0-9-]+$/i.test(certInput.trim()),
+                      revoked: false,
+                      certificate_id: certInput.trim(),
+                      buyer_display: "本地格式校验（未连接后端网关）",
+                    }),
+                  );
+                  setCertResult(
+                    `GET /v1/certificates/${res.data.certificate_id} (${res.source}) -> valid=${String(res.data.valid)}, revoked=${String(res.data.revoked)}, buyer=${res.data.buyer_display}`,
+                  );
+                } catch (err) {
+                  setCertResult(formatApiError(err));
+                }
+              }}
             >
               查询 Ed25519 签名真伪
             </Button>

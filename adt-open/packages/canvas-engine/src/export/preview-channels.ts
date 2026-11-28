@@ -1,6 +1,6 @@
 import { evaluateStage, type CameraDerived } from "@adt/core";
 import type { StagePayload } from "@adt/schema";
-import { encodeDepth16Png, flipScanNetNormalRChannel, stampExplicitCornerBadgeRgba } from "./depth16-png.js";
+import { encodeDepth16Png, encodeRgbaPng, flipScanNetNormalRChannel, stampExplicitCornerBadgeRgba } from "./depth16-png.js";
 
 export type ChannelView = "clay" | "depth" | "normal" | "openpose" | "lineart";
 
@@ -227,4 +227,72 @@ export function build16BitDepthExport(
     },
   });
   return { png, width: buf.width, height: buf.height, derived: buf.derived };
+}
+
+export interface MultiChannelControlExport {
+  width: number;
+  height: number;
+  derived: CameraDerived;
+  depth16Png: Uint8Array;
+  depthMetaJson: string;
+  normalPng: Uint8Array;
+  openposePng: Uint8Array;
+  lineartPng: Uint8Array;
+  clayPng: Uint8Array;
+}
+
+/**
+ * Exports all 5 aligned control channels (16-bit inverse depth + depth_meta.json,
+ * ScanNet R-flipped normal, OpenPose skeleton, white-on-black lineart, and clay/capsule frame)
+ * stamped with GB 45438-2025 explicit corner badge and single AIGC metadata chunk.
+ */
+export function buildMultiChannelControlExport(
+  stage: StagePayload,
+  options?: { width?: number; height?: number; capsuleMode?: boolean },
+): MultiChannelControlExport {
+  const depthBuf = synthesizeControlBuffers(stage, "depth", options);
+  const normalBuf = synthesizeControlBuffers(stage, "normal", options);
+  const openposeBuf = synthesizeControlBuffers(stage, "openpose", options);
+  const lineartBuf = synthesizeControlBuffers(stage, "lineart", options);
+  const clayBuf = synthesizeControlBuffers(stage, "clay", options);
+
+  const aigcMeta = {
+    Label: "1",
+    ContentProducer: "001101110000000000000000001",
+    ProduceID: `ADT-CTRL-${stage.canvas_node_id ?? "SHOT"}`,
+  };
+
+  const depth16Png = encodeDepth16Png(depthBuf.depthFloat, depthBuf.width, depthBuf.height, {
+    nearWhite: true,
+    aigcMeta,
+  });
+  const normalPng = encodeRgbaPng(normalBuf.rgba, normalBuf.width, normalBuf.height, { aigcMeta });
+  const openposePng = encodeRgbaPng(openposeBuf.rgba, openposeBuf.width, openposeBuf.height, { aigcMeta });
+  const lineartPng = encodeRgbaPng(lineartBuf.rgba, lineartBuf.width, lineartBuf.height, { aigcMeta });
+  const clayPng = encodeRgbaPng(clayBuf.rgba, clayBuf.width, clayBuf.height, { aigcMeta });
+
+  const depthMetaJson = JSON.stringify(
+    {
+      near_m: 0.4,
+      far_m: 10.0,
+      mode: "inverse_linear",
+      capsule_mode: Boolean(options?.capsuleMode),
+      width: depthBuf.width,
+      height: depthBuf.height,
+    },
+    null,
+    2,
+  );
+
+  return {
+    width: depthBuf.width,
+    height: depthBuf.height,
+    derived: depthBuf.derived,
+    depth16Png,
+    depthMetaJson,
+    normalPng,
+    openposePng,
+    lineartPng,
+    clayPng,
+  };
 }

@@ -1,5 +1,6 @@
 import type { AdtCardEnvelope, StagePayload } from "@adt/schema";
-import type { CameraAngleEnum, CameraDerived, ShotSizeEnum } from "../shot-rules/index.js";
+import { buildCameraBasis, type CameraBasis, dot, projectPointToNDC, sub } from "../math/mat4.js";
+import { type CameraAngleEnum, type CameraDerived, resolveEffectiveGateMm, type ShotSizeEnum } from "../shot-rules/index.js";
 import { PlatformAdapterRegistry } from "./platform-adapter.js";
 import type { PlatformVocabularyMap } from "./general-map.js";
 
@@ -37,6 +38,51 @@ function classifyHorizontalViewpoint(
   if (deg <= 112.5) return { key: "profile", zh: "正侧面视角", en: "side profile view" };
   if (deg <= 157.5) return { key: "three_quarter_back", zh: "四分之三背影视角", en: "three-quarter back view" };
   return { key: "back", zh: "背面视角", en: "back view" };
+}
+
+/**
+ * Computes screen-space horizontal placement and camera-relative facing for multi-actor scenes,
+ * so orbited cameras still describe left/right and facing-toward/away accurately.
+ */
+function classifyActorScreenPlacement(
+  actor: StagePayload["actors"][number],
+  basis: CameraBasis,
+  focalMm: number,
+  effectiveMm: [number, number],
+): { sideZh: string; sideEn: string; facingZh: string; facingEn: string } {
+  const projected = projectPointToNDC(actor.transform.pos, basis, focalMm, effectiveMm);
+  const xCam = dot(sub(actor.transform.pos, basis.pos), basis.right);
+  const isLeft = projected.zCam > 0.05 ? projected.nx <= -0.12 : xCam <= -0.15;
+  const isRight = projected.zCam > 0.05 ? projected.nx >= 0.12 : xCam >= 0.15;
+  const sideZh = isLeft ? "画面左侧" : isRight ? "画面右侧" : "画面中央";
+  const sideEn = isLeft ? "on the left" : isRight ? "on the right" : "at the center";
+
+  const rad = ((actor.transform.rot_y_deg ?? 0) * Math.PI) / 180;
+  const actorFwdX = Math.sin(rad);
+  const actorFwdZ = Math.cos(rad);
+  const toCamX = basis.pos[0] - actor.transform.pos[0];
+  const toCamZ = basis.pos[2] - actor.transform.pos[2];
+  const toCamLen = Math.hypot(toCamX, toCamZ);
+  const dirX = toCamLen > 1e-4 ? toCamX / toCamLen : -basis.fwd[0];
+  const dirZ = toCamLen > 1e-4 ? toCamZ / toCamLen : -basis.fwd[2];
+
+  const cosToCam = Math.max(-1, Math.min(1, actorFwdX * dirX + actorFwdZ * dirZ));
+  const angleToCamDeg = (Math.acos(cosToCam) * 180) / Math.PI;
+  const cosRight = actorFwdX * basis.right[0] + actorFwdZ * basis.right[2];
+
+  let facingZh = "正面朝向";
+  let facingEn = "facing camera";
+  if (angleToCamDeg >= 135) {
+    facingZh = "背向镜头";
+    facingEn = "facing away";
+  } else if (angleToCamDeg > 15 && cosRight > 0) {
+    facingZh = "向右微侧";
+    facingEn = "angled right";
+  } else if (angleToCamDeg > 15 && cosRight < 0) {
+    facingZh = "向左微侧";
+    facingEn = "angled left";
+  }
+  return { sideZh, sideEn, facingZh, facingEn };
 }
 
 export function compileStagePrompt(
@@ -152,6 +198,12 @@ export function compileStagePrompt(
         };
 
   const isMultiActor = stage.actors.length > 1;
+  const basis0 = buildCameraBasis(k0.pos, k0.look_at, k0.roll_deg);
+  const effectiveMm0 = resolveEffectiveGateMm(
+    stage.camera.gate.sensor_mm,
+    stage.camera.gate.fit,
+    stage.camera.gate.effective_mm,
+  );
   const subjPartsZh: string[] = [];
   const subjPartsEn: string[] = [];
   for (const actor of stage.actors) {
@@ -190,14 +242,12 @@ export function compileStagePrompt(
     let spatialZh = "";
     let spatialEn = "";
     if (isMultiActor) {
-      const px = actor.transform.pos[0];
-      const rot = actor.transform.rot_y_deg ?? 0;
-      const sideZh = px <= -0.15 ? "画面左侧" : px >= 0.15 ? "画面右侧" : "画面中央";
-      const sideEn = px <= -0.15 ? "on the left" : px >= 0.15 ? "on the right" : "at the center";
-      const facingZh =
-        Math.abs(rot) >= 135 ? "背向镜头" : rot > 15 ? "向右微侧" : rot < -15 ? "向左微侧" : "正面朝向";
-      const facingEn =
-        Math.abs(rot) >= 135 ? "facing away" : rot > 15 ? "angled right" : rot < -15 ? "angled left" : "facing camera";
+      const { sideZh, sideEn, facingZh, facingEn } = classifyActorScreenPlacement(
+        actor,
+        basis0,
+        k0.focal_mm,
+        effectiveMm0,
+      );
       spatialZh = `${sideZh}${facingZh}的`;
       spatialEn = `positioned ${sideEn} (${facingEn}), `;
     }

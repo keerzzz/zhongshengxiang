@@ -14,6 +14,8 @@ import {
   StudioDockToolbar,
   addShotWithPreset,
   appendShotToChainTail,
+  buildMultiChannelControlZip,
+  buildOtioTimelineJson,
   buildSequenceExportBundle,
   buildSkillPackBundle,
   cn,
@@ -438,5 +440,25 @@ describe("@adt/studio-ui", () => {
 
     expect(parseStoryboardProjectJson("null", validateStage).ok).toBe(false);
     expect(() => addShotWithPreset([], "blank_detached")).toThrow();
+
+    const otio = JSON.parse(
+      buildOtioTimelineJson(
+        [{ id: "shot_01", code: "S01", position: { x: 40, y: 120 }, stage: makeDummyStage("shot_01", []) }],
+        ["shot_01"],
+        "unit-otio",
+      ),
+    ) as { OTIO_SCHEMA: string; tracks: { children: Array<{ children: Array<{ name: string }> }> } };
+    expect(otio.OTIO_SCHEMA).toBe("Timeline.1");
+    expect(otio.tracks.children[0].children[0].name).toBe("S01");
+
+    const mcZip = buildMultiChannelControlZip(
+      [{ id: "shot_01", code: "S01", position: { x: 40, y: 120 }, stage: makeDummyStage("shot_01", []) }],
+      ["shot_01"],
+      { projectTitle: "unit-5ch", capsuleMode: false },
+    );
+    expect(mcZip.zipBytes[0]).toBe(0x50);
+    expect(mcZip.zipBytes[1]).toBe(0x4b);
+    expect(mcZip.filePaths).toContain("unit-5ch/controls/S01/normal_scannet.png");
+    expect(mcZip.filePaths).toContain("unit-5ch/timeline.otio");
   });
 });

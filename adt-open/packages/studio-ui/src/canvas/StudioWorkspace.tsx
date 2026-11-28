@@ -103,6 +103,9 @@ export interface StudioWorkspaceProps {
   onExport: () => void;
   onExportSequence?: (timelineIds: string[]) => void;
   onExportSkill?: (timelineIds: string[]) => void;
+  onExportMultiChannel?: (timelineIds: string[]) => void;
+  onExportOtio?: (timelineIds: string[]) => void;
+  onExportMp4?: (timelineIds: string[]) => void;
   onExportProject?: (timelineIds: string[]) => void;
   onImportProject?: (file: File | undefined) => void;
   onCopyPrompt: () => void;
@@ -218,6 +221,9 @@ export function StudioWorkspace({
   onExport,
   onExportSequence,
   onExportSkill,
+  onExportMultiChannel,
+  onExportOtio,
+  onExportMp4,
   onExportProject,
   onImportProject,
   onCopyPrompt,
@@ -1228,16 +1234,59 @@ export function StudioWorkspace({
                   />
                 ))}
               </div>
-              <div className="inline-flex items-center gap-1.5">
+              <div className="inline-flex flex-wrap items-center gap-1.5">
                 <Button
                   size="sm"
                   variant="secondary"
-                  className="h-7 px-2.5 text-[11px]"
+                  className="h-7 px-2 text-[11px]"
                   onClick={handleCopySequencePrompt}
                 >
                   <Copy className="h-3 w-3" aria-hidden="true" />
                   总提示词
                 </Button>
+                {onExportMultiChannel && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 px-2 text-[11px]"
+                    data-testid="btn-export-multichannel"
+                    onClick={() => {
+                      setIsPlaying(false);
+                      onExportMultiChannel(timelineIds);
+                    }}
+                  >
+                    <Layers className="h-3 w-3" aria-hidden="true" />
+                    5通道ZIP
+                  </Button>
+                )}
+                {onExportOtio && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 px-2 text-[11px]"
+                    data-testid="btn-export-otio"
+                    onClick={() => {
+                      setIsPlaying(false);
+                      onExportOtio(timelineIds);
+                    }}
+                  >
+                    .otio
+                  </Button>
+                )}
+                {onExportMp4 && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 px-2 text-[11px]"
+                    data-testid="btn-export-mp4"
+                    onClick={() => {
+                      setIsPlaying(false);
+                      onExportMp4(timelineIds);
+                    }}
+                  >
+                    白模MP4
+                  </Button>
+                )}
                 <Button
                   size="sm"
                   variant="default"
@@ -1246,7 +1295,7 @@ export function StudioWorkspace({
                   onClick={handleTriggerSequenceExport}
                 >
                   <Download className="h-3 w-3" aria-hidden="true" />
-                  按序列导出全片包
+                  序列全片包
                 </Button>
               </div>
             </div>

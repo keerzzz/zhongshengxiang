@@ -4,7 +4,9 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { AdtApiProblemError } from "@adt/api-client";
 import { compileStagePrompt, evaluateStage, runPreflight } from "@adt/core";
+import { callGatewayWithFallback, formatApiError } from "../src/lib/api.js";
 import { COMMERCIAL_PLATFORM_MAP_2026_11 } from "@adt/platform-maps";
 import { validateCard } from "@adt/schema";
 import { describe, expect, it } from "vitest";
@@ -58,6 +60,19 @@ describe("@adt/web commercial portal", () => {
     });
     expect(homePrompt.zh).toContain("固定机位");
     expect(homePrompt.zh).not.toContain("拉远");
+
+    const lockedOut = compileStagePrompt(
+      { ...stage, prompt_locks: { camera: true } },
+      derived,
+      COMMERCIAL_ASSETS_BY_ID,
+      {
+        platform: "kling",
+        vocabularyMap: COMMERCIAL_PLATFORM_MAP_2026_11,
+        lockedSegments: { camera: { zh: "锁定机位测试", en: "locked camera test" } },
+      },
+    );
+    expect(lockedOut.zh).toContain("锁定机位测试");
+    expect(lockedOut.en).toContain("locked camera test");
   });
 
   it("builds production bundle cleanly and renders in real headless Chrome", async () => {
@@ -139,4 +154,22 @@ describe("@adt/web commercial portal", () => {
       fs.rmSync(tmpProfile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   }, 60000);
+
+  it("falls back cleanly when no gateway URL is configured and formats RFC 9457 errors", async () => {
+    const res = await callGatewayWithFallback(
+      async () => ({ ok: true }),
+      () => ({ ok: false, mode: "offline-sim" }),
+    );
+    expect(res.source).toBe("offline-sim");
+    expect(res.data).toEqual({ ok: false, mode: "offline-sim" });
+
+    const err = new AdtApiProblemError({
+      type: "biometric-forbidden",
+      title: "Facial Biometric Extraction Forbidden",
+      status: 422,
+      detail: "RSK-BIO-01 prohibits extracting facial identity vectors.",
+      rule_code: "BIO_ERR_FACE_EMBEDDING_FORBIDDEN",
+    });
+    expect(formatApiError(err)).toContain("[BIO_ERR_FACE_EMBEDDING_FORBIDDEN]");
+  });
 });

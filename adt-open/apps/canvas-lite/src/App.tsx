@@ -1,4 +1,4 @@
-import { decodeDepth16Pixels, type ChannelView } from "@adt/canvas-engine";
+import { decodeDepth16Pixels, exportWhiteboxMp4, type ChannelView } from "@adt/canvas-engine";
 import { compileStagePrompt, evaluateStage, exportRealEstate10k, runPreflight } from "@adt/core";
 import { type AdtCardEnvelope, type StagePayload, validateStage } from "@adt/schema";
 import {
@@ -12,10 +12,13 @@ import {
   StudioWorkspace,
   ThemeToggle,
   appendShotToChainTail,
+  buildMultiChannelControlZip,
+  buildOtioTimelineJson,
   buildSkillPackBundle,
   deriveActorVisualMetas,
   parseStoryboardProjectJson,
   serializeStoryboardProject,
+  triggerBinaryDownload,
   triggerSkillPackDownload,
   useStudioTheme,
   type StoryboardShotItem,
@@ -276,6 +279,51 @@ export function App() {
     );
   };
 
+  const handleExportMultiChannel = (timelineIds: string[]) => {
+    if (!preflight.ok) {
+      setImportError("合规预检未通过，禁止导出 5 通道控制图包");
+      return;
+    }
+    setImportError(null);
+    const zip = buildMultiChannelControlZip(shots, timelineIds, {
+      projectTitle: "adt-canvas-lite-controls",
+      capsuleMode,
+      assetsById: ASSETS_BY_ID,
+      compileShotPrompt: (shotItem) =>
+        compileStagePrompt(shotItem.stage, evaluateStage(shotItem.stage), ASSETS_BY_ID, {
+          platform: "general",
+          capsuleMode,
+          note: shotItem.note,
+        }),
+    });
+    triggerBinaryDownload(zip.zipBytes, "adt-canvas-lite-5ch.zip", "application/zip");
+    setSkillToast(`已导出 ${zip.clipCount} 镜 5 通道控制图包（16-bit 深度 + ScanNet 法线 + OpenPose + 线稿 + 白模 + .otio）。`);
+  };
+
+  const handleExportOtio = (timelineIds: string[]) => {
+    const otioJson = buildOtioTimelineJson(shots, timelineIds, "adt-canvas-lite-sequence");
+    triggerBinaryDownload(otioJson, "adt-canvas-lite-sequence.otio", "application/json");
+    setSkillToast("已导出 OpenTimelineIO 时间线（adt-canvas-lite-sequence.otio）。");
+  };
+
+  const handleExportMp4 = async (timelineIds: string[]) => {
+    if (!preflight.ok) {
+      setImportError("合规预检未通过，禁止导出白模 MP4");
+      return;
+    }
+    setImportError(null);
+    const targetShot = shots.find((s) => s.id === (timelineIds[0] ?? activeShotId)) ?? shots[0];
+    const res = await exportWhiteboxMp4(targetShot?.stage ?? stage, { capsuleMode });
+    if (res.ok && res.mp4) {
+      triggerBinaryDownload(
+        res.mp4,
+        `${targetShot?.code ?? "S01"}-${capsuleMode ? "whitebox_capsule" : "whitebox_clay"}.mp4`,
+        "video/mp4",
+      );
+    }
+    setSkillToast(res.message);
+  };
+
   const handleImportProjectJson = async (file: File | undefined) => {
     if (!file) return;
     setImportError(null);
@@ -405,6 +453,9 @@ export function App() {
             exportLabel="导出真 16-bit 深度 PNG"
             onExport={handleOpen16BitExport}
             onExportSkill={handleExportSkillPackage}
+            onExportMultiChannel={handleExportMultiChannel}
+            onExportOtio={handleExportOtio}
+            onExportMp4={handleExportMp4}
             onExportProject={handleExportProjectJson}
             onImportProject={handleImportProjectJson}
             onCopyPrompt={() => navigator.clipboard?.writeText(compiledPrompt.zh)}

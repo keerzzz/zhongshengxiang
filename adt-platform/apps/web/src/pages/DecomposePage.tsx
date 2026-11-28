@@ -1,18 +1,154 @@
 import { Badge, Button, Card, CardContent, CardHeader, CardTitle } from "@adt/studio-ui";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type DragEvent, type FormEvent, useEffect, useRef, useState } from "react";
+import { callGatewayWithFallback, formatApiError } from "../lib/api.js";
 
 export interface DecomposePageProps {
   onSendToStudio: (charId: string) => void;
   onAnnounce: (msg: string) => void;
 }
 
+interface DecomposeResultState {
+  jobId: string;
+  visibility: string;
+  privacyDowngraded: boolean;
+  retainedModalities: string[];
+  source: "gateway" | "offline-sim";
+}
+
+function drawLayeredPreviewCanvas(
+  canvas: HTMLCanvasElement,
+  privacyDowngraded: boolean,
+  sourceImage: HTMLImageElement | null,
+): void {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  // Dark stage backdrop
+  ctx.fillStyle = "#111827";
+  ctx.fillRect(0, 0, w, h);
+
+  const paneW = Math.floor((w - 24) / 3);
+  const paneH = h - 36;
+  const titles = privacyDowngraded
+    ? ["RGBA 切层 (已丢弃)", "133点 2D/3D 骨架", "16-bit 深度反推"]
+    : ["前景/背景 RGBA 层", "133点 2D/3D 骨架", "16-bit 深度与焦段"];
+
+  for (let i = 0; i < 3; i++) {
+    const x = 6 + i * (paneW + 6);
+    const y = 26;
+    ctx.fillStyle = "#1f2937";
+    ctx.fillRect(x, y, paneW, paneH);
+    ctx.strokeStyle = "#334155";
+    ctx.strokeRect(x, y, paneW, paneH);
+
+    ctx.fillStyle = "#cbd5e1";
+    ctx.font = "600 11px sans-serif";
+    ctx.fillText(titles[i], x + 4, 17);
+
+    if (i === 0) {
+      if (privacyDowngraded) {
+        ctx.fillStyle = "#ef4444";
+        ctx.font = "600 11px sans-serif";
+        ctx.fillText("RSK-BIO-01 零像素保留", x + 12, y + paneH / 2 - 4);
+        ctx.fillStyle = "#94a3b8";
+        ctx.font = "10px sans-serif";
+        ctx.fillText("疑似未成年：仅保留几何", x + 10, y + paneH / 2 + 14);
+      } else if (sourceImage) {
+        ctx.drawImage(sourceImage, x + 4, y + 4, paneW - 8, paneH - 8);
+        ctx.strokeStyle = "#22d3ee";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x + 14, y + 14, paneW - 28, paneH - 28);
+        ctx.lineWidth = 1;
+      } else {
+        ctx.fillStyle = "#0ea5e9";
+        ctx.fillRect(x + 16, y + 20, paneW - 32, paneH - 40);
+        ctx.fillStyle = "#e0f2fe";
+        ctx.font = "11px sans-serif";
+        ctx.fillText("FG / BG RGBA", x + 28, y + paneH / 2);
+      }
+    } else if (i === 1) {
+      const cx = x + paneW / 2;
+      const top = y + 24;
+      ctx.strokeStyle = "#34d399";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(cx, top + 12, 10, 0, Math.PI * 2);
+      ctx.moveTo(cx, top + 22);
+      ctx.lineTo(cx, top + 68);
+      ctx.moveTo(cx - 24, top + 36);
+      ctx.lineTo(cx + 24, top + 36);
+      ctx.moveTo(cx, top + 68);
+      ctx.lineTo(cx - 16, top + 106);
+      ctx.moveTo(cx, top + 68);
+      ctx.lineTo(cx + 16, top + 106);
+      ctx.stroke();
+      ctx.lineWidth = 1;
+    } else {
+      const grad = ctx.createLinearGradient(x, y, x, y + paneH);
+      grad.addColorStop(0, "#f8fafc");
+      grad.addColorStop(1, "#0f172a");
+      ctx.fillStyle = grad;
+      ctx.fillRect(x + 12, y + 12, paneW - 24, paneH - 24);
+      ctx.fillStyle = "#0f172a";
+      ctx.font = "10px monospace";
+      ctx.fillText("f≈38mm · MWS", x + 16, y + 28);
+    }
+  }
+}
+
 export function DecomposePage({ onSendToStudio, onAnnounce }: DecomposePageProps) {
   const [decomposeUri, setDecomposeUri] = useState("ref://storyboard/tea_house_sample.png");
+  const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
   const [decomposeConsent, setDecomposeConsent] = useState(false);
   const [decomposeSuspectedMinor, setDecomposeSuspectedMinor] = useState(false);
   const [decomposeStep, setDecomposeStep] = useState(0);
   const [decomposeStatusMsg, setDecomposeStatusMsg] = useState<string | null>(null);
+  const [decomposeErrorMsg, setDecomposeErrorMsg] = useState<string | null>(null);
+  const [resultState, setResultState] = useState<DecomposeResultState | null>(null);
   const formRef = useRef<HTMLFormElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (localPreviewUrl) URL.revokeObjectURL(localPreviewUrl);
+    };
+  }, [localPreviewUrl]);
+
+  useEffect(() => {
+    if (decomposeStep !== 5 || !resultState || !canvasRef.current) return;
+    const canvas = canvasRef.current;
+    if (!localPreviewUrl || resultState.privacyDowngraded) {
+      drawLayeredPreviewCanvas(canvas, resultState.privacyDowngraded, null);
+      return;
+    }
+    const img = new Image();
+    img.onload = () => drawLayeredPreviewCanvas(canvas, false, img);
+    img.onerror = () => drawLayeredPreviewCanvas(canvas, false, null);
+    img.src = localPreviewUrl;
+  }, [decomposeStep, resultState, localPreviewUrl]);
+
+  const handleSelectedFile = (file: File | undefined) => {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setDecomposeErrorMsg("仅支持 PNG / JPEG / WebP 图片文件。");
+      return;
+    }
+    setDecomposeErrorMsg(null);
+    if (localPreviewUrl) URL.revokeObjectURL(localPreviewUrl);
+    setLocalPreviewUrl(URL.createObjectURL(file));
+    setDecomposeUri(`local://file/${file.name}`);
+    onAnnounce(`已载入本地参考图 ${file.name}`);
+  };
+
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragging(false);
+    handleSelectedFile(e.dataTransfer.files?.[0]);
+  };
 
   const syncFieldAria = (el: HTMLInputElement | HTMLSelectElement, announce = false) => {
     const valid = el.validity.valid;
@@ -42,7 +178,7 @@ export function DecomposePage({ onSendToStudio, onAnnounce }: DecomposePageProps
     });
   }, []);
 
-  const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = e.currentTarget;
     if (!form.checkValidity()) {
@@ -51,12 +187,46 @@ export function DecomposePage({ onSendToStudio, onAnnounce }: DecomposePageProps
       firstInvalid?.focus();
       return;
     }
-    setDecomposeStep(5);
-    setDecomposeStatusMsg(
-      decomposeSuspectedMinor
-        ? "已完成（隐私降级模式 privacy_downgraded=true）：已丢弃全部彩色 RGBA 切层与外貌文本，仅输出匿名 133 点 2D/3D 骨架与 16-bit 深度。"
-        : "已完成私有化拆解（visibility=private，30天保留期）：已生成前景/背景 RGBA 层、VRM 摆姿及 adt_core 反推机位参数。",
-    );
+
+    setDecomposeErrorMsg(null);
+    setDecomposeStep(2);
+
+    try {
+      const res = await callGatewayWithFallback(
+        (client) =>
+          client.submitDecompose({
+            consent_declared: decomposeConsent,
+            suspected_minor: decomposeSuspectedMinor,
+            content_safe: true,
+          }),
+        () => ({
+          job_id: `dec_local_${Date.now().toString(36)}`,
+          status: "queued",
+          visibility: "private",
+          privacy_downgraded: decomposeSuspectedMinor,
+          retained_modalities: decomposeSuspectedMinor
+            ? ["skeleton_2d_133", "skeleton_3d_vrm", "depth_16bit"]
+            : ["rgba_layers", "skeleton_2d_133", "skeleton_3d_vrm", "depth_16bit", "camera_derived"],
+        }),
+      );
+
+      setDecomposeStep(5);
+      setResultState({
+        jobId: res.data.job_id,
+        visibility: res.data.visibility,
+        privacyDowngraded: res.data.privacy_downgraded,
+        retainedModalities: res.data.retained_modalities,
+        source: res.source,
+      });
+      setDecomposeStatusMsg(
+        res.data.privacy_downgraded
+          ? `已完成（${res.source} · job=${res.data.job_id} · privacy_downgraded=true）：已丢弃全部彩色 RGBA 切层与外貌文本，仅输出匿名 133 点 2D/3D 骨架与 16-bit 深度。`
+          : `已完成私有化拆解（${res.source} · job=${res.data.job_id} · visibility=${res.data.visibility}，30天保留期）：已生成前景/背景 RGBA 层、VRM 摆姿及 adt_core 反推机位参数。`,
+      );
+    } catch (err) {
+      setDecomposeStep(0);
+      setDecomposeErrorMsg(formatApiError(err));
+    }
   };
 
   return (
@@ -74,6 +244,48 @@ export function DecomposePage({ onSendToStudio, onAnnounce }: DecomposePageProps
 
         <CardContent>
           <form ref={formRef} noValidate onSubmit={handleSubmit} className="grid gap-4">
+            <div
+              data-testid="decompose-dropzone"
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragging(true);
+              }}
+              onDragLeave={() => setIsDragging(false)}
+              onDrop={handleDrop}
+              className={`rounded-lg border-2 border-dashed p-4 text-xs transition-colors ${
+                isDragging ? "border-primary bg-primary/10" : "border-border bg-secondary/20"
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <p className="font-medium text-foreground m-0">拖拽本地参考图到此处，或选择 PNG / JPEG / WebP</p>
+                  <p className="text-muted-foreground m-0">
+                    仅在浏览器本地生成预览与脱敏请求，绝不提取/上传人脸身份向量。
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-2 cursor-pointer rounded-md border border-input bg-background px-3 py-1.5 text-xs font-medium hover:bg-accent">
+                  <span>选择本地图片</span>
+                  <input
+                    data-testid="decompose-file-input"
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    className="sr-only"
+                    onChange={(e) => handleSelectedFile(e.target.files?.[0])}
+                  />
+                </label>
+              </div>
+              {localPreviewUrl && (
+                <div className="mt-3 flex items-center gap-3">
+                  <img
+                    src={localPreviewUrl}
+                    alt="本地参考图预览"
+                    className="h-20 w-auto rounded border border-border object-cover"
+                  />
+                  <span className="font-mono text-xs text-muted-foreground">{decomposeUri}</span>
+                </div>
+              )}
+            </div>
+
             <div className="grid gap-1.5">
               <label htmlFor="decompose-uri" className="text-sm font-medium">
                 参考图来源标识 / 本地文件 URI
@@ -163,10 +375,37 @@ export function DecomposePage({ onSendToStudio, onAnnounce }: DecomposePageProps
               )}
             </div>
 
+            {decomposeErrorMsg && (
+              <p role="alert" className="text-xs text-destructive m-0">
+                {decomposeErrorMsg}
+              </p>
+            )}
+
             {decomposeStatusMsg && (
               <p role="status" className="text-xs text-muted-foreground m-0" data-testid="decompose-status">
                 {decomposeStatusMsg}
               </p>
+            )}
+
+            {decomposeStep === 5 && resultState && (
+              <div className="rounded-lg border border-border bg-secondary/30 p-3 grid gap-2.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs font-medium">保留模态：</span>
+                  {resultState.retainedModalities.map((mod) => (
+                    <Badge key={mod} variant="secondary">
+                      {mod}
+                    </Badge>
+                  ))}
+                </div>
+                <canvas
+                  ref={canvasRef}
+                  width={540}
+                  height={180}
+                  data-testid="decompose-layer-preview"
+                  aria-label="参考图拆解分层结果预览"
+                  className="w-full max-w-[540px] rounded border border-border"
+                />
+              </div>
             )}
           </form>
         </CardContent>

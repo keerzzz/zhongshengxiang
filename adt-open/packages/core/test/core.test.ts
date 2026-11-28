@@ -298,5 +298,31 @@ describe("@adt/core prompt compiler, compliance, trajectory & shortcode", () => 
     expect(skillMd).toContain("Timeline Storyboard Shots");
     expect(skillMd).toContain("MWS");
     expect(buildCatalogCsv([xiaomanCard])).toContain(`LOCK-${xiaomanCard.short_code}`);
+
+    // Camera-relative multi-actor placement: camera orbits to +X side looking toward (0, 1.0, -2)
+    // Actor A at (0, 0, -1.5) is on camera-left; Actor B at (0, 0, -2.5) is on camera-right.
+    const orbitedMultiStage: StagePayload = {
+      ...propStage,
+      actors: [
+        { ...propStage.actors[0], transform: { pos: [0, 0, -1.5], rot_y_deg: 90, scale: 1 } },
+        { ...propStage.actors[1], transform: { pos: [0, 0, -2.5], rot_y_deg: -90, scale: 1 } },
+      ],
+      camera: {
+        ...propStage.camera,
+        keyframes: [
+          { t_s: 0, pos: [2.6, 1.0, -2.0], look_at: [0, 1.0, -2.0], focal_mm: 35, roll_deg: 0 },
+          { t_s: 5, pos: [2.6, 1.0, -2.0], look_at: [0, 1.0, -2.0], focal_mm: 35, roll_deg: 0 },
+        ],
+      },
+    };
+    const orbitedDerived = evaluateStage(orbitedMultiStage);
+    const orbitedPrompt = compileStagePrompt(orbitedMultiStage, orbitedDerived, {
+      [xiaomanCard.id]: xiaomanCard,
+      [sceneCard.id]: sceneCard,
+    });
+    expect(orbitedPrompt.zh).toContain("画面左侧正面朝向的");
+    expect(orbitedPrompt.zh).toContain("画面右侧背向镜头的");
+    expect(orbitedPrompt.en).toContain("positioned on the left (facing camera)");
+    expect(orbitedPrompt.en).toContain("positioned on the right (facing away)");
   });
 });

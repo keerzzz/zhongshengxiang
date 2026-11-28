@@ -1,9 +1,72 @@
 import { Badge, Button, Card, CardContent, CardHeader, CardTitle } from "@adt/studio-ui";
 import { useState } from "react";
+import {
+  callGatewayWithFallback,
+  formatApiError,
+  getApiConnectionSettings,
+  saveApiConnectionSettings,
+} from "../lib/api.js";
 
 export function DeveloperPage() {
+  const initial = getApiConnectionSettings();
+  const [baseUrl, setBaseUrl] = useState(initial.baseUrl);
+  const [apiKey, setApiKey] = useState(initial.apiKey);
+  const [probeStatus, setProbeStatus] = useState<string | null>(null);
+
+  const handleSaveAndProbe = async () => {
+    saveApiConnectionSettings({ baseUrl, apiKey, token: initial.token });
+    try {
+      const res = await callGatewayWithFallback(
+        (client) => client.getUsage(),
+        () => ({ key: { prefix: "adt_live_8F2k****", mode: "offline-sim", remaining: 4980 } }),
+      );
+      setProbeStatus(
+        res.source === "gateway"
+          ? `已连接网关 GET /v1/usage：${JSON.stringify(res.data.key)}`
+          : `已保存网关地址（当前使用本地模拟：${res.fallbackReason}）`,
+      );
+    } catch (err) {
+      setProbeStatus(formatApiError(err));
+    }
+  };
+
   return (
-    <div className="mx-auto max-w-[1100px] px-4 sm:px-6 py-6">
+    <div className="mx-auto max-w-[1100px] px-4 sm:px-6 py-6 grid gap-5">
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">网关连接配置（@adt/api-client）</CardTitle>
+        </CardHeader>
+        <CardContent className="grid gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <label className="grid gap-1 text-xs">
+              <span className="font-medium">Directus v1-gateway Base URL</span>
+              <input
+                type="url"
+                value={baseUrl}
+                placeholder="http://127.0.0.1:8055"
+                onChange={(e) => setBaseUrl(e.target.value)}
+                className="rounded-lg border border-input bg-background px-3 py-1.5 text-sm text-foreground font-mono"
+              />
+            </label>
+            <label className="grid gap-1 text-xs">
+              <span className="font-medium">X-API-Key（可选，仅存当前浏览器）</span>
+              <input
+                type="password"
+                value={apiKey}
+                placeholder="adt_test_..."
+                onChange={(e) => setApiKey(e.target.value)}
+                className="rounded-lg border border-input bg-background px-3 py-1.5 text-sm text-foreground font-mono"
+              />
+            </label>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button size="sm" variant="secondary" onClick={handleSaveAndProbe}>
+              保存并探测 GET /v1/usage
+            </Button>
+            {probeStatus && <span className="text-xs text-muted-foreground">{probeStatus}</span>}
+          </div>
+        </CardContent>
+      </Card>
       <Card>
         <CardHeader>
           <CardTitle className="text-base">开发者 API 中心与 Directus 质检状态总览</CardTitle>
@@ -100,9 +163,24 @@ export function AdminQcPage() {
               </p>
               <Button
                 variant="destructive"
-                onClick={() => {
-                  setComplaintStatus("upheld_takedown");
-                  setQcDecisionNote("投诉成立：已触发 adt-asset-lifecycle 下架主库条目并刷新 CDN 缓存");
+                onClick={async () => {
+                  try {
+                    const res = await callGatewayWithFallback(
+                      (client) =>
+                        client.submitComplaint({
+                          reporter_contact: "qc-admin@adt.local",
+                          target_asset_id: "adt:private:cmp-20261128-01:1",
+                          reason: "upheld_takedown",
+                        }),
+                      () => ({ complaint_id: "CMP-20261128-01", status: "upheld_takedown", sla_hours: 48 }),
+                    );
+                    setComplaintStatus("upheld_takedown");
+                    setQcDecisionNote(
+                      `投诉成立（${res.source} · ${res.data.complaint_id} · SLA=${res.data.sla_hours}h）：已触发 adt-asset-lifecycle 下架主库条目并刷新 CDN 缓存`,
+                    );
+                  } catch (err) {
+                    setQcDecisionNote(formatApiError(err));
+                  }
                 }}
               >
                 执行 upheld_takedown 立即下架
