@@ -163,7 +163,7 @@ z-0   [全屏 @xyflow/react 点阵无限画布: 节点含缩略图/时长/剧情
 - `pnpm --dir adt-open build && typecheck && test` 与 `pnpm --dir adt-platform build && typecheck && test`：全量通过（含真实 Headless Chrome 渲染断言）；
 - Chrome DevTools 实测：`WebGL` 3D 渲染正常、`React Flow` 暗色节点一致、`0` 未捕获 Console Error。
 
-### 审批通过后待联动的协议与文档清单（当前尚未修改以下文件）
+### 已联动的协议与文档清单
 1. [AGENTS.md](file:///home/keer/workspace/zhongshengxiang/AGENTS.md) —— 加入 `DESIGN.md` 至唯一文档真源索引，并对齐双仓前端栈基线（`@adt/studio-ui` + `@xyflow/react` + `three`）；
 2. [docs/01_协议规范_ADT与智能体协议.md](file:///home/keer/workspace/zhongshengxiang/docs/01_协议规范_ADT与智能体协议.md) —— 关联 FOV、ScanNet 法线与 3D 视口展示契约；
 3. [docs/02_系统架构设计_v2.md](file:///home/keer/workspace/zhongshengxiang/docs/02_系统架构设计_v2.md) —— 更新前端包关系与 4 层画布拓扑；

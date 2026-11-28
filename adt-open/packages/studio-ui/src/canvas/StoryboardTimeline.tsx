@@ -196,6 +196,12 @@ export function StoryboardTimeline({
     window.addEventListener("mouseup", onUp);
   };
 
+  useEffect(() => {
+    return () => {
+      panRef.current = null;
+    };
+  }, []);
+
   const handleTrackDragOver = (e: DragEvent<HTMLDivElement>) => {
     const types = Array.from(e.dataTransfer.types);
     if (types.includes(MIME_SHOT) || types.includes(MIME_CLIP) || types.includes("text/plain")) {
@@ -212,8 +218,11 @@ export function StoryboardTimeline({
     const clipRaw = e.dataTransfer.getData(MIME_CLIP);
     if (clipRaw !== "") {
       const fromIdx = Number(clipRaw);
-      if (Number.isInteger(fromIdx) && typeof targetIndex === "number" && fromIdx !== targetIndex) {
-        onReorderClip(fromIdx, targetIndex);
+      if (Number.isInteger(fromIdx) && typeof targetIndex === "number" && segments.length > 0) {
+        const clampedTarget = Math.min(Math.max(0, targetIndex), segments.length - 1);
+        if (fromIdx !== clampedTarget) {
+          onReorderClip(fromIdx, clampedTarget);
+        }
       }
       return;
     }

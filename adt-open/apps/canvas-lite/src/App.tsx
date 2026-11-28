@@ -12,9 +12,11 @@ import {
   StudioWorkspace,
   ThemeToggle,
   appendShotToChainTail,
+  buildSkillPackBundle,
   deriveActorVisualMetas,
   parseStoryboardProjectJson,
   serializeStoryboardProject,
+  triggerSkillPackDownload,
   useStudioTheme,
   type StoryboardShotItem,
 } from "@adt/studio-ui";
@@ -64,6 +66,7 @@ export function App() {
   const [showSafeArea, setShowSafeArea] = useState(true);
   const [activeActorSlot, setActiveActorSlot] = useState<number>(0);
   const [importError, setImportError] = useState<string | null>(null);
+  const [skillToast, setSkillToast] = useState<string | null>(null);
   const [exportReport, setExportReport] = useState<{
     byteLength: number;
     bitDepth: number;
@@ -152,16 +155,30 @@ export function App() {
     const card = ASSETS_BY_ID[charId];
     const targetIsMinor = Boolean(card && MINOR_BANDS.has(card.subject.age_band));
     updateActiveStage((prev) => {
-      const targetActor = prev.actors[slotIdx] ?? prev.actors[0];
-      const currentOutfit = targetActor?.outfit ? ASSETS_BY_ID[targetActor.outfit] : undefined;
-      const safeOutfit =
-        currentOutfit && isMinorSafeCandidate(currentOutfit, targetIsMinor)
-          ? currentOutfit.id
-          : "adt:outfit:daily-sweater-01:1";
+      const stageHasMinor =
+        targetIsMinor ||
+        prev.actors.some((a, idx) => {
+          if (idx === slotIdx) return false;
+          const c = a.character ? ASSETS_BY_ID[a.character] : undefined;
+          return Boolean(c && MINOR_BANDS.has(c.subject.age_band));
+        });
+      const sanitizeActor = (a: StagePayload["actors"][number]) => {
+        const curOutfit = a.outfit ? ASSETS_BY_ID[a.outfit] : undefined;
+        const curPose = a.pose ? ASSETS_BY_ID[a.pose] : undefined;
+        const curMotion = a.motion?.id ? ASSETS_BY_ID[a.motion.id] : undefined;
+        const curExpr = a.expression ? ASSETS_BY_ID[a.expression] : undefined;
+        return {
+          ...a,
+          outfit: curOutfit && isMinorSafeCandidate(curOutfit, stageHasMinor) ? curOutfit.id : "adt:outfit:daily-sweater-01:1",
+          pose: curPose && isMinorSafeCandidate(curPose, stageHasMinor) ? curPose.id : "adt:pose:standing-idle:1",
+          motion: curMotion && !isMinorSafeCandidate(curMotion, stageHasMinor) ? null : a.motion,
+          expression: curExpr && !isMinorSafeCandidate(curExpr, stageHasMinor) ? null : a.expression,
+        };
+      };
       return {
         ...prev,
         actors: prev.actors.map((a, idx) =>
-          idx === slotIdx ? { ...a, character: charId, body: bodyId, outfit: safeOutfit } : a,
+          sanitizeActor(idx === slotIdx ? { ...a, character: charId, body: bodyId } : a),
         ),
       };
     });
@@ -199,6 +216,11 @@ export function App() {
   };
 
   const handleOpen16BitExport = () => {
+    if (!preflight.ok) {
+      setImportError("合规预检未通过，禁止导出 16-bit 控制图");
+      return;
+    }
+    setImportError(null);
     const exported = build16BitDepthExport(stage, { capsuleMode });
     const readback = decodeDepth16Pixels(exported.png);
     const traj = exportRealEstate10k(stage.camera, { target: "wan_fun" }).split("\n");
@@ -215,6 +237,12 @@ export function App() {
     exportDialogRef.current?.showModal();
   };
 
+  useEffect(() => {
+    return () => {
+      if (exportReport?.downloadUrl) URL.revokeObjectURL(exportReport.downloadUrl);
+    };
+  }, [exportReport?.downloadUrl]);
+
   const handleExportProjectJson = (timelineIds?: string[]) => {
     const payload = serializeStoryboardProject(
       shots,
@@ -230,9 +258,28 @@ export function App() {
     window.setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
 
+  const handleExportSkillPackage = (timelineIds: string[]) => {
+    setImportError(null);
+    const skillBundle = buildSkillPackBundle(shots, timelineIds, OFFLINE_CARDS, {
+      skillName: "adt-canvas-lite-skill",
+      assetsById: ASSETS_BY_ID,
+      compileShotPrompt: (shotItem) =>
+        compileStagePrompt(shotItem.stage, evaluateStage(shotItem.stage), ASSETS_BY_ID, {
+          platform: "general",
+          capsuleMode,
+          note: shotItem.note,
+        }),
+    });
+    triggerSkillPackDownload(skillBundle.zipBytes, skillBundle.skillName);
+    setSkillToast(
+      `已导出 Agent Skill 包（${skillBundle.skillName}.zip · 含 SKILL.md、${skillBundle.cardCount} 张锁词卡、${skillBundle.clipCount} 镜 Stage 与编译脚本）。`,
+    );
+  };
+
   const handleImportProjectJson = async (file: File | undefined) => {
     if (!file) return;
     setImportError(null);
+    setSkillToast(null);
     const res = parseStoryboardProjectJson(await file.text(), validateStage);
     if (!res.ok) {
       setImportError(res.error ?? "无效 JSON 文件");
@@ -309,7 +356,7 @@ export function App() {
                       variant="outline"
                       aria-pressed={primaryActor?.character === c.id}
                       className="w-full justify-between"
-                      onClick={() => selectCharacter(c.id)}
+                      onClick={() => selectCharacter(c.id, 0)}
                     >
                       <span>{c.title.zh}</span>
                       <Badge variant="outline">{c.subject.age_band}</Badge>
@@ -357,6 +404,7 @@ export function App() {
             topBadges={<Badge variant="outline" className="shrink-0 whitespace-nowrap">{licBadge.labelZh}</Badge>}
             exportLabel="导出真 16-bit 深度 PNG"
             onExport={handleOpen16BitExport}
+            onExportSkill={handleExportSkillPackage}
             onExportProject={handleExportProjectJson}
             onImportProject={handleImportProjectJson}
             onCopyPrompt={() => navigator.clipboard?.writeText(compiledPrompt.zh)}
@@ -367,7 +415,7 @@ export function App() {
                 note: shotItem.note,
               })
             }
-            exportStatusMsg={importError}
+            exportStatusMsg={importError ?? skillToast}
             sessionKey="adt-canvas-lite-studio"
             leftDockContent={
               <LeftAssetDrawer

@@ -43,6 +43,21 @@ describe("@adt/web commercial portal", () => {
     });
     expect(vidu.en).toContain("zoom in");
     expect(vidu.zh).toContain("24岁东亚古典女子");
+
+    // Single-frame home preview avoids phantom KFn reverse motion when wheel-zooming closer
+    const homeSingleFrame = {
+      ...stage,
+      camera: {
+        ...stage.camera,
+        keyframes: [{ ...stage.camera.keyframes[0], pos: [0, 1.35, -1.2] as [number, number, number] }],
+      },
+    };
+    const homeDerived = evaluateStage(homeSingleFrame);
+    const homePrompt = compileStagePrompt(homeSingleFrame, homeDerived, COMMERCIAL_ASSETS_BY_ID, {
+      platform: "general",
+    });
+    expect(homePrompt.zh).toContain("固定机位");
+    expect(homePrompt.zh).not.toContain("拉远");
   });
 
   it("builds production bundle cleanly and renders in real headless Chrome", async () => {

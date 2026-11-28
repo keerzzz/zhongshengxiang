@@ -15,6 +15,7 @@ import {
   addShotWithPreset,
   appendShotToChainTail,
   buildSequenceExportBundle,
+  buildSkillPackBundle,
   cn,
   compileSequenceBilingualPrompt,
   computeDagLayoutPositions,
@@ -377,5 +378,65 @@ describe("@adt/studio-ui", () => {
     expect(drawerHtml).toContain("授权过滤");
     expect(drawerHtml).toContain("测试白模体型");
     expect(drawerHtml).toContain("景别与视线主主体");
+
+    const skillPack = buildSkillPackBundle(
+      [
+        {
+          id: "shot_01",
+          code: "S01",
+          position: { x: 40, y: 120 },
+          note: "开场对话",
+          stage: makeDummyStage("shot_01", []),
+        },
+      ],
+      ["shot_01"],
+      [
+        {
+          adt_version: "0.2",
+          id: "adt:character:xiaoman:1",
+          short_code: "C7K2Q9A",
+          type: "character",
+          tier: "free",
+          title: { zh: "小满", en: "Xiaoman" },
+          tags: ["儿童"],
+          subject: { species: "human", age_band: "child", gender: "female", body_type: "standard", skeleton_family: "human_child" },
+          rating: { content_rating: "general", minor_safe: true, violence: "none" },
+          files: [{ role: "image", format: "png", uri: "local://test.png" }],
+          license: {
+            spdx: "CC0-1.0",
+            license_url: "https://creativecommons.org/publicdomain/zero/1.0/",
+            source_url: "https://adt.zhongshengxiang.cn/test",
+            authors: ["Test"],
+            commercial: "allowed",
+            conditions: [],
+            redistribute: true,
+            modification: "allowed",
+            credit: "optional",
+            ai_use: { as_reference: true, train: false },
+            verified_by: "test",
+            verified_at: "2026-11-28",
+          },
+          provenance: {
+            origin: "self_rendered",
+            ai_generated: false,
+            content_id: "ADT-TEST-01",
+            gb45438: { label_explicit: true, producer: "001101110000000000000000001", content_id: "ADT-TEST-01" },
+          },
+          qc: { status: "pass", reject_reason: null },
+        },
+      ],
+      { skillName: "test-skill-zip" },
+    );
+    expect(skillPack.clipCount).toBe(1);
+    expect(skillPack.zipBytes[0]).toBe(0x50); // 'P'
+    expect(skillPack.zipBytes[1]).toBe(0x4b); // 'K'
+    expect(skillPack.files["test-skill-zip/SKILL.md"]).toContain("LOCK-<ROLE>");
+    expect(skillPack.files["test-skill-zip/SKILL.md"]).toContain("开场对话");
+    expect(skillPack.files["test-skill-zip/catalog.csv"]).toContain("LOCK-C7K2Q9A");
+    expect(skillPack.files["test-skill-zip/stages.json"]).not.toContain('"derived"');
+    expect(skillPack.files["test-skill-zip/scripts/compile_shot.mjs"]).toContain("evaluateStage");
+
+    expect(parseStoryboardProjectJson("null", validateStage).ok).toBe(false);
+    expect(() => addShotWithPreset([], "blank_detached")).toThrow();
   });
 });

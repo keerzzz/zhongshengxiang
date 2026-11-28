@@ -137,6 +137,11 @@
     border-color: var(--destructive);
   }
 
+  :is(input:user-invalid, select:user-invalid, .user-invalid-fallback) + .studio-error-msg,
+  label:has(:is(input:user-invalid, .user-invalid-fallback)) + .studio-error-msg {
+    display: block;
+  }
+
   /* Icon-dock hover & keyboard focus tooltip pill */
   .studio-dock-tooltip {
     pointer-events: none;

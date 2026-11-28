@@ -478,10 +478,12 @@ export function InfiniteStoryboardCanvas({
 
   useEffect(() => {
     if (!focusShotRequest || !rfInstanceRef.current) return;
-    const targetShot = shotsRef.current.find((s) => s.id === focusShotRequest.shotId);
-    if (!targetShot?.position) return;
+    const idx = shotsRef.current.findIndex((s) => s.id === focusShotRequest.shotId);
+    if (idx < 0) return;
+    const targetShot = shotsRef.current[idx];
+    const pos = targetShot.position ?? { x: idx * 360 + 60, y: 120 };
     const zoom = rfInstanceRef.current.getViewport().zoom;
-    rfInstanceRef.current.setCenter(targetShot.position.x + 119, targetShot.position.y + 110, {
+    rfInstanceRef.current.setCenter(pos.x + 119, pos.y + 110, {
       duration: 320,
       zoom,
     });
@@ -577,10 +579,14 @@ export function InfiniteStoryboardCanvas({
             changed = true;
           }
         }
-        if (changed && next.size > 0) {
-          onSyncSelectedIds(next);
-          if (lastSelectedId && next.size === 1) {
-            onSelectShot(lastSelectedId, false);
+        if (changed) {
+          if (next.size > 0) {
+            onSyncSelectedIds(next);
+            if (lastSelectedId && next.size === 1) {
+              onSelectShot(lastSelectedId, false);
+            }
+          } else {
+            onSyncSelectedIds(new Set([activeShotId]));
           }
         }
       }

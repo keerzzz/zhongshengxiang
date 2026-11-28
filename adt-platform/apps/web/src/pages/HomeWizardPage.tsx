@@ -1,7 +1,7 @@
 import type { AdtCardEnvelope, StagePayload } from "@adt/schema";
 import { Badge, Button, Card, CardContent, CardHeader, CardTitle, ThreeStageViewport, type StageActorVisualMeta } from "@adt/studio-ui";
 import { ADT_TIER_BADGES } from "@adt/ui-tokens";
-import { ArrowRight, Dices, ShieldCheck } from "lucide-react";
+import { ArrowRight, Dices, RotateCcw, ShieldCheck } from "lucide-react";
 import { GRID_HEATMAP_SAMPLE } from "../data/platform-seed.js";
 
 export interface HomeWizardPageProps {
@@ -142,7 +142,12 @@ export function HomeWizardPage({
                     variant="outline"
                     aria-pressed={primaryActor?.outfit === o.id}
                     className="w-full justify-between h-auto py-2.5 px-3.5"
-                    onClick={() => onUpdateStage((p) => ({ ...p, actors: [{ ...p.actors[0], outfit: o.id }] }))}
+                    onClick={() =>
+                      onUpdateStage((p) => ({
+                        ...p,
+                        actors: p.actors.map((a, idx) => (idx === 0 ? { ...a, outfit: o.id } : a)),
+                      }))
+                    }
                   >
                     <span>{o.title.zh}</span>
                     <Badge variant={o.tier === "free" ? "success" : "default"}>
@@ -161,7 +166,12 @@ export function HomeWizardPage({
                     variant="outline"
                     aria-pressed={primaryActor?.pose === ps.id}
                     className="w-full justify-between h-auto py-2.5 px-3.5"
-                    onClick={() => onUpdateStage((p) => ({ ...p, actors: [{ ...p.actors[0], pose: ps.id }] }))}
+                    onClick={() =>
+                      onUpdateStage((p) => ({
+                        ...p,
+                        actors: p.actors.map((a, idx) => (idx === 0 ? { ...a, pose: ps.id } : a)),
+                      }))
+                    }
                   >
                     <span>{ps.title.zh}</span>
                     <span className="text-xs text-muted-foreground">{ps.tags.join(" · ")}</span>
@@ -215,8 +225,32 @@ export function HomeWizardPage({
           <CardHeader className="pb-2">
             <CardTitle className="flex items-center justify-between gap-2">
               <span>实时 9:16 3D 白模预览</span>
-              <Badge variant="default">景别 {shotSizeLabel}</Badge>
+              <div className="inline-flex items-center gap-1.5">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-6 px-2 text-[11px]"
+                  data-testid="btn-home-reset-camera"
+                  onClick={() => {
+                    const subj = stage.actors[0];
+                    const isMinor = actorMeta.ageBand === "child" || actorMeta.ageBand === "infant";
+                    const tx = subj?.transform.pos[0] ?? 0;
+                    const tz = subj?.transform.pos[2] ?? -2;
+                    onOrbitCamera(
+                      [tx, isMinor ? 1.1 : 1.35, tz + 2.0],
+                      [tx, isMinor ? 0.92 : 1.0, tz],
+                    );
+                  }}
+                >
+                  <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                  重置机位
+                </Button>
+                <Badge variant="default" data-testid="home-shot-size-badge">景别 {shotSizeLabel}</Badge>
+              </div>
             </CardTitle>
+            <p className="text-[11px] text-muted-foreground m-0">
+              单帧构图实时联动：左键拖拽换视角 · 滚轮推拉改景别（双关键帧运镜请进画布）
+            </p>
           </CardHeader>
           <CardContent className="grid gap-3 justify-items-center">
             <ThreeStageViewport

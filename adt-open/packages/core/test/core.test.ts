@@ -4,6 +4,8 @@ import type { AdtCardEnvelope, AdtRecipe, StagePayload } from "@adt/schema";
 import { describe, expect, it } from "vitest";
 import {
   alignWanFrameCount,
+  buildCatalogCsv,
+  buildSkillMarkdown,
   compileStagePrompt,
   defaultLandmarksForActor,
   evaluateStage,
@@ -289,5 +291,12 @@ describe("@adt/core prompt compiler, compliance, trajectory & shortcode", () => 
     expect(propCompiled.zh).toContain("道具交互：右手拄深棕色木质老式拐杖");
     expect(propCompiled.en).toContain("Gentle Stroll (at 0.8s)");
     expect(propCompiled.en).toContain("props: holding wooden cane in right hand");
+
+    const skillMd = buildSkillMarkdown("unit-skill", "unit test skill", [
+      { code: "S01", durationSec: 5.0, shotSize: "MWS", promptZh: propCompiled.zh, promptEn: propCompiled.en },
+    ]);
+    expect(skillMd).toContain("Timeline Storyboard Shots");
+    expect(skillMd).toContain("MWS");
+    expect(buildCatalogCsv([xiaomanCard])).toContain(`LOCK-${xiaomanCard.short_code}`);
   });
 });

@@ -69,8 +69,10 @@ export function ActorBlockingControls({
     onChangeSlotIndex(0);
     onChangeStage((prev) => ({
       ...prev,
+      subject_slot: prev.actors[0]?.slot ?? "A",
       secondary_slots: [],
       actors: [prev.actors[0]],
+      props: prev.props?.filter((p) => !p.attach_to?.startsWith("B.")),
     }));
   };
 

@@ -11,8 +11,10 @@ import {
   ChevronDown,
   Columns3,
   Copy,
+  Crosshair,
   Download,
   Eye,
+  FileCode2,
   FolderOpen,
   GitBranchPlus,
   Grid2x2,
@@ -100,6 +102,7 @@ export interface StudioWorkspaceProps {
   exportLabel?: string;
   onExport: () => void;
   onExportSequence?: (timelineIds: string[]) => void;
+  onExportSkill?: (timelineIds: string[]) => void;
   onExportProject?: (timelineIds: string[]) => void;
   onImportProject?: (file: File | undefined) => void;
   onCopyPrompt: () => void;
@@ -214,6 +217,7 @@ export function StudioWorkspace({
   exportLabel = "导出高清 16-bit 控制图包",
   onExport,
   onExportSequence,
+  onExportSkill,
   onExportProject,
   onImportProject,
   onCopyPrompt,
@@ -640,8 +644,8 @@ export function StudioWorkspace({
   const editKfIdx = activeKfTarget === "end" && hasEndKeyframe ? stage.camera.keyframes.length - 1 : 0;
   const activeEditKf = stage.camera.keyframes[editKfIdx] ?? stage.camera.keyframes[0];
   const displayKfIdx = isPlaying || isSequenceMonitor ? 0 : editKfIdx;
-  const kActive = displayStage.camera.keyframes[displayKfIdx] ?? displayStage.camera.keyframes[0];
-  const actorPos = displayStage.actors[0]?.transform.pos ?? [0, 0, 0];
+  const kActive = activeEditKf ?? stage.camera.keyframes[0];
+  const actorPos = stage.actors[0]?.transform.pos ?? [0, 0, 0];
   const dx = kActive.pos[0] - actorPos[0];
   const dy = kActive.pos[1] - (actorPos[1] + 1.0);
   const dz = kActive.pos[2] - actorPos[2];
@@ -654,8 +658,12 @@ export function StudioWorkspace({
     const onKey = (ev: KeyboardEvent) => {
       const target = ev.target;
       const inField = target instanceof Element && Boolean(target.closest("input, select, textarea, [contenteditable='true']"));
-      if (ev.key === "Escape" && isViewportVisible && !inField) {
-        shrinkViewportToNode();
+      if (ev.key === "Escape" && !inField) {
+        if (addMenuOpen) {
+          setAddMenuOpen(false);
+          return;
+        }
+        if (isViewportVisible) shrinkViewportToNode();
       } else if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "a" && !inField) {
         ev.preventDefault();
         setIsPlaying(false);
@@ -669,7 +677,7 @@ export function StudioWorkspace({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [isViewportVisible, shrinkViewportToNode, shots, layoutUndoStack.length, handleUndoLayout]);
+  }, [addMenuOpen, isViewportVisible, shrinkViewportToNode, shots, layoutUndoStack.length, handleUndoLayout]);
 
   const handleSelectEndKeyframe = useCallback(() => {
     setIsPlaying(false);
@@ -699,7 +707,8 @@ export function StudioWorkspace({
     const target = stage.actors[0]?.transform.pos ?? [0, 0, 0];
     const yawRad = (nextYaw * Math.PI) / 180;
     const pitchRad = (nextPitch * Math.PI) / 180;
-    const lookY = target[1] + (actorMeta?.ageBand === "infant" || actorMeta?.ageBand === "child" ? 0.65 : 1.05);
+    const primaryAgeBand = resolvedActorMetas[0]?.ageBand ?? actorMeta?.ageBand;
+    const lookY = target[1] + (primaryAgeBand === "infant" || primaryAgeBand === "child" ? 0.65 : 1.05);
     const camX = target[0] + nextDist * Math.sin(yawRad) * Math.cos(pitchRad);
     const camY = lookY + nextDist * Math.sin(pitchRad);
     const camZ = target[2] + nextDist * Math.cos(yawRad) * Math.cos(pitchRad);
@@ -839,7 +848,7 @@ export function StudioWorkspace({
           onSaveViewport={handleSaveViewport}
           showMinimap={showMinimap}
           onToggleMinimap={handleToggleMinimap}
-          rightInsetPx={0}
+          rightInsetPx={rightOpen ? 320 : 0}
           showTopBanner={false}
           colorMode={resolvedScheme}
         />
@@ -1026,6 +1035,7 @@ export function StudioWorkspace({
                   accept=".json"
                   className="sr-only"
                   onChange={(e) => {
+                    setLocalPositions({});
                     onImportProject(e.target.files?.[0]);
                     e.currentTarget.value = "";
                   }}
@@ -1166,7 +1176,7 @@ export function StudioWorkspace({
               channel={channel}
               capsuleMode={capsuleMode}
               showSafeArea={showSafeArea}
-              suspendSnapshot={isPlaying || !isViewportVisible}
+              suspendSnapshot={isPlaying || !isViewportVisible || isSequenceMonitor}
               meta={viewportMeta}
               actorMetas={resolvedActorMetas}
               activeKeyframeIndex={displayKfIdx}
@@ -1316,7 +1326,45 @@ export function StudioWorkspace({
           <div className="grid gap-3">
             {/* Start <-> End Keyframe Selector for camera interpolation */}
             <div className="grid gap-1 text-xs">
-              <span className="text-muted-foreground font-medium">关键帧插值点位</span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground font-medium">关键帧插值点位</span>
+                <button
+                  type="button"
+                  data-testid="btn-center-lookat"
+                  title="将当前关键帧的相机注视点回中至主聚焦人物"
+                  onClick={() => {
+                    const subj = stage.actors.find((a) => a.slot === stage.subject_slot) ?? stage.actors[0];
+                    const subjIdx = Math.max(0, stage.actors.indexOf(subj));
+                    const subjMeta = resolvedActorMetas[subjIdx] ?? resolvedActorMetas[0];
+                    const centerY = subjMeta?.ageBand === "child" || subjMeta?.ageBand === "infant" ? 0.65 : 1.05;
+                    const targetCenter: [number, number, number] = [
+                      subj?.transform.pos[0] ?? 0,
+                      centerY,
+                      subj?.transform.pos[2] ?? -2,
+                    ];
+                    setIsPlaying(false);
+                    onChangeStage((prev) => {
+                      const targetIdx =
+                        activeKfTarget === "end" && prev.camera.keyframes.length > 1
+                          ? prev.camera.keyframes.length - 1
+                          : 0;
+                      return {
+                        ...prev,
+                        camera: {
+                          ...prev.camera,
+                          keyframes: prev.camera.keyframes.map((kf, idx) =>
+                            idx === targetIdx ? { ...kf, look_at: targetCenter } : kf,
+                          ),
+                        },
+                      };
+                    });
+                  }}
+                  className="inline-flex items-center gap-1 text-[10px] text-primary hover:underline cursor-pointer"
+                >
+                  <Crosshair className="h-3 w-3" aria-hidden="true" />
+                  注视居中
+                </button>
+              </div>
               <div className="grid grid-cols-2 gap-1 rounded-xl border border-border/80 bg-background/60 p-0.5">
                 <Button
                   size="sm"
@@ -1568,6 +1616,15 @@ export function StudioWorkspace({
               data-testid="btn-copy-sequence-prompt"
               onClick={handleCopySequencePrompt}
             />
+            {onExportSkill && (
+              <DockIconButton
+                label="导出 Agent Skill 包 (.zip)"
+                icon={<FileCode2 className="h-4 w-4" aria-hidden="true" />}
+                variant="secondary"
+                data-testid="btn-export-skill"
+                onClick={() => onExportSkill(timelineIds)}
+              />
+            )}
             <DockIconButton
               label={exportLabel}
               icon={<Download className="h-4 w-4" aria-hidden="true" />}

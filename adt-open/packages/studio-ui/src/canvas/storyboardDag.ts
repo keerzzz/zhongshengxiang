@@ -225,7 +225,11 @@ export function addShotWithPreset(
   const tail = resolveBranchChainTail(shots, options.anchorShotId);
 
   if (preset === "blank_detached") {
-    const baseStage = structuredClone(options.blankStageTemplate ?? shots[0]?.stage);
+    const templateStage = options.blankStageTemplate ?? shots[0]?.stage;
+    if (!templateStage) {
+      throw new Error("addShotWithPreset requires at least one existing shot or blankStageTemplate");
+    }
+    const baseStage = structuredClone(templateStage);
     const center = options.viewportCenterFlow ?? { x: 180, y: 120 };
     const pos = findNonOverlappingPosition(shots, center.x - 119, center.y - 110);
     const detachedStage: StagePayload = {
@@ -245,7 +249,11 @@ export function addShotWithPreset(
   }
 
   const inheritFrom = tail ?? shots[shots.length - 1];
-  const baseStage = structuredClone(inheritFrom?.stage ?? options.blankStageTemplate!);
+  const inheritStage = inheritFrom?.stage ?? options.blankStageTemplate;
+  if (!inheritStage) {
+    throw new Error("addShotWithPreset requires at least one existing shot or blankStageTemplate");
+  }
+  const baseStage = structuredClone(inheritStage);
   const tailPos = inheritFrom?.position ?? { x: Math.max(0, shots.length - 1) * DAG_STRIDE_X + 60, y: 120 };
   const pos = findNonOverlappingPosition(shots, tailPos.x + DAG_STRIDE_X, tailPos.y);
 

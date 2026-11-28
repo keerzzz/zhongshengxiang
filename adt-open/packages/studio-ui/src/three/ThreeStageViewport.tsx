@@ -450,6 +450,8 @@ export function ThreeStageViewport({
   onOrbitRef.current = onOrbitChange;
   const onSnapshotRef = useRef(onSnapshot);
   onSnapshotRef.current = onSnapshot;
+  const lastSnapshotRef = useRef<string | null>(null);
+  const [renderVersion, setRenderVersion] = useState(0);
 
   const isLandscape = stage.camera.gate.fit === "horizontal_16x9";
   const threeRef = useRef<{
@@ -460,6 +462,9 @@ export function ThreeStageViewport({
     grid: THREE.GridHelper;
     actorGroup: THREE.Group;
     syncingFromProps: boolean;
+    dampingPending: boolean;
+    lastEmittedPos: [number, number, number] | null;
+    lastEmittedLookAt: [number, number, number] | null;
     depthShader: THREE.ShaderMaterial;
     normalShader: THREE.ShaderMaterial;
     lineartShader: THREE.ShaderMaterial;
@@ -516,6 +521,7 @@ export function ThreeStageViewport({
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
+    controls.enablePan = false;
     controls.minDistance = 0.8;
     controls.maxDistance = 12;
     controls.maxPolarAngle = Math.PI * 0.56;
@@ -546,6 +552,9 @@ export function ThreeStageViewport({
       grid,
       actorGroup,
       syncingFromProps: false,
+      dampingPending: false,
+      lastEmittedPos: null as [number, number, number] | null,
+      lastEmittedLookAt: null as [number, number, number] | null,
       depthShader,
       normalShader,
       lineartShader,
@@ -557,24 +566,32 @@ export function ThreeStageViewport({
 
     let userInteracting = false;
     let emitTimer: number | null = null;
+    let lastDampingEmitMs = 0;
     const emitOrbit = () => {
       if (!onOrbitRef.current) return;
-      onOrbitRef.current(
-        [
-          Number(camera.position.x.toFixed(3)),
-          Number(Math.max(0.1, camera.position.y).toFixed(3)),
-          Number(camera.position.z.toFixed(3)),
-        ],
-        [
-          Number(controls.target.x.toFixed(3)),
-          Number(controls.target.y.toFixed(3)),
-          Number(controls.target.z.toFixed(3)),
-        ],
-      );
+      const pos: [number, number, number] = [
+        Number(camera.position.x.toFixed(3)),
+        Number(Math.max(0.1, camera.position.y).toFixed(3)),
+        Number(camera.position.z.toFixed(3)),
+      ];
+      const lookAt: [number, number, number] = [
+        Number(controls.target.x.toFixed(3)),
+        Number(controls.target.y.toFixed(3)),
+        Number(controls.target.z.toFixed(3)),
+      ];
+      state.lastEmittedPos = pos;
+      state.lastEmittedLookAt = lookAt;
+      onOrbitRef.current(pos, lookAt);
     };
+
+    const onWheelSignal = () => {
+      state.dampingPending = true;
+    };
+    renderer.domElement.addEventListener("wheel", onWheelSignal, { passive: true });
 
     controls.addEventListener("start", () => {
       userInteracting = true;
+      state.dampingPending = true;
     });
     controls.addEventListener("end", () => {
       userInteracting = false;
@@ -590,6 +607,7 @@ export function ThreeStageViewport({
 
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
+        if (entry.contentRect.width <= 0 || entry.contentRect.height <= 0) continue;
         const nw = Math.max(200, Math.round(entry.contentRect.width));
         const nh = Math.max(200, Math.round(entry.contentRect.height));
         camera.aspect = nw / nh;
@@ -602,8 +620,19 @@ export function ThreeStageViewport({
 
     let rafId = 0;
     const tick = () => {
-      if (controls.update()) {
+      const moved = controls.update();
+      if (moved) {
         state.renderFrame();
+        if (!userInteracting && state.dampingPending && onOrbitRef.current) {
+          const now = performance.now();
+          if (now - lastDampingEmitMs >= 72) {
+            lastDampingEmitMs = now;
+            emitOrbit();
+          }
+        }
+      } else if (!userInteracting && state.dampingPending) {
+        state.dampingPending = false;
+        emitOrbit();
       }
       rafId = window.requestAnimationFrame(tick);
     };
@@ -612,8 +641,22 @@ export function ThreeStageViewport({
     return () => {
       window.cancelAnimationFrame(rafId);
       if (emitTimer) window.clearTimeout(emitTimer);
+      renderer.domElement.removeEventListener("wheel", onWheelSignal);
       ro.disconnect();
       controls.dispose();
+      const sharedShaders = new Set<THREE.Material>([depthShader, normalShader, lineartShader]);
+      actorGroup.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        mesh.geometry?.dispose();
+        if (Array.isArray(mesh.material)) {
+          mesh.material.forEach((m) => {
+            if (!sharedShaders.has(m)) m.dispose();
+          });
+        } else if (mesh.material && !sharedShaders.has(mesh.material)) {
+          mesh.material.dispose();
+        }
+      });
+      actorGroup.clear();
       depthShader.dispose();
       normalShader.dispose();
       lineartShader.dispose();
@@ -667,18 +710,36 @@ export function ThreeStageViewport({
     const fovRad = 2 * Math.atan(sensorH / (2 * Math.max(10, kfFocal)));
     const fovDeg = THREE.MathUtils.clamp((fovRad * 180) / Math.PI, 10, 95);
 
+    const sameVec = (a: [number, number, number] | null, bx: number, by: number, bz: number) =>
+      Boolean(a && Math.abs(a[0] - bx) < 0.005 && Math.abs(a[1] - by) < 0.005 && Math.abs(a[2] - bz) < 0.005);
+    const isSelfEcho =
+      sameVec(t.lastEmittedPos, kfPosX, kfPosY, kfPosZ) && sameVec(t.lastEmittedLookAt, kfLookX, kfLookY, kfLookZ);
+
     t.syncingFromProps = true;
     t.camera.fov = fovDeg;
     t.camera.aspect = isLandscape ? 16 / 9 : 9 / 16;
-    t.camera.position.set(kfPosX, kfPosY, kfPosZ);
-    t.controls.target.set(kfLookX, kfLookY, kfLookZ);
-    t.controls.update();
     if (Math.abs(kfRoll) > 0.01) {
-      t.camera.rotateZ(THREE.MathUtils.degToRad(kfRoll));
+      const fwd = new THREE.Vector3(kfLookX - kfPosX, kfLookY - kfPosY, kfLookZ - kfPosZ);
+      if (fwd.lengthSq() > 1e-6) {
+        fwd.normalize();
+        t.camera.up.set(0, 1, 0).applyAxisAngle(fwd, THREE.MathUtils.degToRad(kfRoll)).normalize();
+      }
+    } else {
+      t.camera.up.set(0, 1, 0);
     }
+    if (!isSelfEcho) {
+      // External camera change (sliders, preset, keyframe switch): override camera cleanly and clear echo
+      t.dampingPending = false;
+      t.lastEmittedPos = null;
+      t.lastEmittedLookAt = null;
+      t.camera.position.set(kfPosX, kfPosY, kfPosZ);
+      t.controls.target.set(kfLookX, kfLookY, kfLookZ);
+    }
+    t.controls.update();
     t.camera.updateProjectionMatrix();
     t.syncingFromProps = false;
     t.renderFrame();
+    setRenderVersion((v) => v + 1);
   }, [
     kfFocal,
     kfPosX,
@@ -738,8 +799,9 @@ export function ThreeStageViewport({
             : null;
 
     const clay = new THREE.MeshStandardMaterial({ color: 0xd8dee9, roughness: 0.52, metalness: 0.05 });
+    const primaryOutfit = actorMetas?.[0]?.outfitHint ?? meta?.outfitHint;
     const clayOutfit = new THREE.MeshStandardMaterial({
-      color: meta?.outfitHint === "hanfu" ? 0x93b4d7 : meta?.outfitHint === "gown" ? 0xc299b6 : 0xb8c3d4,
+      color: primaryOutfit === "hanfu" ? 0x93b4d7 : primaryOutfit === "gown" ? 0xc299b6 : 0xb8c3d4,
       roughness: 0.62,
       metalness: 0.04,
     });
@@ -750,6 +812,18 @@ export function ThreeStageViewport({
     const propMat = new THREE.MeshStandardMaterial({ color: isDark ? 0x262d3d : 0xcbd5e1, roughness: 0.78 });
     const accentMat = new THREE.MeshStandardMaterial({ color: 0x6b7280, roughness: 0.65 });
 
+    const sharedShaders = new Set<THREE.Material>([t.depthShader, t.normalShader, t.lineartShader]);
+    t.actorGroup.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      mesh.geometry?.dispose();
+      if (Array.isArray(mesh.material)) {
+        mesh.material.forEach((m) => {
+          if (!sharedShaders.has(m)) m.dispose();
+        });
+      } else if (mesh.material && !sharedShaders.has(mesh.material)) {
+        mesh.material.dispose();
+      }
+    });
     t.actorGroup.clear();
     const anchorZ = stage.actors[0]?.transform.pos[2] ?? -2.0;
     stage.actors.forEach((actor, idx) => {
@@ -817,20 +891,7 @@ export function ThreeStageViewport({
       }
     }
     t.renderFrame();
-
-    if (suspendSnapshot) return;
-
-    const snapTimer = window.setTimeout(() => {
-      if (!onSnapshotRef.current) return;
-      try {
-        const url = t.renderer.domElement.toDataURL("image/png");
-        onSnapshotRef.current(url);
-      } catch {
-        // Ignore snapshot capture errors in restricted contexts
-      }
-    }, 220);
-
-    return () => window.clearTimeout(snapTimer);
+    setRenderVersion((v) => v + 1);
   }, [
     actorRigSignature,
     sceneId,
@@ -838,12 +899,32 @@ export function ThreeStageViewport({
     propsSignature,
     channel,
     capsuleMode,
-    suspendSnapshot,
     meta?.sceneHint,
     meta?.resolvedScheme,
     isLandscape,
     webglUnavailable,
   ]);
+
+  // Separate debounced snapshot capture with URL deduplication so suspendSnapshot never rebuilds 3D meshes
+  useEffect(() => {
+    const t = threeRef.current;
+    if (!t || webglUnavailable || suspendSnapshot) return;
+
+    const snapTimer = window.setTimeout(() => {
+      if (!onSnapshotRef.current) return;
+      try {
+        const url = t.renderer.domElement.toDataURL("image/png");
+        if (url && url !== lastSnapshotRef.current) {
+          lastSnapshotRef.current = url;
+          onSnapshotRef.current(url);
+        }
+      } catch {
+        // Ignore snapshot capture errors in restricted contexts
+      }
+    }, 220);
+
+    return () => window.clearTimeout(snapTimer);
+  }, [suspendSnapshot, renderVersion, webglUnavailable]);
 
   // Software 2D fallback when running in headless CI (--disable-gpu) without WebGL context
   useEffect(() => {

@@ -208,13 +208,14 @@ export function FloatingPanel({
       <section
         aria-label={ariaLabel ?? title}
         aria-hidden={edgeHidden}
+        inert={edgeHidden || undefined}
         style={{ transform: slideTransform }}
         className={cn(
           "studio-glass-panel rounded-2xl text-card-foreground flex flex-col overflow-hidden",
           !isFloating && dockSide
             ? "transition-transform duration-200 ease-out motion-reduce:transition-none"
             : "transition-shadow duration-200",
-          edgeHidden && "pointer-events-none opacity-0",
+          edgeHidden && "pointer-events-none opacity-0 invisible",
           isFloating && "ring-1 ring-primary/35 shadow-2xl",
           className,
         )}
@@ -303,9 +304,11 @@ export function StudioDockToolbar({ label, className, children, ...props }: Stud
     if (!bar || "focusGroup" in HTMLElement.prototype) return;
     const buttons = Array.from(bar.querySelectorAll<HTMLButtonElement>("button:not([disabled])"));
     if (buttons.length === 0) return;
-    buttons.forEach((b, i) => {
-      b.tabIndex = i === 0 ? 0 : -1;
-    });
+    if (!buttons.some((b) => b.tabIndex === 0)) {
+      buttons.forEach((b, i) => {
+        b.tabIndex = i === 0 ? 0 : -1;
+      });
+    }
     const onFocusIn = (e: FocusEvent) => {
       const target = e.target as HTMLButtonElement;
       if (buttons.includes(target)) {

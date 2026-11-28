@@ -14,9 +14,11 @@ import {
   ThemeToggle,
   appendShotToChainTail,
   buildSequenceExportBundle,
+  buildSkillPackBundle,
   deriveActorVisualMetas,
   parseStoryboardProjectJson,
   triggerSequencePackageDownload,
+  triggerSkillPackDownload,
   useStudioTheme,
   type StoryboardShotItem,
 } from "@adt/studio-ui";
@@ -129,6 +131,27 @@ export function App() {
   const stylesList = useMemo(() => COMMERCIAL_CARDS.filter((c) => c.type === "style"), []);
 
   const derived = useMemo(() => evaluateStage(stage), [stage]);
+  const homePreviewStage = useMemo<StagePayload>(
+    () => ({
+      ...stage,
+      camera: {
+        ...stage.camera,
+        keyframes: [stage.camera.keyframes[0]],
+      },
+    }),
+    [stage],
+  );
+  const homeDerived = useMemo(() => evaluateStage(homePreviewStage), [homePreviewStage]);
+  const homeCompiled = useMemo(
+    () =>
+      compileStagePrompt(homePreviewStage, homeDerived, COMMERCIAL_ASSETS_BY_ID, {
+        platform,
+        vocabularyMap: COMMERCIAL_PLATFORM_MAP_2026_11,
+        capsuleMode,
+        note: activeShot.note,
+      }),
+    [homePreviewStage, homeDerived, platform, capsuleMode, activeShot.note],
+  );
   const compiled = useMemo(
     () =>
       compileStagePrompt(stage, derived, COMMERCIAL_ASSETS_BY_ID, {
@@ -201,8 +224,22 @@ export function App() {
   const handleRandomCharacterize = () => {
     const pick = <T,>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)];
     const ch = pick(characters);
-    const ot = pick(outfits);
-    const ps = pick(poses);
+    const isMinorChar = MINOR_BANDS.has(ch.subject.age_band);
+    const isSafe = (assetId?: string | null) => {
+      if (!isMinorChar || !assetId) return true;
+      const asset = COMMERCIAL_ASSETS_BY_ID[assetId];
+      if (!asset) return true;
+      return (
+        asset.rating.minor_safe &&
+        asset.rating.content_rating === "general" &&
+        asset.rating.violence === "none" &&
+        !Boolean((asset.motion as { conflict_flag?: boolean } | undefined)?.conflict_flag)
+      );
+    };
+    const safeOutfits = outfits.filter((o) => isSafe(o.id));
+    const safePoses = poses.filter((p) => isSafe(p.id));
+    const ot = pick(safeOutfits.length > 0 ? safeOutfits : outfits);
+    const ps = pick(safePoses.length > 0 ? safePoses : poses);
     const sc = pick(scenes);
     updateActiveStage((prev) => ({
       ...prev,
@@ -215,6 +252,8 @@ export function App() {
               body: CHARACTER_BODY_MAP[ch.id] ?? a.body,
               outfit: ot.id,
               pose: ps.id,
+              motion: a.motion && !isSafe(a.motion.id) ? null : a.motion,
+              expression: a.expression && !isSafe(a.expression) ? null : a.expression,
             }
           : a,
       ),
@@ -260,6 +299,24 @@ export function App() {
     triggerSequencePackageDownload(bundle, "adt-web-sequence");
     setStudioExportMsg(
       `已按时间轴导出 ${bundle.clip_count} 镜成片包（总长 ${bundle.total_duration_s.toFixed(1)}s · ${bundle.total_frames_4k1} 帧 4k+1 轨迹 · 含 GB 45438 标识）。`,
+    );
+  };
+
+  const handleExportSkillPackage = (timelineIds: string[]) => {
+    const skillBundle = buildSkillPackBundle(shots, timelineIds, COMMERCIAL_CARDS, {
+      skillName: "adt-web-storyboard-skill",
+      assetsById: COMMERCIAL_ASSETS_BY_ID,
+      compileShotPrompt: (shotItem) =>
+        compileStagePrompt(shotItem.stage, evaluateStage(shotItem.stage), COMMERCIAL_ASSETS_BY_ID, {
+          platform,
+          vocabularyMap: COMMERCIAL_PLATFORM_MAP_2026_11,
+          capsuleMode,
+          note: shotItem.note,
+        }),
+    });
+    triggerSkillPackDownload(skillBundle.zipBytes, skillBundle.skillName);
+    setStudioExportMsg(
+      `已导出 Agent Skill 包（${skillBundle.skillName}.zip · 含 SKILL.md、${skillBundle.cardCount} 张锁词卡、${skillBundle.clipCount} 镜 Stage 与编译脚本）。`,
     );
   };
 
@@ -326,17 +383,17 @@ export function App() {
           <HomeWizardPage
             wizardStep={wizardStep}
             onStepChange={setWizardStep}
-            stage={stage}
-            shotSizeLabel={derived.shot_size_start}
+            stage={homePreviewStage}
+            shotSizeLabel={homeDerived.shot_size_start}
             characters={characters}
             outfits={outfits}
             poses={poses}
             scenes={scenes}
             stylesList={stylesList}
             activeCharCard={activeCharCard}
-            compiledZh={compiled.zh}
+            compiledZh={homeCompiled.zh}
             actorMeta={actorMeta}
-            onSelectCharacter={selectCharacterInStage}
+            onSelectCharacter={(charId) => selectCharacterInStage(charId, 0)}
             onUpdateStage={updateActiveStage}
             onOrbitCamera={handleOrbitCamera}
             onRandomize={handleRandomCharacterize}
@@ -406,6 +463,7 @@ export function App() {
             exportLabel="导出高清 16-bit 控制图包"
             onExport={handlePreviewOrExport}
             onExportSequence={handleExportSequencePackage}
+            onExportSkill={handleExportSkillPackage}
             onImportProject={handleImportProjectFile}
             onCopyPrompt={() => navigator.clipboard?.writeText(compiled.zh)}
             compileOneShotPrompt={(shotItem) =>
