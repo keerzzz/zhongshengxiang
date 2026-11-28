@@ -98,6 +98,8 @@ describe("@adt/web commercial portal", () => {
       expect(dom).toContain("44 格人物维度覆盖率热力图");
       expect(dom).toContain("参考图拆解(Pro)");
       expect(dom).toContain("质检与投诉后台");
+      expect(dom).toContain("无限分镜画布");
+      expect(dom).toContain("首页角色实时白模预览画布");
     } finally {
       server.closeAllConnections?.();
       server.close();
