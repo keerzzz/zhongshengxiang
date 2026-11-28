@@ -1,0 +1,22 @@
+{
+  "name": "@adt/platform-maps",
+  "version": "2026.11.0",
+  "description": "Monthly commercial video platform camera & prompt vocabulary mappings (Kling, Seedance, Vidu, Wan, Higgsfield)",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "pretest": "pnpm build",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@adt/core": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.9"
+  }
+}

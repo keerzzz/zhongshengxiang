@@ -1,0 +1,11 @@
+{
+  "last_node_id": 4,
+  "last_link_id": 3,
+  "nodes": [
+    { "id": 1, "type": "LoadImage", "title": "ADT Character / Outfit Ref", "widgets_values": ["controls/character_ref.png"] },
+    { "id": 2, "type": "LoadImage", "title": "ADT 3D OpenPose + 16-bit Depth", "widgets_values": ["controls/depth_16bit.png"] },
+    { "id": 3, "type": "QwenImageEdit2511Sampler", "title": "Qwen-Image-Edit-2511 (Apache-2.0)", "widgets_values": ["4岁东亚小女孩，自然日常光影", 28, 4.5] },
+    { "id": 4, "type": "SaveImage", "title": "Save First Frame", "widgets_values": ["adt_portrait_01"] }
+  ],
+  "links": [[1, 1, 0, 3, 0, "IMAGE"], [2, 2, 0, 3, 1, "IMAGE"], [3, 3, 0, 4, 0, "IMAGE"]]
+}

@@ -1,0 +1,11 @@
+{
+  "last_node_id": 4,
+  "last_link_id": 3,
+  "nodes": [
+    { "id": 1, "type": "LoadImage", "title": "ADT Portrait First Frame", "widgets_values": ["controls/first_frame.png"] },
+    { "id": 2, "type": "ADTRealEstate10KLoader", "title": "ADT 81-Frame Trajectory (4k+1)", "widgets_values": ["controls/camera_re10k_81f.txt", 81] },
+    { "id": 3, "type": "Wan22FunCameraSampler", "title": "Wan2.2-Fun-Camera (Apache-2.0)", "widgets_values": [16, 81] },
+    { "id": 4, "type": "VHS_VideoCombine", "title": "Save Camera Shot MP4", "widgets_values": [16, "video/h264-mp4"] }
+  ],
+  "links": [[1, 1, 0, 3, 0, "IMAGE"], [2, 2, 0, 3, 1, "CAMERACTRL_POSES"], [3, 3, 0, 4, 0, "IMAGE"]]
+}
