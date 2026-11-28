@@ -14,7 +14,27 @@ VECTORS = json.loads((CORE_ROOT / "test-vectors" / "shot_rules_vectors.json").re
 FIXTURES = CORE_ROOT.parent / "schema" / "fixtures"
 
 
+def _assert_parity(actual, expected, ctx: str):
+    if isinstance(expected, bool):
+        assert actual is expected, f"{ctx}: {actual} != {expected}"
+    elif isinstance(expected, (int, float)):
+        assert isinstance(actual, (int, float)) and not isinstance(actual, bool), f"{ctx}: not numeric"
+        assert abs(actual - expected) < 1e-5, f"{ctx}: |{actual} - {expected}| >= 1e-5"
+    elif isinstance(expected, list):
+        assert isinstance(actual, list) and len(actual) == len(expected), f"{ctx}: list length"
+        for idx, item in enumerate(expected):
+            _assert_parity(actual[idx], item, f"{ctx}[{idx}]")
+    elif isinstance(expected, dict):
+        assert isinstance(actual, dict) and sorted(actual.keys()) == sorted(expected.keys()), f"{ctx}: keys"
+        for k, v in expected.items():
+            _assert_parity(actual[k], v, f"{ctx}.{k}")
+    else:
+        assert actual == expected, f"{ctx}: {actual!r} != {expected!r}"
+
+
 def test_shot_rules_golden_vectors_parity():
+    vertical_count = sum(1 for v in VECTORS if v["stage"]["camera"]["gate"]["fit"] == "vertical_crop_9x16")
+    assert vertical_count >= 30
     for vec in VECTORS:
         stage = vec["stage"]
         lm_map = {}
@@ -32,6 +52,7 @@ def test_shot_rules_golden_vectors_parity():
         assert derived["dutch"] == exp["dutch"], vec["name"]
         assert derived["lens_band"] == exp["lens_band"], vec["name"]
         assert derived["moves"][0]["primitive"] == exp["primary_move"], vec["name"]
+        _assert_parity(derived, vec["expected_full"], vec["name"])
 
 
 def test_compliance_and_wan_frames():

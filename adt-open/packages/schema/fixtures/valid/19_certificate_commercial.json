@@ -1,0 +1,16 @@
+{
+  "certificate_id": "LC-20261128-000001",
+  "order_id": "ORD-20261128-10001",
+  "buyer_uid": "usr_studio_01",
+  "buyer_display": "星河短剧工作室",
+  "tier": "commercial",
+  "sku": "PK-GRAND-WARM-01",
+  "assets_merkle_root": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "asset_ids": [
+    "adt:character:xiaoman:1",
+    "adt:body:elder-m-slim:1"
+  ],
+  "issued_at": "2026-11-28T09:00:00Z",
+  "verify_url": "https://adt.zhongshengxiang.cn/verify/LC-20261128-000001",
+  "signature": "ed25519:deadbeefcafebabe"
+}

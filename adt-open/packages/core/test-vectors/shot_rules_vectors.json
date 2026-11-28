@@ -1,30 +1,85 @@
 {
+  "note": "32 deterministic geometric parity vectors (30 vertical_crop_9x16 + 2 horizontal_16x9) for TS/Python verification (<1e-5). Not manual TA human-labeled storyboard ground truth.",
   "vectors": [
     {
       "name": "01_sitting_4yo_girl_push_in_FS_to_MS",
       "stage": {
-        "scene": { "id": "adt:scene:courtyard:1", "variant": "day_clear" },
+        "scene": {
+          "id": "adt:scene:courtyard:1",
+          "variant": "day_clear"
+        },
         "subject_slot": "A",
         "actors": [
           {
             "slot": "A",
             "body": "adt:body:child-f-standard:1",
-            "transform": { "pos": [0.0, 0.0, -2.0], "rot_y_deg": 0.0, "scale": 1.0 }
+            "transform": {
+              "pos": [
+                0.0,
+                0.0,
+                -2.0
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
           }
         ],
         "camera": {
-          "gate": { "sensor_mm": [36, 24], "fit": "vertical_crop_9x16" },
+          "gate": {
+            "sensor_mm": [
+              36,
+              24
+            ],
+            "fit": "vertical_crop_9x16"
+          },
           "fps": 16,
           "frames": 81,
           "keyframes": [
-            { "frame": 0, "t_s": 0.0, "focal_mm": 35.0, "pos": [0.0, 0.95, 0.25], "look_at": [0.0, 0.50, -2.0], "roll_deg": 0.0 },
-            { "frame": 80, "t_s": 5.0, "focal_mm": 35.0, "pos": [0.0, 0.88, -0.85], "look_at": [0.0, 0.72, -2.0], "roll_deg": 0.0 }
+            {
+              "frame": 0,
+              "t_s": 0.0,
+              "focal_mm": 35.0,
+              "pos": [
+                0.0,
+                0.95,
+                0.25
+              ],
+              "look_at": [
+                0.0,
+                0.5,
+                -2.0
+              ],
+              "roll_deg": 0.0
+            },
+            {
+              "frame": 80,
+              "t_s": 5.0,
+              "focal_mm": 35.0,
+              "pos": [
+                0.0,
+                0.88,
+                -0.85
+              ],
+              "look_at": [
+                0.0,
+                0.72,
+                -2.0
+              ],
+              "roll_deg": 0.0
+            }
           ]
         },
-        "safe_area": { "subtitle_bottom": 0.18, "ui_top": 0.08 }
+        "safe_area": {
+          "subtitle_bottom": 0.18,
+          "ui_top": 0.08
+        }
       },
       "landmarks": {
-        "A": { "height_m": 1.05, "head_to_body": 5.0, "posture": "sitting" }
+        "A": {
+          "height_m": 1.05,
+          "head_to_body": 5.0,
+          "posture": "sitting"
+        }
       },
       "expected": {
         "shot_size_start": "FS",
@@ -34,29 +89,140 @@
         "dutch": false,
         "lens_band": "medium",
         "primary_move": "push_in"
+      },
+      "expected_full": {
+        "rule_version": "adt-shot-rules@0.2",
+        "shot_size_start": "FS",
+        "shot_size_end": "MS",
+        "framing": "single",
+        "angle_start": "eye_level",
+        "angle_end": "eye_level",
+        "dutch": false,
+        "lens_band": "medium",
+        "moves": [
+          {
+            "primitive": "push_in",
+            "speed": "slow",
+            "magnitude": 0.48
+          },
+          {
+            "primitive": "tilt_up",
+            "speed": "slow",
+            "magnitude": 0.08
+          },
+          {
+            "primitive": "pedestal_up",
+            "speed": "slow",
+            "magnitude": 0.06
+          }
+        ],
+        "metrics": {
+          "lowest_visible_landmark": [
+            "foot",
+            "waist"
+          ],
+          "subject_height_in_frame": [
+            0.573,
+            1.0853
+          ],
+          "elevation_deg": [
+            3.86,
+            4.08
+          ],
+          "eq_focal_ff_mm": [
+            55.0,
+            55.0
+          ],
+          "vfov_deg": [
+            37.85,
+            37.85
+          ],
+          "roll_deg": [
+            0.0,
+            0.0
+          ]
+        }
       }
     },
     {
       "name": "02_pure_zoom_in_vs_dolly_MWS_to_CU",
       "stage": {
-        "scene": { "id": "adt:scene:living:1", "variant": "day_clear" },
+        "scene": {
+          "id": "adt:scene:living:1",
+          "variant": "day_clear"
+        },
         "subject_slot": "A",
         "actors": [
-          { "slot": "A", "body": "adt:body:young-m-standard:1", "transform": { "pos": [0.0, 0.0, -3.0], "rot_y_deg": 0.0, "scale": 1.0 } }
+          {
+            "slot": "A",
+            "body": "adt:body:young-m-standard:1",
+            "transform": {
+              "pos": [
+                0.0,
+                0.0,
+                -3.0
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          }
         ],
         "camera": {
-          "gate": { "sensor_mm": [36, 24], "fit": "vertical_crop_9x16" },
+          "gate": {
+            "sensor_mm": [
+              36,
+              24
+            ],
+            "fit": "vertical_crop_9x16"
+          },
           "fps": 16,
           "frames": 81,
           "keyframes": [
-            { "frame": 0, "t_s": 0.0, "focal_mm": 35.0, "pos": [0.0, 1.45, 0.0], "look_at": [0.0, 1.25, -3.0], "roll_deg": 0.0 },
-            { "frame": 80, "t_s": 5.0, "focal_mm": 110.0, "pos": [0.0, 1.45, 0.0], "look_at": [0.0, 1.62, -3.0], "roll_deg": 0.0 }
+            {
+              "frame": 0,
+              "t_s": 0.0,
+              "focal_mm": 35.0,
+              "pos": [
+                0.0,
+                1.45,
+                0.0
+              ],
+              "look_at": [
+                0.0,
+                1.25,
+                -3.0
+              ],
+              "roll_deg": 0.0
+            },
+            {
+              "frame": 80,
+              "t_s": 5.0,
+              "focal_mm": 110.0,
+              "pos": [
+                0.0,
+                1.45,
+                0.0
+              ],
+              "look_at": [
+                0.0,
+                1.62,
+                -3.0
+              ],
+              "roll_deg": 0.0
+            }
           ]
         },
-        "safe_area": { "subtitle_bottom": 0.18, "ui_top": 0.08 }
+        "safe_area": {
+          "subtitle_bottom": 0.18,
+          "ui_top": 0.08
+        }
       },
       "landmarks": {
-        "A": { "height_m": 1.75, "head_to_body": 7.5, "posture": "standing" }
+        "A": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        }
       },
       "expected": {
         "shot_size_start": "MWS",
@@ -66,30 +232,137 @@
         "dutch": false,
         "lens_band": "medium",
         "primary_move": "zoom_in"
+      },
+      "expected_full": {
+        "rule_version": "adt-shot-rules@0.2",
+        "shot_size_start": "MWS",
+        "shot_size_end": "CU",
+        "framing": "single",
+        "angle_start": "eye_level",
+        "angle_end": "eye_level",
+        "dutch": false,
+        "lens_band": "medium",
+        "moves": [
+          {
+            "primitive": "zoom_in",
+            "speed": "medium",
+            "magnitude": 1.15
+          },
+          {
+            "primitive": "tilt_up",
+            "speed": "slow",
+            "magnitude": 0.16
+          }
+        ],
+        "metrics": {
+          "lowest_visible_landmark": [
+            "knee",
+            "shoulder"
+          ],
+          "subject_height_in_frame": [
+            0.8334,
+            2.7422
+          ],
+          "elevation_deg": [
+            -3.72,
+            -3.72
+          ],
+          "eq_focal_ff_mm": [
+            55.0,
+            172.8
+          ],
+          "vfov_deg": [
+            37.85,
+            12.45
+          ],
+          "roll_deg": [
+            0.0,
+            0.0
+          ]
+        }
       }
     },
     {
       "name": "03_high_angle_dutch_two_shot_MWS",
       "stage": {
-        "scene": { "id": "adt:scene:courtyard:1", "variant": "night_rain" },
+        "scene": {
+          "id": "adt:scene:courtyard:1",
+          "variant": "night_rain"
+        },
         "subject_slot": "A",
         "actors": [
-          { "slot": "A", "body": "adt:body:young-m-standard:1", "transform": { "pos": [-0.22, 0.0, -2.8], "rot_y_deg": 0.0, "scale": 1.0 } },
-          { "slot": "B", "body": "adt:body:elder-m-slim:1", "transform": { "pos": [0.22, 0.0, -2.9], "rot_y_deg": -20.0, "scale": 1.0 } }
+          {
+            "slot": "A",
+            "body": "adt:body:young-m-standard:1",
+            "transform": {
+              "pos": [
+                -0.22,
+                0.0,
+                -2.8
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          },
+          {
+            "slot": "B",
+            "body": "adt:body:elder-m-slim:1",
+            "transform": {
+              "pos": [
+                0.22,
+                0.0,
+                -2.9
+              ],
+              "rot_y_deg": -20.0,
+              "scale": 1.0
+            }
+          }
         ],
         "camera": {
-          "gate": { "sensor_mm": [36, 24], "fit": "vertical_crop_9x16" },
+          "gate": {
+            "sensor_mm": [
+              36,
+              24
+            ],
+            "fit": "vertical_crop_9x16"
+          },
           "fps": 16,
           "frames": 49,
           "keyframes": [
-            { "frame": 0, "t_s": 0.0, "focal_mm": 50.0, "pos": [0.0, 2.5, 0.5], "look_at": [0.0, 1.2, -2.8], "roll_deg": 12.0 }
+            {
+              "frame": 0,
+              "t_s": 0.0,
+              "focal_mm": 50.0,
+              "pos": [
+                0.0,
+                2.5,
+                0.5
+              ],
+              "look_at": [
+                0.0,
+                1.2,
+                -2.8
+              ],
+              "roll_deg": 12.0
+            }
           ]
         },
-        "safe_area": { "subtitle_bottom": 0.18, "ui_top": 0.08 }
+        "safe_area": {
+          "subtitle_bottom": 0.18,
+          "ui_top": 0.08
+        }
       },
       "landmarks": {
-        "A": { "height_m": 1.75, "head_to_body": 7.5, "posture": "standing" },
-        "B": { "height_m": 1.65, "head_to_body": 7.0, "posture": "standing" }
+        "A": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        },
+        "B": {
+          "height_m": 1.65,
+          "head_to_body": 7.0,
+          "posture": "standing"
+        }
       },
       "expected": {
         "shot_size_start": "MWS",
@@ -99,31 +372,148 @@
         "dutch": true,
         "lens_band": "long",
         "primary_move": "static"
+      },
+      "expected_full": {
+        "rule_version": "adt-shot-rules@0.2",
+        "shot_size_start": "MWS",
+        "shot_size_end": "MWS",
+        "framing": "two_shot",
+        "angle_start": "high",
+        "angle_end": "high",
+        "dutch": true,
+        "lens_band": "long",
+        "moves": [
+          {
+            "primitive": "static",
+            "speed": "slow",
+            "magnitude": 0
+          }
+        ],
+        "metrics": {
+          "lowest_visible_landmark": [
+            "knee",
+            "knee"
+          ],
+          "subject_height_in_frame": [
+            0.887,
+            0.887
+          ],
+          "elevation_deg": [
+            14.49,
+            14.49
+          ],
+          "eq_focal_ff_mm": [
+            78.6,
+            78.6
+          ],
+          "vfov_deg": [
+            26.99,
+            26.99
+          ],
+          "roll_deg": [
+            12.0,
+            12.0
+          ]
+        }
       }
     },
     {
       "name": "04_ots_low_angle_orbit_right",
       "stage": {
-        "scene": { "id": "adt:scene:courtyard:1", "variant": "day_clear" },
+        "scene": {
+          "id": "adt:scene:courtyard:1",
+          "variant": "day_clear"
+        },
         "subject_slot": "A",
         "actors": [
-          { "slot": "A", "body": "adt:body:young-m-standard:1", "transform": { "pos": [0.0, 0.0, -3.0], "rot_y_deg": 0.0, "scale": 1.0 } },
-          { "slot": "B", "body": "adt:body:elder-m-slim:1", "transform": { "pos": [-0.25, 0.0, -1.5], "rot_y_deg": 180.0, "scale": 1.0 } }
+          {
+            "slot": "A",
+            "body": "adt:body:young-m-standard:1",
+            "transform": {
+              "pos": [
+                0.0,
+                0.0,
+                -3.0
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          },
+          {
+            "slot": "B",
+            "body": "adt:body:elder-m-slim:1",
+            "transform": {
+              "pos": [
+                -0.25,
+                0.0,
+                -1.5
+              ],
+              "rot_y_deg": 180.0,
+              "scale": 1.0
+            }
+          }
         ],
         "camera": {
-          "gate": { "sensor_mm": [36, 24], "fit": "vertical_crop_9x16" },
+          "gate": {
+            "sensor_mm": [
+              36,
+              24
+            ],
+            "fit": "vertical_crop_9x16"
+          },
           "fps": 16,
           "frames": 81,
           "keyframes": [
-            { "frame": 0, "t_s": 0.0, "focal_mm": 35.0, "pos": [0.0, 0.7, 0.2], "look_at": [0.0, 1.35, -3.0], "roll_deg": 0.0 },
-            { "frame": 80, "t_s": 4.0, "focal_mm": 35.0, "pos": [1.8, 0.7, -0.4], "look_at": [0.0, 1.35, -3.0], "roll_deg": 0.0 }
+            {
+              "frame": 0,
+              "t_s": 0.0,
+              "focal_mm": 35.0,
+              "pos": [
+                0.0,
+                0.7,
+                0.2
+              ],
+              "look_at": [
+                0.0,
+                1.35,
+                -3.0
+              ],
+              "roll_deg": 0.0
+            },
+            {
+              "frame": 80,
+              "t_s": 4.0,
+              "focal_mm": 35.0,
+              "pos": [
+                1.8,
+                0.7,
+                -0.4
+              ],
+              "look_at": [
+                0.0,
+                1.35,
+                -3.0
+              ],
+              "roll_deg": 0.0
+            }
           ]
         },
-        "safe_area": { "subtitle_bottom": 0.18, "ui_top": 0.08 }
+        "safe_area": {
+          "subtitle_bottom": 0.18,
+          "ui_top": 0.08
+        }
       },
       "landmarks": {
-        "A": { "height_m": 1.75, "head_to_body": 7.5, "posture": "standing" },
-        "B": { "height_m": 1.65, "head_to_body": 7.0, "posture": "standing" }
+        "A": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        },
+        "B": {
+          "height_m": 1.65,
+          "head_to_body": 7.0,
+          "posture": "standing"
+        }
       },
       "expected": {
         "shot_size_start": "MWS",
@@ -133,29 +523,130 @@
         "dutch": false,
         "lens_band": "medium",
         "primary_move": "arc_right"
+      },
+      "expected_full": {
+        "rule_version": "adt-shot-rules@0.2",
+        "shot_size_start": "MWS",
+        "shot_size_end": "MWS",
+        "framing": "ots",
+        "angle_start": "low",
+        "angle_end": "low",
+        "dutch": false,
+        "lens_band": "medium",
+        "moves": [
+          {
+            "primitive": "arc_right",
+            "speed": "slow",
+            "magnitude": 0.38
+          }
+        ],
+        "metrics": {
+          "lowest_visible_landmark": [
+            "knee",
+            "knee"
+          ],
+          "subject_height_in_frame": [
+            0.8147,
+            0.8249
+          ],
+          "elevation_deg": [
+            -16.45,
+            -16.64
+          ],
+          "eq_focal_ff_mm": [
+            55.0,
+            55.0
+          ],
+          "vfov_deg": [
+            37.85,
+            37.85
+          ],
+          "roll_deg": [
+            0.0,
+            0.0
+          ]
+        }
       }
     },
     {
       "name": "05_dolly_zoom_hitchcock_wide_lens",
       "stage": {
-        "scene": { "id": "adt:scene:living:1", "variant": "day_clear" },
+        "scene": {
+          "id": "adt:scene:living:1",
+          "variant": "day_clear"
+        },
         "subject_slot": "A",
         "actors": [
-          { "slot": "A", "body": "adt:body:young-m-standard:1", "transform": { "pos": [0.0, 0.0, -4.0], "rot_y_deg": 0.0, "scale": 1.0 } }
+          {
+            "slot": "A",
+            "body": "adt:body:young-m-standard:1",
+            "transform": {
+              "pos": [
+                0.0,
+                0.0,
+                -4.0
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          }
         ],
         "camera": {
-          "gate": { "sensor_mm": [36, 24], "fit": "vertical_crop_9x16" },
+          "gate": {
+            "sensor_mm": [
+              36,
+              24
+            ],
+            "fit": "vertical_crop_9x16"
+          },
           "fps": 16,
           "frames": 81,
           "keyframes": [
-            { "frame": 0, "t_s": 0.0, "focal_mm": 20.0, "pos": [0.0, 1.3, -2.0], "look_at": [0.0, 1.3, -4.0], "roll_deg": 0.0 },
-            { "frame": 80, "t_s": 3.0, "focal_mm": 60.0, "pos": [0.0, 1.3, 2.0], "look_at": [0.0, 1.3, -4.0], "roll_deg": 0.0 }
+            {
+              "frame": 0,
+              "t_s": 0.0,
+              "focal_mm": 20.0,
+              "pos": [
+                0.0,
+                1.3,
+                -2.0
+              ],
+              "look_at": [
+                0.0,
+                1.3,
+                -4.0
+              ],
+              "roll_deg": 0.0
+            },
+            {
+              "frame": 80,
+              "t_s": 3.0,
+              "focal_mm": 60.0,
+              "pos": [
+                0.0,
+                1.3,
+                2.0
+              ],
+              "look_at": [
+                0.0,
+                1.3,
+                -4.0
+              ],
+              "roll_deg": 0.0
+            }
           ]
         },
-        "safe_area": { "subtitle_bottom": 0.18, "ui_top": 0.08 }
+        "safe_area": {
+          "subtitle_bottom": 0.18,
+          "ui_top": 0.08
+        }
       },
       "landmarks": {
-        "A": { "height_m": 1.75, "head_to_body": 7.5, "posture": "standing" }
+        "A": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        }
       },
       "expected": {
         "shot_size_start": "MWS",
@@ -165,6 +656,3659 @@
         "dutch": false,
         "lens_band": "wide",
         "primary_move": "dolly_zoom"
+      },
+      "expected_full": {
+        "rule_version": "adt-shot-rules@0.2",
+        "shot_size_start": "MWS",
+        "shot_size_end": "MWS",
+        "framing": "single",
+        "angle_start": "eye_level",
+        "angle_end": "eye_level",
+        "dutch": false,
+        "lens_band": "wide",
+        "moves": [
+          {
+            "primitive": "dolly_zoom",
+            "speed": "fast",
+            "magnitude": 3.1
+          }
+        ],
+        "metrics": {
+          "lowest_visible_landmark": [
+            "knee",
+            "knee"
+          ],
+          "subject_height_in_frame": [
+            0.7292,
+            0.7292
+          ],
+          "elevation_deg": [
+            -9.79,
+            -3.29
+          ],
+          "eq_focal_ff_mm": [
+            31.4,
+            94.3
+          ],
+          "vfov_deg": [
+            61.93,
+            22.62
+          ],
+          "roll_deg": [
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "name": "06_els_aerial_courtyard_long_distance",
+      "stage": {
+        "scene": {
+          "id": "adt:scene:courtyard:1",
+          "variant": "day_clear"
+        },
+        "subject_slot": "A",
+        "actors": [
+          {
+            "slot": "A",
+            "body": "adt:body:young-m-standard:1",
+            "transform": {
+              "pos": [
+                0,
+                0,
+                -35
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          }
+        ],
+        "camera": {
+          "gate": {
+            "sensor_mm": [
+              36,
+              24
+            ],
+            "fit": "vertical_crop_9x16"
+          },
+          "fps": 16,
+          "frames": 49,
+          "keyframes": [
+            {
+              "frame": 0,
+              "t_s": 0,
+              "focal_mm": 24,
+              "pos": [
+                0,
+                14,
+                -15
+              ],
+              "look_at": [
+                0,
+                0.9,
+                -35
+              ],
+              "roll_deg": 0.0
+            }
+          ]
+        },
+        "safe_area": {
+          "subtitle_bottom": 0.18,
+          "ui_top": 0.08
+        }
+      },
+      "landmarks": {
+        "A": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        }
+      },
+      "expected": {
+        "shot_size_start": "ELS",
+        "shot_size_end": "ELS",
+        "framing": "single",
+        "angle_start": "aerial",
+        "dutch": false,
+        "lens_band": "medium",
+        "primary_move": "static"
+      },
+      "expected_full": {
+        "rule_version": "adt-shot-rules@0.2",
+        "shot_size_start": "ELS",
+        "shot_size_end": "ELS",
+        "framing": "single",
+        "angle_start": "aerial",
+        "angle_end": "aerial",
+        "dutch": false,
+        "lens_band": "medium",
+        "moves": [
+          {
+            "primitive": "static",
+            "speed": "slow",
+            "magnitude": 0
+          }
+        ],
+        "metrics": {
+          "lowest_visible_landmark": [
+            "foot",
+            "foot"
+          ],
+          "subject_height_in_frame": [
+            0.0612,
+            0.0612
+          ],
+          "elevation_deg": [
+            31.71,
+            31.71
+          ],
+          "eq_focal_ff_mm": [
+            37.7,
+            37.7
+          ],
+          "vfov_deg": [
+            53.13,
+            53.13
+          ],
+          "roll_deg": [
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "name": "07_ls_wide_establishing_9x16",
+      "stage": {
+        "scene": {
+          "id": "adt:scene:courtyard:1",
+          "variant": "day_clear"
+        },
+        "subject_slot": "A",
+        "actors": [
+          {
+            "slot": "A",
+            "body": "adt:body:young-m-standard:1",
+            "transform": {
+              "pos": [
+                0,
+                0,
+                -8
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          }
+        ],
+        "camera": {
+          "gate": {
+            "sensor_mm": [
+              36,
+              24
+            ],
+            "fit": "vertical_crop_9x16"
+          },
+          "fps": 16,
+          "frames": 49,
+          "keyframes": [
+            {
+              "frame": 0,
+              "t_s": 0,
+              "focal_mm": 24,
+              "pos": [
+                0,
+                1.5,
+                0
+              ],
+              "look_at": [
+                0,
+                0.9,
+                -8
+              ],
+              "roll_deg": 0.0
+            }
+          ]
+        },
+        "safe_area": {
+          "subtitle_bottom": 0.18,
+          "ui_top": 0.08
+        }
+      },
+      "landmarks": {
+        "A": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        }
+      },
+      "expected": {
+        "shot_size_start": "LS",
+        "shot_size_end": "LS",
+        "framing": "single",
+        "angle_start": "eye_level",
+        "dutch": false,
+        "lens_band": "medium",
+        "primary_move": "static"
+      },
+      "expected_full": {
+        "rule_version": "adt-shot-rules@0.2",
+        "shot_size_start": "LS",
+        "shot_size_end": "LS",
+        "framing": "single",
+        "angle_start": "eye_level",
+        "angle_end": "eye_level",
+        "dutch": false,
+        "lens_band": "medium",
+        "moves": [
+          {
+            "primitive": "static",
+            "speed": "slow",
+            "magnitude": 0
+          }
+        ],
+        "metrics": {
+          "lowest_visible_landmark": [
+            "foot",
+            "foot"
+          ],
+          "subject_height_in_frame": [
+            0.2174,
+            0.2174
+          ],
+          "elevation_deg": [
+            -1.04,
+            -1.04
+          ],
+          "eq_focal_ff_mm": [
+            37.7,
+            37.7
+          ],
+          "vfov_deg": [
+            53.13,
+            53.13
+          ],
+          "roll_deg": [
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "name": "08_fs_full_standing_medium_lens",
+      "stage": {
+        "scene": {
+          "id": "adt:scene:courtyard:1",
+          "variant": "day_clear"
+        },
+        "subject_slot": "A",
+        "actors": [
+          {
+            "slot": "A",
+            "body": "adt:body:young-m-standard:1",
+            "transform": {
+              "pos": [
+                0,
+                0,
+                -3.5
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          }
+        ],
+        "camera": {
+          "gate": {
+            "sensor_mm": [
+              36,
+              24
+            ],
+            "fit": "vertical_crop_9x16"
+          },
+          "fps": 16,
+          "frames": 49,
+          "keyframes": [
+            {
+              "frame": 0,
+              "t_s": 0,
+              "focal_mm": 35,
+              "pos": [
+                0,
+                1.1,
+                0
+              ],
+              "look_at": [
+                0,
+                0.9,
+                -3.5
+              ],
+              "roll_deg": 0.0
+            }
+          ]
+        },
+        "safe_area": {
+          "subtitle_bottom": 0.18,
+          "ui_top": 0.08
+        }
+      },
+      "landmarks": {
+        "A": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        }
+      },
+      "expected": {
+        "shot_size_start": "FS",
+        "shot_size_end": "FS",
+        "framing": "single",
+        "angle_start": "eye_level",
+        "dutch": false,
+        "lens_band": "medium",
+        "primary_move": "static"
+      },
+      "expected_full": {
+        "rule_version": "adt-shot-rules@0.2",
+        "shot_size_start": "FS",
+        "shot_size_end": "FS",
+        "framing": "single",
+        "angle_start": "eye_level",
+        "angle_end": "eye_level",
+        "dutch": false,
+        "lens_band": "medium",
+        "moves": [
+          {
+            "primitive": "static",
+            "speed": "slow",
+            "magnitude": 0
+          }
+        ],
+        "metrics": {
+          "lowest_visible_landmark": [
+            "foot",
+            "foot"
+          ],
+          "subject_height_in_frame": [
+            0.7263,
+            0.7263
+          ],
+          "elevation_deg": [
+            -8.85,
+            -8.85
+          ],
+          "eq_focal_ff_mm": [
+            55.0,
+            55.0
+          ],
+          "vfov_deg": [
+            37.85,
+            37.85
+          ],
+          "roll_deg": [
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "name": "09_mcu_dialogue_pull_out_to_ms",
+      "stage": {
+        "scene": {
+          "id": "adt:scene:courtyard:1",
+          "variant": "day_clear"
+        },
+        "subject_slot": "A",
+        "actors": [
+          {
+            "slot": "A",
+            "body": "adt:body:young-m-standard:1",
+            "transform": {
+              "pos": [
+                0,
+                0,
+                -3
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          }
+        ],
+        "camera": {
+          "gate": {
+            "sensor_mm": [
+              36,
+              24
+            ],
+            "fit": "vertical_crop_9x16"
+          },
+          "fps": 16,
+          "frames": 49,
+          "keyframes": [
+            {
+              "frame": 0,
+              "t_s": 0,
+              "focal_mm": 50,
+              "pos": [
+                0,
+                1.45,
+                -1.5
+              ],
+              "look_at": [
+                0,
+                1.42,
+                -3
+              ],
+              "roll_deg": 0.0
+            },
+            {
+              "frame": 64,
+              "t_s": 4,
+              "focal_mm": 50,
+              "pos": [
+                0,
+                1.45,
+                0.2
+              ],
+              "look_at": [
+                0,
+                1.25,
+                -3
+              ],
+              "roll_deg": 0.0
+            }
+          ]
+        },
+        "safe_area": {
+          "subtitle_bottom": 0.18,
+          "ui_top": 0.08
+        }
+      },
+      "landmarks": {
+        "A": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        }
+      },
+      "expected": {
+        "shot_size_start": "MCU",
+        "shot_size_end": "MWS",
+        "framing": "single",
+        "angle_start": "eye_level",
+        "dutch": false,
+        "lens_band": "long",
+        "primary_move": "pull_out"
+      },
+      "expected_full": {
+        "rule_version": "adt-shot-rules@0.2",
+        "shot_size_start": "MCU",
+        "shot_size_end": "MWS",
+        "framing": "single",
+        "angle_start": "eye_level",
+        "angle_end": "eye_level",
+        "dutch": false,
+        "lens_band": "long",
+        "moves": [
+          {
+            "primitive": "pull_out",
+            "speed": "medium",
+            "magnitude": 1.12
+          }
+        ],
+        "metrics": {
+          "lowest_visible_landmark": [
+            "chest",
+            "knee"
+          ],
+          "subject_height_in_frame": [
+            2.395,
+            1.1188
+          ],
+          "elevation_deg": [
+            -7.41,
+            -3.49
+          ],
+          "eq_focal_ff_mm": [
+            78.6,
+            78.6
+          ],
+          "vfov_deg": [
+            26.99,
+            26.99
+          ],
+          "roll_deg": [
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "name": "10_ecu_eye_macro_long_lens",
+      "stage": {
+        "scene": {
+          "id": "adt:scene:courtyard:1",
+          "variant": "day_clear"
+        },
+        "subject_slot": "A",
+        "actors": [
+          {
+            "slot": "A",
+            "body": "adt:body:young-m-standard:1",
+            "transform": {
+              "pos": [
+                0,
+                0,
+                -3
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          }
+        ],
+        "camera": {
+          "gate": {
+            "sensor_mm": [
+              36,
+              24
+            ],
+            "fit": "vertical_crop_9x16"
+          },
+          "fps": 16,
+          "frames": 49,
+          "keyframes": [
+            {
+              "frame": 0,
+              "t_s": 0,
+              "focal_mm": 135,
+              "pos": [
+                0,
+                1.64,
+                -1.8
+              ],
+              "look_at": [
+                0,
+                1.65,
+                -3
+              ],
+              "roll_deg": 0.0
+            }
+          ]
+        },
+        "safe_area": {
+          "subtitle_bottom": 0.18,
+          "ui_top": 0.08
+        }
+      },
+      "landmarks": {
+        "A": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        }
+      },
+      "expected": {
+        "shot_size_start": "ECU",
+        "shot_size_end": "ECU",
+        "framing": "single",
+        "angle_start": "eye_level",
+        "dutch": false,
+        "lens_band": "long",
+        "primary_move": "static"
+      },
+      "expected_full": {
+        "rule_version": "adt-shot-rules@0.2",
+        "shot_size_start": "ECU",
+        "shot_size_end": "ECU",
+        "framing": "single",
+        "angle_start": "eye_level",
+        "angle_end": "eye_level",
+        "dutch": false,
+        "lens_band": "long",
+        "moves": [
+          {
+            "primitive": "static",
+            "speed": "slow",
+            "magnitude": 0
+          }
+        ],
+        "metrics": {
+          "lowest_visible_landmark": [
+            "head",
+            "head"
+          ],
+          "subject_height_in_frame": [
+            null,
+            null
+          ],
+          "elevation_deg": [
+            -0.24,
+            -0.24
+          ],
+          "eq_focal_ff_mm": [
+            212.1,
+            212.1
+          ],
+          "vfov_deg": [
+            10.16,
+            10.16
+          ],
+          "roll_deg": [
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "name": "11_out_of_frame_subject_behind_cam",
+      "stage": {
+        "scene": {
+          "id": "adt:scene:courtyard:1",
+          "variant": "day_clear"
+        },
+        "subject_slot": "A",
+        "actors": [
+          {
+            "slot": "A",
+            "body": "adt:body:young-m-standard:1",
+            "transform": {
+              "pos": [
+                0,
+                0,
+                2
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          }
+        ],
+        "camera": {
+          "gate": {
+            "sensor_mm": [
+              36,
+              24
+            ],
+            "fit": "vertical_crop_9x16"
+          },
+          "fps": 16,
+          "frames": 49,
+          "keyframes": [
+            {
+              "frame": 0,
+              "t_s": 0,
+              "focal_mm": 35,
+              "pos": [
+                0,
+                1.5,
+                0
+              ],
+              "look_at": [
+                0,
+                1.5,
+                -3
+              ],
+              "roll_deg": 0.0
+            }
+          ]
+        },
+        "safe_area": {
+          "subtitle_bottom": 0.18,
+          "ui_top": 0.08
+        }
+      },
+      "landmarks": {
+        "A": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        }
+      },
+      "expected": {
+        "shot_size_start": "OUT_OF_FRAME",
+        "shot_size_end": "OUT_OF_FRAME",
+        "framing": "single",
+        "angle_start": "eye_level",
+        "dutch": false,
+        "lens_band": "medium",
+        "primary_move": "static"
+      },
+      "expected_full": {
+        "rule_version": "adt-shot-rules@0.2",
+        "shot_size_start": "OUT_OF_FRAME",
+        "shot_size_end": "OUT_OF_FRAME",
+        "framing": "single",
+        "angle_start": "eye_level",
+        "angle_end": "eye_level",
+        "dutch": false,
+        "lens_band": "medium",
+        "moves": [
+          {
+            "primitive": "static",
+            "speed": "slow",
+            "magnitude": 0
+          }
+        ],
+        "metrics": {
+          "lowest_visible_landmark": [
+            null,
+            null
+          ],
+          "subject_height_in_frame": [
+            null,
+            null
+          ],
+          "elevation_deg": [
+            -4.15,
+            -4.15
+          ],
+          "eq_focal_ff_mm": [
+            55.0,
+            55.0
+          ],
+          "vfov_deg": [
+            37.85,
+            37.85
+          ],
+          "roll_deg": [
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "name": "12_three_shot_wide_16x9_gate",
+      "stage": {
+        "scene": {
+          "id": "adt:scene:courtyard:1",
+          "variant": "day_clear"
+        },
+        "subject_slot": "A",
+        "actors": [
+          {
+            "slot": "A",
+            "body": "adt:body:young-m-standard:1",
+            "transform": {
+              "pos": [
+                -0.7,
+                0,
+                -3.5
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          },
+          {
+            "slot": "B",
+            "body": "adt:body:elder-m-slim:1",
+            "transform": {
+              "pos": [
+                0,
+                0,
+                -3.6
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          },
+          {
+            "slot": "C",
+            "body": "adt:body:child-f-standard:1",
+            "transform": {
+              "pos": [
+                0.7,
+                0,
+                -3.4
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          }
+        ],
+        "camera": {
+          "gate": {
+            "sensor_mm": [
+              36,
+              24
+            ],
+            "fit": "horizontal_16x9"
+          },
+          "fps": 16,
+          "frames": 49,
+          "keyframes": [
+            {
+              "frame": 0,
+              "t_s": 0,
+              "focal_mm": 35,
+              "pos": [
+                0,
+                1.3,
+                0
+              ],
+              "look_at": [
+                0,
+                1.1,
+                -3.5
+              ],
+              "roll_deg": 0.0
+            }
+          ]
+        },
+        "safe_area": {
+          "subtitle_bottom": 0.18,
+          "ui_top": 0.08
+        }
+      },
+      "landmarks": {
+        "A": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        },
+        "B": {
+          "height_m": 1.65,
+          "head_to_body": 7.0,
+          "posture": "standing"
+        },
+        "C": {
+          "height_m": 1.05,
+          "head_to_body": 5.0,
+          "posture": "standing"
+        }
+      },
+      "expected": {
+        "shot_size_start": "FS",
+        "shot_size_end": "FS",
+        "framing": "three_shot",
+        "angle_start": "eye_level",
+        "dutch": false,
+        "lens_band": "medium",
+        "primary_move": "static"
+      },
+      "expected_full": {
+        "rule_version": "adt-shot-rules@0.2",
+        "shot_size_start": "FS",
+        "shot_size_end": "FS",
+        "framing": "three_shot",
+        "angle_start": "eye_level",
+        "angle_end": "eye_level",
+        "dutch": false,
+        "lens_band": "medium",
+        "moves": [
+          {
+            "primitive": "static",
+            "speed": "slow",
+            "magnitude": 0
+          }
+        ],
+        "metrics": {
+          "lowest_visible_landmark": [
+            "foot",
+            "foot"
+          ],
+          "subject_height_in_frame": [
+            0.7216,
+            0.7216
+          ],
+          "elevation_deg": [
+            -5.52,
+            -5.52
+          ],
+          "eq_focal_ff_mm": [
+            35.0,
+            35.0
+          ],
+          "vfov_deg": [
+            37.85,
+            37.85
+          ],
+          "roll_deg": [
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "name": "13_group_four_actors_16x9_ls",
+      "stage": {
+        "scene": {
+          "id": "adt:scene:courtyard:1",
+          "variant": "day_clear"
+        },
+        "subject_slot": "A",
+        "actors": [
+          {
+            "slot": "A",
+            "body": "adt:body:young-m-standard:1",
+            "transform": {
+              "pos": [
+                -1.2,
+                0,
+                -5
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          },
+          {
+            "slot": "B",
+            "body": "adt:body:elder-m-slim:1",
+            "transform": {
+              "pos": [
+                -0.4,
+                0,
+                -5.1
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          },
+          {
+            "slot": "C",
+            "body": "adt:body:child-f-standard:1",
+            "transform": {
+              "pos": [
+                0.4,
+                0,
+                -5.0
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          },
+          {
+            "slot": "D",
+            "body": "adt:body:young-f-standard:1",
+            "transform": {
+              "pos": [
+                1.2,
+                0,
+                -5.2
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          }
+        ],
+        "camera": {
+          "gate": {
+            "sensor_mm": [
+              36,
+              24
+            ],
+            "fit": "horizontal_16x9"
+          },
+          "fps": 16,
+          "frames": 49,
+          "keyframes": [
+            {
+              "frame": 0,
+              "t_s": 0,
+              "focal_mm": 35,
+              "pos": [
+                0,
+                1.4,
+                0
+              ],
+              "look_at": [
+                0,
+                1.0,
+                -5
+              ],
+              "roll_deg": 0.0
+            }
+          ]
+        },
+        "safe_area": {
+          "subtitle_bottom": 0.18,
+          "ui_top": 0.08
+        }
+      },
+      "landmarks": {
+        "A": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        },
+        "B": {
+          "height_m": 1.65,
+          "head_to_body": 7.0,
+          "posture": "standing"
+        },
+        "C": {
+          "height_m": 1.05,
+          "head_to_body": 5.0,
+          "posture": "standing"
+        },
+        "D": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        }
+      },
+      "expected": {
+        "shot_size_start": "FS",
+        "shot_size_end": "FS",
+        "framing": "group",
+        "angle_start": "eye_level",
+        "dutch": false,
+        "lens_band": "medium",
+        "primary_move": "static"
+      },
+      "expected_full": {
+        "rule_version": "adt-shot-rules@0.2",
+        "shot_size_start": "FS",
+        "shot_size_end": "FS",
+        "framing": "group",
+        "angle_start": "eye_level",
+        "angle_end": "eye_level",
+        "dutch": false,
+        "lens_band": "medium",
+        "moves": [
+          {
+            "primitive": "static",
+            "speed": "slow",
+            "magnitude": 0
+          }
+        ],
+        "metrics": {
+          "lowest_visible_landmark": [
+            "foot",
+            "foot"
+          ],
+          "subject_height_in_frame": [
+            0.5053,
+            0.5053
+          ],
+          "elevation_deg": [
+            -2.73,
+            -2.73
+          ],
+          "eq_focal_ff_mm": [
+            35.0,
+            35.0
+          ],
+          "vfov_deg": [
+            37.85,
+            37.85
+          ],
+          "roll_deg": [
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "name": "14_overhead_top_down_70deg",
+      "stage": {
+        "scene": {
+          "id": "adt:scene:courtyard:1",
+          "variant": "day_clear"
+        },
+        "subject_slot": "A",
+        "actors": [
+          {
+            "slot": "A",
+            "body": "adt:body:young-m-standard:1",
+            "transform": {
+              "pos": [
+                0,
+                0,
+                -3
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          }
+        ],
+        "camera": {
+          "gate": {
+            "sensor_mm": [
+              36,
+              24
+            ],
+            "fit": "vertical_crop_9x16"
+          },
+          "fps": 16,
+          "frames": 49,
+          "keyframes": [
+            {
+              "frame": 0,
+              "t_s": 0,
+              "focal_mm": 28,
+              "pos": [
+                0,
+                5.2,
+                -2.1
+              ],
+              "look_at": [
+                0,
+                1.0,
+                -3
+              ],
+              "roll_deg": 0.0
+            }
+          ]
+        },
+        "safe_area": {
+          "subtitle_bottom": 0.18,
+          "ui_top": 0.08
+        }
+      },
+      "landmarks": {
+        "A": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        }
+      },
+      "expected": {
+        "shot_size_start": "ELS",
+        "shot_size_end": "ELS",
+        "framing": "single",
+        "angle_start": "overhead",
+        "dutch": false,
+        "lens_band": "medium",
+        "primary_move": "static"
+      },
+      "expected_full": {
+        "rule_version": "adt-shot-rules@0.2",
+        "shot_size_start": "ELS",
+        "shot_size_end": "ELS",
+        "framing": "single",
+        "angle_start": "overhead",
+        "angle_end": "overhead",
+        "dutch": false,
+        "lens_band": "medium",
+        "moves": [
+          {
+            "primitive": "static",
+            "speed": "slow",
+            "magnitude": 0
+          }
+        ],
+        "metrics": {
+          "lowest_visible_landmark": [
+            "foot",
+            "foot"
+          ],
+          "subject_height_in_frame": [
+            0.0978,
+            0.0978
+          ],
+          "elevation_deg": [
+            75.79,
+            75.79
+          ],
+          "eq_focal_ff_mm": [
+            44.0,
+            44.0
+          ],
+          "vfov_deg": [
+            46.4,
+            46.4
+          ],
+          "roll_deg": [
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "name": "15_worm_eye_extreme_low_angle",
+      "stage": {
+        "scene": {
+          "id": "adt:scene:courtyard:1",
+          "variant": "day_clear"
+        },
+        "subject_slot": "A",
+        "actors": [
+          {
+            "slot": "A",
+            "body": "adt:body:young-m-standard:1",
+            "transform": {
+              "pos": [
+                0,
+                0,
+                -3
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          }
+        ],
+        "camera": {
+          "gate": {
+            "sensor_mm": [
+              36,
+              24
+            ],
+            "fit": "vertical_crop_9x16"
+          },
+          "fps": 16,
+          "frames": 49,
+          "keyframes": [
+            {
+              "frame": 0,
+              "t_s": 0,
+              "focal_mm": 24,
+              "pos": [
+                0,
+                0.05,
+                -2.5
+              ],
+              "look_at": [
+                0,
+                1.65,
+                -3
+              ],
+              "roll_deg": 0.0
+            }
+          ]
+        },
+        "safe_area": {
+          "subtitle_bottom": 0.18,
+          "ui_top": 0.08
+        }
+      },
+      "landmarks": {
+        "A": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        }
+      },
+      "expected": {
+        "shot_size_start": "MS",
+        "shot_size_end": "MS",
+        "framing": "single",
+        "angle_start": "worm",
+        "dutch": false,
+        "lens_band": "medium",
+        "primary_move": "static"
+      },
+      "expected_full": {
+        "rule_version": "adt-shot-rules@0.2",
+        "shot_size_start": "MS",
+        "shot_size_end": "MS",
+        "framing": "single",
+        "angle_start": "worm",
+        "angle_end": "worm",
+        "dutch": false,
+        "lens_band": "medium",
+        "moves": [
+          {
+            "primitive": "static",
+            "speed": "slow",
+            "magnitude": 0
+          }
+        ],
+        "metrics": {
+          "lowest_visible_landmark": [
+            "waist",
+            "waist"
+          ],
+          "subject_height_in_frame": [
+            4.8698,
+            4.8698
+          ],
+          "elevation_deg": [
+            -72.59,
+            -72.59
+          ],
+          "eq_focal_ff_mm": [
+            37.7,
+            37.7
+          ],
+          "vfov_deg": [
+            53.13,
+            53.13
+          ],
+          "roll_deg": [
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "name": "16_ultra_wide_10mm_9x16",
+      "stage": {
+        "scene": {
+          "id": "adt:scene:courtyard:1",
+          "variant": "day_clear"
+        },
+        "subject_slot": "A",
+        "actors": [
+          {
+            "slot": "A",
+            "body": "adt:body:young-m-standard:1",
+            "transform": {
+              "pos": [
+                0,
+                0,
+                -2.5
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          }
+        ],
+        "camera": {
+          "gate": {
+            "sensor_mm": [
+              36,
+              24
+            ],
+            "fit": "vertical_crop_9x16"
+          },
+          "fps": 16,
+          "frames": 49,
+          "keyframes": [
+            {
+              "frame": 0,
+              "t_s": 0,
+              "focal_mm": 10,
+              "pos": [
+                0,
+                1.2,
+                0
+              ],
+              "look_at": [
+                0,
+                1.0,
+                -2.5
+              ],
+              "roll_deg": 0.0
+            }
+          ]
+        },
+        "safe_area": {
+          "subtitle_bottom": 0.18,
+          "ui_top": 0.08
+        }
+      },
+      "landmarks": {
+        "A": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        }
+      },
+      "expected": {
+        "shot_size_start": "LS",
+        "shot_size_end": "LS",
+        "framing": "single",
+        "angle_start": "low",
+        "dutch": false,
+        "lens_band": "ultra_wide",
+        "primary_move": "static"
+      },
+      "expected_full": {
+        "rule_version": "adt-shot-rules@0.2",
+        "shot_size_start": "LS",
+        "shot_size_end": "LS",
+        "framing": "single",
+        "angle_start": "low",
+        "angle_end": "low",
+        "dutch": false,
+        "lens_band": "ultra_wide",
+        "moves": [
+          {
+            "primitive": "static",
+            "speed": "slow",
+            "magnitude": 0
+          }
+        ],
+        "metrics": {
+          "lowest_visible_landmark": [
+            "foot",
+            "foot"
+          ],
+          "subject_height_in_frame": [
+            0.2877,
+            0.2877
+          ],
+          "elevation_deg": [
+            -10.09,
+            -10.09
+          ],
+          "eq_focal_ff_mm": [
+            15.7,
+            15.7
+          ],
+          "vfov_deg": [
+            100.39,
+            100.39
+          ],
+          "roll_deg": [
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "name": "17_truck_right_fast_parallel",
+      "stage": {
+        "scene": {
+          "id": "adt:scene:courtyard:1",
+          "variant": "day_clear"
+        },
+        "subject_slot": "A",
+        "actors": [
+          {
+            "slot": "A",
+            "body": "adt:body:young-m-standard:1",
+            "transform": {
+              "pos": [
+                0,
+                0,
+                -3
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          }
+        ],
+        "camera": {
+          "gate": {
+            "sensor_mm": [
+              36,
+              24
+            ],
+            "fit": "vertical_crop_9x16"
+          },
+          "fps": 16,
+          "frames": 49,
+          "keyframes": [
+            {
+              "frame": 0,
+              "t_s": 0,
+              "focal_mm": 35,
+              "pos": [
+                -0.4,
+                1.3,
+                0
+              ],
+              "look_at": [
+                0.0,
+                1.3,
+                -3
+              ],
+              "roll_deg": 0.0
+            },
+            {
+              "frame": 32,
+              "t_s": 1.5,
+              "focal_mm": 35,
+              "pos": [
+                0.6,
+                1.3,
+                0
+              ],
+              "look_at": [
+                1.0,
+                1.3,
+                -3
+              ],
+              "roll_deg": 0.0
+            }
+          ]
+        },
+        "safe_area": {
+          "subtitle_bottom": 0.18,
+          "ui_top": 0.08
+        }
+      },
+      "landmarks": {
+        "A": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        }
+      },
+      "expected": {
+        "shot_size_start": "MWS",
+        "shot_size_end": "OUT_OF_FRAME",
+        "framing": "single",
+        "angle_start": "eye_level",
+        "dutch": false,
+        "lens_band": "medium",
+        "primary_move": "truck_right"
+      },
+      "expected_full": {
+        "rule_version": "adt-shot-rules@0.2",
+        "shot_size_start": "MWS",
+        "shot_size_end": "OUT_OF_FRAME",
+        "framing": "single",
+        "angle_start": "eye_level",
+        "angle_end": "eye_level",
+        "dutch": false,
+        "lens_band": "medium",
+        "moves": [
+          {
+            "primitive": "truck_right",
+            "speed": "medium",
+            "magnitude": 0.33
+          },
+          {
+            "primitive": "push_in",
+            "speed": "slow",
+            "magnitude": 0.04
+          }
+        ],
+        "metrics": {
+          "lowest_visible_landmark": [
+            "knee",
+            null
+          ],
+          "subject_height_in_frame": [
+            0.8432,
+            null
+          ],
+          "elevation_deg": [
+            -6.5,
+            -6.43
+          ],
+          "eq_focal_ff_mm": [
+            55.0,
+            55.0
+          ],
+          "vfov_deg": [
+            37.85,
+            37.85
+          ],
+          "roll_deg": [
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "name": "18_truck_left_slow_parallel",
+      "stage": {
+        "scene": {
+          "id": "adt:scene:courtyard:1",
+          "variant": "day_clear"
+        },
+        "subject_slot": "A",
+        "actors": [
+          {
+            "slot": "A",
+            "body": "adt:body:young-m-standard:1",
+            "transform": {
+              "pos": [
+                0,
+                0,
+                -3
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          }
+        ],
+        "camera": {
+          "gate": {
+            "sensor_mm": [
+              36,
+              24
+            ],
+            "fit": "vertical_crop_9x16"
+          },
+          "fps": 16,
+          "frames": 49,
+          "keyframes": [
+            {
+              "frame": 0,
+              "t_s": 0,
+              "focal_mm": 35,
+              "pos": [
+                0.3,
+                1.3,
+                0
+              ],
+              "look_at": [
+                0.3,
+                1.3,
+                -3
+              ],
+              "roll_deg": 0.0
+            },
+            {
+              "frame": 80,
+              "t_s": 5.0,
+              "focal_mm": 35,
+              "pos": [
+                -0.4,
+                1.3,
+                0
+              ],
+              "look_at": [
+                -0.4,
+                1.3,
+                -3
+              ],
+              "roll_deg": 0.0
+            }
+          ]
+        },
+        "safe_area": {
+          "subtitle_bottom": 0.18,
+          "ui_top": 0.08
+        }
+      },
+      "landmarks": {
+        "A": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        }
+      },
+      "expected": {
+        "shot_size_start": "MWS",
+        "shot_size_end": "MWS",
+        "framing": "single",
+        "angle_start": "eye_level",
+        "dutch": false,
+        "lens_band": "medium",
+        "primary_move": "truck_left"
+      },
+      "expected_full": {
+        "rule_version": "adt-shot-rules@0.2",
+        "shot_size_start": "MWS",
+        "shot_size_end": "MWS",
+        "framing": "single",
+        "angle_start": "eye_level",
+        "angle_end": "eye_level",
+        "dutch": false,
+        "lens_band": "medium",
+        "moves": [
+          {
+            "primitive": "truck_left",
+            "speed": "slow",
+            "magnitude": 0.23
+          }
+        ],
+        "metrics": {
+          "lowest_visible_landmark": [
+            "knee",
+            "knee"
+          ],
+          "subject_height_in_frame": [
+            0.8507,
+            0.8507
+          ],
+          "elevation_deg": [
+            -6.53,
+            -6.5
+          ],
+          "eq_focal_ff_mm": [
+            55.0,
+            55.0
+          ],
+          "vfov_deg": [
+            37.85,
+            37.85
+          ],
+          "roll_deg": [
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "name": "19_pedestal_up_vertical_lift",
+      "stage": {
+        "scene": {
+          "id": "adt:scene:courtyard:1",
+          "variant": "day_clear"
+        },
+        "subject_slot": "A",
+        "actors": [
+          {
+            "slot": "A",
+            "body": "adt:body:young-m-standard:1",
+            "transform": {
+              "pos": [
+                0,
+                0,
+                -3
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          }
+        ],
+        "camera": {
+          "gate": {
+            "sensor_mm": [
+              36,
+              24
+            ],
+            "fit": "vertical_crop_9x16"
+          },
+          "fps": 16,
+          "frames": 49,
+          "keyframes": [
+            {
+              "frame": 0,
+              "t_s": 0,
+              "focal_mm": 35,
+              "pos": [
+                0,
+                0.6,
+                0
+              ],
+              "look_at": [
+                0,
+                0.8,
+                -3
+              ],
+              "roll_deg": 0.0
+            },
+            {
+              "frame": 64,
+              "t_s": 3.0,
+              "focal_mm": 35,
+              "pos": [
+                0,
+                1.8,
+                0
+              ],
+              "look_at": [
+                0,
+                1.6,
+                -3
+              ],
+              "roll_deg": 0.0
+            }
+          ]
+        },
+        "safe_area": {
+          "subtitle_bottom": 0.18,
+          "ui_top": 0.08
+        }
+      },
+      "landmarks": {
+        "A": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        }
+      },
+      "expected": {
+        "shot_size_start": "FS",
+        "shot_size_end": "MS",
+        "framing": "single",
+        "angle_start": "low",
+        "dutch": false,
+        "lens_band": "medium",
+        "primary_move": "pedestal_up"
+      },
+      "expected_full": {
+        "rule_version": "adt-shot-rules@0.2",
+        "shot_size_start": "FS",
+        "shot_size_end": "MS",
+        "framing": "single",
+        "angle_start": "low",
+        "angle_end": "eye_level",
+        "dutch": false,
+        "lens_band": "medium",
+        "moves": [
+          {
+            "primitive": "pedestal_up",
+            "speed": "medium",
+            "magnitude": 0.39
+          },
+          {
+            "primitive": "tilt_down",
+            "speed": "slow",
+            "magnitude": 0.17
+          }
+        ],
+        "metrics": {
+          "lowest_visible_landmark": [
+            "foot",
+            "waist"
+          ],
+          "subject_height_in_frame": [
+            0.8444,
+            0.8207
+          ],
+          "elevation_deg": [
+            -19.2,
+            2.96
+          ],
+          "eq_focal_ff_mm": [
+            55.0,
+            55.0
+          ],
+          "vfov_deg": [
+            37.85,
+            37.85
+          ],
+          "roll_deg": [
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "name": "20_pedestal_down_crane_drop",
+      "stage": {
+        "scene": {
+          "id": "adt:scene:courtyard:1",
+          "variant": "day_clear"
+        },
+        "subject_slot": "A",
+        "actors": [
+          {
+            "slot": "A",
+            "body": "adt:body:young-m-standard:1",
+            "transform": {
+              "pos": [
+                0,
+                0,
+                -3
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          }
+        ],
+        "camera": {
+          "gate": {
+            "sensor_mm": [
+              36,
+              24
+            ],
+            "fit": "vertical_crop_9x16"
+          },
+          "fps": 16,
+          "frames": 49,
+          "keyframes": [
+            {
+              "frame": 0,
+              "t_s": 0,
+              "focal_mm": 35,
+              "pos": [
+                0,
+                2.2,
+                0
+              ],
+              "look_at": [
+                0,
+                1.8,
+                -3
+              ],
+              "roll_deg": 0.0
+            },
+            {
+              "frame": 64,
+              "t_s": 3.0,
+              "focal_mm": 35,
+              "pos": [
+                0,
+                1.0,
+                0
+              ],
+              "look_at": [
+                0,
+                0.8,
+                -3
+              ],
+              "roll_deg": 0.0
+            }
+          ]
+        },
+        "safe_area": {
+          "subtitle_bottom": 0.18,
+          "ui_top": 0.08
+        }
+      },
+      "landmarks": {
+        "A": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        }
+      },
+      "expected": {
+        "shot_size_start": "MS",
+        "shot_size_end": "FS",
+        "framing": "single",
+        "angle_start": "high",
+        "dutch": false,
+        "lens_band": "medium",
+        "primary_move": "pedestal_down"
+      },
+      "expected_full": {
+        "rule_version": "adt-shot-rules@0.2",
+        "shot_size_start": "MS",
+        "shot_size_end": "FS",
+        "framing": "single",
+        "angle_start": "high",
+        "angle_end": "low",
+        "dutch": false,
+        "lens_band": "medium",
+        "moves": [
+          {
+            "primitive": "pedestal_down",
+            "speed": "medium",
+            "magnitude": 0.38
+          },
+          {
+            "primitive": "tilt_up",
+            "speed": "slow",
+            "magnitude": 0.08
+          },
+          {
+            "primitive": "push_in",
+            "speed": "slow",
+            "magnitude": 0.05
+          }
+        ],
+        "metrics": {
+          "lowest_visible_landmark": [
+            "waist",
+            "foot"
+          ],
+          "subject_height_in_frame": [
+            0.7732,
+            0.8501
+          ],
+          "elevation_deg": [
+            10.48,
+            -12.13
+          ],
+          "eq_focal_ff_mm": [
+            55.0,
+            55.0
+          ],
+          "vfov_deg": [
+            37.85,
+            37.85
+          ],
+          "roll_deg": [
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "name": "21_pan_right_stationary_cam",
+      "stage": {
+        "scene": {
+          "id": "adt:scene:courtyard:1",
+          "variant": "day_clear"
+        },
+        "subject_slot": "A",
+        "actors": [
+          {
+            "slot": "A",
+            "body": "adt:body:young-m-standard:1",
+            "transform": {
+              "pos": [
+                0,
+                0,
+                -3
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          }
+        ],
+        "camera": {
+          "gate": {
+            "sensor_mm": [
+              36,
+              24
+            ],
+            "fit": "vertical_crop_9x16"
+          },
+          "fps": 16,
+          "frames": 49,
+          "keyframes": [
+            {
+              "frame": 0,
+              "t_s": 0,
+              "focal_mm": 50,
+              "pos": [
+                0,
+                1.5,
+                0
+              ],
+              "look_at": [
+                -0.4,
+                1.5,
+                -3
+              ],
+              "roll_deg": 0.0
+            },
+            {
+              "frame": 48,
+              "t_s": 2.0,
+              "focal_mm": 50,
+              "pos": [
+                0,
+                1.5,
+                0
+              ],
+              "look_at": [
+                0.4,
+                1.5,
+                -3
+              ],
+              "roll_deg": 0.0
+            }
+          ]
+        },
+        "safe_area": {
+          "subtitle_bottom": 0.18,
+          "ui_top": 0.08
+        }
+      },
+      "landmarks": {
+        "A": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        }
+      },
+      "expected": {
+        "shot_size_start": "MS",
+        "shot_size_end": "MS",
+        "framing": "single",
+        "angle_start": "eye_level",
+        "dutch": false,
+        "lens_band": "long",
+        "primary_move": "pan_right"
+      },
+      "expected_full": {
+        "rule_version": "adt-shot-rules@0.2",
+        "shot_size_start": "MS",
+        "shot_size_end": "MS",
+        "framing": "single",
+        "angle_start": "eye_level",
+        "angle_end": "eye_level",
+        "dutch": false,
+        "lens_band": "long",
+        "moves": [
+          {
+            "primitive": "pan_right",
+            "speed": "slow",
+            "magnitude": 0.17
+          }
+        ],
+        "metrics": {
+          "lowest_visible_landmark": [
+            "waist",
+            "waist"
+          ],
+          "subject_height_in_frame": [
+            1.226,
+            1.226
+          ],
+          "elevation_deg": [
+            -2.77,
+            -2.77
+          ],
+          "eq_focal_ff_mm": [
+            78.6,
+            78.6
+          ],
+          "vfov_deg": [
+            26.99,
+            26.99
+          ],
+          "roll_deg": [
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "name": "22_pan_left_stationary_cam",
+      "stage": {
+        "scene": {
+          "id": "adt:scene:courtyard:1",
+          "variant": "day_clear"
+        },
+        "subject_slot": "A",
+        "actors": [
+          {
+            "slot": "A",
+            "body": "adt:body:young-m-standard:1",
+            "transform": {
+              "pos": [
+                0,
+                0,
+                -3
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          }
+        ],
+        "camera": {
+          "gate": {
+            "sensor_mm": [
+              36,
+              24
+            ],
+            "fit": "vertical_crop_9x16"
+          },
+          "fps": 16,
+          "frames": 49,
+          "keyframes": [
+            {
+              "frame": 0,
+              "t_s": 0,
+              "focal_mm": 50,
+              "pos": [
+                0,
+                1.5,
+                0
+              ],
+              "look_at": [
+                0.4,
+                1.5,
+                -3
+              ],
+              "roll_deg": 0.0
+            },
+            {
+              "frame": 48,
+              "t_s": 2.0,
+              "focal_mm": 50,
+              "pos": [
+                0,
+                1.5,
+                0
+              ],
+              "look_at": [
+                -0.4,
+                1.5,
+                -3
+              ],
+              "roll_deg": 0.0
+            }
+          ]
+        },
+        "safe_area": {
+          "subtitle_bottom": 0.18,
+          "ui_top": 0.08
+        }
+      },
+      "landmarks": {
+        "A": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        }
+      },
+      "expected": {
+        "shot_size_start": "MS",
+        "shot_size_end": "MS",
+        "framing": "single",
+        "angle_start": "eye_level",
+        "dutch": false,
+        "lens_band": "long",
+        "primary_move": "pan_left"
+      },
+      "expected_full": {
+        "rule_version": "adt-shot-rules@0.2",
+        "shot_size_start": "MS",
+        "shot_size_end": "MS",
+        "framing": "single",
+        "angle_start": "eye_level",
+        "angle_end": "eye_level",
+        "dutch": false,
+        "lens_band": "long",
+        "moves": [
+          {
+            "primitive": "pan_left",
+            "speed": "slow",
+            "magnitude": 0.17
+          }
+        ],
+        "metrics": {
+          "lowest_visible_landmark": [
+            "waist",
+            "waist"
+          ],
+          "subject_height_in_frame": [
+            1.226,
+            1.226
+          ],
+          "elevation_deg": [
+            -2.77,
+            -2.77
+          ],
+          "eq_focal_ff_mm": [
+            78.6,
+            78.6
+          ],
+          "vfov_deg": [
+            26.99,
+            26.99
+          ],
+          "roll_deg": [
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "name": "23_tilt_up_reveal_face",
+      "stage": {
+        "scene": {
+          "id": "adt:scene:courtyard:1",
+          "variant": "day_clear"
+        },
+        "subject_slot": "A",
+        "actors": [
+          {
+            "slot": "A",
+            "body": "adt:body:young-m-standard:1",
+            "transform": {
+              "pos": [
+                0,
+                0,
+                -3
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          }
+        ],
+        "camera": {
+          "gate": {
+            "sensor_mm": [
+              36,
+              24
+            ],
+            "fit": "vertical_crop_9x16"
+          },
+          "fps": 16,
+          "frames": 49,
+          "keyframes": [
+            {
+              "frame": 0,
+              "t_s": 0,
+              "focal_mm": 50,
+              "pos": [
+                0,
+                1.2,
+                0
+              ],
+              "look_at": [
+                0,
+                0.5,
+                -3
+              ],
+              "roll_deg": 0.0
+            },
+            {
+              "frame": 48,
+              "t_s": 2.5,
+              "focal_mm": 50,
+              "pos": [
+                0,
+                1.2,
+                0
+              ],
+              "look_at": [
+                0,
+                1.6,
+                -3
+              ],
+              "roll_deg": 0.0
+            }
+          ]
+        },
+        "safe_area": {
+          "subtitle_bottom": 0.18,
+          "ui_top": 0.08
+        }
+      },
+      "landmarks": {
+        "A": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        }
+      },
+      "expected": {
+        "shot_size_start": "FS",
+        "shot_size_end": "MS",
+        "framing": "single",
+        "angle_start": "eye_level",
+        "dutch": false,
+        "lens_band": "long",
+        "primary_move": "tilt_up"
+      },
+      "expected_full": {
+        "rule_version": "adt-shot-rules@0.2",
+        "shot_size_start": "FS",
+        "shot_size_end": "MS",
+        "framing": "single",
+        "angle_start": "eye_level",
+        "angle_end": "eye_level",
+        "dutch": false,
+        "lens_band": "long",
+        "moves": [
+          {
+            "primitive": "tilt_up",
+            "speed": "medium",
+            "magnitude": 0.46
+          }
+        ],
+        "metrics": {
+          "lowest_visible_landmark": [
+            "foot",
+            "waist"
+          ],
+          "subject_height_in_frame": [
+            1.2244,
+            1.2754
+          ],
+          "elevation_deg": [
+            -8.44,
+            -8.44
+          ],
+          "eq_focal_ff_mm": [
+            78.6,
+            78.6
+          ],
+          "vfov_deg": [
+            26.99,
+            26.99
+          ],
+          "roll_deg": [
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "name": "24_tilt_down_to_feet",
+      "stage": {
+        "scene": {
+          "id": "adt:scene:courtyard:1",
+          "variant": "day_clear"
+        },
+        "subject_slot": "A",
+        "actors": [
+          {
+            "slot": "A",
+            "body": "adt:body:young-m-standard:1",
+            "transform": {
+              "pos": [
+                0,
+                0,
+                -3
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          }
+        ],
+        "camera": {
+          "gate": {
+            "sensor_mm": [
+              36,
+              24
+            ],
+            "fit": "vertical_crop_9x16"
+          },
+          "fps": 16,
+          "frames": 49,
+          "keyframes": [
+            {
+              "frame": 0,
+              "t_s": 0,
+              "focal_mm": 50,
+              "pos": [
+                0,
+                1.2,
+                0
+              ],
+              "look_at": [
+                0,
+                1.6,
+                -3
+              ],
+              "roll_deg": 0.0
+            },
+            {
+              "frame": 48,
+              "t_s": 2.5,
+              "focal_mm": 50,
+              "pos": [
+                0,
+                1.2,
+                0
+              ],
+              "look_at": [
+                0,
+                0.5,
+                -3
+              ],
+              "roll_deg": 0.0
+            }
+          ]
+        },
+        "safe_area": {
+          "subtitle_bottom": 0.18,
+          "ui_top": 0.08
+        }
+      },
+      "landmarks": {
+        "A": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        }
+      },
+      "expected": {
+        "shot_size_start": "MS",
+        "shot_size_end": "FS",
+        "framing": "single",
+        "angle_start": "eye_level",
+        "dutch": false,
+        "lens_band": "long",
+        "primary_move": "tilt_down"
+      },
+      "expected_full": {
+        "rule_version": "adt-shot-rules@0.2",
+        "shot_size_start": "MS",
+        "shot_size_end": "FS",
+        "framing": "single",
+        "angle_start": "eye_level",
+        "angle_end": "eye_level",
+        "dutch": false,
+        "lens_band": "long",
+        "moves": [
+          {
+            "primitive": "tilt_down",
+            "speed": "medium",
+            "magnitude": 0.46
+          }
+        ],
+        "metrics": {
+          "lowest_visible_landmark": [
+            "waist",
+            "foot"
+          ],
+          "subject_height_in_frame": [
+            1.2754,
+            1.2244
+          ],
+          "elevation_deg": [
+            -8.44,
+            -8.44
+          ],
+          "eq_focal_ff_mm": [
+            78.6,
+            78.6
+          ],
+          "vfov_deg": [
+            26.99,
+            26.99
+          ],
+          "roll_deg": [
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "name": "25_roll_ccw_dutch_tension",
+      "stage": {
+        "scene": {
+          "id": "adt:scene:courtyard:1",
+          "variant": "day_clear"
+        },
+        "subject_slot": "A",
+        "actors": [
+          {
+            "slot": "A",
+            "body": "adt:body:young-m-standard:1",
+            "transform": {
+              "pos": [
+                0,
+                0,
+                -3
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          }
+        ],
+        "camera": {
+          "gate": {
+            "sensor_mm": [
+              36,
+              24
+            ],
+            "fit": "vertical_crop_9x16"
+          },
+          "fps": 16,
+          "frames": 49,
+          "keyframes": [
+            {
+              "frame": 0,
+              "t_s": 0,
+              "focal_mm": 50,
+              "pos": [
+                0,
+                1.5,
+                0
+              ],
+              "look_at": [
+                0,
+                1.4,
+                -3
+              ],
+              "roll_deg": 0
+            },
+            {
+              "frame": 48,
+              "t_s": 2.0,
+              "focal_mm": 50,
+              "pos": [
+                0,
+                1.5,
+                0
+              ],
+              "look_at": [
+                0,
+                1.4,
+                -3
+              ],
+              "roll_deg": 15.0
+            }
+          ]
+        },
+        "safe_area": {
+          "subtitle_bottom": 0.18,
+          "ui_top": 0.08
+        }
+      },
+      "landmarks": {
+        "A": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        }
+      },
+      "expected": {
+        "shot_size_start": "MS",
+        "shot_size_end": "MS",
+        "framing": "single",
+        "angle_start": "eye_level",
+        "dutch": true,
+        "lens_band": "long",
+        "primary_move": "roll_ccw"
+      },
+      "expected_full": {
+        "rule_version": "adt-shot-rules@0.2",
+        "shot_size_start": "MS",
+        "shot_size_end": "MS",
+        "framing": "single",
+        "angle_start": "eye_level",
+        "angle_end": "eye_level",
+        "dutch": true,
+        "lens_band": "long",
+        "moves": [
+          {
+            "primitive": "roll_ccw",
+            "speed": "medium",
+            "magnitude": 0.5
+          }
+        ],
+        "metrics": {
+          "lowest_visible_landmark": [
+            "waist",
+            "waist"
+          ],
+          "subject_height_in_frame": [
+            1.2,
+            1.1591
+          ],
+          "elevation_deg": [
+            -2.77,
+            -2.77
+          ],
+          "eq_focal_ff_mm": [
+            78.6,
+            78.6
+          ],
+          "vfov_deg": [
+            26.99,
+            26.99
+          ],
+          "roll_deg": [
+            0,
+            15.0
+          ]
+        }
+      }
+    },
+    {
+      "name": "26_roll_cw_level_recovery",
+      "stage": {
+        "scene": {
+          "id": "adt:scene:courtyard:1",
+          "variant": "day_clear"
+        },
+        "subject_slot": "A",
+        "actors": [
+          {
+            "slot": "A",
+            "body": "adt:body:young-m-standard:1",
+            "transform": {
+              "pos": [
+                0,
+                0,
+                -3
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          }
+        ],
+        "camera": {
+          "gate": {
+            "sensor_mm": [
+              36,
+              24
+            ],
+            "fit": "vertical_crop_9x16"
+          },
+          "fps": 16,
+          "frames": 49,
+          "keyframes": [
+            {
+              "frame": 0,
+              "t_s": 0,
+              "focal_mm": 50,
+              "pos": [
+                0,
+                1.5,
+                0
+              ],
+              "look_at": [
+                0,
+                1.4,
+                -3
+              ],
+              "roll_deg": 14.0
+            },
+            {
+              "frame": 48,
+              "t_s": 2.0,
+              "focal_mm": 50,
+              "pos": [
+                0,
+                1.5,
+                0
+              ],
+              "look_at": [
+                0,
+                1.4,
+                -3
+              ],
+              "roll_deg": 0.0
+            }
+          ]
+        },
+        "safe_area": {
+          "subtitle_bottom": 0.18,
+          "ui_top": 0.08
+        }
+      },
+      "landmarks": {
+        "A": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        }
+      },
+      "expected": {
+        "shot_size_start": "MS",
+        "shot_size_end": "MS",
+        "framing": "single",
+        "angle_start": "eye_level",
+        "dutch": true,
+        "lens_band": "long",
+        "primary_move": "roll_cw"
+      },
+      "expected_full": {
+        "rule_version": "adt-shot-rules@0.2",
+        "shot_size_start": "MS",
+        "shot_size_end": "MS",
+        "framing": "single",
+        "angle_start": "eye_level",
+        "angle_end": "eye_level",
+        "dutch": true,
+        "lens_band": "long",
+        "moves": [
+          {
+            "primitive": "roll_cw",
+            "speed": "medium",
+            "magnitude": 0.47
+          }
+        ],
+        "metrics": {
+          "lowest_visible_landmark": [
+            "waist",
+            "waist"
+          ],
+          "subject_height_in_frame": [
+            1.1644,
+            1.2
+          ],
+          "elevation_deg": [
+            -2.77,
+            -2.77
+          ],
+          "eq_focal_ff_mm": [
+            78.6,
+            78.6
+          ],
+          "vfov_deg": [
+            26.99,
+            26.99
+          ],
+          "roll_deg": [
+            14.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "name": "27_zoom_out_cu_to_mws",
+      "stage": {
+        "scene": {
+          "id": "adt:scene:courtyard:1",
+          "variant": "day_clear"
+        },
+        "subject_slot": "A",
+        "actors": [
+          {
+            "slot": "A",
+            "body": "adt:body:young-m-standard:1",
+            "transform": {
+              "pos": [
+                0,
+                0,
+                -3
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          }
+        ],
+        "camera": {
+          "gate": {
+            "sensor_mm": [
+              36,
+              24
+            ],
+            "fit": "vertical_crop_9x16"
+          },
+          "fps": 16,
+          "frames": 49,
+          "keyframes": [
+            {
+              "frame": 0,
+              "t_s": 0,
+              "focal_mm": 110,
+              "pos": [
+                0,
+                1.5,
+                0
+              ],
+              "look_at": [
+                0,
+                1.62,
+                -3
+              ],
+              "roll_deg": 0.0
+            },
+            {
+              "frame": 80,
+              "t_s": 4.0,
+              "focal_mm": 35,
+              "pos": [
+                0,
+                1.5,
+                0
+              ],
+              "look_at": [
+                0,
+                1.35,
+                -3
+              ],
+              "roll_deg": 0.0
+            }
+          ]
+        },
+        "safe_area": {
+          "subtitle_bottom": 0.18,
+          "ui_top": 0.08
+        }
+      },
+      "landmarks": {
+        "A": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        }
+      },
+      "expected": {
+        "shot_size_start": "CU",
+        "shot_size_end": "MWS",
+        "framing": "single",
+        "angle_start": "eye_level",
+        "dutch": false,
+        "lens_band": "long",
+        "primary_move": "zoom_out"
+      },
+      "expected_full": {
+        "rule_version": "adt-shot-rules@0.2",
+        "shot_size_start": "CU",
+        "shot_size_end": "MWS",
+        "framing": "single",
+        "angle_start": "eye_level",
+        "angle_end": "eye_level",
+        "dutch": false,
+        "lens_band": "long",
+        "moves": [
+          {
+            "primitive": "zoom_out",
+            "speed": "fast",
+            "magnitude": 1.15
+          },
+          {
+            "primitive": "tilt_down",
+            "speed": "slow",
+            "magnitude": 0.11
+          }
+        ],
+        "metrics": {
+          "lowest_visible_landmark": [
+            "shoulder",
+            "knee"
+          ],
+          "subject_height_in_frame": [
+            2.7235,
+            0.8355
+          ],
+          "elevation_deg": [
+            -2.77,
+            -2.77
+          ],
+          "eq_focal_ff_mm": [
+            172.8,
+            55.0
+          ],
+          "vfov_deg": [
+            12.45,
+            37.85
+          ],
+          "roll_deg": [
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "name": "28_arc_left_around_elder",
+      "stage": {
+        "scene": {
+          "id": "adt:scene:courtyard:1",
+          "variant": "day_clear"
+        },
+        "subject_slot": "A",
+        "actors": [
+          {
+            "slot": "A",
+            "body": "adt:body:elder-m-slim:1",
+            "transform": {
+              "pos": [
+                0,
+                0,
+                -3
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          }
+        ],
+        "camera": {
+          "gate": {
+            "sensor_mm": [
+              36,
+              24
+            ],
+            "fit": "vertical_crop_9x16"
+          },
+          "fps": 16,
+          "frames": 49,
+          "keyframes": [
+            {
+              "frame": 0,
+              "t_s": 0,
+              "focal_mm": 35,
+              "pos": [
+                0.0,
+                1.4,
+                0.0
+              ],
+              "look_at": [
+                0,
+                1.35,
+                -3
+              ],
+              "roll_deg": 0.0
+            },
+            {
+              "frame": 64,
+              "t_s": 3.5,
+              "focal_mm": 35,
+              "pos": [
+                -1.4,
+                1.4,
+                -0.4
+              ],
+              "look_at": [
+                0,
+                1.35,
+                -3
+              ],
+              "roll_deg": 0.0
+            }
+          ]
+        },
+        "safe_area": {
+          "subtitle_bottom": 0.18,
+          "ui_top": 0.08
+        }
+      },
+      "landmarks": {
+        "A": {
+          "height_m": 1.65,
+          "head_to_body": 7.0,
+          "posture": "standing"
+        }
+      },
+      "expected": {
+        "shot_size_start": "MWS",
+        "shot_size_end": "MWS",
+        "framing": "single",
+        "angle_start": "eye_level",
+        "dutch": false,
+        "lens_band": "medium",
+        "primary_move": "arc_left"
+      },
+      "expected_full": {
+        "rule_version": "adt-shot-rules@0.2",
+        "shot_size_start": "MWS",
+        "shot_size_end": "MWS",
+        "framing": "single",
+        "angle_start": "eye_level",
+        "angle_end": "eye_level",
+        "dutch": false,
+        "lens_band": "medium",
+        "moves": [
+          {
+            "primitive": "arc_left",
+            "speed": "slow",
+            "magnitude": 0.31
+          }
+        ],
+        "metrics": {
+          "lowest_visible_landmark": [
+            "knee",
+            "knee"
+          ],
+          "subject_height_in_frame": [
+            0.7972,
+            0.8098
+          ],
+          "elevation_deg": [
+            -2.75,
+            -2.79
+          ],
+          "eq_focal_ff_mm": [
+            55.0,
+            55.0
+          ],
+          "vfov_deg": [
+            37.85,
+            37.85
+          ],
+          "roll_deg": [
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "name": "29_child_sitting_explicit_gate_mm",
+      "stage": {
+        "scene": {
+          "id": "adt:scene:courtyard:1",
+          "variant": "day_clear"
+        },
+        "subject_slot": "A",
+        "actors": [
+          {
+            "slot": "A",
+            "body": "adt:body:child-f-standard:1",
+            "transform": {
+              "pos": [
+                0,
+                0,
+                -2.2
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          }
+        ],
+        "camera": {
+          "gate": {
+            "sensor_mm": [
+              36,
+              24
+            ],
+            "fit": "vertical_crop_9x16",
+            "effective_mm": [
+              13.5,
+              24.0
+            ]
+          },
+          "fps": 16,
+          "frames": 49,
+          "keyframes": [
+            {
+              "frame": 0,
+              "t_s": 0,
+              "focal_mm": 40,
+              "pos": [
+                0,
+                0.85,
+                0
+              ],
+              "look_at": [
+                0,
+                0.55,
+                -2.2
+              ],
+              "roll_deg": 0.0
+            }
+          ]
+        },
+        "safe_area": {
+          "subtitle_bottom": 0.18,
+          "ui_top": 0.08
+        }
+      },
+      "landmarks": {
+        "A": {
+          "height_m": 1.05,
+          "head_to_body": 5.0,
+          "posture": "sitting"
+        }
+      },
+      "expected": {
+        "shot_size_start": "FS",
+        "shot_size_end": "FS",
+        "framing": "single",
+        "angle_start": "eye_level",
+        "dutch": false,
+        "lens_band": "medium",
+        "primary_move": "static"
+      },
+      "expected_full": {
+        "rule_version": "adt-shot-rules@0.2",
+        "shot_size_start": "FS",
+        "shot_size_end": "FS",
+        "framing": "single",
+        "angle_start": "eye_level",
+        "angle_end": "eye_level",
+        "dutch": false,
+        "lens_band": "medium",
+        "moves": [
+          {
+            "primitive": "static",
+            "speed": "slow",
+            "magnitude": 0
+          }
+        ],
+        "metrics": {
+          "lowest_visible_landmark": [
+            "foot",
+            "foot"
+          ],
+          "subject_height_in_frame": [
+            0.6805,
+            0.6805
+          ],
+          "elevation_deg": [
+            1.35,
+            1.35
+          ],
+          "eq_focal_ff_mm": [
+            62.9,
+            62.9
+          ],
+          "vfov_deg": [
+            33.4,
+            33.4
+          ],
+          "roll_deg": [
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "name": "30_ots_child_subject_with_elder_fg",
+      "stage": {
+        "scene": {
+          "id": "adt:scene:courtyard:1",
+          "variant": "day_clear"
+        },
+        "subject_slot": "A",
+        "actors": [
+          {
+            "slot": "A",
+            "body": "adt:body:child-f-standard:1",
+            "transform": {
+              "pos": [
+                0,
+                0,
+                -3.0
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          },
+          {
+            "slot": "B",
+            "body": "adt:body:elder-m-slim:1",
+            "transform": {
+              "pos": [
+                -0.24,
+                0,
+                -1.4
+              ],
+              "rot_y_deg": 180.0,
+              "scale": 1.0
+            }
+          }
+        ],
+        "camera": {
+          "gate": {
+            "sensor_mm": [
+              36,
+              24
+            ],
+            "fit": "vertical_crop_9x16"
+          },
+          "fps": 16,
+          "frames": 49,
+          "keyframes": [
+            {
+              "frame": 0,
+              "t_s": 0,
+              "focal_mm": 35,
+              "pos": [
+                0,
+                1.1,
+                0.3
+              ],
+              "look_at": [
+                0,
+                0.75,
+                -3.0
+              ],
+              "roll_deg": 0.0
+            },
+            {
+              "frame": 48,
+              "t_s": 3.0,
+              "focal_mm": 35,
+              "pos": [
+                0,
+                1.1,
+                -0.3
+              ],
+              "look_at": [
+                0,
+                0.75,
+                -3.0
+              ],
+              "roll_deg": 0.0
+            }
+          ]
+        },
+        "safe_area": {
+          "subtitle_bottom": 0.18,
+          "ui_top": 0.08
+        }
+      },
+      "landmarks": {
+        "A": {
+          "height_m": 1.05,
+          "head_to_body": 5.0,
+          "posture": "standing"
+        },
+        "B": {
+          "height_m": 1.65,
+          "head_to_body": 7.0,
+          "posture": "standing"
+        }
+      },
+      "expected": {
+        "shot_size_start": "LS",
+        "shot_size_end": "FS",
+        "framing": "ots",
+        "angle_start": "eye_level",
+        "dutch": false,
+        "lens_band": "medium",
+        "primary_move": "push_in"
+      },
+      "expected_full": {
+        "rule_version": "adt-shot-rules@0.2",
+        "shot_size_start": "LS",
+        "shot_size_end": "FS",
+        "framing": "ots",
+        "angle_start": "eye_level",
+        "angle_end": "eye_level",
+        "dutch": false,
+        "lens_band": "medium",
+        "moves": [
+          {
+            "primitive": "push_in",
+            "speed": "slow",
+            "magnitude": 0.18
+          }
+        ],
+        "metrics": {
+          "lowest_visible_landmark": [
+            "foot",
+            "foot"
+          ],
+          "subject_height_in_frame": [
+            0.4525,
+            0.5464
+          ],
+          "elevation_deg": [
+            2.51,
+            3.06
+          ],
+          "eq_focal_ff_mm": [
+            55.0,
+            55.0
+          ],
+          "vfov_deg": [
+            37.85,
+            37.85
+          ],
+          "roll_deg": [
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "name": "31_vertical_three_shot_wide_24mm",
+      "stage": {
+        "scene": {
+          "id": "adt:scene:courtyard:1",
+          "variant": "day_clear"
+        },
+        "subject_slot": "B",
+        "actors": [
+          {
+            "slot": "A",
+            "body": "adt:body:young-m-standard:1",
+            "transform": {
+              "pos": [
+                -0.55,
+                0.0,
+                -4.5
+              ],
+              "rot_y_deg": 10.0,
+              "scale": 1.0
+            }
+          },
+          {
+            "slot": "B",
+            "body": "adt:body:child-f-standard:1",
+            "transform": {
+              "pos": [
+                0.0,
+                0.0,
+                -4.4
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          },
+          {
+            "slot": "C",
+            "body": "adt:body:young-f-standard:1",
+            "transform": {
+              "pos": [
+                0.55,
+                0.0,
+                -4.6
+              ],
+              "rot_y_deg": -10.0,
+              "scale": 1.0
+            }
+          }
+        ],
+        "camera": {
+          "gate": {
+            "sensor_mm": [
+              36,
+              24
+            ],
+            "fit": "vertical_crop_9x16"
+          },
+          "fps": 16,
+          "frames": 49,
+          "keyframes": [
+            {
+              "frame": 0,
+              "t_s": 0.0,
+              "focal_mm": 24.0,
+              "pos": [
+                0.0,
+                1.3,
+                0.0
+              ],
+              "look_at": [
+                0.0,
+                1.0,
+                -4.5
+              ],
+              "roll_deg": 0.0
+            }
+          ]
+        },
+        "safe_area": {
+          "subtitle_bottom": 0.18,
+          "ui_top": 0.08
+        }
+      },
+      "landmarks": {
+        "A": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        },
+        "B": {
+          "height_m": 1.05,
+          "head_to_body": 5.0,
+          "posture": "standing"
+        },
+        "C": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        }
+      },
+      "expected": {
+        "shot_size_start": "LS",
+        "shot_size_end": "LS",
+        "framing": "three_shot",
+        "angle_start": "eye_level",
+        "dutch": false,
+        "lens_band": "medium",
+        "primary_move": "static"
+      },
+      "expected_full": {
+        "rule_version": "adt-shot-rules@0.2",
+        "shot_size_start": "LS",
+        "shot_size_end": "LS",
+        "framing": "three_shot",
+        "angle_start": "eye_level",
+        "angle_end": "eye_level",
+        "dutch": false,
+        "lens_band": "medium",
+        "moves": [
+          {
+            "primitive": "static",
+            "speed": "slow",
+            "magnitude": 0
+          }
+        ],
+        "metrics": {
+          "lowest_visible_landmark": [
+            "foot",
+            "foot"
+          ],
+          "subject_height_in_frame": [
+            0.2342,
+            0.2342
+          ],
+          "elevation_deg": [
+            4.48,
+            4.48
+          ],
+          "eq_focal_ff_mm": [
+            37.7,
+            37.7
+          ],
+          "vfov_deg": [
+            53.13,
+            53.13
+          ],
+          "roll_deg": [
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "name": "32_vertical_group_four_standing_ls",
+      "stage": {
+        "scene": {
+          "id": "adt:scene:courtyard:1",
+          "variant": "day_clear"
+        },
+        "subject_slot": "A",
+        "actors": [
+          {
+            "slot": "A",
+            "body": "adt:body:young-m-standard:1",
+            "transform": {
+              "pos": [
+                -0.9,
+                0.0,
+                -6.5
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          },
+          {
+            "slot": "B",
+            "body": "adt:body:young-f-standard:1",
+            "transform": {
+              "pos": [
+                -0.3,
+                0.0,
+                -6.6
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          },
+          {
+            "slot": "C",
+            "body": "adt:body:child-f-standard:1",
+            "transform": {
+              "pos": [
+                0.3,
+                0.0,
+                -6.4
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          },
+          {
+            "slot": "D",
+            "body": "adt:body:elder-m-slim:1",
+            "transform": {
+              "pos": [
+                0.9,
+                0.0,
+                -6.6
+              ],
+              "rot_y_deg": 0.0,
+              "scale": 1.0
+            }
+          }
+        ],
+        "camera": {
+          "gate": {
+            "sensor_mm": [
+              36,
+              24
+            ],
+            "fit": "vertical_crop_9x16"
+          },
+          "fps": 16,
+          "frames": 49,
+          "keyframes": [
+            {
+              "frame": 0,
+              "t_s": 0.0,
+              "focal_mm": 20.0,
+              "pos": [
+                0.0,
+                1.4,
+                0.0
+              ],
+              "look_at": [
+                0.0,
+                1.0,
+                -6.5
+              ],
+              "roll_deg": 0.0
+            }
+          ]
+        },
+        "safe_area": {
+          "subtitle_bottom": 0.18,
+          "ui_top": 0.08
+        }
+      },
+      "landmarks": {
+        "A": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        },
+        "B": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        },
+        "C": {
+          "height_m": 1.05,
+          "head_to_body": 5.0,
+          "posture": "standing"
+        },
+        "D": {
+          "height_m": 1.75,
+          "head_to_body": 7.5,
+          "posture": "standing"
+        }
+      },
+      "expected": {
+        "shot_size_start": "LS",
+        "shot_size_end": "LS",
+        "framing": "group",
+        "angle_start": "eye_level",
+        "dutch": false,
+        "lens_band": "wide",
+        "primary_move": "static"
+      },
+      "expected_full": {
+        "rule_version": "adt-shot-rules@0.2",
+        "shot_size_start": "LS",
+        "shot_size_end": "LS",
+        "framing": "group",
+        "angle_start": "eye_level",
+        "angle_end": "eye_level",
+        "dutch": false,
+        "lens_band": "wide",
+        "moves": [
+          {
+            "primitive": "static",
+            "speed": "slow",
+            "magnitude": 0
+          }
+        ],
+        "metrics": {
+          "lowest_visible_landmark": [
+            "foot",
+            "foot"
+          ],
+          "subject_height_in_frame": [
+            0.223,
+            0.223
+          ],
+          "elevation_deg": [
+            -2.14,
+            -2.14
+          ],
+          "eq_focal_ff_mm": [
+            31.4,
+            31.4
+          ],
+          "vfov_deg": [
+            61.93,
+            61.93
+          ],
+          "roll_deg": [
+            0.0,
+            0.0
+          ]
+        }
       }
     }
   ]

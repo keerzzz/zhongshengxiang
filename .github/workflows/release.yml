@@ -52,9 +52,16 @@ jobs:
           pnpm --dir adt-open test
           pnpm --dir adt-open license:check
           node adt-open/packages/schema/dist/cli.js adt-open/packages/schema/fixtures/valid/*.json
-          uv venv .venv --python 3.12
-          uv pip install --python .venv/bin/python -e adt-open/packages/schema/python -e adt-open/packages/core/python pytest
-          .venv/bin/pytest -v adt-open/packages/schema/python/tests adt-open/packages/core/python/tests
+          uv venv --clear .venv --python 3.12
+          uv pip install --python .venv/bin/python pytest
+          .venv/bin/pytest -v adt-platform/scripts/test_check_model_lock.py
+          rm -rf /tmp/rel-wheels /tmp/rel-wheel-venv
+          uv build --wheel adt-open/packages/schema/python --out-dir /tmp/rel-wheels
+          uv build --wheel adt-open/packages/core/python --out-dir /tmp/rel-wheels
+          uv venv --clear /tmp/rel-wheel-venv --python 3.12
+          uv pip install --python /tmp/rel-wheel-venv/bin/python /tmp/rel-wheels/adt_schema-*.whl /tmp/rel-wheels/adt_core-*.whl pytest
+          /tmp/rel-wheel-venv/bin/pytest -v adt-open/packages/schema/python/tests adt-open/packages/core/python/tests
+          ADT_PYTHON_BIN=/tmp/rel-wheel-venv/bin/python node adt-open/scripts/ci-license-clean.mjs --require-python
 
       - name: Generate release manifest & SHA256SUMS
         run: |

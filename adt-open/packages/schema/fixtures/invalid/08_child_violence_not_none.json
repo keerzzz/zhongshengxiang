@@ -1,0 +1,103 @@
+{
+  "adt_version": "0.2",
+  "id": "adt:character:xiaoman:1",
+  "short_code": "C7K2Q9A",
+  "type": "character",
+  "tier": "free",
+  "packs": [
+    "PK-GRAND-WARM-01"
+  ],
+  "title": {
+    "zh": "小满 · 4岁女童",
+    "en": "Xiaoman - 4yo Girl"
+  },
+  "tags": [
+    "儿童",
+    "日常",
+    "可爱"
+  ],
+  "subject": {
+    "species": "human",
+    "age_band": "child",
+    "age_years": 4,
+    "gender": "female",
+    "body_type": "standard",
+    "skeleton_family": "human_child",
+    "head_to_body": 5.2,
+    "height_m": 1.05,
+    "ethnicity_hint": "east_asian"
+  },
+  "rating": {
+    "content_rating": "general",
+    "minor_safe": true,
+    "violence": "mild"
+  },
+  "files": [
+    {
+      "role": "image",
+      "view": "front",
+      "format": "png",
+      "uri": "s3://adt-assets/char/xiaoman/front.png",
+      "width": 1080,
+      "height": 1920
+    }
+  ],
+  "license": {
+    "spdx": "CC-BY-4.0",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "source_url": "https://adt.zhongshengxiang.cn/packs/free-v1",
+    "authors": [
+      "ADT Template Library"
+    ],
+    "commercial": "allowed",
+    "conditions": [
+      "attribution"
+    ],
+    "redistribute": true,
+    "modification": "allowed",
+    "credit": "required",
+    "credit_text": "参考模板来自 众生相 ADT 模板库",
+    "ai_use": {
+      "as_reference": true,
+      "train": false
+    },
+    "verified_by": "usr_legal_01",
+    "verified_at": "2026-11-27"
+  },
+  "provenance": {
+    "origin": "ai_generated",
+    "ai_generated": true,
+    "generator": {
+      "model": "Qwen-Image-Edit-2511",
+      "license": "Apache-2.0"
+    },
+    "content_id": "ADT-20261127-000001",
+    "gb45438": {
+      "label_explicit": true,
+      "producer": "ADT000000000000000000000001",
+      "content_id": "ADT-20261127-000001"
+    }
+  },
+  "qc": {
+    "status": "pass",
+    "reject_reason": null
+  },
+  "character": {
+    "name": "小满",
+    "anchors": {
+      "lock_phrase_zh": "4岁东亚小女孩，齐刘海双马尾，圆脸婴儿肥，大黑眼珠，无妆感",
+      "lock_phrase_en": "4-year-old East Asian little girl, blunt bangs twin ponytails, chubby cheeks, dark round eyes, no makeup",
+      "negative_lock": "mature, makeup"
+    },
+    "variables_default": {
+      "outfit": "adt:outfit:kid-overalls-red:1",
+      "body": "adt:body:child-f-standard:1"
+    },
+    "views": [
+      "front",
+      "three_quarter",
+      "side",
+      "back"
+    ]
+  }
+}

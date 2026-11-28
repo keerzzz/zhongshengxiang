@@ -1,0 +1,135 @@
+{
+  "adt_version": "0.2",
+  "id": "adt:stage:courtyard-ots:1",
+  "short_code": "G4H7J9K",
+  "type": "stage",
+  "tier": "pack",
+  "title": {
+    "zh": "庭院双人过肩机位模板",
+    "en": "Courtyard OTS Stage Template"
+  },
+  "tags": [
+    "双人",
+    "过肩"
+  ],
+  "subject": {
+    "species": "na",
+    "age_band": "na",
+    "gender": "na",
+    "body_type": "na",
+    "skeleton_family": "na"
+  },
+  "rating": {
+    "content_rating": "general",
+    "minor_safe": true,
+    "violence": "none"
+  },
+  "files": [
+    {
+      "role": "image",
+      "format": "png",
+      "uri": "s3://adt-assets/stage/G4H7J9K.png"
+    }
+  ],
+  "license": {
+    "spdx": "CC0-1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source_url": "https://adt.zhongshengxiang.cn/assets/self",
+    "authors": [
+      "ADT Template Library"
+    ],
+    "commercial": "allowed",
+    "conditions": [],
+    "redistribute": true,
+    "modification": "allowed",
+    "credit": "optional",
+    "ai_use": {
+      "as_reference": true,
+      "train": false
+    },
+    "verified_by": "usr_legal_01",
+    "verified_at": "2026-11-28"
+  },
+  "provenance": {
+    "origin": "self_rendered",
+    "ai_generated": false,
+    "content_id": "ADT-20261128-000100",
+    "gb45438": {
+      "label_explicit": false,
+      "producer": "ADT000000000000000000000001",
+      "content_id": "ADT-20261128-000100"
+    }
+  },
+  "qc": {
+    "status": "pass",
+    "reject_reason": null
+  },
+  "stage": {
+    "scene": {
+      "id": "adt:scene:courtyard:1",
+      "variant": "day_clear"
+    },
+    "subject_slot": "A",
+    "actors": [
+      {
+        "slot": "A",
+        "body": "adt:body:elder-m-slim:1",
+        "transform": {
+          "pos": [
+            0.0,
+            0.0,
+            -3.0
+          ],
+          "rot_y_deg": 0.0,
+          "scale": 1.0
+        }
+      },
+      {
+        "slot": "B",
+        "body": "adt:body:young-f-standard:1",
+        "transform": {
+          "pos": [
+            -0.25,
+            0.0,
+            -1.5
+          ],
+          "rot_y_deg": 180.0,
+          "scale": 1.0
+        }
+      }
+    ],
+    "camera": {
+      "gate": {
+        "sensor_mm": [
+          36,
+          24
+        ],
+        "fit": "vertical_crop_9x16"
+      },
+      "fps": 16,
+      "frames": 49,
+      "keyframes": [
+        {
+          "frame": 0,
+          "t_s": 0.0,
+          "focal_mm": 35.0,
+          "pos": [
+            0.0,
+            1.35,
+            0.2
+          ],
+          "look_at": [
+            0.0,
+            1.35,
+            -3.0
+          ],
+          "roll_deg": 0.0
+        }
+      ]
+    },
+    "safe_area": {
+      "subtitle_bottom": 0.18,
+      "ui_top": 0.08
+    }
+  }
+}

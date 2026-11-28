@@ -12,12 +12,16 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
+      "browser": "./dist/index.js",
       "import": "./dist/index.js"
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "codegen": "node scripts/generate-schemas.mjs",
+    "codegen:check": "node scripts/generate-schemas.mjs --check",
+    "build": "node scripts/generate-schemas.mjs && tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
+    "pretest": "pnpm build",
     "test": "vitest run"
   },
   "dependencies": {
@@ -26,6 +30,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
+    "esbuild": "0.28.2",
     "typescript": "^5.7.3",
     "vitest": "^3.0.0"
   }

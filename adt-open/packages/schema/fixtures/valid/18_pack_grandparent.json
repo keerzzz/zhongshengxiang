@@ -1,0 +1,24 @@
+{
+  "adt_version": "0.2",
+  "type": "pack",
+  "sku": "PK-GRAND-WARM-01",
+  "title": {
+    "zh": "祖孙温情竖屏套装",
+    "en": "Grandparent & Child Warm Pack"
+  },
+  "assets": [
+    "adt:character:xiaoman:1",
+    "adt:body:elder-m-slim:1",
+    "adt:scene:courtyard:1"
+  ],
+  "formats": [
+    "png_16bit_depth",
+    "openpose_json",
+    "comfyui_workflow"
+  ],
+  "license_tiers_cny": {
+    "personal": 99,
+    "commercial": 399,
+    "enterprise": 1299
+  }
+}

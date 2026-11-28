@@ -1,0 +1,85 @@
+{
+  "adt_version": "0.2",
+  "id": "adt:pose:stand-talk-01:1",
+  "short_code": "P3R8T2W",
+  "type": "pose",
+  "tier": "free",
+  "title": {
+    "zh": "站立交谈单人姿势",
+    "en": "Standing Conversation Pose"
+  },
+  "tags": [
+    "站姿",
+    "对话"
+  ],
+  "subject": {
+    "species": "human",
+    "age_band": "young",
+    "age_years": 25,
+    "gender": "female",
+    "body_type": "standard",
+    "skeleton_family": "human_adult",
+    "head_to_body": 7.5,
+    "height_m": 1.68
+  },
+  "rating": {
+    "content_rating": "general",
+    "minor_safe": true,
+    "violence": "none"
+  },
+  "files": [
+    {
+      "role": "image",
+      "format": "png",
+      "uri": "s3://adt-assets/pose/P3R8T2W.png"
+    }
+  ],
+  "license": {
+    "spdx": "CC0-1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "source_url": "https://adt.zhongshengxiang.cn/assets/self",
+    "authors": [
+      "ADT Template Library"
+    ],
+    "commercial": "allowed",
+    "conditions": [],
+    "redistribute": true,
+    "modification": "allowed",
+    "credit": "optional",
+    "ai_use": {
+      "as_reference": true,
+      "train": false
+    },
+    "verified_by": "usr_legal_01",
+    "verified_at": "2026-11-28"
+  },
+  "provenance": {
+    "origin": "self_rendered",
+    "ai_generated": false,
+    "content_id": "ADT-20261128-000100",
+    "gb45438": {
+      "label_explicit": false,
+      "producer": "ADT000000000000000000000001",
+      "content_id": "ADT-20261128-000100"
+    }
+  },
+  "qc": {
+    "status": "pass",
+    "reject_reason": null
+  },
+  "pose": {
+    "category": "daily_stand",
+    "action_tag": "conversation",
+    "persons": 1,
+    "views": [
+      "front",
+      "three_quarter",
+      "side"
+    ],
+    "layers": [
+      "openpose",
+      "depth",
+      "normal"
+    ]
+  }
+}

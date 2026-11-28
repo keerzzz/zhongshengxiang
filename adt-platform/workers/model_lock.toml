@@ -1,6 +1,7 @@
 # Production Model & Asset Whitelist Lockfile (RSK-LIC-02)
 # Only audited commercial-safe models/assets may appear here.
 # Any NC, Research-only, SMPL/MANO/FLAME/InsightFace/FLUX.1-dev/Qwen-2.1 item is strictly forbidden.
+# status = "active" requires a real 64-hex sha256_lock; status = "deferred" applies only to unstarted future batches.
 
 [policy]
 forbidden_patterns = [
@@ -16,13 +17,17 @@ forbidden_patterns = [
 key = "qwen-image-edit-2511"
 repo = "Qwen/Qwen-Image-Edit-2511"
 license = "Apache-2.0"
+batch = "p1-alpha"
+status = "deferred"
 purpose = "Internal offline stylization & character sheet generation"
-sha256_lock = "PENDING_P1_BETA_DOWNLOAD"
+sha256_lock = "PENDING_P1_ALPHA_GPU_DOWNLOAD"
 
 [[models]]
 key = "qwen-image-layered"
 repo = "Qwen/Qwen-Image-Layered"
 license = "Apache-2.0"
+batch = "p2"
+status = "deferred"
 purpose = "Pro upload image RGBA decomposition (workers/decompose)"
 sha256_lock = "PENDING_P2_DOWNLOAD"
 
@@ -30,6 +35,8 @@ sha256_lock = "PENDING_P2_DOWNLOAD"
 key = "wan2.2-animate-14b"
 repo = "Wan-AI/Wan2.2-Animate-14B"
 license = "Apache-2.0"
+batch = "p2"
+status = "deferred"
 purpose = "Internal motion reference video generation"
 sha256_lock = "PENDING_P2_DOWNLOAD"
 
@@ -37,6 +44,8 @@ sha256_lock = "PENDING_P2_DOWNLOAD"
 key = "qwen3-tts-voicedesign"
 repo = "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"
 license = "Apache-2.0"
+batch = "p2"
+status = "deferred"
 purpose = "Synthetic fictional voice creation (all ages)"
 sha256_lock = "PENDING_P2_DOWNLOAD"
 
@@ -44,6 +53,8 @@ sha256_lock = "PENDING_P2_DOWNLOAD"
 key = "rtmlib-dwpose"
 repo = "yzd-v/DWPose"
 license = "Apache-2.0"
+batch = "p1-beta"
+status = "deferred"
 purpose = "2D pose detection for decompose & annotate"
 sha256_lock = "PENDING_P1_BETA_DOWNLOAD"
 
@@ -52,6 +63,8 @@ key = "da3-small"
 repo = "ByteDance-Seed/Depth-Anything-3"
 variant = "DA3-SMALL"
 license = "Apache-2.0"
+batch = "p1-beta"
+status = "deferred"
 purpose = "Depth estimation in decompose worker"
 sha256_lock = "PENDING_P1_BETA_DOWNLOAD"
 
@@ -59,6 +72,8 @@ sha256_lock = "PENDING_P1_BETA_DOWNLOAD"
 key = "moge-2"
 repo = "Ruicheng/moge-2-vitl-normal"
 license = "MIT"
+batch = "p1-beta"
+status = "deferred"
 purpose = "Normal & FOV estimation for perspective matching"
 sha256_lock = "PENDING_P1_BETA_DOWNLOAD"
 
@@ -66,6 +81,8 @@ sha256_lock = "PENDING_P1_BETA_DOWNLOAD"
 key = "birefnet"
 repo = "ZhengPeng7/BiRefNet"
 license = "MIT"
+batch = "p2"
+status = "deferred"
 purpose = "Foreground matting in decompose worker"
 sha256_lock = "PENDING_P2_DOWNLOAD"
 
@@ -73,5 +90,7 @@ sha256_lock = "PENDING_P2_DOWNLOAD"
 key = "ace-step-1.5"
 repo = "ACE-Step/Ace-Step1.5"
 license = "MIT"
+batch = "p2"
+status = "deferred"
 purpose = "Internal BGM template generation"
 sha256_lock = "PENDING_P2_DOWNLOAD"

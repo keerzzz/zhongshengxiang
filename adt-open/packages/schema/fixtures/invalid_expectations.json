@@ -1,0 +1,19 @@
+{
+  "01_child_strong_body.json": ["/subject/body_type"],
+  "02_teen_non_general_rating.json": ["/rating/content_rating", "/rating/minor_safe"],
+  "03_child_conflict_motion.json": ["/motion/conflict_flag"],
+  "04_real_voice_missing_consent.json": ["/voice/real_person_consent"],
+  "05_nc_license_forbidden.json": ["/license/spdx"],
+  "06_ccby_missing_credit.json": ["/license/credit", "/license/credit_text"],
+  "07_infant_strong_body.json": ["/subject/body_type"],
+  "08_child_violence_not_none.json": ["/rating/violence"],
+  "09_teen_minor_safe_false.json": ["/rating/minor_safe"],
+  "10_invalid_canonical_id.json": ["/id"],
+  "11_invalid_short_code.json": ["/short_code"],
+  "12_stage_focal_out_of_range.json": ["/camera/keyframes/0/focal_mm"],
+  "13_stage_override_empty_reason.json": ["/camera/override/reason"],
+  "14_recipe_invalid_aspect.json": ["/target/aspect"],
+  "15_manifest_invalid_produce_id.json": ["/produce_id"],
+  "16_certificate_invalid_merkle_root.json": ["/assets_merkle_root"],
+  "17_certificate_empty_merkle_root.json": ["/assets_merkle_root"]
+}
