@@ -1,0 +1,4 @@
+Creative Commons Attribution 4.0 International (CC BY 4.0)
+Summary URL: https://creativecommons.org/licenses/by/4.0/
+Required attribution string for ADT Free v1 templates:
+  "参考模板来自 众生相 ADT 模板库"

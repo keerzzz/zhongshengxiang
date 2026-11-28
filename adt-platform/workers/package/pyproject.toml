@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "adt-worker-package"
+version = "0.2.0"
+description = "Multi-format ZIP/CHARX/ComfyUI/SKILL/OTIO exporter with manifest validation & watermark previews"
+requires-python = ">=3.12"
+dependencies = [
+    "adt-schema",
+    "adt-core",
+    "adt-worker-common",
+    "pillow>=10.4.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["adt_worker_package*"]

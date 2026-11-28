@@ -1,0 +1,257 @@
+[
+  {
+    "adt_version": "0.2",
+    "id": "adt:character:xiaoman:1",
+    "short_code": "C7K2Q9A",
+    "type": "character",
+    "tier": "free",
+    "title": { "zh": "小满 · 4岁女童", "en": "Xiaoman - 4yo Girl" },
+    "tags": ["儿童", "日常", "可爱"],
+    "subject": {
+      "species": "human",
+      "age_band": "child",
+      "age_years": 4,
+      "gender": "female",
+      "body_type": "standard",
+      "skeleton_family": "human_child",
+      "head_to_body": 5.2,
+      "height_m": 1.05
+    },
+    "rating": { "content_rating": "general", "minor_safe": true, "violence": "none" },
+    "files": [{ "role": "image", "format": "png", "uri": "local://free-v1-sample/xiaoman.png" }],
+    "license": {
+      "spdx": "CC-BY-4.0",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "source_url": "https://adt.zhongshengxiang.cn/packs/free-v1",
+      "authors": ["ADT Template Library"],
+      "commercial": "allowed",
+      "conditions": ["attribution"],
+      "redistribute": true,
+      "modification": "allowed",
+      "credit": "required",
+      "credit_text": "参考模板来自 众生相 ADT 模板库",
+      "ai_use": { "as_reference": true, "train": false },
+      "verified_by": "usr_legal_01",
+      "verified_at": "2026-11-28"
+    },
+    "provenance": {
+      "origin": "self_rendered",
+      "ai_generated": false,
+      "content_id": "ADT-20261128-000001",
+      "gb45438": { "label_explicit": true, "producer": "001101110000000000000000001", "content_id": "ADT-20261128-000001" }
+    },
+    "qc": { "status": "pass", "reject_reason": null },
+    "character": {
+      "name": "小满",
+      "anchors": {
+        "lock_phrase_zh": "4岁东亚小女孩，齐刘海双马尾，圆脸，无妆感",
+        "lock_phrase_en": "4-year-old East Asian girl, blunt bangs, twin ponytails, no makeup"
+      },
+      "views": ["front", "three_quarter", "side", "back"]
+    }
+  },
+  {
+    "adt_version": "0.2",
+    "id": "adt:body:child-f-standard:1",
+    "short_code": "B1A2C3D",
+    "type": "body",
+    "tier": "free",
+    "title": { "zh": "幼童基准白模", "en": "Child Standard Body" },
+    "tags": ["白模", "儿童"],
+    "subject": {
+      "species": "human",
+      "age_band": "child",
+      "gender": "female",
+      "body_type": "standard",
+      "skeleton_family": "human_child",
+      "head_to_body": 5.2,
+      "height_m": 1.05
+    },
+    "rating": { "content_rating": "general", "minor_safe": true, "violence": "none" },
+    "files": [{ "role": "web_proxy_glb", "format": "glb", "uri": "local://free-v1-sample/child.glb" }],
+    "license": {
+      "spdx": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_url": "https://adt.zhongshengxiang.cn/packs/free-v1",
+      "authors": ["ADT Template Library"],
+      "commercial": "allowed",
+      "conditions": [],
+      "redistribute": true,
+      "modification": "allowed",
+      "credit": "optional",
+      "ai_use": { "as_reference": true, "train": false },
+      "verified_by": "usr_legal_01",
+      "verified_at": "2026-11-28"
+    },
+    "provenance": {
+      "origin": "self_rendered",
+      "ai_generated": false,
+      "content_id": "ADT-20261128-000002",
+      "gb45438": { "label_explicit": true, "producer": "001101110000000000000000001", "content_id": "ADT-20261128-000002" }
+    },
+    "qc": { "status": "pass", "reject_reason": null },
+    "body": {
+      "generator": "mpfb2",
+      "macro_params": { "age": 0.08, "gender": 0.0, "weight": 0.5, "muscle": 0.2 },
+      "rig_standard": "vrm_humanoid_1.0",
+      "meshes": { "web_proxy_glb": "local://free-v1-sample/child.glb" }
+    }
+  },
+  {
+    "adt_version": "0.2",
+    "id": "adt:outfit:daily-sweater-01:1",
+    "short_code": "O1W2E3R",
+    "type": "outfit",
+    "tier": "free",
+    "title": { "zh": "棉麻日常针织开衫", "en": "Casual Cotton Cardigan" },
+    "tags": ["日常", "休闲"],
+    "subject": { "species": "na", "age_band": "na", "gender": "na", "body_type": "na", "skeleton_family": "na" },
+    "rating": { "content_rating": "general", "minor_safe": true, "violence": "none" },
+    "files": [{ "role": "image", "format": "png", "uri": "local://free-v1-sample/cardigan.png" }],
+    "license": {
+      "spdx": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_url": "https://adt.zhongshengxiang.cn/packs/free-v1",
+      "authors": ["ADT Template Library"],
+      "commercial": "allowed",
+      "conditions": [],
+      "redistribute": true,
+      "modification": "allowed",
+      "credit": "optional",
+      "ai_use": { "as_reference": true, "train": false },
+      "verified_by": "usr_legal_01",
+      "verified_at": "2026-11-28"
+    },
+    "provenance": {
+      "origin": "self_rendered",
+      "ai_generated": false,
+      "content_id": "ADT-20261128-000003",
+      "gb45438": { "label_explicit": true, "producer": "001101110000000000000000001", "content_id": "ADT-20261128-000003" }
+    },
+    "qc": { "status": "pass", "reject_reason": null },
+    "outfit": {
+      "category": "modern_casual",
+      "prompt": { "zh": "素雅浅米色棉麻针织开衫", "en": "beige cotton casual cardigan" },
+      "views": ["front", "back"]
+    }
+  },
+  {
+    "adt_version": "0.2",
+    "id": "adt:pose:standing-idle:1",
+    "short_code": "P1Q2W3E",
+    "type": "pose",
+    "tier": "free",
+    "title": { "zh": "自然站姿对话", "en": "Standing Dialogue Pose" },
+    "tags": ["站姿", "对话"],
+    "subject": { "species": "na", "age_band": "na", "gender": "na", "body_type": "na", "skeleton_family": "na" },
+    "rating": { "content_rating": "general", "minor_safe": true, "violence": "none" },
+    "files": [{ "role": "openpose", "format": "png", "uri": "local://free-v1-sample/standing.png" }],
+    "license": {
+      "spdx": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_url": "https://adt.zhongshengxiang.cn/packs/free-v1",
+      "authors": ["ADT Template Library"],
+      "commercial": "allowed",
+      "conditions": [],
+      "redistribute": true,
+      "modification": "allowed",
+      "credit": "optional",
+      "ai_use": { "as_reference": true, "train": false },
+      "verified_by": "usr_legal_01",
+      "verified_at": "2026-11-28"
+    },
+    "provenance": {
+      "origin": "self_rendered",
+      "ai_generated": false,
+      "content_id": "ADT-20261128-000004",
+      "gb45438": { "label_explicit": true, "producer": "001101110000000000000000001", "content_id": "ADT-20261128-000004" }
+    },
+    "qc": { "status": "pass", "reject_reason": null },
+    "pose": {
+      "category": "daily_stand",
+      "action_tag": "conversation",
+      "persons": 1,
+      "views": ["front", "three_quarter", "side"],
+      "layers": ["openpose", "depth", "normal"]
+    }
+  },
+  {
+    "adt_version": "0.2",
+    "id": "adt:scene:courtyard:1",
+    "short_code": "S4V9X2B",
+    "type": "scene",
+    "tier": "free",
+    "title": { "zh": "青砖古风四合院", "en": "Chinese Courtyard" },
+    "tags": ["古风", "室外"],
+    "subject": { "species": "na", "age_band": "na", "gender": "na", "body_type": "na", "skeleton_family": "na" },
+    "rating": { "content_rating": "general", "minor_safe": true, "violence": "none" },
+    "files": [{ "role": "image", "format": "png", "uri": "local://free-v1-sample/courtyard.png" }],
+    "license": {
+      "spdx": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_url": "https://adt.zhongshengxiang.cn/packs/free-v1",
+      "authors": ["ADT Template Library"],
+      "commercial": "allowed",
+      "conditions": [],
+      "redistribute": true,
+      "modification": "allowed",
+      "credit": "optional",
+      "ai_use": { "as_reference": true, "train": false },
+      "verified_by": "usr_legal_01",
+      "verified_at": "2026-11-28"
+    },
+    "provenance": {
+      "origin": "self_rendered",
+      "ai_generated": false,
+      "content_id": "ADT-20261128-000005",
+      "gb45438": { "label_explicit": true, "producer": "001101110000000000000000001", "content_id": "ADT-20261128-000005" }
+    },
+    "qc": { "status": "pass", "reject_reason": null },
+    "scene": {
+      "genre": "historical_courtyard",
+      "era_style": "ming_qing",
+      "indoor": false,
+      "variants": [
+        { "key": "day_clear", "prompt_zh": "晴天日光庭院", "prompt_en": "sunny daylight courtyard" }
+      ]
+    }
+  },
+  {
+    "adt_version": "0.2",
+    "id": "adt:style:guofeng:1",
+    "short_code": "Y8B4C6D",
+    "type": "style",
+    "tier": "free",
+    "title": { "zh": "国风工笔写意", "en": "Guofeng Ink Wash Realism" },
+    "tags": ["国风", "写实"],
+    "subject": { "species": "na", "age_band": "na", "gender": "na", "body_type": "na", "skeleton_family": "na" },
+    "rating": { "content_rating": "general", "minor_safe": true, "violence": "none" },
+    "files": [{ "role": "image", "format": "png", "uri": "local://free-v1-sample/style.png" }],
+    "license": {
+      "spdx": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_url": "https://adt.zhongshengxiang.cn/packs/free-v1",
+      "authors": ["ADT Template Library"],
+      "commercial": "allowed",
+      "conditions": [],
+      "redistribute": true,
+      "modification": "allowed",
+      "credit": "optional",
+      "ai_use": { "as_reference": true, "train": false },
+      "verified_by": "usr_legal_01",
+      "verified_at": "2026-11-28"
+    },
+    "provenance": {
+      "origin": "self_rendered",
+      "ai_generated": false,
+      "content_id": "ADT-20261128-000006",
+      "gb45438": { "label_explicit": true, "producer": "001101110000000000000000001", "content_id": "ADT-20261128-000006" }
+    },
+    "qc": { "status": "pass", "reject_reason": null },
+    "style": {
+      "key": "guofeng",
+      "prompt_template": { "zh": "真实剧照摄影光影", "en": "cinematic film still lighting" },
+      "negative": "lowres, blurry, deformed"
+    }
+  }
+]

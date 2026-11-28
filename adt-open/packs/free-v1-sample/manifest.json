@@ -1,0 +1,8 @@
+{
+  "adt_version": "0.2",
+  "pack_id": "free-v1-sample",
+  "title": { "zh": "众生相离线开源最小合规样例", "en": "ADT Offline Minimal Compliant Sample" },
+  "license_spdx": "CC-BY-4.0",
+  "credit_text": "参考模板来自 众生相 ADT 模板库",
+  "cards_dir": "cards"
+}
