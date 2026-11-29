@@ -2,7 +2,7 @@
   "name": "@zsx/spec",
   "version": "0.1.0",
   "private": true,
-  "description": "zsx-spec open asset standard Zod schemas & JSON Schema exports (skeleton)",
+  "description": "zsx-spec open asset standard Zod schemas & JSON Schema exports",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -14,10 +14,13 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "export:schema": "node scripts/export-schema.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "lint": "oxlint src"
   },
-  "dependencies": {},
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
   "license": "Apache-2.0"
 }

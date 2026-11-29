@@ -1,10 +1,616 @@
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import type * as Pkg from "./index.js";
+import {
+  AssetSchema,
+  BilingualTextSchema,
+  CanonicalPromptSchema,
+  CharacterPackSchema,
+  ConflictRulesSchema,
+  DimensionKindSchema,
+  ElementSchema,
+  LayerKindSchema,
+  LifecycleStateSchema,
+  ModelProfileSchema,
+  ProjectSchema,
+  RecipeSchema,
+  SafetySchema,
+  SemanticIdSchema,
+  SemverSchema,
+  ShotSchema,
+  SpecItemSchema,
+  SpecMetadataSchema,
+  SpecSchema,
+  SupportLevelSchema,
+  TierSchema,
+  validateLayerIsolation,
+  type CanonicalPrompt,
+  type CharacterPack,
+  type Element,
+  type ModelProfile,
+  type Project,
+  type Recipe,
+  type Shot,
+  type Spec,
+  type SpecItem,
+  type SpecMetadata,
+} from "./index.js";
 
-describe("@zsx/spec skeleton", () => {
-  it("exposes type-level contract placeholder", () => {
-    const placeholder: keyof typeof import("./index.js") | string = "TODO";
-    expect(placeholder).toBe("TODO");
-    type _TypeCheck = keyof Pkg.Element | string;
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const SCHEMA_DIR = resolve(__dirname, "../schema");
+
+const validElement: Element = {
+  id: "D3.MOVE.DOLLY.push_in",
+  alias_ids: ["ELM_3_5_014", "AV.MOVE.DOLLY.push_in"],
+  layer: "element",
+  dimension: "D3",
+  field: "3.5_camera",
+  path: ["美学与视听", "摄影与运镜", "推拉运镜", "推镜"],
+  name: { zh: "推镜", en: "Dolly Push-In" },
+  prompt: {
+    zh: "镜头缓慢向前推进靠近主体",
+    en: "camera slowly pushes in toward the subject",
+  },
+  prompt_injection_allowed: true,
+  support: {
+    kling: "prompt",
+    pixverse: "native",
+    vidu: "native",
+  },
+  api_param_bindings: {
+    hailuo: "[推进]",
+    pixverse: { camera_movement: "push_in" },
+  },
+  overrides: {
+    kling: { prompt: "slow 10 cm push in", notes: "Kling 4.0 prefers distance + speed" },
+  },
+  conflict_rules: {
+    FORBID: ["D3.MOVE.DOLLY.pull_out"],
+    REPLACE_FOR_kling: "slow push in toward subject",
+  },
+  tier: "core",
+  lifecycle: "active",
+  safety: { nsfw: false, likeness: false, ip: false },
+  examples: "镜头缓慢向前推进靠近橘猫",
+  sources: ["docs/STANDARD.md"],
+  version: "0.1.0",
+};
+
+const validSpecMetadata: SpecMetadata = {
+  input_mode: "i2v",
+  model_compatibility: {
+    primary_routed_model: "kling",
+    compatible_models: ["kling", "seedance", "veo"],
+    retired_fallback_map: { sora_2: "kling" },
+    support_tier: "native",
+    api_feature_bindings: { mode: "pro" },
+  },
+  aspect_ratio: "16:9",
+  duration_and_fps: {
+    duration_sec: 5,
+    fps: 24,
+    speed_mode: "pro",
+  },
+  resolution_and_quality: {
+    resolution: "1080p",
+    width: 1920,
+    height: 1080,
+    dynamic_range: "hdr",
+  },
+  ai_reusability: {
+    loop_mode: "none",
+    keying_friendliness: "medium",
+    motion_amplitude_level: 2,
+    consistency_asset_type: "character",
+    character_pack_id: "CHR.orange_cat",
+  },
+  audio_track_spec: {
+    enabled: true,
+    mode: "native_sync",
+    channels: "stereo",
+    has_subtitles: false,
+    has_bgm: false,
+  },
+  rights_and_compliance: {
+    commercial_license_tier: "commercial",
+    watermark_provenance: {
+      watermark_enabled: false,
+      provenance_tag: "zsx-v0.1",
+      c2pa_signed: true,
+    },
+    compliance_audit_tags: ["sfw", "licensed-vrm"],
+    audit_record_hash: "sha256:abcdef0123456789",
+  },
+  seed: 42,
+};
+
+const validSpecItem: SpecItem = {
+  id: "SPC.RATIO.16_9",
+  alias_ids: ["AV.RATIO.16_9", "SPC_4_3_001"],
+  layer: "spec",
+  dimension: "D4",
+  field: "4.3_aspect_ratio",
+  path: ["生产与规格", "画幅", "横屏", "16:9"],
+  name: { zh: "16:9 横屏", en: "16:9 Widescreen" },
+  prompt_injection_allowed: false,
+  api_param_bindings: {
+    kling: { aspect_ratio: "16:9" },
+    seedance: { ratio: "16:9" },
+  },
+  tier: "core",
+  lifecycle: "active",
+  version: "0.1.0",
+  metadata: {
+    aspect_ratio: "16:9",
+  },
+};
+
+const validRecipe: Recipe = {
+  id: "RCP.squish_it",
+  alias_ids: ["RCP_R1_001"],
+  layer: "recipe",
+  dimension: "RCP",
+  field: "recipe.02_material_fx",
+  path: ["玩法配方", "材质变形", "万物捏捏乐"],
+  name: { zh: "万物捏捏乐", en: "Squish It" },
+  prompt_injection_allowed: false,
+  elements: {
+    shot: "D3.SHOT.close_up",
+    camera_move: "D3.MOVE.STATIC.static",
+    lighting: "D3.LIGHT.softbox",
+  },
+  conflict_rules: {
+    FORCE_LOCK: {
+      input_mode: "SPC.INPUT.i2v",
+      motion_amplitude_level: 2,
+      shot: "D3.SHOT.close_up",
+    },
+    FORBID: ["D3.MOVE.ORBIT.*", "D3.MOVE.FPV.*", "D3.SHOT.extreme_long_shot"],
+    RECOMMEND_LOCK: ["D3.LIGHT.softbox"],
+  },
+  native_templates: {
+    pixverse: {
+      mode: "native_template+prompt",
+      template_id: "squish_340",
+      params: { effect: "squish" },
+      fallback_prompt: {
+        zh: "双手轻捏主体使其产生Q弹形变",
+        en: "hands gently squish the subject with soft elastic deformation",
+      },
+    },
+    kling: "squish_effect",
+  },
+  tier: "extended",
+  lifecycle: "active",
+  version: "0.1.0",
+};
+
+describe("@zsx/spec primitives & unified dictionary", () => {
+  it("validates basic enums, bilingual text, semver, semantic IDs, safety, and conflict rules", () => {
+    expect(LayerKindSchema.parse("element")).toBe("element");
+    expect(DimensionKindSchema.parse("SND")).toBe("SND");
+    expect(SupportLevelSchema.parse("prompt-weak")).toBe("prompt-weak");
+    expect(LifecycleStateSchema.parse("retired")).toBe("retired");
+    expect(TierSchema.parse("core")).toBe("core");
+    expect(BilingualTextSchema.parse({ zh: "橘猫", en: "Orange Cat" })).toEqual({
+      zh: "橘猫",
+      en: "Orange Cat",
+    });
+    expect(SemverSchema.parse("0.1.0")).toBe("0.1.0");
+    expect(SemverSchema.parse("1.2.3-rc.1")).toBe("1.2.3-rc.1");
+    expect(SemanticIdSchema.parse("D1.ROLE.ANIMAL.PET_CAT.ragdoll")).toBe(
+      "D1.ROLE.ANIMAL.PET_CAT.ragdoll",
+    );
+    expect(SafetySchema.parse({ nsfw: false, likeness: false, ip: false })).toEqual({
+      nsfw: false,
+      likeness: false,
+      ip: false,
+    });
+    expect(
+      ConflictRulesSchema.parse({
+        FORCE_LOCK: { input_mode: "i2v" },
+        FORBID: ["D3.MOVE.ORBIT.*"],
+        LIFECYCLE_FALLBACK: { sora_2: ["kling", "veo"] },
+        REPLACE_FOR_runway: "slow camera push forward",
+      }),
+    ).toBeDefined();
+  });
+
+  it("rejects malformed semver, malformed semantic IDs, empty bilingual text, and unknown conflict keys", () => {
+    expect(SemverSchema.safeParse("v1.0.0").success).toBe(false);
+    expect(SemverSchema.safeParse("01.0.0").success).toBe(false);
+
+    for (const badId of ["D1", "D1.", ".D1.cat", "D1..cat", "D1.cat dog", "d1.cat", "D1.cat*"]) {
+      expect(SemanticIdSchema.safeParse(badId).success).toBe(false);
+    }
+
+    expect(BilingualTextSchema.safeParse({ zh: "   ", en: "Cat" }).success).toBe(false);
+    expect(BilingualTextSchema.safeParse({ zh: "猫", en: "" }).success).toBe(false);
+    expect(ConflictRulesSchema.safeParse({ UNKNOWN_RULE: ["x"] }).success).toBe(false);
+  });
+});
+
+describe("@zsx/spec mandatory red-line isolation guards", () => {
+  it("RED LINE 1: rejects layer: 'spec' with prompt_injection_allowed: true", () => {
+    const poisonedSpecItem = { ...validSpecItem, prompt_injection_allowed: true };
+    expect(SpecItemSchema.safeParse(poisonedSpecItem).success).toBe(false);
+    expect(SpecSchema.safeParse(poisonedSpecItem).success).toBe(false);
+    expect(AssetSchema.safeParse(poisonedSpecItem).success).toBe(false);
+
+    const poisonedMetadata = {
+      ...validSpecMetadata,
+      layer: "spec",
+      prompt_injection_allowed: true,
+    };
+    expect(SpecMetadataSchema.safeParse(poisonedMetadata).success).toBe(false);
+
+    const guard = validateLayerIsolation(poisonedSpecItem);
+    expect(guard.valid).toBe(false);
+    expect(guard.errors.some((msg) => msg.includes("prompt_injection_allowed === false"))).toBe(
+      true,
+    );
+  });
+
+  it("RED LINE 2: rejects layer: 'recipe' with prompt_injection_allowed: true", () => {
+    const poisonedRecipe = { ...validRecipe, prompt_injection_allowed: true };
+    expect(RecipeSchema.safeParse(poisonedRecipe).success).toBe(false);
+    expect(AssetSchema.safeParse(poisonedRecipe).success).toBe(false);
+
+    const guard = validateLayerIsolation(poisonedRecipe);
+    expect(guard.valid).toBe(false);
+    expect(guard.errors.some((msg) => msg.includes("prompt_injection_allowed === false"))).toBe(
+      true,
+    );
+  });
+
+  it("RED LINE 3: rejects layer: 'element' with prompt_injection_allowed: false", () => {
+    const brokenElement = { ...validElement, prompt_injection_allowed: false };
+    expect(ElementSchema.safeParse(brokenElement).success).toBe(false);
+    expect(AssetSchema.safeParse(brokenElement).success).toBe(false);
+
+    const guard = validateLayerIsolation(brokenElement);
+    expect(guard.valid).toBe(false);
+    expect(guard.errors.some((msg) => msg.includes("prompt_injection_allowed === true"))).toBe(
+      true,
+    );
+  });
+
+  it("RED LINE 4: rejects invalid ID prefix for Element, SpecItem, and Recipe", () => {
+    const d1WithD3Prefix = {
+      ...validElement,
+      dimension: "D1" as const,
+      id: "D3.ROLE.cat",
+    };
+    expect(ElementSchema.safeParse(d1WithD3Prefix).success).toBe(false);
+    expect(validateLayerIsolation(d1WithD3Prefix).valid).toBe(false);
+
+    const d1WithLegacyPerPrefix = {
+      ...validElement,
+      dimension: "D1" as const,
+      id: "PER.ROLE.cat",
+    };
+    expect(ElementSchema.safeParse(d1WithLegacyPerPrefix).success).toBe(false);
+    expect(validateLayerIsolation(d1WithLegacyPerPrefix).valid).toBe(false);
+
+    const specWithElementPrefix = { ...validSpecItem, id: "D3.RATIO.16_9" };
+    expect(SpecItemSchema.safeParse(specWithElementPrefix).success).toBe(false);
+
+    const recipeWithElementPrefix = { ...validRecipe, id: "D1.squish_it" };
+    expect(RecipeSchema.safeParse(recipeWithElementPrefix).success).toBe(false);
+  });
+});
+
+describe("@zsx/spec 9 core schemas positive & negative coverage", () => {
+  it("validates ElementSchema and rejects missing prompt", () => {
+    expect(ElementSchema.parse(validElement)).toEqual(validElement);
+    expect(AssetSchema.parse(validElement).layer).toBe("element");
+    expect(validateLayerIsolation(validElement)).toEqual({
+      valid: true,
+      layer: "element",
+      errors: [],
+    });
+
+    const { prompt: _omitted, ...withoutPrompt } = validElement;
+    expect(ElementSchema.safeParse(withoutPrompt).success).toBe(false);
+  });
+
+  it("validates SpecItemSchema, SpecMetadataSchema, and unified SpecSchema", () => {
+    expect(SpecItemSchema.parse(validSpecItem)).toEqual(validSpecItem);
+    expect(SpecMetadataSchema.parse(validSpecMetadata)).toEqual(validSpecMetadata);
+    expect(validateLayerIsolation(validSpecItem)).toEqual({
+      valid: true,
+      layer: "spec",
+      errors: [],
+    });
+
+    // SpecSchema works seamlessly for both @zsx/lexicon SpecItem and @zsx/compiler CompileInput.specs
+    const lexiconSpec: Spec = validSpecItem;
+    expect(SpecSchema.parse(lexiconSpec).id).toBe("SPC.RATIO.16_9");
+
+    const compilerSpec: Spec = {
+      id: "SPC.COMPILE.job_01",
+      layer: "spec",
+      prompt_injection_allowed: false,
+      ...validSpecMetadata,
+    };
+    expect(SpecSchema.parse(compilerSpec).input_mode).toBe("i2v");
+
+    expect(
+      SpecMetadataSchema.safeParse({
+        ...validSpecMetadata,
+        aspect_ratio: "ultra-wide",
+      }).success,
+    ).toBe(false);
+    expect(
+      SpecMetadataSchema.safeParse({
+        ...validSpecMetadata,
+        duration_and_fps: { duration_sec: -5 },
+      }).success,
+    ).toBe(false);
+  });
+
+  it("validates RecipeSchema with array or slot-map elements", () => {
+    expect(RecipeSchema.parse(validRecipe)).toEqual(validRecipe);
+    expect(validateLayerIsolation(validRecipe)).toEqual({
+      valid: true,
+      layer: "recipe",
+      errors: [],
+    });
+
+    const arrayRecipe: Recipe = {
+      ...validRecipe,
+      elements: ["D3.SHOT.close_up", "D3.MOVE.STATIC.static"],
+    };
+    expect(RecipeSchema.parse(arrayRecipe).elements).toHaveLength(2);
+    expect(RecipeSchema.safeParse({ ...validRecipe, elements: ["not-an-id"] }).success).toBe(
+      false,
+    );
+  });
+
+  it("validates CharacterPackSchema", () => {
+    const pack: CharacterPack = {
+      id: "CHR.orange_cat_01",
+      name: { zh: "古镇橘猫", en: "Old Town Orange Cat" },
+      elements: ["D1.ROLE.ANIMAL.PET_CAT.orange_tabby"],
+      refs: [
+        {
+          id: "REF.cat_front",
+          kind: "image",
+          uri: "assets/cat_front.png",
+          role: "front",
+          license_verified: true,
+        },
+      ],
+      vrmParams: {
+        ageStage: "adult",
+        heightMeters: 1.68,
+        shoulderRatio: 1.0,
+        bodyMassRatio: 1.0,
+      },
+      specs: validSpecMetadata,
+      safety: { nsfw: false, likeness: false, ip: false },
+      version: "0.1.0",
+    };
+
+    expect(CharacterPackSchema.parse(pack)).toEqual(pack);
+    expect(
+      CharacterPackSchema.safeParse({
+        ...pack,
+        elements: ["SPC.RATIO.16_9"],
+      }).success,
+    ).toBe(false);
+    expect(
+      CharacterPackSchema.safeParse({
+        ...pack,
+        vrmParams: { ageStage: "adult", heightMeters: 5.0 },
+      }).success,
+    ).toBe(false);
+  });
+
+  it("validates ShotSchema", () => {
+    const shot: Shot = {
+      id: "SHOT.001",
+      name: { zh: "雪夜推镜", en: "Snow Night Push-In" },
+      elements: ["D1.ROLE.ANIMAL.PET_CAT.orange_tabby", "D3.MOVE.DOLLY.push_in"],
+      recipeId: "RCP.squish_it",
+      characterPackIds: ["CHR.orange_cat_01"],
+      specs: validSpecMetadata,
+      durationSec: 5,
+      targetModel: "kling",
+      keyframes: [
+        {
+          timeSec: 0,
+          position: [0, 1.2, 3.5],
+          target: [0, 0.8, 0],
+          fovDeg: 35,
+        },
+        {
+          timeSec: 5,
+          position: [0, 1.1, 1.8],
+          target: [0, 0.8, 0],
+          fovDeg: 35,
+        },
+      ],
+      cameraPath: {
+        keyframes: [
+          {
+            timeSec: 0,
+            position: [0, 1.2, 3.5],
+            target: [0, 0.8, 0],
+            fovDeg: 35,
+          },
+        ],
+        interpolation: "catmull_rom",
+      },
+      dialogue: [{ speaker: "旁白", emotion: "calm", text: "雪夜古镇", language: "zh" }],
+    };
+
+    expect(ShotSchema.parse(shot)).toEqual(shot);
+    expect(ShotSchema.safeParse({ ...shot, durationSec: 0 }).success).toBe(false);
+    expect(ShotSchema.safeParse({ ...shot, recipeId: "D3.MOVE.DOLLY.push_in" }).success).toBe(
+      false,
+    );
+  });
+
+  it("validates ProjectSchema", () => {
+    const shot: Shot = {
+      id: "SHOT.001",
+      elements: ["D1.ROLE.ANIMAL.PET_CAT.orange_tabby"],
+      specs: validSpecMetadata,
+      durationSec: 5,
+      keyframes: [{ timeSec: 0 }],
+    };
+    const project: Project = {
+      id: "PRJ.snow_town",
+      name: { zh: "古镇雪夜短剧", en: "Snow Town Short Drama" },
+      version: "0.1.0",
+      characters: [
+        {
+          id: "CHR.cat",
+          name: { zh: "橘猫", en: "Orange Cat" },
+          elements: ["D1.ROLE.ANIMAL.PET_CAT.orange_tabby"],
+          refs: [],
+        },
+      ],
+      scenes: [
+        {
+          id: "SCN.old_town",
+          name: "古镇街巷",
+          elements: ["D2.SCENE.ARCH.ancient_town", "D2.WEATHER.snow"],
+        },
+      ],
+      shots: [shot],
+      timeline: {
+        fps: 24,
+        aspectRatio: "16:9",
+        tracks: [{ index: 0, kind: "video", label: "主画面" }],
+        clips: [{ shotId: "SHOT.001", startSec: 0, durationSec: 5, trackIndex: 0 }],
+      },
+      defaultSpecs: validSpecMetadata,
+    };
+
+    expect(ProjectSchema.parse(project)).toEqual(project);
+    expect(ProjectSchema.safeParse({ ...project, version: "bad" }).success).toBe(false);
+  });
+
+  it("validates CanonicalPromptSchema", () => {
+    const canonical: CanonicalPrompt = {
+      version: "0.1.0",
+      language: "bilingual",
+      slots: {
+        subject: ["D1.ROLE.ANIMAL.PET_CAT.orange_tabby"],
+        world: ["D2.SCENE.ARCH.ancient_town", "D2.WEATHER.snow"],
+        camera: ["D3.MOVE.DOLLY.push_in"],
+        sound: ["SND.SFX.footsteps_snow"],
+      },
+      negativeHints: ["no subtitles", "no background music"],
+      references: [
+        {
+          role: "first_frame",
+          uri: "assets/first.png",
+          keep: "character appearance",
+          drop: "background clutter",
+        },
+      ],
+      segments: [
+        {
+          index: 0,
+          startSec: 0,
+          endSec: 5,
+          elementIds: ["D3.MOVE.DOLLY.push_in"],
+        },
+      ],
+    };
+
+    expect(CanonicalPromptSchema.parse(canonical)).toEqual(canonical);
+    expect(
+      CanonicalPromptSchema.safeParse({
+        ...canonical,
+        slots: { camera: ["SPC.RATIO.16_9"] },
+      }).success,
+    ).toBe(false);
+  });
+
+  it("validates ModelProfileSchema for both video and image models", () => {
+    const klingProfile: ModelProfile = {
+      id: "kling",
+      modality: "video",
+      vendor: "Kuaishou",
+      name: { zh: "可灵", en: "Kling" },
+      lifecycle: "active",
+      versions: [{ version: "4.0", lifecycle: "active", isDefault: true }],
+      language: { preferred: "bilingual", supported: ["zh", "en", "ja", "ko"] },
+      maxLength: { unit: "tokens", limit: 8000, negativeLimit: 2500 },
+      negativePolicy: {
+        mode: "inline_selective",
+        notes: "4.0 prefers positive phrasing; only explicit no subtitles / no background music",
+      },
+      nativeCapabilities: {
+        cameraControl: false,
+        styleEnum: false,
+        audioSync: true,
+        multiShot: true,
+        firstLastFrame: true,
+        referenceAssets: true,
+      },
+      constraints: {
+        minDurationSec: 3,
+        maxDurationSec: 30,
+        aspectRatios: ["16:9", "9:16", "1:1", "adaptive"],
+        resolutions: ["720p", "1080p", "4k"],
+        maxRefImages: 10,
+        supportsAdaptiveRatio: true,
+      },
+    };
+
+    const midjourneyProfile: ModelProfile = {
+      id: "midjourney",
+      modality: "image",
+      vendor: "Midjourney",
+      lifecycle: "active",
+      versions: [{ version: "v7", lifecycle: "active", isDefault: true }],
+      language: { preferred: "en", supported: ["en"] },
+      maxLength: { unit: "words", limit: 350 },
+      negativePolicy: { mode: "cli_flag_no", cliFlag: "--no" },
+      nativeCapabilities: { cliParameters: true, seed: true, referenceAssets: true },
+    };
+
+    expect(ModelProfileSchema.parse(klingProfile)).toEqual(klingProfile);
+    expect(ModelProfileSchema.parse(midjourneyProfile)).toEqual(midjourneyProfile);
+    expect(
+      ModelProfileSchema.safeParse({
+        ...klingProfile,
+        id: "unknown_model",
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe("@zsx/spec exported JSON Schema artifacts", () => {
+  const expectedFiles = [
+    "element.schema.json",
+    "spec-item.schema.json",
+    "spec-metadata.schema.json",
+    "recipe.schema.json",
+    "character-pack.schema.json",
+    "shot.schema.json",
+    "project.schema.json",
+    "canonical-prompt.schema.json",
+    "model-profile.schema.json",
+  ];
+
+  it("contains all 9 valid JSON Schema files with $schema and properties", () => {
+    for (const filename of expectedFiles) {
+      const fullPath = resolve(SCHEMA_DIR, filename);
+      expect(existsSync(fullPath), `Missing schema file: ${fullPath}`).toBe(true);
+      const parsed = JSON.parse(readFileSync(fullPath, "utf8")) as Record<string, unknown>;
+      expect(typeof parsed["$schema"]).toBe("string");
+      expect(parsed["type"]).toBe("object");
+      expect(parsed["properties"]).toBeTypeOf("object");
+      expect(Object.keys(parsed["properties"] as Record<string, unknown>).length).toBeGreaterThan(
+        0,
+      );
+    }
   });
 });

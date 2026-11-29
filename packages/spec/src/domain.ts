@@ -1,0 +1,310 @@
+import { z } from "zod";
+import {
+  AspectRatioSchema,
+  BilingualTextSchema,
+  LifecycleStateSchema,
+  SafetySchema,
+  SemanticIdSchema,
+  SemverSchema,
+  TargetModelIdSchema,
+} from "./primitives.js";
+import { SpecMetadataSchema } from "./spec-metadata.js";
+
+const ELEMENT_ID_PREFIXES = ["D1.", "D2.", "D3.", "SND."] as const;
+
+function isElementId(id: string): boolean {
+  return ELEMENT_ID_PREFIXES.some((prefix) => id.startsWith(prefix));
+}
+
+export const ElementIdSchema = SemanticIdSchema.refine(isElementId, {
+  message: 'Element ID must start with "D1.", "D2.", "D3.", or "SND."',
+});
+export type ElementId = z.infer<typeof ElementIdSchema>;
+
+export const RecipeIdSchema = SemanticIdSchema.refine((id) => id.startsWith("RCP."), {
+  message: 'Recipe ID must start with "RCP."',
+});
+export type RecipeId = z.infer<typeof RecipeIdSchema>;
+
+export const ReferenceAssetSchema = z.object({
+  id: z.string().trim().min(1),
+  kind: z.enum(["image", "video", "audio", "vrm"]),
+  uri: z.string().trim().min(1),
+  role: z
+    .enum(["front", "side", "three_quarter", "full_body", "expression", "voice_sample", "other"])
+    .optional(),
+  license_verified: z.boolean().optional(),
+  notes: z.string().optional(),
+});
+export type ReferenceAsset = z.infer<typeof ReferenceAssetSchema>;
+
+export const VrmBodyParamsSchema = z.object({
+  ageStage: z.enum(["child", "teen", "adult", "elder"]),
+  heightMeters: z.number().min(0.4).max(2.6),
+  shoulderRatio: z.number().min(0.5).max(2.0).optional(),
+  bodyMassRatio: z.number().min(0.5).max(2.5).optional(),
+  vrmUrl: z.string().trim().min(1).optional(),
+});
+export type VrmBodyParams = z.infer<typeof VrmBodyParamsSchema>;
+
+export const CharacterPackSchema = z.object({
+  id: z.string().trim().min(1),
+  name: BilingualTextSchema,
+  elements: z.array(ElementIdSchema),
+  refs: z.array(ReferenceAssetSchema),
+  vrmParams: VrmBodyParamsSchema.optional(),
+  voiceProfileId: z.string().trim().min(1).optional(),
+  specs: SpecMetadataSchema.optional(),
+  safety: SafetySchema.optional(),
+  version: SemverSchema.optional(),
+});
+export type CharacterPack = z.infer<typeof CharacterPackSchema>;
+
+export const Vec3TupleSchema = z.tuple([z.number(), z.number(), z.number()]);
+export type Vec3Tuple = z.infer<typeof Vec3TupleSchema>;
+
+export const CameraKeyframeSchema = z.object({
+  timeSec: z.number().nonnegative(),
+  position: Vec3TupleSchema,
+  target: Vec3TupleSchema,
+  fovDeg: z.number().min(5).max(170),
+  rollDeg: z.number().min(-180).max(180).optional(),
+});
+export type CameraKeyframe = z.infer<typeof CameraKeyframeSchema>;
+
+export const CameraPathSchema = z.object({
+  keyframes: z.array(CameraKeyframeSchema).min(1),
+  interpolation: z.enum(["linear", "catmull_rom", "bezier"]).optional(),
+  closed: z.boolean().optional(),
+});
+export type CameraPath = z.infer<typeof CameraPathSchema>;
+
+export const ShotKeyframeSchema = z.object({
+  timeSec: z.number().nonnegative(),
+  position: Vec3TupleSchema.optional(),
+  target: Vec3TupleSchema.optional(),
+  fovDeg: z.number().min(5).max(170).optional(),
+  rollDeg: z.number().min(-180).max(180).optional(),
+  imageUri: z.string().trim().min(1).optional(),
+  promptNote: z.string().optional(),
+});
+export type ShotKeyframe = z.infer<typeof ShotKeyframeSchema>;
+
+export const DialogueLineSchema = z.object({
+  speaker: z.string().trim().min(1).optional(),
+  emotion: z.string().trim().min(1).optional(),
+  text: z.string().trim().min(1),
+  language: z.string().trim().min(1).optional(),
+  startSec: z.number().nonnegative().optional(),
+  endSec: z.number().positive().optional(),
+});
+export type DialogueLine = z.infer<typeof DialogueLineSchema>;
+
+export const ShotSchema = z.object({
+  id: z.string().trim().min(1),
+  name: z.union([z.string().trim().min(1), BilingualTextSchema]).optional(),
+  elements: z.array(ElementIdSchema),
+  recipeId: RecipeIdSchema.optional(),
+  characterPackIds: z.array(z.string().trim().min(1)).optional(),
+  specs: SpecMetadataSchema,
+  durationSec: z.number().positive(),
+  targetModel: TargetModelIdSchema.optional(),
+  keyframes: z.array(ShotKeyframeSchema),
+  cameraPath: CameraPathSchema.optional(),
+  dialogue: z.array(DialogueLineSchema).optional(),
+});
+export type Shot = z.infer<typeof ShotSchema>;
+
+export const SceneSpecSchema = z.object({
+  id: z.string().trim().min(1),
+  name: z.union([z.string().trim().min(1), BilingualTextSchema]),
+  elements: z.array(ElementIdSchema),
+  stage3dPresetId: z.string().trim().min(1).optional(),
+  refs: z.array(ReferenceAssetSchema).optional(),
+});
+export type SceneSpec = z.infer<typeof SceneSpecSchema>;
+
+export const TimelineClipSchema = z.object({
+  shotId: z.string().trim().min(1),
+  startSec: z.number().nonnegative(),
+  durationSec: z.number().positive(),
+  trackIndex: z.number().int().nonnegative().optional(),
+  transitionIn: z.string().trim().min(1).optional(),
+  transitionOut: z.string().trim().min(1).optional(),
+});
+export type TimelineClip = z.infer<typeof TimelineClipSchema>;
+
+export const TimelineTrackSchema = z.object({
+  index: z.number().int().nonnegative(),
+  kind: z.enum(["video", "audio", "control", "subtitle"]),
+  label: z.string().trim().min(1).optional(),
+  muted: z.boolean().optional(),
+});
+export type TimelineTrack = z.infer<typeof TimelineTrackSchema>;
+
+export const TimelineSchema = z.object({
+  fps: z.number().int().positive().optional(),
+  aspectRatio: AspectRatioSchema.optional(),
+  tracks: z.array(TimelineTrackSchema).optional(),
+  clips: z.array(TimelineClipSchema),
+});
+export type Timeline = z.infer<typeof TimelineSchema>;
+
+export const ProjectSchema = z.object({
+  id: z.string().trim().min(1),
+  name: z.union([z.string().trim().min(1), BilingualTextSchema]),
+  version: SemverSchema,
+  characters: z.array(CharacterPackSchema),
+  scenes: z.array(SceneSpecSchema),
+  shots: z.array(ShotSchema),
+  timeline: TimelineSchema,
+  defaultSpecs: SpecMetadataSchema.optional(),
+});
+export type Project = z.infer<typeof ProjectSchema>;
+
+export const CanonicalSlotsSchema = z.object({
+  subject: z.array(ElementIdSchema).optional(),
+  action: z.array(ElementIdSchema).optional(),
+  world: z.array(ElementIdSchema).optional(),
+  style: z.array(ElementIdSchema).optional(),
+  genre: z.array(ElementIdSchema).optional(),
+  lighting: z.array(ElementIdSchema).optional(),
+  color: z.array(ElementIdSchema).optional(),
+  camera: z.array(ElementIdSchema).optional(),
+  quality: z.array(ElementIdSchema).optional(),
+  sound: z.array(ElementIdSchema).optional(),
+});
+export type CanonicalSlots = z.infer<typeof CanonicalSlotsSchema>;
+
+export const CanonicalReferenceSchema = z.object({
+  role: z.enum([
+    "first_frame",
+    "last_frame",
+    "middle_frame",
+    "reference_image",
+    "reference_video",
+    "feature_video",
+    "base_video",
+    "reference_audio",
+    "voice",
+    "element",
+  ]),
+  uri: z.string().trim().min(1),
+  keep: z.string().trim().min(1).optional(),
+  drop: z.string().trim().min(1).optional(),
+  label: z.string().trim().min(1).optional(),
+});
+export type CanonicalReference = z.infer<typeof CanonicalReferenceSchema>;
+
+export const CanonicalSegmentSchema = z.object({
+  index: z.number().int().nonnegative(),
+  startSec: z.number().nonnegative(),
+  endSec: z.number().positive(),
+  prompt: z
+    .object({
+      zh: z.string().trim().min(1).optional(),
+      en: z.string().trim().min(1).optional(),
+    })
+    .optional(),
+  elementIds: z.array(ElementIdSchema).optional(),
+  cameraMoveId: ElementIdSchema.optional(),
+});
+export type CanonicalSegment = z.infer<typeof CanonicalSegmentSchema>;
+
+export const CanonicalPromptSchema = z.object({
+  version: SemverSchema,
+  language: z.enum(["zh", "en", "bilingual"]).optional(),
+  slots: CanonicalSlotsSchema,
+  elementIds: z.array(ElementIdSchema).optional(),
+  recipeIds: z.array(RecipeIdSchema).optional(),
+  freeText: z
+    .object({
+      zh: z.string().optional(),
+      en: z.string().optional(),
+    })
+    .optional(),
+  negativeHints: z.array(z.string().trim().min(1)).optional(),
+  references: z.array(CanonicalReferenceSchema).optional(),
+  dialogue: z.array(DialogueLineSchema).optional(),
+  segments: z.array(CanonicalSegmentSchema).optional(),
+});
+export type CanonicalPrompt = z.infer<typeof CanonicalPromptSchema>;
+
+export const ModelVersionEntrySchema = z.object({
+  version: z.string().trim().min(1),
+  lifecycle: LifecycleStateSchema,
+  isDefault: z.boolean().optional(),
+  notes: z.string().optional(),
+  deprecatedFields: z.array(z.string().trim().min(1)).optional(),
+});
+export type ModelVersionEntry = z.infer<typeof ModelVersionEntrySchema>;
+
+export const ModelLanguageProfileSchema = z.object({
+  preferred: z.enum(["zh", "en", "bilingual"]),
+  supported: z.array(z.string().trim().min(1)).min(1),
+  dialogueLanguages: z.array(z.string().trim().min(1)).optional(),
+});
+export type ModelLanguageProfile = z.infer<typeof ModelLanguageProfileSchema>;
+
+export const ModelMaxLengthSchema = z.object({
+  unit: z.enum(["chars", "tokens", "words"]),
+  limit: z.number().int().positive(),
+  nonEnLimit: z.number().int().positive().optional(),
+  negativeLimit: z.number().int().positive().optional(),
+});
+export type ModelMaxLength = z.infer<typeof ModelMaxLengthSchema>;
+
+export const ModelNegativePolicySchema = z.object({
+  mode: z.enum(["dedicated_field", "positive_rewrite", "inline_selective", "cli_flag_no"]),
+  fieldName: z.string().trim().min(1).optional(),
+  cliFlag: z.string().trim().min(1).optional(),
+  notes: z.string().optional(),
+});
+export type ModelNegativePolicy = z.infer<typeof ModelNegativePolicySchema>;
+
+export const ModelNativeCapabilitiesSchema = z.object({
+  cameraControl: z.boolean().optional(),
+  styleEnum: z.boolean().optional(),
+  audioSync: z.boolean().optional(),
+  multiShot: z.boolean().optional(),
+  firstLastFrame: z.boolean().optional(),
+  referenceAssets: z.boolean().optional(),
+  cliParameters: z.boolean().optional(),
+  seed: z.boolean().optional(),
+  templates: z.boolean().optional(),
+});
+export type ModelNativeCapabilities = z.infer<typeof ModelNativeCapabilitiesSchema>;
+
+export const ModelConstraintsSchema = z.object({
+  durationsSec: z.array(z.number().positive()).optional(),
+  minDurationSec: z.number().positive().optional(),
+  maxDurationSec: z.number().positive().optional(),
+  aspectRatios: z.array(AspectRatioSchema).optional(),
+  resolutions: z.array(z.string().trim().min(1)).optional(),
+  maxRefImages: z.number().int().nonnegative().optional(),
+  maxRefVideos: z.number().int().nonnegative().optional(),
+  maxRefAudio: z.number().int().nonnegative().optional(),
+  supportsAdaptiveRatio: z.boolean().optional(),
+});
+export type ModelConstraints = z.infer<typeof ModelConstraintsSchema>;
+
+export const ModelProfileSchema = z.object({
+  id: TargetModelIdSchema,
+  modality: z.enum(["video", "image", "multimodal"]),
+  vendor: z.string().trim().min(1).optional(),
+  name: BilingualTextSchema.optional(),
+  lifecycle: LifecycleStateSchema,
+  fallbackModels: z.array(z.string().trim().min(1)).optional(),
+  versions: z.array(ModelVersionEntrySchema).min(1),
+  language: ModelLanguageProfileSchema,
+  maxLength: ModelMaxLengthSchema,
+  negativePolicy: ModelNegativePolicySchema,
+  nativeCapabilities: ModelNativeCapabilitiesSchema,
+  constraints: ModelConstraintsSchema.optional(),
+  promptStructure: z.string().optional(),
+  referenceSyntax: z.string().optional(),
+  multishotSyntax: z.string().optional(),
+  knownTraps: z.array(z.string()).optional(),
+  sources: z.array(z.string().trim().min(1)).optional(),
+});
+export type ModelProfile = z.infer<typeof ModelProfileSchema>;
