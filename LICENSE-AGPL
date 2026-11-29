@@ -1,0 +1,23 @@
+GNU AFFERO GENERAL PUBLIC LICENSE (AGPL-3.0-only) — 应用层与工作台组件协议
+
+适用范围：
+本仓库内下列目录与工作台组件包适用 GNU Affero General Public License v3.0 (AGPL-3.0-only)：
+- packages/ui
+- packages/canvas
+- packages/timeline
+- packages/stage3d
+- apps/web
+- apps/desktop
+- apps/mobile
+
+核心与集成层（packages/spec, packages/lexicon, packages/compiler, packages/camera, integrations/*）
+适用 Apache-2.0（参见根目录 LICENSE）。
+词库与结构化映射数据（data/）适用 CC BY 4.0（参见根目录 LICENSE-DATA）。
+
+GNU Affero General Public License Version 3 完整官方文本参见：
+https://www.gnu.org/licenses/agpl-3.0.txt
+
+核心条款摘要：
+1. 您可以自由运行、研究、修改并分发上述工作台与应用代码。
+2. 如通过网络向外部用户提供修改后的服务（SaaS 部署），必须在网络交互界面提供对应修改版完整源代码的获取方式。
+3. 如需将该部分工作台组件用于非 AGPL 的私有商业闭源发行，请联系仓库维护者获取商业双授权。

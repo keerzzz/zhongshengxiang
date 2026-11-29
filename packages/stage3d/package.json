@@ -1,0 +1,27 @@
+{
+  "name": "@zsx/stage3d",
+  "version": "0.1.0",
+  "private": true,
+  "description": "zsx-stage3d three.js + R3F + VRM avatar stage & control pack export (skeleton)",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "lint": "oxlint src"
+  },
+  "dependencies": {
+    "@zsx/spec": "workspace:*",
+    "@zsx/camera": "workspace:*",
+    "@zsx/ui": "workspace:*"
+  },
+  "license": "AGPL-3.0-only"
+}

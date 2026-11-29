@@ -54,3 +54,24 @@ htmlcov/
 /tmp/
 adt-platform/infra/volumes/
 adt-platform/infra/data/
+
+# === Rust / Tauri ===
+target/
+apps/desktop/src-tauri/target/
+apps/mobile/src-tauri/target/
+
+# === Local Handoff & Source Archives (Never Commit) ===
+_handoff/
+众生相_完整资料包_v3.zip
+AI视频模板库_元素词库与归一化_v1.xlsx
+AI视频提示词中台架构调研.md
+
+# === Private Local Docs & Raw Datasets (方案 5A: Keep Local Only) ===
+docs/PRD.md
+docs/CONTEXT_SUMMARY.md
+docs/ARCHITECTURE.md
+docs/design/
+docs/decisions/
+data/raw/
+
+

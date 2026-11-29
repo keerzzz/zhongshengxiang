@@ -1,0 +1,91 @@
+# zsx-spec 资产标准 v0.1（草案）
+
+> 目的：定义 zsx-spec 四层架构契约、D1–D4 数据字典、编译管线、防呆规则与词库合并规范。 ｜ 最后更新日期：2026-11-29
+
+> 融合两份调研：众生相自研词库（3,885 条元素 + 112 配方 + 10 模型归一化）与外部《AI 视频资产与提示词中台四层架构》报告（654 条精选基线词条 + 维度四元数据 + 编译防呆规则）。
+
+## 1. 四层架构契约（最高原则：语义与结构彻底解耦）
+
+| 层 | 名称 | 职责 | 能否进入提示词正文 |
+|---|---|---|---|
+| L1 | 元素层 Element | D1 主体与动作、D2 世界与时空、D3 美学与视听（6 个独立字段）、声音槽位 | **能**，由编译器按模型语序拼接 |
+| L2 | 规格层 Spec | D4 生产与技术规格：输入方式、模型适配、画幅、时长帧率、分辨率、工程复用、音轨、版权合规 | **严禁**，只映射为 API 结构化字段 / 检索过滤 / 路由 / 风控 |
+| L3 | 配方层 Recipe | C 端玩法与专题合集，反向绑定 L1 槽位 + L2 规格 | **不直接拼接**，作为宏触发器执行 FORCE_LOCK / FORBID |
+| L4 | 归一化层 Normalize | 标准词条 + 规格 → 各模型最佳报文；词序重排、语法改写、冲突拦截 | 输出层 |
+
+依据：时长、分辨率、画幅、种子、音频开关等写进正文无效，还会挤占注意力（Sora 2 历史指南、Wan 3.0 文档）。
+
+## 2. 元素 D3 的六个独立字段（数据层不合并）
+3.1 美术风格 · 3.2 类型题材 · 3.3 光影 · 3.4 色彩与调色 · 3.5 摄影/镜头/运镜（双轨：提示词 + Camera API）· 3.6 画质与介质质感
+- **3.1 管造型与渲染管线，3.6 管信号介质与颗粒**：3.1 不写颗粒词，3.6 不写画风名。
+- **D1.动作只管画内主体做什么，3.5 只管摄影机怎么动与怎么采样。**
+
+声音槽位：A.1 BGM · A.2 环境音与拟音 · A.3 人声与对白（引号台词 + Lip-Sync）· A.4 ASMR 与白噪音。
+
+## 3. 统一数据字典（每条资产一行 / 一个 JSON 对象）
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `id` | string | 是 | 语义主键，点分：`D1.ROLE.ANIMAL.PET_CAT.ragdoll`、`D3.MOVE.DOLLY.push_in`、`SPC.INPUT.i2v`、`RCP.squish_it` |
+| `alias_ids` | string[] | 否 | 兼容外部编码，如 `ELM_3_5_014`、`SPC_4_1_001`、`RCP_R1_001` |
+| `layer` | enum | 是 | `element` / `spec` / `recipe` |
+| `dimension` | enum | 是 | `D1` `D2` `D3` `SND` `D4` `RCP` |
+| `field` | string | 是 | 所属字段，如 `3.5_camera`、`A.3_voice`、`4.6_reusability` |
+| `path` | string[] | 是 | L1–L4 层级名（中文） |
+| `name` | {zh, en} | 是 | 展示名 |
+| `prompt` | {zh, en} | element 必填 | 模型无关的标准提示词片段 |
+| `prompt_injection_allowed` | bool | 是 | element=true；spec、recipe=false |
+| `support` | {model: level} | 否 | `native` / `prompt` / `prompt-weak` / `unsupported` |
+| `api_param_bindings` | {model: any} | 否 | 如 `{"hailuo":"[推进]","pixverse":{"camera_movement":"push_in"},"vidu":{"movement_amplitude":"small"}}` |
+| `overrides` | {model: {prompt, notes}} | 否 | 模型专属写法（见各模型专属表） |
+| `conflict_rules` | object | 否 | `FORCE_LOCK` `FORBID` `RECOMMEND_LOCK` `REPLACE_FOR_<model>` `LIFECYCLE_FALLBACK` `FORBID_MODELS` `FORBID_RECIPES` |
+| `tier` | enum | 否 | `core`（精选基线，约 650 条）/ `extended`（扩展词库） |
+| `lifecycle` | enum | 是 | `active` / `deprecated` / `retired` |
+| `safety` | {nsfw, likeness, ip} | 否 | 审核标签 |
+| `examples` | string | 否 | 典型示例 |
+| `sources` | string[] | 否 | 依据链接 |
+| `version` | semver | 是 | 词条版本 |
+
+### 3.1 规格层（D4）资产元数据
+资产（模板、样片、角色包）挂载 `specs` 对象，结构沿用外部报告 Master Metadata Schema：`input_mode`、`model_compatibility{primary_routed_model, compatible_models, retired_fallback_map, support_tier, api_feature_bindings}`、`aspect_ratio`、`duration_and_fps`、`resolution_and_quality`、`ai_reusability{loop_mode, keying_friendliness, motion_amplitude_level, consistency_asset_type, character_pack_id}`、`audio_track_spec`、`rights_and_compliance{commercial_license_tier, watermark_provenance, compliance_audit_tags, audit_record_hash}`。
+
+## 4. 编译管线（归一化层）
+
+```
+选择集(元素ID + 配方ID + 规格)
+ → ① 展开配方：应用 FORCE_LOCK / FORBID
+ → ② 校验：互斥、生命周期、模型能力（见 §5）
+ → ③ 路由：按 specs + support 选模型或校验目标模型
+ → ④ 渲染：槽位排序、语言、原生参数替换、负向处理
+ → 输出 { prompt, negative, params, warnings, blocked[] }
+```
+
+## 5. 编译防呆规则（Guardrails）
+1. **参数互斥与生命周期**：如万相 3.0 首尾帧模式拦截 reference_images / video_list；Seedance 编辑或首尾帧模式锁 `aspect_ratio=adaptive`；PixVerse 1080p 或非 5 秒禁用 fast 模式；可灵自定义音色与预设音色不可同传；已退役模型按 `LIFECYCLE_FALLBACK` 改路由（Sora 2 → 可灵 3.0 Omni / Veo 3.1）。
+2. **语义冲突**：禁止同时选正午硬光与冷蓝月光；禁止推镜与变焦同时出现（除非希区柯克变焦）；禁止慢动作与延时同选；海螺不可混用 Pan 与 Truck。
+3. **图生视频首帧边界**：首帧是特写时，禁止注入大远景、全景等超出首帧视野的景别（Runway、海螺）。
+4. **负向与合规净化**：Runway / Luma 把否定改写为正向；Veo / 万相写入独立负向字段；按 `rights_and_compliance` 拦截非商用产出进入商用交付。
+5. **口型保护**：对白/唱歌镜头禁用大远景、FPV、甩镜、虫视，景别锁定中景到近景。
+6. **时间冻结**：选中“时间冻结冲击波”时禁用固定机位，推荐子弹时间或推镜。
+
+### 配方锁定示例
+| 配方 | FORCE_LOCK | FORBID |
+|---|---|---|
+| 万物捏捏乐 | i2v；运动幅度 2 级；固定机位 + 特写；柔光箱 | 环绕、FPV、甩镜、剧烈手持、3 级运动、大远景 |
+| 毛绒化 / 手办化 | 覆写 3.1 风格与 3.6 质感 | 写实 UGC、16mm 重颗粒、VHS、CCTV |
+| 老照片复活 | i2v；adaptive 画幅；运动 1 级；固定或慢推 | 拉镜、大远景、3 级运动 |
+| AI 萌娃播客 | 音频驱动口型；中近景；固定机位；对白 | 静音、甩镜、希区柯克、3 级运动 |
+| 微观小人国 | 移轴微距；极致微距风格 | 14mm 超广角、鱼眼、深焦 |
+
+## 6. 两份词库如何合并与兜底策略
+- 外部报告 654 条为 **core 精选基线**（每条已带 API 绑定与冲突规则），众生相 3,885 条为 **extended 扩展层**；重复词条以 `core` 的 `conflict_rules` 与 `api_param_bindings` 为准，以 `extended` 的 `overrides` 与中英提示词补全。
+- **三层漏斗合并机制**：
+  1. `alias_ids` / 精确英文名命中，以及标准化去停用词后中英文完全命中者，执行自动合并并保留原编码至 `alias_ids`；
+  2. 模糊相似度介于 `0.80–0.95` 的候选对**不自动覆盖**，输出至人工复核队列并暂标 `needs_review`；
+  3. 对未命中 `core` 的约 3,200+ 条 `extended` 词条，采用**按 `field / path` 树状规则继承兜底**（如 `D3.LIGHT.*` 继承光源冲突组、`D3.MOVE.*` 继承运动互斥组、`D3.SPEED.*` 继承时间流速互斥组、`SND.VOICE.*` 继承口型保护），同时自动查表 `camera_mapping` / `style_mapping` / `elem_permodel_long` 补全 `api_param_bindings` 与 `support`。
+- **分级拦截原则**：100% 确定报错或违反红线的规则走 `blocked` 硬拦截；未实测或类别推断的潜在冲突默认降级为 `warnings` 软告警，宁告警不误杀。
+- 外部报告未覆盖、我们有：全年龄多体型人物、10 模型逐条专属写法、112 配方。我们未覆盖、外部有：D4 完整枚举、防呆规则、生命周期字段。
+
+## 7. 版本与治理
+- 标准本身 semver；破坏性变更走 RFC（`docs/rfcs/`）。
+- 模型档案每月复核，变更写入 CHANGELOG；退役模型保留为 `retired` 以兼容存量资产。

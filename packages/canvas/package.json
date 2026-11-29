@@ -1,0 +1,28 @@
+{
+  "name": "@zsx/canvas",
+  "version": "0.1.0",
+  "private": true,
+  "description": "zsx-canvas React Flow storyboard workspace (skeleton)",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "lint": "oxlint src"
+  },
+  "dependencies": {
+    "@zsx/spec": "workspace:*",
+    "@zsx/lexicon": "workspace:*",
+    "@zsx/compiler": "workspace:*",
+    "@zsx/ui": "workspace:*"
+  },
+  "license": "AGPL-3.0-only"
+}

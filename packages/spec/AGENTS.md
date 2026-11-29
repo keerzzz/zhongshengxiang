@@ -1,0 +1,66 @@
+# `@zsx/spec` 智能体协作协议
+
+> 目的：定义 `zsx-spec` 标准包的职责边界、Zod Schema 契约、JSON Schema 导出规则与单测要求。 ｜ 最后更新日期：2026-11-29
+
+> **核心定位与最高原则**：众生相 = AI 短剧的「人物 + 镜头」编译层（开放资产标准 + 跨模型编译器 + 镜头几何编译器 + 全年龄多体型 3D 替身），是可被集成的层而非又一个全流程应用。**最高原则：语义与结构解耦——规格层（D4）严禁进入提示词正文**。完整约束参见根协议 [AGENTS.md](../../AGENTS.md)。
+
+## 1. 职责
+用 Zod 定义 `zsx-spec` 全套资产、规格、配方、角色包、镜头、项目与规范提示词数据结构，并导出供跨语言校验的标准 JSON Schema 到 `schema/`。
+
+## 2. 公开 API 草案（TypeScript 签名，仅类型占位）
+
+```ts
+export type LayerKind = 'element' | 'spec' | 'recipe';
+export type DimensionKind = 'D1' | 'D2' | 'D3' | 'SND' | 'D4' | 'RCP';
+export type SupportLevel = 'native' | 'prompt' | 'prompt-weak' | 'unsupported';
+export type LifecycleState = 'active' | 'deprecated' | 'retired';
+
+export interface Element {
+  id: string;
+  alias_ids?: string[];
+  layer: 'element';
+  dimension: 'D1' | 'D2' | 'D3' | 'SND';
+  field: string;
+  path: string[];
+  name: { zh: string; en: string };
+  prompt: { zh: string; en: string };
+  prompt_injection_allowed: true;
+  support?: Record<string, SupportLevel>;
+  api_param_bindings?: Record<string, unknown>;
+  overrides?: Record<string, { prompt: string; notes?: string }>;
+  conflict_rules?: Record<string, unknown>;
+  tier?: 'core' | 'extended';
+  lifecycle: LifecycleState;
+  safety?: { nsfw?: boolean; likeness?: boolean; ip?: boolean };
+  examples?: string;
+  sources?: string[];
+  version: string;
+}
+
+export interface Spec { /* D4 Master Metadata Schema: input_mode, model_compatibility, aspect_ratio, duration_and_fps, resolution_and_quality, ai_reusability, audio_track_spec, rights_and_compliance */ }
+export interface Recipe { /* layer: 'recipe', prompt_injection_allowed: false, FORCE_LOCK / FORBID */ }
+export interface CharacterPack { /* id, name, elements[], refs[], vrmParams */ }
+export interface Shot { /* id, elements[], recipeId?, specs, durationSec, keyframes[], cameraPath? */ }
+export interface Project { /* id, name, characters[], scenes[], shots[], timeline */ }
+export interface CanonicalPrompt { /* slot-based model-agnostic IR */ }
+export interface ModelProfile { /* id, versions, language, maxLength, negativePolicy, nativeCapabilities */ }
+```
+
+## 3. 依赖白名单
+- 仅允许依赖：`zod`（以及开发/测试工具 `typescript`、`vitest`）。
+- 被依赖方：`@zsx/lexicon`、`@zsx/compiler`、`@zsx/camera`、上层组件包、`apps/*`、`integrations/mcp`。
+
+## 4. 禁止事项
+- **严禁**依赖任何 UI 库（React / Tailwind）、浏览器 DOM、`fs` 平台耦合代码，或上层包。
+- **严禁**允许 `layer === 'spec'` 或 `layer === 'recipe'` 的对象通过 `prompt_injection_allowed: true` 校验。
+- **严禁**未经 RFC（[docs/rfcs/0000-template.md](../../docs/rfcs/0000-template.md)）对已发布字段做破坏性改名或删除。
+
+## 5. 测试要求
+- 对所有核心 Schema（`Element`、`Spec`、`Recipe`、`CharacterPack`、`Shot`、`Project`、`CanonicalPrompt`、`ModelProfile`）覆盖合法与非法边界测试用例。
+- 必须包含强制单元测试：断言 `layer: 'spec'` + `prompt_injection_allowed: true` 会被 Zod `.refine()` 严格拒绝。
+- 验证 `schema/` 导出的 JSON Schema 与 TypeScript 类型及 Python 校验器一致。
+
+## 6. 待办
+- [ ] 使用 Zod 完整实现 [docs/STANDARD.md](../../docs/STANDARD.md) §3 与 §3.1 定义的全部 Schema。
+- [ ] 编写构建脚本自动导出 JSON Schema 到 `packages/spec/schema/*.schema.json`。
+- [ ] 补充完整的语义点分 ID 正则校验与版本约束校验。
