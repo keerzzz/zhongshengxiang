@@ -1,0 +1,1546 @@
+{
+  "elements": [
+    {
+      "id": "D1.ROLE.HUMAN.AGE.young_adult",
+      "alias_ids": [
+        "PER.ROLE.HUMAN.AGE.young_adult",
+        "ELM_1_1_005",
+        "D1.ROLE.GROUP.young_adult"
+      ],
+      "field": "1.1_role",
+      "path": [
+        "人物和表演",
+        "角色",
+        "人类",
+        "年龄段"
+      ],
+      "name": {
+        "zh": "青年(18-25岁)",
+        "en": "young adult"
+      },
+      "support": {
+        "kling": "prompt",
+        "seedance": "prompt",
+        "hailuo": "prompt",
+        "vidu": "prompt",
+        "wan": "prompt",
+        "pixverse": "prompt",
+        "veo": "prompt",
+        "runway": "prompt",
+        "luma": "prompt",
+        "pika": "prompt"
+      },
+      "overrides": {
+        "kling": {
+          "prompt": "一位二十出头的年轻人"
+        },
+        "seedance": {
+          "prompt": "一位二十出头的年轻人"
+        },
+        "hailuo": {
+          "prompt": "a young adult in their early twenties"
+        },
+        "vidu": {
+          "prompt": "一位二十出头的年轻人"
+        },
+        "wan": {
+          "prompt": "一位二十出头的年轻人"
+        },
+        "pixverse": {
+          "prompt": "a young adult in their early twenties"
+        },
+        "veo": {
+          "prompt": "a young adult in their early twenties"
+        },
+        "runway": {
+          "prompt": "a young adult in their early twenties"
+        },
+        "luma": {
+          "prompt": "a young adult in their early twenties"
+        },
+        "pika": {
+          "prompt": "a young adult in their early twenties"
+        }
+      },
+      "tier": "core",
+      "lifecycle": "active",
+      "examples": "写具体年龄或年龄段比“年轻”更稳定；Veo/Kling均建议写明年龄",
+      "sources": [
+        "https://deepmind.google/models/veo/prompt-guide/",
+        "https://blog.csdn.net/xghpc/article/details/140051277",
+        "AI视频提示词中台架构调研.md"
+      ],
+      "version": "0.1.0",
+      "layer": "element",
+      "dimension": "D1",
+      "prompt": {
+        "zh": "一位二十出头的年轻人",
+        "en": "a young adult in their early twenties"
+      },
+      "prompt_injection_allowed": true
+    },
+    {
+      "id": "D1.ACT.EXPR.BASIC.JOY.smile_soft",
+      "alias_ids": [
+        "PER.ACT.EXPR.BASIC.JOY.smile_soft"
+      ],
+      "field": "1.3_action",
+      "path": [
+        "表演",
+        "表情与情绪",
+        "基本情绪",
+        "喜悦"
+      ],
+      "name": {
+        "zh": "微笑",
+        "en": "soft smile"
+      },
+      "support": {
+        "kling": "prompt",
+        "seedance": "prompt",
+        "hailuo": "prompt",
+        "vidu": "prompt",
+        "wan": "prompt",
+        "pixverse": "prompt",
+        "veo": "prompt",
+        "runway": "prompt",
+        "luma": "prompt",
+        "pika": "prompt"
+      },
+      "overrides": {
+        "kling": {
+          "prompt": "嘴角轻轻上扬，眼神温柔地微笑"
+        },
+        "seedance": {
+          "prompt": "嘴角轻轻上扬，眼神温柔地微笑"
+        },
+        "hailuo": {
+          "prompt": "the corners of the mouth lift into a soft, gentle smile"
+        },
+        "vidu": {
+          "prompt": "嘴角轻轻上扬，眼神温柔地微笑"
+        },
+        "wan": {
+          "prompt": "嘴角轻轻上扬，眼神温柔地微笑"
+        },
+        "pixverse": {
+          "prompt": "the corners of the mouth lift into a soft, gentle smile"
+        },
+        "veo": {
+          "prompt": "the corners of the mouth lift into a soft, gentle smile"
+        },
+        "runway": {
+          "prompt": "the corners of the mouth lift into a soft, gentle smile"
+        },
+        "luma": {
+          "prompt": "the corners of the mouth lift into a soft, gentle smile"
+        },
+        "pika": {
+          "prompt": "the corners of the mouth lift into a soft, gentle smile"
+        }
+      },
+      "conflict_rules": {
+        "RECOMMEND_LOCK": {
+          "decouple_rule": "1.3_subject_dynamics_only"
+        }
+      },
+      "tier": "extended",
+      "lifecycle": "active",
+      "examples": "对I2V最稳的表情之一；写\"嘴角上扬\"比写\"开心\"更可控",
+      "sources": [
+        "https://xiangyugongzuoliu.com/seedance-video-prompt-guide/"
+      ],
+      "version": "0.1.0",
+      "layer": "element",
+      "dimension": "D1",
+      "prompt": {
+        "zh": "嘴角轻轻上扬，眼神温柔地微笑",
+        "en": "the corners of the mouth lift into a soft, gentle smile"
+      },
+      "prompt_injection_allowed": true
+    },
+    {
+      "id": "D2.SCENE.NATURE.MOUNTAIN.snow_peak",
+      "alias_ids": [
+        "WLD.SCENE.NATURE.MOUNTAIN.snow_peak"
+      ],
+      "field": "2.1_scene",
+      "path": [
+        "世界和风格",
+        "场景空间",
+        "自然地貌",
+        "山地"
+      ],
+      "name": {
+        "zh": "雪山",
+        "en": "snow-capped peak"
+      },
+      "support": {
+        "kling": "prompt",
+        "seedance": "prompt",
+        "hailuo": "prompt",
+        "vidu": "prompt",
+        "wan": "prompt",
+        "pixverse": "prompt",
+        "veo": "prompt",
+        "runway": "prompt",
+        "luma": "prompt",
+        "pika": "prompt"
+      },
+      "overrides": {
+        "kling": {
+          "prompt": "白雪覆盖的巍峨雪山，山脊锋利"
+        },
+        "seedance": {
+          "prompt": "白雪覆盖的巍峨雪山，山脊锋利"
+        },
+        "hailuo": {
+          "prompt": "towering snow-capped mountain peaks with sharp ridgelines"
+        },
+        "vidu": {
+          "prompt": "白雪覆盖的巍峨雪山，山脊锋利"
+        },
+        "wan": {
+          "prompt": "白雪覆盖的巍峨雪山，山脊锋利"
+        },
+        "pixverse": {
+          "prompt": "towering snow-capped mountain peaks with sharp ridgelines"
+        },
+        "veo": {
+          "prompt": "towering snow-capped mountain peaks with sharp ridgelines"
+        },
+        "runway": {
+          "prompt": "towering snow-capped mountain peaks with sharp ridgelines"
+        },
+        "luma": {
+          "prompt": "towering snow-capped mountain peaks with sharp ridgelines"
+        },
+        "pika": {
+          "prompt": "towering snow-capped mountain peaks with sharp ridgelines"
+        }
+      },
+      "tier": "extended",
+      "lifecycle": "active",
+      "sources": [
+        "https://kling.ai/quickstart/text-to-video-prompt-guide"
+      ],
+      "version": "0.1.0",
+      "layer": "element",
+      "dimension": "D2",
+      "prompt": {
+        "zh": "白雪覆盖的巍峨雪山，山脊锋利",
+        "en": "towering snow-capped mountain peaks with sharp ridgelines"
+      },
+      "prompt_injection_allowed": true
+    },
+    {
+      "id": "D3.ART.ANIME.JP.ghibli",
+      "alias_ids": [
+        "WLD.ART.ANIME.JP.ghibli"
+      ],
+      "field": "3.1_art_style",
+      "path": [
+        "世界和风格",
+        "美术风格",
+        "动画",
+        "日本动画"
+      ],
+      "name": {
+        "zh": "吉卜力风",
+        "en": "Ghibli-style"
+      },
+      "support": {
+        "kling": "prompt",
+        "seedance": "prompt",
+        "hailuo": "prompt",
+        "vidu": "prompt",
+        "wan": "prompt",
+        "pixverse": "native",
+        "veo": "prompt",
+        "runway": "prompt",
+        "luma": "prompt",
+        "pika": "prompt"
+      },
+      "api_param_bindings": {
+        "pixverse": "template 'Ghibli Live!' (template_id, i2v effect) or style=anime + prompt"
+      },
+      "overrides": {
+        "kling": {
+          "prompt": "hand-drawn 2D animated film look, soft watercolor-painted backgrounds, gentle natural light, warm and nostalgic / 手绘2D动画电影风格，水彩质感背景，柔和自然光，温暖治愈",
+          "notes": "手调映射"
+        },
+        "seedance": {
+          "prompt": "手绘2D动画电影风格，水彩质感背景，柔和自然光，温暖治愈",
+          "notes": "手调映射"
+        },
+        "hailuo": {
+          "prompt": "手绘2D动画电影风格，水彩质感背景，柔和自然光，温暖治愈（2.3）/ H3: hand-drawn 2D animated film look, soft watercolor-painted backgrounds, gentle natural light, warm and nostalgic",
+          "notes": "手调映射"
+        },
+        "vidu": {
+          "prompt": "参考吉卜力动画风格…（Vidu官方示例直接用名，需配风格参考图）",
+          "notes": "手调映射"
+        },
+        "wan": {
+          "prompt": "手绘2D动画电影风格，水彩质感背景，柔和自然光，温暖治愈",
+          "notes": "手调映射"
+        },
+        "pixverse": {
+          "prompt": "template 'Ghibli Live!' (template_id, i2v effect) or style=anime + prompt",
+          "notes": "手调映射"
+        },
+        "veo": {
+          "prompt": "hand-drawn 2D animated film look, soft watercolor-painted backgrounds, gentle natural light, warm and nostalgic",
+          "notes": "手调映射"
+        },
+        "runway": {
+          "prompt": "hand-drawn 2D animated film look, soft watercolor-painted backgrounds, gentle natural light, warm and nostalgic",
+          "notes": "手调映射"
+        },
+        "luma": {
+          "prompt": "hand-drawn 2D animated film look, soft watercolor-painted backgrounds, gentle natural light, warm and nostalgic",
+          "notes": "手调映射"
+        },
+        "pika": {
+          "prompt": "hand-drawn 2D animated film look, soft watercolor-painted backgrounds, gentle natural light, warm and nostalgic",
+          "notes": "手调映射"
+        }
+      },
+      "conflict_rules": {
+        "FORBID": [
+          "D3.LOOK.FILM.grain_heavy",
+          "D3.LOOK.FILM.16mm",
+          "D3.LOOK.VIDEO.vhs",
+          "D3.LOOK.VIDEO.cctv"
+        ],
+        "RECOMMEND_LOCK": {
+          "decouple_rule": "3.1_style_no_grain_terms"
+        }
+      },
+      "tier": "extended",
+      "lifecycle": "active",
+      "examples": "部分平台过滤工作室名，可写hand-drawn pastoral anime",
+      "sources": [
+        "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/video/video-gen-prompt-guide"
+      ],
+      "version": "0.1.0",
+      "layer": "element",
+      "dimension": "D3",
+      "prompt": {
+        "zh": "吉卜力式手绘动画，柔和水彩背景",
+        "en": "Studio Ghibli-inspired hand-drawn animation, soft watercolor backgrounds"
+      },
+      "prompt_injection_allowed": true
+    },
+    {
+      "id": "D3.LIGHT.QUALITY.soft",
+      "alias_ids": [
+        "WLD.LIGHT.QUALITY.soft"
+      ],
+      "field": "3.3_lighting",
+      "path": [
+        "世界和风格",
+        "光影",
+        "光质"
+      ],
+      "name": {
+        "zh": "柔光",
+        "en": "soft light"
+      },
+      "support": {
+        "kling": "prompt",
+        "seedance": "prompt",
+        "hailuo": "prompt",
+        "vidu": "prompt",
+        "wan": "prompt",
+        "pixverse": "prompt",
+        "veo": "prompt",
+        "runway": "prompt",
+        "luma": "prompt",
+        "pika": "prompt"
+      },
+      "overrides": {
+        "kling": {
+          "prompt": "柔和漫射光"
+        },
+        "seedance": {
+          "prompt": "柔和漫射光"
+        },
+        "hailuo": {
+          "prompt": "soft diffused light"
+        },
+        "vidu": {
+          "prompt": "柔和漫射光"
+        },
+        "wan": {
+          "prompt": "柔和漫射光"
+        },
+        "pixverse": {
+          "prompt": "soft diffused light"
+        },
+        "veo": {
+          "prompt": "soft diffused light"
+        },
+        "runway": {
+          "prompt": "soft diffused light"
+        },
+        "luma": {
+          "prompt": "soft diffused light"
+        },
+        "pika": {
+          "prompt": "soft diffused light"
+        }
+      },
+      "conflict_rules": {
+        "RECOMMEND_LOCK": {
+          "lighting_polarity": "single_consistent_key_light"
+        }
+      },
+      "tier": "extended",
+      "lifecycle": "active",
+      "sources": [
+        "https://www.studiobinder.com/camera-shots/lighting",
+        "https://www.studiobinder.com/blog/film-lighting-terms/"
+      ],
+      "version": "0.1.0",
+      "layer": "element",
+      "dimension": "D3",
+      "prompt": {
+        "zh": "柔和漫射光",
+        "en": "soft diffused light"
+      },
+      "prompt_injection_allowed": true
+    },
+    {
+      "id": "D3.SHOT.STD.close_up",
+      "alias_ids": [
+        "AV.SHOT.STD.close_up",
+        "D3.CAM.GROUP.close_up"
+      ],
+      "field": "3.5_camera",
+      "path": [
+        "视听和镜头",
+        "景别",
+        "标准景别",
+        "特写"
+      ],
+      "name": {
+        "zh": "特写",
+        "en": "close-up (CU)"
+      },
+      "support": {
+        "kling": "prompt",
+        "seedance": "prompt",
+        "hailuo": "prompt",
+        "vidu": "prompt",
+        "wan": "prompt",
+        "pixverse": "prompt",
+        "veo": "prompt",
+        "runway": "prompt",
+        "luma": "prompt",
+        "pika": "prompt"
+      },
+      "overrides": {
+        "kling": {
+          "prompt": "close-up on the face",
+          "notes": "手调映射"
+        },
+        "seedance": {
+          "prompt": "特写",
+          "notes": "手调映射"
+        },
+        "hailuo": {
+          "prompt": "特写",
+          "notes": "手调映射"
+        },
+        "vidu": {
+          "prompt": "特写",
+          "notes": "手调映射"
+        },
+        "wan": {
+          "prompt": "特写",
+          "notes": "手调映射"
+        },
+        "pixverse": {
+          "prompt": "close-up",
+          "notes": "手调映射"
+        },
+        "veo": {
+          "prompt": "close-up of …",
+          "notes": "手调映射"
+        },
+        "runway": {
+          "prompt": "a close-up isolates …",
+          "notes": "手调映射"
+        },
+        "luma": {
+          "prompt": "close-up",
+          "notes": "手调映射"
+        },
+        "pika": {
+          "prompt": "close-up",
+          "notes": "手调映射"
+        }
+      },
+      "tier": "core",
+      "lifecycle": "active",
+      "examples": "“近取其神”，用于情绪高点",
+      "sources": [
+        "https://baike.baidu.com/item/%E9%95%9C%E5%A4%B4%E8%AF%AD%E8%A8%80/5357733",
+        "https://www.studiobinder.com/blog/ultimate-guide-to-camera-shots/",
+        "https://help.runwayml.com/hc/en-us/articles/47313504791059-Camera-Terms-Prompts-Examples",
+        "AI视频提示词中台架构调研.md"
+      ],
+      "version": "0.1.0",
+      "layer": "element",
+      "dimension": "D3",
+      "prompt": {
+        "zh": "特写，面部充满画面",
+        "en": "close-up, the face filling the frame"
+      },
+      "prompt_injection_allowed": true
+    },
+    {
+      "id": "D3.MOVE.STATIC.locked",
+      "alias_ids": [
+        "AV.MOVE.STATIC.locked"
+      ],
+      "field": "3.5_camera",
+      "path": [
+        "视听和镜头",
+        "运镜",
+        "固定镜头",
+        "固定镜头"
+      ],
+      "name": {
+        "zh": "固定镜头",
+        "en": "static / locked-off shot"
+      },
+      "support": {
+        "kling": "prompt",
+        "seedance": "native",
+        "hailuo": "native",
+        "vidu": "prompt",
+        "wan": "prompt",
+        "pixverse": "native",
+        "veo": "prompt",
+        "runway": "prompt-weak",
+        "luma": "native",
+        "pika": "prompt"
+      },
+      "api_param_bindings": {
+        "seedance": "camera_fixed=true / --cf true; prompt(2.x): 固定镜头，机位全程不动",
+        "hailuo": "[固定] / [Static shot]; H3 prompt: static locked-off shot ([static])",
+        "pixverse": "camera_movement=fix_bg",
+        "luma": "key=static"
+      },
+      "overrides": {
+        "kling": {
+          "prompt": "固定镜头 / locked-off static camera (4.0); legacy: omit camera_control",
+          "notes": "手调映射"
+        },
+        "seedance": {
+          "prompt": "camera_fixed=true / --cf true; prompt(2.x): 固定镜头，机位全程不动",
+          "notes": "手调映射"
+        },
+        "hailuo": {
+          "prompt": "[固定] / [Static shot]; H3 prompt: static locked-off shot ([static])",
+          "notes": "手调映射"
+        },
+        "vidu": {
+          "prompt": "固定镜头 / Static shot",
+          "notes": "手调映射"
+        },
+        "wan": {
+          "prompt": "固定镜头",
+          "notes": "手调映射"
+        },
+        "pixverse": {
+          "prompt": "camera_movement=fix_bg",
+          "notes": "手调映射"
+        },
+        "veo": {
+          "prompt": "static locked-off shot, the camera does not move",
+          "notes": "手调映射"
+        },
+        "runway": {
+          "prompt": "The camera is entirely motionless for the duration of the scene, with movement only occurring from the subject.",
+          "notes": "手调映射"
+        },
+        "luma": {
+          "prompt": "key=static",
+          "notes": "手调映射"
+        },
+        "pika": {
+          "prompt": "a locked-off shot, the camera stays still",
+          "notes": "手调映射"
+        }
+      },
+      "conflict_rules": {
+        "FORBID": [
+          "D3.MOVE.DOLLY.push_in",
+          "D3.MOVE.DOLLY.pull_out",
+          "D3.MOVE.ORBIT.orbit",
+          "D3.MOVE.FPV.fpv",
+          "D3.MOVE.WHIP.whip_pan"
+        ]
+      },
+      "tier": "extended",
+      "lifecycle": "active",
+      "examples": "原生: 海螺[Static shot]; Luma static; Higgsfield/Flow Static; Seedance API camera_fixed(部分版本无效)。Runway建议用整句强化“镜头全程不动”。其余模型(Veo/Runway/Seedance/Sora类)仅提示词",
+      "sources": [
+        "https://platform.minimax.io/docs/api-reference/video-generation-t2v",
+        "https://help.runwayml.com/hc/en-us/articles/47313504791059-Camera-Terms-Prompts-Examples",
+        "https://apiframe.ai/docs/videos/luma/luma-ray-2"
+      ],
+      "version": "0.1.0",
+      "layer": "element",
+      "dimension": "D3",
+      "prompt": {
+        "zh": "固定镜头，机位完全不动，只有画面内主体在运动",
+        "en": "static locked-off camera, completely motionless for the whole shot; only the subject moves"
+      },
+      "prompt_injection_allowed": true
+    },
+    {
+      "id": "D3.MOVE.DOLLY.push_in",
+      "alias_ids": [
+        "AV.MOVE.DOLLY.push_in",
+        "ELM_3_5_014",
+        "D3.CAM.GROUP.dolly_push_in"
+      ],
+      "field": "3.5_camera",
+      "path": [
+        "视听和镜头",
+        "运镜",
+        "推拉(移动机位)",
+        "推镜头"
+      ],
+      "name": {
+        "zh": "推镜头",
+        "en": "push in / dolly in"
+      },
+      "support": {
+        "kling": "native",
+        "seedance": "prompt",
+        "hailuo": "native",
+        "vidu": "prompt",
+        "wan": "prompt",
+        "pixverse": "native",
+        "veo": "prompt",
+        "runway": "prompt",
+        "luma": "native",
+        "pika": "prompt"
+      },
+      "api_param_bindings": {
+        "kling": "forward_up",
+        "hailuo": "[Push in]",
+        "pixverse": "camera_movement=smooth_zoom_in (closest; enum has no true dolly-in) + prompt: slow push-in",
+        "luma": "push in"
+      },
+      "overrides": {
+        "kling": {
+          "prompt": "camera_control type=forward_up (push+rise preset) or prompt; 4.0 prompt: the camera slowly pushes in toward …",
+          "notes": "手调映射"
+        },
+        "seedance": {
+          "prompt": "镜头缓慢推进/推近到…的近景",
+          "notes": "手调映射"
+        },
+        "hailuo": {
+          "prompt": "[推进] / [Push in]",
+          "notes": "手调映射"
+        },
+        "vidu": {
+          "prompt": "推镜头 / 镜头推进",
+          "notes": "手调映射"
+        },
+        "wan": {
+          "prompt": "镜头推进",
+          "notes": "手调映射"
+        },
+        "pixverse": {
+          "prompt": "camera_movement=smooth_zoom_in (closest; enum has no true dolly-in) + prompt: slow push-in",
+          "notes": "手调映射"
+        },
+        "veo": {
+          "prompt": "slow dolly in toward the subject",
+          "notes": "手调映射"
+        },
+        "runway": {
+          "prompt": "the camera slowly pushes in on the subject",
+          "notes": "手调映射"
+        },
+        "luma": {
+          "prompt": "key=push_in (listed at launch as 'Push in'; verify via /concepts/list)",
+          "notes": "手调映射"
+        },
+        "pika": {
+          "prompt": "a slow push-in (H3 Flex: a push-in moves the camera, a zoom changes the lens)",
+          "notes": "手调映射"
+        }
+      },
+      "conflict_rules": {
+        "FORBID": [
+          "dolly_pull_out",
+          "zoom_in",
+          "D3.MOVE.DOLLY.pull_out",
+          "D3.MOVE.LENS.zoom_in",
+          "D3.MOVE.STATIC.locked"
+        ]
+      },
+      "tier": "core",
+      "lifecycle": "active",
+      "examples": "原生: 海螺[Push in]; Luma push_in; Higgsfield Dolly In; Flow Dolly in; 可灵大师运镜“前进推近”。其余模型(Veo/Runway/Seedance/Sora类)仅提示词",
+      "sources": [
+        "https://platform.minimax.io/docs/api-reference/video-generation-t2v",
+        "https://apiframe.ai/docs/videos/luma/luma-ray-2",
+        "https://help.runwayml.com/hc/en-us/articles/47313504791059-Camera-Terms-Prompts-Examples",
+        "https://baike.baidu.com/item/%E9%95%9C%E5%A4%B4%E8%AF%AD%E8%A8%80/5357733",
+        "AI视频提示词中台架构调研.md"
+      ],
+      "version": "0.1.0",
+      "layer": "element",
+      "dimension": "D3",
+      "prompt": {
+        "zh": "镜头向前推进靠近主体",
+        "en": "the camera pushes in toward the subject"
+      },
+      "prompt_injection_allowed": true
+    },
+    {
+      "id": "D3.LOOK.FILM.35mm",
+      "alias_ids": [
+        "AV.LOOK.FILM.35mm"
+      ],
+      "field": "3.6_texture",
+      "path": [
+        "视听和镜头",
+        "画质质感",
+        "胶片",
+        "35mm胶片"
+      ],
+      "name": {
+        "zh": "35mm胶片",
+        "en": "35mm film"
+      },
+      "support": {
+        "kling": "prompt",
+        "seedance": "prompt",
+        "hailuo": "prompt",
+        "vidu": "prompt",
+        "wan": "prompt",
+        "pixverse": "prompt",
+        "veo": "prompt",
+        "runway": "prompt",
+        "luma": "prompt",
+        "pika": "prompt"
+      },
+      "overrides": {
+        "kling": {
+          "prompt": "35mm胶片拍摄质感，细腻颗粒"
+        },
+        "seedance": {
+          "prompt": "35mm胶片拍摄质感，细腻颗粒"
+        },
+        "hailuo": {
+          "prompt": "shot on 35mm film, fine grain"
+        },
+        "vidu": {
+          "prompt": "35mm胶片拍摄质感，细腻颗粒"
+        },
+        "wan": {
+          "prompt": "35mm胶片拍摄质感，细腻颗粒"
+        },
+        "pixverse": {
+          "prompt": "shot on 35mm film, fine grain"
+        },
+        "veo": {
+          "prompt": "shot on 35mm film, fine grain"
+        },
+        "runway": {
+          "prompt": "shot on 35mm film, fine grain"
+        },
+        "luma": {
+          "prompt": "shot on 35mm film, fine grain"
+        },
+        "pika": {
+          "prompt": "shot on 35mm film, fine grain"
+        }
+      },
+      "conflict_rules": {
+        "RECOMMEND_LOCK": {
+          "decouple_rule": "3.6_medium_no_style_names"
+        }
+      },
+      "tier": "extended",
+      "lifecycle": "active",
+      "version": "0.1.0",
+      "layer": "element",
+      "dimension": "D3",
+      "prompt": {
+        "zh": "35mm胶片拍摄质感，细腻颗粒",
+        "en": "shot on 35mm film, fine grain"
+      },
+      "prompt_injection_allowed": true
+    },
+    {
+      "id": "SND.AMB.wind",
+      "alias_ids": [
+        "AV.SOUND.AMB.wind"
+      ],
+      "field": "A.2_sfx",
+      "path": [
+        "视听和镜头",
+        "声音",
+        "环境音",
+        "风声"
+      ],
+      "name": {
+        "zh": "风声",
+        "en": "wind"
+      },
+      "support": {
+        "kling": "prompt",
+        "seedance": "prompt",
+        "hailuo": "prompt",
+        "vidu": "prompt",
+        "wan": "prompt",
+        "pixverse": "prompt",
+        "veo": "prompt",
+        "runway": "unsupported",
+        "luma": "unsupported",
+        "pika": "prompt"
+      },
+      "overrides": {
+        "kling": {
+          "prompt": "环境音：呼啸的风声"
+        },
+        "seedance": {
+          "prompt": "环境音：呼啸的风声"
+        },
+        "hailuo": {
+          "prompt": "Ambient noise: howling wind"
+        },
+        "vidu": {
+          "prompt": "环境音：呼啸的风声"
+        },
+        "wan": {
+          "prompt": "环境音：呼啸的风声"
+        },
+        "pixverse": {
+          "prompt": "Ambient noise: howling wind"
+        },
+        "veo": {
+          "prompt": "Ambient noise: howling wind"
+        },
+        "runway": {
+          "prompt": "",
+          "notes": "该模型不生成音频，声音槽位丢弃"
+        },
+        "luma": {
+          "prompt": "",
+          "notes": "该模型不生成音频，声音槽位丢弃"
+        },
+        "pika": {
+          "prompt": "Ambient noise: howling wind"
+        }
+      },
+      "tier": "extended",
+      "lifecycle": "active",
+      "examples": "Seedance 2.5 官方示例“风声”",
+      "sources": [
+        "https://docs.volcengine.com/docs/ark/seedance-2-5-prompt-guide?lang=zh"
+      ],
+      "version": "0.1.0",
+      "layer": "element",
+      "dimension": "SND",
+      "prompt": {
+        "zh": "环境音：呼啸的风声",
+        "en": "Ambient noise: howling wind"
+      },
+      "prompt_injection_allowed": true
+    }
+  ],
+  "specs": [
+    {
+      "id": "SPC.RATIO.9_16",
+      "field": "4.3_aspect_ratio",
+      "path": [
+        "资产规格",
+        "画幅比例",
+        "9:16"
+      ],
+      "name": {
+        "zh": "9:16 竖屏短视频画幅",
+        "en": "9:16"
+      },
+      "tier": "core",
+      "lifecycle": "active",
+      "examples": "720x1280 / 1080x1920 / 2160x3840；TikTok、抖音、快手、Reels、竖屏短剧",
+      "sources": [
+        "AI视频提示词中台架构调研.md"
+      ],
+      "version": "0.1.0",
+      "layer": "spec",
+      "dimension": "D4",
+      "prompt_injection_allowed": false,
+      "metadata": {
+        "aspect_ratio": "9:16"
+      }
+    },
+    {
+      "id": "SPC.RATIO.VERT.9_16",
+      "alias_ids": [
+        "AV.RATIO.VERT.9_16"
+      ],
+      "field": "4.3_aspect_ratio",
+      "path": [
+        "视听和镜头",
+        "画幅",
+        "竖屏",
+        "9:16竖屏"
+      ],
+      "name": {
+        "zh": "9:16竖屏",
+        "en": "9:16 vertical"
+      },
+      "support": {
+        "kling": "native",
+        "seedance": "native",
+        "hailuo": "native",
+        "vidu": "native",
+        "wan": "native",
+        "pixverse": "native",
+        "veo": "native",
+        "runway": "native",
+        "luma": "native",
+        "pika": "native"
+      },
+      "api_param_bindings": {
+        "kling": "aspect_ratio=9:16竖屏",
+        "seedance": "aspect_ratio=9:16竖屏",
+        "hailuo": "aspect_ratio=9:16竖屏",
+        "vidu": "aspect_ratio=9:16竖屏",
+        "wan": "aspect_ratio=9:16竖屏",
+        "pixverse": "aspect_ratio=9:16竖屏",
+        "veo": "aspect_ratio=9:16竖屏",
+        "runway": "aspect_ratio=9:16竖屏",
+        "luma": "aspect_ratio=9:16竖屏",
+        "pika": "aspect_ratio=9:16竖屏"
+      },
+      "overrides": {
+        "kling": {
+          "prompt": "9:16竖屏构图，主体居中偏上",
+          "notes": "画幅参数"
+        },
+        "seedance": {
+          "prompt": "9:16竖屏构图，主体居中偏上",
+          "notes": "画幅参数"
+        },
+        "hailuo": {
+          "prompt": "9:16 vertical frame, subject centered high",
+          "notes": "画幅参数"
+        },
+        "vidu": {
+          "prompt": "9:16竖屏构图，主体居中偏上",
+          "notes": "画幅参数"
+        },
+        "wan": {
+          "prompt": "9:16竖屏构图，主体居中偏上",
+          "notes": "画幅参数"
+        },
+        "pixverse": {
+          "prompt": "9:16 vertical frame, subject centered high",
+          "notes": "画幅参数"
+        },
+        "veo": {
+          "prompt": "9:16 vertical frame, subject centered high",
+          "notes": "画幅参数"
+        },
+        "runway": {
+          "prompt": "9:16 vertical frame, subject centered high",
+          "notes": "画幅参数"
+        },
+        "luma": {
+          "prompt": "9:16 vertical frame, subject centered high",
+          "notes": "画幅参数"
+        },
+        "pika": {
+          "prompt": "9:16 vertical frame, subject centered high",
+          "notes": "画幅参数"
+        }
+      },
+      "tier": "extended",
+      "lifecycle": "active",
+      "examples": "抖音/快手/视频号/TikTok/Reels/Shorts/竖屏短剧；Veo/可灵/Seedance/Luma 均原生支持",
+      "sources": [
+        "https://ai.byteplus.com/ark/region:ap-southeast-1/docs/create-video-generation-task-api",
+        "https://cloud.google.com/blog/products/ai-machine-learning/ultimate-prompting-guide-for-veo-3-1",
+        "https://prompt-architects.com/blog/394-aspect-ratio-reference-for-every-ai-model-image-and-video"
+      ],
+      "version": "0.1.0",
+      "layer": "spec",
+      "dimension": "D4",
+      "prompt_injection_allowed": false,
+      "metadata": {
+        "aspect_ratio": "9:16"
+      }
+    },
+    {
+      "id": "SPC.INPUT.i2v",
+      "field": "4.1_input_mode",
+      "path": [
+        "资产规格",
+        "输入方式",
+        "单图生视频"
+      ],
+      "name": {
+        "zh": "单图生视频",
+        "en": "i2v"
+      },
+      "tier": "core",
+      "lifecycle": "active",
+      "examples": "传入单张图片作为首帧画面的起始物理状态与构图锚点",
+      "sources": [
+        "AI视频提示词中台架构调研.md"
+      ],
+      "version": "0.1.0",
+      "layer": "spec",
+      "dimension": "D4",
+      "prompt_injection_allowed": false,
+      "metadata": {
+        "input_mode": "i2v"
+      }
+    }
+  ],
+  "recipes": [
+    {
+      "id": "RCP.001",
+      "field": "R.01",
+      "path": [
+        "配方层",
+        "01 双人互动",
+        "AI拥抱"
+      ],
+      "name": {
+        "zh": "AI拥抱",
+        "en": "AI Hug"
+      },
+      "support": {
+        "kling": "native",
+        "seedance": "prompt",
+        "hailuo": "prompt",
+        "vidu": "native",
+        "wan": "native",
+        "pixverse": "native",
+        "veo": "prompt",
+        "runway": "prompt",
+        "luma": "prompt",
+        "pika": "prompt"
+      },
+      "tier": "extended",
+      "lifecycle": "active",
+      "examples": "[S] 常青爆款；可灵旧版hug已于2026-01-30下线换PRO；混元也有“拥抱”",
+      "sources": [
+        "https://klingai.com/document-api/api/effects/video-effects.md",
+        "https://klingai.com/document-api/video-effect-price",
+        "https://fal.ai/models/fal-ai/vidu/template-to-video/api",
+        "https://platform.vidu.cn/docs/templates",
+        "https://help.aliyun.com/zh/model-studio/wanx-video-effects",
+        "https://doitong.com/en-US/developers/models/pixverse/v4/effects",
+        "research/cn-platforms.md",
+        "research/global-effects.md"
+      ],
+      "version": "0.1.0",
+      "layer": "recipe",
+      "dimension": "RCP",
+      "prompt_injection_allowed": false,
+      "elements": {
+        "action": [
+          "D1.ACT.EXPR.BASIC.JOY.smile_soft"
+        ]
+      },
+      "native_templates": {
+        "kling": {
+          "mode": "native_template+prompt",
+          "template_name": "双人拥抱 PRO / hug_pro（双图）",
+          "params": {
+            "duration": 5,
+            "aspect_ratio": "9:16"
+          },
+          "fallback_prompt": {
+            "zh": "[整体设定] 5秒，9:16竖屏。\n[画面] {subject}与{subject2}从原地相互走近，张开双臂紧紧拥抱，一人轻拍对方后背，两人闭眼微笑，镜头缓慢推近，暖色柔光，写实质感，人物外貌与服装保持不变。\n[音频] 温馨钢琴BGM。无字幕。",
+            "en": "AI Hug"
+          }
+        },
+        "seedance": {
+          "mode": "prompt",
+          "params": {
+            "duration": 5,
+            "aspect_ratio": "9:16"
+          },
+          "fallback_prompt": {
+            "zh": "{subject}与{subject2}从原地相互走近，张开双臂紧紧拥抱，一人轻拍对方后背，两人闭眼微笑，镜头缓慢推近，暖色柔光，写实质感，人物外貌与服装保持不变。背景声音：温馨钢琴BGM。不要字幕。",
+            "en": "AI Hug"
+          }
+        },
+        "hailuo": {
+          "mode": "prompt",
+          "params": {
+            "duration": 6,
+            "aspect_ratio": "9:16"
+          },
+          "fallback_prompt": {
+            "zh": "5s, 9:16.\nintegrated_multimodal_description: {subject} and {subject2} step toward each other and share a tight, warm embrace, one gently patting the other's back, both smiling with eyes closed; slow push-in, warm soft light, photorealistic, faces and outfits unchanged.\noverall_soundscape: (见声音列，按英文补写)\nnon_diegetic_music: N/A",
+            "en": "AI Hug"
+          }
+        },
+        "vidu": {
+          "mode": "native_template+prompt",
+          "template_name": "hug（拥抱）",
+          "params": {
+            "duration": 5,
+            "aspect_ratio": "9:16",
+            "audio": true
+          },
+          "fallback_prompt": {
+            "zh": "{subject}与{subject2}从原地相互走近，张开双臂紧紧拥抱，一人轻拍对方后背，两人闭眼微笑，镜头缓慢推近，暖色柔光，写实质感，人物外貌与服装保持不变。环境音：温馨钢琴BGM；无对白，无字幕。",
+            "en": "AI Hug"
+          }
+        },
+        "wan": {
+          "mode": "native_template+prompt",
+          "template_name": "爱的抱抱 / hug",
+          "params": {
+            "duration": 5,
+            "aspect_ratio": "9:16"
+          },
+          "fallback_prompt": {
+            "zh": "{subject}与{subject2}从原地相互走近，张开双臂紧紧拥抱，一人轻拍对方后背，两人闭眼微笑，镜头缓慢推近，暖色柔光，写实质感，人物外貌与服装保持不变。音效：温馨钢琴BGM。生成单镜头。",
+            "en": "AI Hug"
+          }
+        },
+        "pixverse": {
+          "mode": "native_template+prompt",
+          "template_name": "Hug；Hug Together",
+          "params": {
+            "duration": 5,
+            "aspect_ratio": "9:16",
+            "generate_audio_switch": true,
+            "template": "Hug；Hug Together"
+          },
+          "fallback_prompt": {
+            "zh": "{subject} and {subject2} step toward each other and share a tight, warm embrace, one gently patting the other's back, both smiling with eyes closed; slow push-in, warm soft light, photorealistic, faces and outfits unchanged.",
+            "en": "AI Hug"
+          }
+        },
+        "veo": {
+          "mode": "prompt",
+          "params": {
+            "duration": 6,
+            "aspect_ratio": "9:16"
+          },
+          "fallback_prompt": {
+            "zh": "{subject} and {subject2} step toward each other and share a tight, warm embrace, one gently patting the other's back, both smiling with eyes closed; slow push-in, warm soft light, photorealistic, faces and outfits unchanged. No subtitles.",
+            "en": "AI Hug"
+          }
+        },
+        "runway": {
+          "mode": "prompt",
+          "params": {
+            "duration": 5,
+            "ratio": "720:1280"
+          },
+          "fallback_prompt": {
+            "zh": "{subject} and {subject2} step toward each other and share a tight, warm embrace, one gently patting the other's back, both smiling with eyes closed; slow push-in, warm soft light, photorealistic, faces and outfits unchanged.",
+            "en": "AI Hug"
+          }
+        },
+        "luma": {
+          "mode": "prompt",
+          "params": {
+            "duration": 5,
+            "aspect_ratio": "9:16"
+          },
+          "fallback_prompt": {
+            "zh": "{subject} and {subject2} step toward each other and share a tight, warm embrace, one gently patting the other's back, both smiling with eyes closed; slow push-in, warm soft light, photorealistic, faces and outfits unchanged.",
+            "en": "AI Hug"
+          }
+        },
+        "pika": {
+          "mode": "prompt",
+          "params": {
+            "duration": 5,
+            "aspect_ratio": "9:16"
+          },
+          "fallback_prompt": {
+            "zh": "{subject} and {subject2} step toward each other and share a tight, warm embrace, one gently patting the other's back, both smiling with eyes closed; slow push-in, warm soft light, photorealistic, faces and outfits unchanged.\nNo subtitles. No other text.",
+            "en": "AI Hug"
+          }
+        }
+      },
+      "input_types": [
+        "r2v",
+        "i2v"
+      ]
+    },
+    {
+      "id": "RCP.009",
+      "alias_ids": [
+        "RCP_R1_001",
+        "RCP.squish_it"
+      ],
+      "field": "R.02",
+      "path": [
+        "配方层",
+        "02 趣味物理",
+        "捏捏"
+      ],
+      "name": {
+        "zh": "捏捏",
+        "en": "Squish"
+      },
+      "support": {
+        "kling": "native",
+        "seedance": "prompt",
+        "hailuo": "prompt",
+        "vidu": "native",
+        "wan": "native",
+        "pixverse": "native",
+        "veo": "prompt",
+        "runway": "prompt",
+        "luma": "prompt",
+        "pika": "native"
+      },
+      "api_param_bindings": {
+        "pika": {
+          "pikaffect": "Squish"
+        }
+      },
+      "conflict_rules": {
+        "FORCE_LOCK": {
+          "SPC_4_1_002(i2v)": true,
+          "ELM_3_5_013(static)": true,
+          "ELM_3_5_007(close_up)": true
+        },
+        "FORBID": [
+          "orbit",
+          "fpv_drone",
+          "level_3_intense",
+          "orbit（360 度环绕）",
+          "FPV（穿越机）",
+          "whip pan（甩镜）",
+          "handheld shake（剧烈晃动）",
+          "extreme wide shot"
+        ]
+      },
+      "tier": "core",
+      "lifecycle": "active",
+      "examples": "[S] 2024-10美图AI捏捏首爆；2025-01可灵捏捏乐带火全行业；混元有“捏捏/捏脸”",
+      "sources": [
+        "https://klingai.com/document-api/api/effects/video-effects.md",
+        "https://klingai.com/document-api/video-effect-price",
+        "https://fal.ai/models/fal-ai/vidu/template-to-video/api",
+        "https://platform.vidu.cn/docs/templates",
+        "https://help.aliyun.com/zh/model-studio/wanx-video-effects",
+        "https://doitong.com/en-US/developers/models/pixverse/v4/effects",
+        "https://docs.comfy.org/built-in-nodes/Pikaffects",
+        "https://prompt-architects.com/blog/255-pika-prompt-templates",
+        "https://goapi.ai/docs/kling-api/kling-effects",
+        "research/cn-platforms.md",
+        "research/global-effects.md"
+      ],
+      "version": "0.1.0",
+      "layer": "recipe",
+      "dimension": "RCP",
+      "prompt_injection_allowed": false,
+      "elements": {
+        "lighting": [
+          "D3.LIGHT.QUALITY.soft"
+        ],
+        "framing": [
+          "D3.SHOT.STD.close_up"
+        ]
+      },
+      "native_templates": {
+        "kling": {
+          "mode": "native_template+prompt",
+          "template_name": "捏捏乐 MochiMochi / squish（旧版首批，2026-11官方206款列表未见）",
+          "params": {
+            "duration": 5,
+            "aspect_ratio": "9:16"
+          },
+          "fallback_prompt": {
+            "zh": "[整体设定] 5秒，9:16竖屏。\n[画面] 一双手从画面外伸入，轻轻按压揉捏{subject}，{subject}像软胶面团一样被压扁、变形，松手后Q弹回弹，主体外观保持不变，固定特写镜头，柔光，写实。\n[音频] Q弹按压音效。无字幕。",
+            "en": "Squish"
+          }
+        },
+        "seedance": {
+          "mode": "prompt",
+          "params": {
+            "duration": 5,
+            "aspect_ratio": "9:16"
+          },
+          "fallback_prompt": {
+            "zh": "一双手从画面外伸入，轻轻按压揉捏{subject}，{subject}像软胶面团一样被压扁、变形，松手后Q弹回弹，主体外观保持不变，固定特写镜头，柔光，写实。背景声音：Q弹按压音效。不要字幕。",
+            "en": "Squish"
+          }
+        },
+        "hailuo": {
+          "mode": "prompt",
+          "params": {
+            "duration": 6,
+            "aspect_ratio": "9:16"
+          },
+          "fallback_prompt": {
+            "zh": "5s, 9:16.\nintegrated_multimodal_description: A pair of hands enters the frame and squeezes {subject}, which squishes and deforms like soft dough, then bounces back when released; appearance preserved, static close-up, soft light, photorealistic.\noverall_soundscape: (见声音列，按英文补写)\nnon_diegetic_music: N/A",
+            "en": "Squish"
+          }
+        },
+        "vidu": {
+          "mode": "native_template+prompt",
+          "template_name": "pinch（捏捏）",
+          "params": {
+            "duration": 5,
+            "aspect_ratio": "9:16",
+            "audio": true
+          },
+          "fallback_prompt": {
+            "zh": "一双手从画面外伸入，轻轻按压揉捏{subject}，{subject}像软胶面团一样被压扁、变形，松手后Q弹回弹，主体外观保持不变，固定特写镜头，柔光，写实。环境音：Q弹按压音效；无对白，无字幕。",
+            "en": "Squish"
+          }
+        },
+        "wan": {
+          "mode": "native_template+prompt",
+          "template_name": "解压捏捏 / squish",
+          "params": {
+            "duration": 5,
+            "aspect_ratio": "9:16"
+          },
+          "fallback_prompt": {
+            "zh": "一双手从画面外伸入，轻轻按压揉捏{subject}，{subject}像软胶面团一样被压扁、变形，松手后Q弹回弹，主体外观保持不变，固定特写镜头，柔光，写实。音效：Q弹按压音效。生成单镜头。",
+            "en": "Squish"
+          }
+        },
+        "pixverse": {
+          "mode": "native_template+prompt",
+          "template_name": "Squish It（拍我中文“捏捏”，V4枚举未见）；Mini Squeeze Toy",
+          "params": {
+            "duration": 5,
+            "aspect_ratio": "9:16",
+            "generate_audio_switch": true,
+            "template": "Squish It（拍我中文“捏捏”，V4枚举未见）；Mini Squeeze Toy"
+          },
+          "fallback_prompt": {
+            "zh": "A pair of hands enters the frame and squeezes {subject}, which squishes and deforms like soft dough, then bounces back when released; appearance preserved, static close-up, soft light, photorealistic.",
+            "en": "Squish"
+          }
+        },
+        "veo": {
+          "mode": "prompt",
+          "params": {
+            "duration": 6,
+            "aspect_ratio": "9:16"
+          },
+          "fallback_prompt": {
+            "zh": "A pair of hands enters the frame and squeezes {subject}, which squishes and deforms like soft dough, then bounces back when released; appearance preserved, static close-up, soft light, photorealistic. No subtitles.",
+            "en": "Squish"
+          }
+        },
+        "runway": {
+          "mode": "prompt",
+          "params": {
+            "duration": 5,
+            "ratio": "720:1280"
+          },
+          "fallback_prompt": {
+            "zh": "A pair of hands enters the frame and squeezes {subject}, which squishes and deforms like soft dough, then bounces back when released; appearance preserved, static close-up, soft light, photorealistic.",
+            "en": "Squish"
+          }
+        },
+        "luma": {
+          "mode": "prompt",
+          "params": {
+            "duration": 5,
+            "aspect_ratio": "9:16"
+          },
+          "fallback_prompt": {
+            "zh": "A pair of hands enters the frame and squeezes {subject}, which squishes and deforms like soft dough, then bounces back when released; appearance preserved, static close-up, soft light, photorealistic.",
+            "en": "Squish"
+          }
+        },
+        "pika": {
+          "mode": "native_template+prompt",
+          "template_name": "Squish",
+          "params": {
+            "duration": 5,
+            "aspect_ratio": "9:16"
+          },
+          "fallback_prompt": {
+            "zh": "A pair of hands enters the frame and squeezes {subject}, which squishes and deforms like soft dough, then bounces back when released; appearance preserved, static close-up, soft light, photorealistic.\nNo subtitles. No other text.",
+            "en": "Squish"
+          }
+        }
+      },
+      "input_types": [
+        "i2v"
+      ]
+    }
+  ],
+  "models": [
+    {
+      "id": "kling",
+      "modality": "multimodal",
+      "vendor": "Kuaishou",
+      "name": {
+        "zh": "可灵 Kling",
+        "en": "Kling"
+      },
+      "lifecycle": "active",
+      "versions": [
+        {
+          "version": "Kling 4.0 / 4.0 Flash (latest, 2026-11)",
+          "lifecycle": "active",
+          "isDefault": true
+        },
+        {
+          "version": "legacy kling-v1…v2.6/v3 API still documented",
+          "lifecycle": "deprecated"
+        }
+      ],
+      "language": {
+        "preferred": "bilingual",
+        "supported": [
+          "zh",
+          "en"
+        ]
+      },
+      "maxLength": {
+        "unit": "tokens",
+        "limit": 4
+      },
+      "negativePolicy": {
+        "mode": "dedicated_field",
+        "fieldName": "negative_prompt",
+        "notes": "legacy negative_prompt field (≤2500); 4.0: positive phrasing, only 'no subtitles'/'no background music' recommended (model may add them by default)"
+      },
+      "nativeCapabilities": {
+        "cameraControl": true,
+        "styleEnum": false,
+        "audioSync": true,
+        "multiShot": true,
+        "firstLastFrame": true,
+        "referenceAssets": true,
+        "seed": false,
+        "templates": false
+      },
+      "constraints": {
+        "minDurationSec": 3,
+        "maxDurationSec": 30,
+        "aspectRatios": [
+          "21:9",
+          "16:9",
+          "9:16",
+          "1:1",
+          "4:3",
+          "3:4",
+          "adaptive"
+        ],
+        "resolutions": [
+          "720p",
+          "1080p",
+          "4k"
+        ],
+        "supportsAdaptiveRatio": true
+      },
+      "promptStructure": "Subject(desc)+Movement+Scene(desc)+(Camera+Lighting+Atmosphere); 4.0: [Asset Roles]→[Overall Settings]→[Sequence of Events 0–Xs]→[Audio]",
+      "referenceSyntax": "@Image1/@Video1/@Element1; 'Edit @Video1' vs 'Reference' routes task; Omni v3 <<<image_1>>>",
+      "multishotSyntax": "4.0: '00:00–00:03 | …' or 'Shot 1 (5s): …'; smart shot-splitting default; legacy multi_shot + shot_type customize/intelligence + multi_prompt[{index,prompt,duration}] ≤6",
+      "knownTraps": [
+        "may add subtitles/BGM by default",
+        "abstract terms ('premium feel') underperform",
+        "storyboard refs can leak grid/annotations unless 'final frames' stated"
+      ],
+      "sources": [
+        "https://kling.ai/document-api/api/usage-guide/kling-4-0.md"
+      ]
+    },
+    {
+      "id": "veo",
+      "modality": "video",
+      "vendor": "Google",
+      "name": {
+        "zh": "Google Veo",
+        "en": "Google Veo"
+      },
+      "lifecycle": "active",
+      "versions": [
+        {
+          "version": "Veo 3.1 GA (veo-3.1-generate-001, fast, lite preview) on Gemini Enterprise Agent",
+          "lifecycle": "active",
+          "isDefault": true
+        },
+        {
+          "version": "Gemini API preview shut down 2026-10-22 (→ Gemini Omni Flash)",
+          "lifecycle": "active"
+        }
+      ],
+      "language": {
+        "preferred": "en",
+        "supported": [
+          "en"
+        ]
+      },
+      "maxLength": {
+        "unit": "chars",
+        "limit": 2000
+      },
+      "negativePolicy": {
+        "mode": "dedicated_field",
+        "fieldName": "negativePrompt",
+        "notes": "negativePrompt parameter; also positive 'no buildings' style phrasing in prompt"
+      },
+      "nativeCapabilities": {
+        "cameraControl": false,
+        "styleEnum": false,
+        "audioSync": true,
+        "multiShot": false,
+        "firstLastFrame": true,
+        "referenceAssets": true,
+        "seed": true,
+        "templates": false
+      },
+      "constraints": {
+        "durationsSec": [
+          4,
+          6,
+          8
+        ],
+        "aspectRatios": [
+          "16:9",
+          "9:16"
+        ],
+        "resolutions": [
+          "720p",
+          "1080p",
+          "4k"
+        ],
+        "supportsAdaptiveRatio": false
+      },
+      "promptStructure": "[Cinematography]+[Subject]+[Action]+[Context]+[Style & Ambiance]",
+      "referenceSyntax": "dialogue: 'A woman says: My name is Clara.' (colon, no quotes — Agent Platform best practice; older guides use quotes); 'SFX: …'; 'Ambient noise: …'",
+      "multishotSyntax": "not recommended — one scene per short clip; split A→B→C into separate generations; reuse full character description + same seed",
+      "knownTraps": [
+        "English only",
+        "16:9/9:16 only",
+        "≤8s",
+        "quoted dialogue may render on-screen text",
+        "chaining events in one short clip muddles"
+      ],
+      "sources": [
+        "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/veo/3-1-generate"
+      ]
+    }
+  ]
+}
