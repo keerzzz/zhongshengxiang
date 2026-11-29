@@ -10,6 +10,8 @@
 - 升级 `AGENTS.md` 协作根协议：纳入第一性原理、十二荣十二耻、四大拒绝、五步闭环、四条核心执行约束（验证反馈/根因收敛/按需防御/按需抽象）、元规则、极致减法/方案对冲及表达规范，并同步已定项目基线（三元协议、6 家图片模型、VRM 策略、方案 5A 与四层双语）。
 
 ### Added
+- 完成 Sprint 1 `@zsx/spec` 核心实现：定义 Element / Spec / Recipe / CharacterPack / Shot / Project / CanonicalPrompt / ModelProfile 全套 Zod Schema 与层隔离强校验，并导出 9 份标准 JSON Schema 至 `packages/spec/schema/`。
+- 新增企业级 Git 分级提交流程：`scripts/classify-change.mjs`（Tier 0/1/2 自动分级与治理门禁）、`.github/CODEOWNERS`、升级版 `.github/PULL_REQUEST_TEMPLATE.md` 与分层 CI `.github/workflows/ci.yml`。
 - 初始化众生相 monorepo 骨架（pnpm workspace + Turborepo + TypeScript strict + Vitest + Oxlint）。
 - 建立 `AGENTS.md` 根协议与全部 `packages/*`、`apps/*`、`integrations/*` 子协议及 API 类型草案。
 - 迁入 `docs/PRD.md`、`docs/ARCHITECTURE.md`、`docs/STANDARD.md`、`docs/CONTEXT_SUMMARY.md`。

@@ -12,7 +12,9 @@
     "typecheck": "turbo run typecheck",
     "lint": "oxlint .",
     "test": "turbo run test",
-    "validate:data": "node scripts/validate-data.mjs"
+    "validate:data": "node scripts/validate-data.mjs",
+    "check:tier": "node scripts/classify-change.mjs --staged",
+    "check:policy": "node scripts/classify-change.mjs --staged --check-policy"
   },
   "devDependencies": {
     "oxlint": "^1.0.0",

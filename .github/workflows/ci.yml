@@ -1,4 +1,4 @@
-name: CI
+name: Enterprise Tiered CI
 
 on:
   push:
@@ -10,9 +10,66 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+  pull-requests: read
+
 jobs:
-  verify:
-    name: Lint, Typecheck, Build, Test & Data Validate
+  change-classify-and-governance:
+    name: Change Classifier & Governance Gates
+    runs-on: ubuntu-latest
+    outputs:
+      tier: ${{ steps.classify.outputs.tier }}
+      requires_pr: ${{ steps.classify.outputs.requires_pr }}
+    steps:
+      - name: Checkout repository (with history for diff)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check Conventional Commit title on PR
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          node -e '
+            const t = process.env.PR_TITLE || "";
+            const ok = /^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9_-]+\))?(!)?:\s+.+/.test(t);
+            if (!ok) {
+              console.error("PR 标题不符合 Conventional Commits 规范:", t);
+              process.exit(1);
+            }
+            console.log("PR title verified:", t);
+          '
+
+      - name: Classify change tier & run governance policy checks
+        id: classify
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE_REF="${{ github.event.pull_request.base.sha }}"
+            HEAD_REF="${{ github.event.pull_request.head.sha }}"
+          else
+            BASE_REF="${{ github.event.before }}"
+            HEAD_REF="${{ github.sha }}"
+            if [ "$BASE_REF" = "0000000000000000000000000000000000000000" ] || [ -z "$BASE_REF" ]; then
+              BASE_REF="HEAD~1"
+            fi
+          fi
+          JSON_OUT=$(node scripts/classify-change.mjs --base "$BASE_REF" --head "$HEAD_REF" --check-policy --json)
+          echo "$JSON_OUT"
+          TIER=$(node -e 'const d = JSON.parse(process.argv[1]); console.log(d.tier);' "$JSON_OUT")
+          REQ_PR=$(node -e 'const d = JSON.parse(process.argv[1]); console.log(d.requiresPr);' "$JSON_OUT")
+          echo "tier=$TIER" >> "$GITHUB_OUTPUT"
+          echo "requires_pr=$REQ_PR" >> "$GITHUB_OUTPUT"
+          {
+            echo "### 变更自动分级报告"
+            echo "- **判定级别**: \`$TIER\`"
+            echo "- **需要 PR**: \`$REQ_PR\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  quality-gates:
+    name: Quality & Contract Gates (${{ needs.change-classify-and-governance.outputs.tier }})
+    needs: change-classify-and-governance
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -32,17 +89,23 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Lint
+      - name: Lint (All tiers)
         run: pnpm lint
 
-      - name: Typecheck
-        run: pnpm typecheck
+      - name: Validate data & governance (All tiers)
+        run: |
+          pnpm validate:data
+          pnpm check:policy
 
-      - name: Build
-        run: pnpm build
+      - name: Typecheck, Build & Test (Tier 1 & Tier 2)
+        if: needs.change-classify-and-governance.outputs.tier != 'tier0'
+        run: |
+          pnpm typecheck
+          pnpm build
+          pnpm test
 
-      - name: Test
-        run: pnpm test
-
-      - name: Validate data (placeholder)
-        run: pnpm validate:data
+      - name: Verify JSON Schema sync (Tier 2 Strict Gate)
+        if: needs.change-classify-and-governance.outputs.tier == 'tier2'
+        run: |
+          pnpm --filter @zsx/spec export:schema
+          git diff --exit-code packages/spec/schema/

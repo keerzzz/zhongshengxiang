@@ -1,0 +1,11 @@
+# 众生相默认代码所有者（CODEOWNERS）
+# Tier 2 核心契约变更必须由指定 Owner 审批通过后方可合并。
+
+*                               @keerzzz
+/packages/spec/                 @keerzzz
+/packages/compiler/             @keerzzz
+/docs/STANDARD.md               @keerzzz
+/docs/models/                   @keerzzz
+/docs/rfcs/                     @keerzzz
+/.github/                       @keerzzz
+/LICENSE*                       @keerzzz
