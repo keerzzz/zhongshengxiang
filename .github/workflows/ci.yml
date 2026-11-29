@@ -92,17 +92,23 @@ jobs:
       - name: Lint (All tiers)
         run: pnpm lint
 
-      - name: Validate data & governance (All tiers)
-        run: |
-          pnpm validate:data
-          pnpm check:policy
+      - name: Governance policy checks (All tiers)
+        run: pnpm check:policy
 
-      - name: Typecheck, Build & Test (Tier 1 & Tier 2)
+      - name: Build @zsx/spec & @zsx/lexicon and validate fixtures (Tier 0)
+        if: needs.change-classify-and-governance.outputs.tier == 'tier0'
+        run: |
+          pnpm --filter @zsx/spec build
+          pnpm --filter @zsx/lexicon build
+          pnpm validate:data -- --fixtures-only
+
+      - name: Typecheck, Build, Test & Validate Data (Tier 1 & Tier 2)
         if: needs.change-classify-and-governance.outputs.tier != 'tier0'
         run: |
           pnpm typecheck
           pnpm build
           pnpm test
+          pnpm validate:data
 
       - name: Verify JSON Schema sync (Tier 2 Strict Gate)
         if: needs.change-classify-and-governance.outputs.tier == 'tier2'

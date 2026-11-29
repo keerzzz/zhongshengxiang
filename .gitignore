@@ -73,5 +73,7 @@ docs/ARCHITECTURE.md
 docs/design/
 docs/decisions/
 data/raw/
+data/backup/
+data/generated/
 
 

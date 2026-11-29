@@ -13,6 +13,7 @@
     "lint": "oxlint .",
     "test": "turbo run test",
     "validate:data": "node scripts/validate-data.mjs",
+    "build:lexicon": "node scripts/build-lexicon.mjs",
     "check:tier": "node scripts/classify-change.mjs --staged",
     "check:policy": "node scripts/classify-change.mjs --staged --check-policy"
   },

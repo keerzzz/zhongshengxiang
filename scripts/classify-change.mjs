@@ -45,6 +45,8 @@ const PRIVATE_FORBIDDEN_PATHS = [
   "docs/design/",
   "docs/decisions/",
   "data/raw/",
+  "data/backup/",
+  "data/generated/",
 ];
 
 const APACHE_PACKAGES = [
