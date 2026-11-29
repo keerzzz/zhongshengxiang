@@ -1,0 +1,137 @@
+import {
+  clampDurationRange,
+  collectNormalizedSlots,
+  resolvePromptLanguage,
+} from "../pipeline/rules.js";
+import { pushUniqueWarning } from "../pipeline/helpers.js";
+import type { CompileWarning, ModelAdapter, RoutedContext } from "../types.js";
+import {
+  finalizePromptSections,
+  hasStaticCamera,
+  isI2vMode,
+  joinNonEmpty,
+} from "./shared.js";
+
+const RUNWAY_STATIC_SENTENCE =
+  "The camera is entirely motionless for the duration of the scene, with movement only occurring from the subject.";
+
+function mapRunwayRatio(
+  aspectRatio: string | undefined,
+  isI2v: boolean,
+  warnings: CompileWarning[],
+): string {
+  switch (aspectRatio) {
+    case "9:16":
+      return "720:1280";
+    case "16:9":
+    case undefined:
+      return "1280:720";
+    case "4:3":
+      if (isI2v) return "1104:832";
+      break;
+    case "3:4":
+      if (isI2v) return "832:1104";
+      break;
+    case "1:1":
+      if (isI2v) return "960:960";
+      break;
+    case "21:9":
+      if (isI2v) return "1584:672";
+      break;
+  }
+  pushUniqueWarning(warnings, {
+    code: "R8_ASPECT_RATIO_CLAMPED",
+    message: `Runway Gen-4.5 T2V supports only 16:9/9:16; clamped "${aspectRatio}" in params.`,
+    field: "specs.aspect_ratio",
+  });
+  return aspectRatio === "3:4" || aspectRatio === "9:21" ? "720:1280" : "1280:720";
+}
+
+export const runwayAdapter: ModelAdapter = {
+  id: "runway",
+  modality: "video",
+  defaultVersion: "Gen-4.5",
+  preferredLanguage: "en",
+  maxLengthChars: 1000,
+  negativeMode: "positive_rewrite",
+  supportsAudio: false,
+  supportsMultiShot: false,
+
+  render(ctx: RoutedContext) {
+    const warnings: CompileWarning[] = [...ctx.warnings];
+    const lang = resolvePromptLanguage("en", ctx);
+    const slots = collectNormalizedSlots(
+      ctx,
+      lang,
+      "positive_rewrite",
+      { supportsAudio: false },
+      warnings,
+    );
+
+    const i2v = isI2vMode(ctx);
+    const duration = clampDurationRange(
+      ctx.specs.duration_and_fps?.duration_sec,
+      2,
+      10,
+      5,
+      warnings,
+      "runway",
+    );
+    const ratio = mapRunwayRatio(ctx.specs.aspect_ratio, i2v, warnings);
+    const isStatic = hasStaticCamera(ctx.elements);
+
+    const cameraLine = isStatic
+      ? RUNWAY_STATIC_SENTENCE
+      : joinNonEmpty([...slots.cameraMove, ...slots.shot, ...slots.angle], ", ");
+
+    const sections = i2v
+      ? [
+          {
+            priority: 1,
+            text: `the subject ${joinNonEmpty(slots.action, ", ")}`,
+          },
+          { priority: 1, text: cameraLine },
+          { priority: 2, text: joinNonEmpty([...slots.fx, ...slots.positiveAnchors, slots.freeText], ", ") },
+        ]
+      : [
+          { priority: 1, text: cameraLine },
+          {
+            priority: 1,
+            text: joinNonEmpty(
+              [
+                joinNonEmpty([...slots.subject, ...slots.look], " "),
+                joinNonEmpty(slots.action, ", "),
+                slots.scene.length > 0 ? `in ${joinNonEmpty(slots.scene, ", ")}` : "",
+                joinNonEmpty(slots.timeWeather, ", "),
+              ],
+              " ",
+            ),
+          },
+          { priority: 4, text: joinNonEmpty(slots.era, ", ") },
+          { priority: 5, text: joinNonEmpty(slots.fx, ", ") },
+          { priority: 3, text: joinNonEmpty([...slots.lighting, ...slots.color], ", ") },
+          { priority: 3, text: joinNonEmpty([...slots.style, ...slots.texture, ...slots.lens], ", ") },
+          { priority: 2, text: joinNonEmpty([...slots.positiveAnchors, slots.freeText], ", ") },
+        ];
+
+    const prompt = finalizePromptSections(
+      sections,
+      ". ",
+      1000,
+      warnings,
+      "runway",
+      true,
+    );
+
+    return {
+      prompt,
+      params: {
+        model: "gen4.5",
+        ratio,
+        duration,
+        ...(ctx.specs.seed !== undefined ? { seed: ctx.specs.seed } : {}),
+      },
+      warnings,
+    };
+  },
+};

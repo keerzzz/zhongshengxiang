@@ -2,7 +2,7 @@
   "name": "@zsx/compiler",
   "version": "0.1.0",
   "private": true,
-  "description": "zsx-compiler cross-model prompt normalization & guardrails engine (skeleton)",
+  "description": "zsx-compiler cross-model prompt normalization & guardrails engine",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

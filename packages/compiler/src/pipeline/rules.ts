@@ -1,0 +1,1000 @@
+import type { CanonicalReference, CanonicalSegment, DialogueLine, Element } from "@zsx/spec";
+import type {
+  CameraSpeedLevel,
+  CompileWarning,
+  NegativeHandlingMode,
+  NormalizedSlots,
+  PromptLanguage,
+  RoutedContext,
+  TargetModelId,
+} from "../types.js";
+import { buildElementTextBag, pushUniqueWarning } from "./helpers.js";
+
+// --- R2: 5-tier Speed Vocabulary ---
+export const CAMERA_SPEED_VOCAB: Record<CameraSpeedLevel, { readonly zh: string; readonly en: string }> = {
+  very_slow: { zh: "极缓慢地", en: "very slow" },
+  slow: { zh: "缓慢", en: "slow" },
+  medium: { zh: "匀速", en: "steady" },
+  fast: { zh: "快速", en: "fast" },
+  crash: { zh: "急速", en: "sudden crash" },
+};
+
+// --- R4: IP / Studio / Living Artist Descriptive Rewrites ---
+interface IpStyleRewriteRule {
+  readonly pattern: RegExp;
+  readonly label: string;
+  readonly zh: string;
+  readonly en: string;
+}
+
+const IP_STYLE_REWRITE_RULES: readonly IpStyleRewriteRule[] = [
+  {
+    pattern: /(?:studio\s+ghibli|ghibli-?inspired|ghibli-?style|ghibli|吉卜力(?:式|风|动画)?|宫崎骏)/gi,
+    label: "Ghibli / Miyazaki",
+    zh: "手绘2D动画电影风格，柔和水彩背景，温暖自然光",
+    en: "hand-drawn 2D animated film style, soft watercolor-painted backgrounds, gentle natural light",
+  },
+  {
+    pattern: /(?:pixar-?style|pixar|皮克斯)/gi,
+    label: "Pixar",
+    zh: "风格化3D CG动画电影质感，柔和次表面散射材质与饱满表情",
+    en: "stylized 3D CG animated feature look with soft subsurface scattering and expressive forms",
+  },
+  {
+    pattern: /(?:disney-?style|disney|迪士尼)/gi,
+    label: "Disney",
+    zh: "经典院线动画风格，流畅轮廓线条与丰富舞台光影",
+    en: "classic theatrical animated film style with fluid silhouettes and rich theatrical lighting",
+  },
+  {
+    pattern: /(?:makoto\s+shinkai|shinkai|新海诚)/gi,
+    label: "Makoto Shinkai",
+    zh: "高对比通透日系动画风格，细腻云层光束与精致写实建筑细节",
+    en: "luminous Japanese animation style with radiant sky light shafts and crisp architectural detail",
+  },
+];
+
+// --- R11: Banned Abstract Terms Replacement ---
+interface AbstractReplacementRule {
+  readonly pattern: RegExp;
+  readonly zh: string;
+  readonly en: string;
+}
+
+const ABSTRACT_TERM_RULES: readonly AbstractReplacementRule[] = [
+  {
+    pattern: /电影感/g,
+    zh: "浅景深与明暗对比光影",
+    en: "shallow depth of field with directional contrast lighting",
+  },
+  {
+    pattern: /高级感/g,
+    zh: "干净构图与细腻材质细节",
+    en: "clean composition with refined material texture",
+  },
+  {
+    pattern: /氛围感/g,
+    zh: "层次柔和的环境散射光",
+    en: "layered ambient light and soft atmospheric haze",
+  },
+  {
+    pattern: /大片感/g,
+    zh: "宏阔景深与强烈主辅光层次",
+    en: "broad spatial depth with dramatic key-to-fill contrast",
+  },
+  {
+    pattern: /\bcinematic\s+(?:look|feel|vibe|quality)\b/gi,
+    zh: "浅景深与明暗对比光影",
+    en: "shallow depth of field with directional contrast lighting",
+  },
+  {
+    pattern: /\bpremium(?:\s+(?:feel|look|quality))?\b/gi,
+    zh: "干净构图与细腻材质细节",
+    en: "clean composition with finely rendered surface detail",
+  },
+  {
+    pattern: /\bbeautiful\b/gi,
+    zh: "均衡构图与自然通透光影",
+    en: "balanced framing with clear natural light",
+  },
+  {
+    pattern: /\bstunning\b/gi,
+    zh: "清晰层次与精准光影轮廓",
+    en: "crisp layered depth and sculpted rim lighting",
+  },
+  {
+    pattern: /\baesthetic\b/gi,
+    zh: "和谐色彩配比与克制构图",
+    en: "harmonious color palette and deliberate framing",
+  },
+  {
+    pattern: /\batmospheric\b/gi,
+    zh: "空气透视感与柔和光线层次",
+    en: "layered aerial perspective and soft light falloff",
+  },
+];
+
+// --- R10: Language Resolution ---
+export function resolvePromptLanguage(
+  preferred: PromptLanguage | "bilingual",
+  ctx: RoutedContext,
+): PromptLanguage {
+  const requested = ctx.input.language ?? ctx.input.canonicalOverrides?.language;
+  if (preferred === "zh") {
+    return "zh";
+  }
+  if (preferred === "en") {
+    return "en";
+  }
+  if (requested === "zh") {
+    return "zh";
+  }
+  return "en";
+}
+
+function isMetaAnnotationPrompt(text: string): boolean {
+  const lower = text.toLowerCase();
+  return (
+    lower.includes("camera_control") ||
+    lower.includes("or prompt") ||
+    lower.includes("h3 prompt:") ||
+    lower.includes("legacy:") ||
+    lower.includes("template '") ||
+    lower.includes("verify via") ||
+    lower.includes("手调映射") ||
+    text.includes("=") ||
+    text.includes("…")
+  );
+}
+
+function matchesTargetScript(text: string, lang: PromptLanguage): boolean {
+  const hasCjk = /[\u4e00-\u9fff]/.test(text);
+  const hasLatin = /[a-zA-Z]{3,}/.test(text);
+  if (lang === "zh") {
+    return hasCjk;
+  }
+  return hasLatin && !hasCjk;
+}
+
+/**
+ * R10: Selects element prompt text strictly from pre-authored bilingual `prompt` or clean
+ * per-model `overrides` without runtime machine translation.
+ */
+export function selectElementPhrase(
+  el: Element,
+  model: TargetModelId,
+  lang: PromptLanguage,
+  warnings: CompileWarning[],
+): string {
+  const overridePrompt = el.overrides?.[model]?.prompt?.trim();
+  let chosen: string;
+  if (
+    overridePrompt &&
+    overridePrompt.length > 0 &&
+    !isMetaAnnotationPrompt(overridePrompt) &&
+    matchesTargetScript(overridePrompt, lang)
+  ) {
+    chosen = overridePrompt;
+  } else {
+    chosen = el.prompt[lang];
+  }
+
+  // R4: Descriptive style rewrite for IP / studio / living artist names
+  chosen = applyR4IpStyleRewrite(chosen, lang, warnings);
+
+  // R11: Replace banned abstract terms with concrete visual descriptors
+  chosen = applyR11AbstractReplacement(chosen, lang, warnings);
+
+  return chosen.trim();
+}
+
+export function applyR4IpStyleRewrite(
+  text: string,
+  lang: PromptLanguage,
+  warnings: CompileWarning[],
+): string {
+  let out = text;
+  for (const rule of IP_STYLE_REWRITE_RULES) {
+    rule.pattern.lastIndex = 0;
+    if (rule.pattern.test(out)) {
+      pushUniqueWarning(warnings, {
+        code: "R4_IP_STYLE_REWRITTEN",
+        message: `IP/studio reference "${rule.label}" was rewritten to descriptive visual style per R4.`,
+        field: "style",
+      });
+      out = lang === "zh" ? rule.zh : rule.en;
+      break;
+    }
+  }
+  return out;
+}
+
+export function applyR11AbstractReplacement(
+  text: string,
+  lang: PromptLanguage,
+  warnings: CompileWarning[],
+): string {
+  let out = text;
+  for (const rule of ABSTRACT_TERM_RULES) {
+    rule.pattern.lastIndex = 0;
+    if (rule.pattern.test(out)) {
+      rule.pattern.lastIndex = 0;
+      out = out.replace(rule.pattern, lang === "zh" ? rule.zh : rule.en);
+      pushUniqueWarning(warnings, {
+        code: "R11_ABSTRACT_TERM_REPLACED",
+        message: "Abstract quality/mood term was replaced with concrete visual description per R11.",
+        field: "prompt",
+      });
+    }
+  }
+  return out;
+}
+
+// --- R5: Negative Handling (3 Camps + Positive Rewrite) ---
+interface PositiveRewriteEntry {
+  readonly match: RegExp;
+  readonly zh: string;
+  readonly en: string;
+  readonly isAudioOrSubtitle: boolean;
+}
+
+const NEGATIVE_REWRITE_TABLE: readonly PositiveRewriteEntry[] = [
+  {
+    match: /(?:subtitles?|字幕)/i,
+    zh: "不要字幕",
+    en: "No subtitles",
+    isAudioOrSubtitle: true,
+  },
+  {
+    match: /(?:bgm|background\s*music|背景音乐|配乐)/i,
+    zh: "无背景音乐",
+    en: "No background music",
+    isAudioOrSubtitle: true,
+  },
+  {
+    match: /(?:no\s*dialogue|无对白|台词)/i,
+    zh: "无对白",
+    en: "No dialogue",
+    isAudioOrSubtitle: true,
+  },
+  {
+    match: /(?:on-?screen\s*text|\btext\b|watermark|文字|水印)/i,
+    zh: "纯净画面无遮挡",
+    en: "clean, unobstructed frame",
+    isAudioOrSubtitle: false,
+  },
+  {
+    match: /(?:blur(?:ry)?|模糊|低画质|low\s*quality|worst\s*quality)/i,
+    zh: "清晰锐利高细节画面",
+    en: "sharp focus with crisp detail",
+    isAudioOrSubtitle: false,
+  },
+  {
+    match: /(?:shake|shaky|抖动|晃动)/i,
+    zh: "画面平稳顺滑",
+    en: "smooth, steady camera motion",
+    isAudioOrSubtitle: false,
+  },
+  {
+    match: /(?:extra\s+\w+|duplicates?|多余)/i,
+    zh: "画面中只有唯一主体",
+    en: "a single sole subject in frame",
+    isAudioOrSubtitle: false,
+  },
+  {
+    match: /(?:people|crowd|crowded|行人|路人)/i,
+    zh: "空旷无路人的场景",
+    en: "a serene, empty setting",
+    isAudioOrSubtitle: false,
+  },
+];
+
+const DEDICATED_NEGATIVE_ZH_MAP: Record<string, string> = {
+  subtitles: "字幕",
+  "no subtitles": "字幕",
+  text: "文字",
+  "on-screen text": "屏幕文字",
+  watermark: "水印",
+  blurry: "模糊",
+  blur: "模糊",
+  "low quality": "低质量",
+  "extra cats": "多余的猫",
+  "extra fingers": "多余的手指",
+};
+
+/**
+ * Strips any remaining English negation tokens (`no`, `not`, `without`, `never`, `don't`)
+ * for strict positive-only models (Runway Gen-4.5, Luma Ray 3.2).
+ */
+export function sanitizeStrictlyPositive(text: string): string {
+  return text
+    .replace(/\bNo\s+subtitles\.?\s*/gi, "")
+    .replace(/\bNo\s+other\s+text\.?\s*/gi, "")
+    .replace(/\bNo\s+background\s+music\.?\s*/gi, "")
+    .replace(/\bNo\s+music\.?\s*/gi, "")
+    .replace(/\bNo\s+dialogue\.?\s*/gi, "")
+    .replace(/\b(?:without|with\s+no|never|don't|do\s+not)\s+[a-z0-9_-]+(?:\s+[a-z0-9_-]+)?/gi, "clean frame")
+    .replace(/\b(?:no|not)\s+/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .replace(/\s+([,.;])/g, "$1")
+    .trim();
+}
+
+export interface NormalizedNegatives {
+  readonly dedicatedField?: string;
+  readonly inlineExclusions: string[];
+  readonly positiveAnchors: string[];
+  readonly cliNoTerms: string[];
+}
+
+export function normalizeNegatives(
+  rawHints: readonly string[],
+  mode: NegativeHandlingMode,
+  lang: PromptLanguage,
+  warnings: CompileWarning[],
+  options?: { readonly model: TargetModelId; readonly ignoreNegativeField?: boolean },
+): NormalizedNegatives {
+  const hints = Array.from(new Set(rawHints.map((h) => h.trim()).filter(Boolean)));
+  if (hints.length === 0) {
+    return { inlineExclusions: [], positiveAnchors: [], cliNoTerms: [] };
+  }
+
+  const effectiveMode: NegativeHandlingMode =
+    options?.ignoreNegativeField && mode === "dedicated_field"
+      ? options.model === "pixverse"
+        ? "positive_rewrite"
+        : "inline_selective"
+      : mode;
+
+  if (effectiveMode === "dedicated_field") {
+    const mapped = hints.map((h) => {
+      if (lang === "zh") {
+        const lower = h.toLowerCase();
+        return DEDICATED_NEGATIVE_ZH_MAP[lower] ?? h;
+      }
+      return h;
+    });
+    const separator = lang === "zh" ? "，" : ", ";
+    return {
+      dedicatedField: mapped.join(separator),
+      inlineExclusions: [],
+      positiveAnchors: [],
+      cliNoTerms: [],
+    };
+  }
+
+  if (effectiveMode === "cli_flag_no") {
+    const cleanTerms = hints.map((h) => h.replace(/^(?:no|without)\s+/i, "").trim());
+    return {
+      inlineExclusions: [],
+      positiveAnchors: [],
+      cliNoTerms: cleanTerms,
+    };
+  }
+
+  const inlineExclusions: string[] = [];
+  const positiveAnchors: string[] = [];
+
+  for (const hint of hints) {
+    const matched = NEGATIVE_REWRITE_TABLE.find((entry) => entry.match.test(hint));
+    if (matched) {
+      if (effectiveMode === "inline_selective" && matched.isAudioOrSubtitle) {
+        const clause = lang === "zh" ? matched.zh : matched.en;
+        if (!inlineExclusions.includes(clause)) {
+          inlineExclusions.push(clause);
+        }
+      } else {
+        const positive = lang === "zh" ? matched.zh : matched.en;
+        if (!positiveAnchors.includes(positive)) {
+          positiveAnchors.push(positive);
+        }
+      }
+    } else if (effectiveMode === "positive_rewrite") {
+      const cleaned = sanitizeStrictlyPositive(hint);
+      if (cleaned && !positiveAnchors.includes(cleaned)) {
+        positiveAnchors.push(cleaned);
+      }
+    } else {
+      // inline_selective unknown visual negative -> convert to positive anchor
+      const cleaned = sanitizeStrictlyPositive(hint);
+      if (cleaned && !positiveAnchors.includes(cleaned)) {
+        positiveAnchors.push(cleaned);
+      }
+    }
+  }
+
+  if (effectiveMode === "positive_rewrite" && hints.length > 0) {
+    pushUniqueWarning(warnings, {
+      code: "R5_NEGATIVE_REWRITTEN_POSITIVE",
+      message: `Model "${options?.model ?? "target"}" does not support negative phrasing; negative hints were rewritten into positive anchors.`,
+      field: "negativeHints",
+    });
+  }
+
+  return {
+    inlineExclusions,
+    positiveAnchors,
+    cliNoTerms: [],
+  };
+}
+
+// --- R6: Dialogue & Audio Formatting ---
+export function formatDialogueLine(
+  line: DialogueLine,
+  model: TargetModelId,
+  lang: PromptLanguage,
+): string {
+  const speaker = line.speaker ?? (lang === "zh" ? "角色" : "A character");
+  const emotion = line.emotion ?? (lang === "zh" ? "自然" : "calmly");
+  const text = line.text.trim();
+  const lineLang = line.language ?? (/[一-鿿]/.test(text) ? "中文" : "English");
+
+  switch (model) {
+    case "veo":
+      // Colon format without quotes to prevent subtitle rendering
+      return `${speaker} says: ${text}`;
+    case "seedance":
+      return `${speaker}台词（${emotion}）："${text}"`;
+    case "hailuo":
+      return `<d>${text}</d>`;
+    case "vidu":
+      return `对白（${speaker}，${lineLang}）：「${text}」`;
+    case "wan":
+      return `人声：${speaker}说道"${text}"，语气${emotion}`;
+    case "pika":
+      return `${speaker}, ${emotion}, says "${text}".`;
+    case "pixverse":
+      return `${speaker} says "${text}"`;
+    case "kling":
+    default:
+      return lang === "zh"
+        ? `对白：${speaker}（${emotion}）说："${text}"`
+        : `Dialogue: ${speaker} says "${text}" (${emotion}).`;
+  }
+}
+
+// --- R7: Multi-Shot Segment Formatting ---
+export function formatSegments(
+  segments: readonly CanonicalSegment[],
+  model: TargetModelId,
+  lang: PromptLanguage,
+  warnings: CompileWarning[],
+): string[] {
+  if (segments.length === 0) {
+    return [];
+  }
+
+  const singleShotModels: ReadonlySet<TargetModelId> = new Set([
+    "veo",
+    "runway",
+    "luma",
+    "midjourney",
+    "seedream",
+    "nano_banana",
+    "gpt_image",
+    "flux",
+    "qwen_image",
+  ]);
+
+  if (segments.length > 1 && singleShotModels.has(model)) {
+    pushUniqueWarning(warnings, {
+      code: "R7_MULTISHOT_SPLIT_RECOMMENDED",
+      message: `Model "${model}" works best with a single continuous shot; split multi-shot segments into separate tasks sharing character description and seed.`,
+      field: "canonicalOverrides.segments",
+    });
+  }
+
+  return segments.map((seg, idx) => {
+    const t0 = Math.round(seg.startSec);
+    const t1 = Math.round(seg.endSec);
+    const body =
+      (lang === "zh" ? seg.prompt?.zh ?? seg.prompt?.en : seg.prompt?.en ?? seg.prompt?.zh) ??
+      "";
+    const cleanBody = applyR11AbstractReplacement(body.trim(), lang, warnings);
+
+    switch (model) {
+      case "kling":
+        return `${t0}–${t1}s | ${cleanBody}`;
+      case "seedance":
+        return `${t0}-${t1}秒：${cleanBody}`;
+      case "hailuo":
+        return idx === 0
+          ? `[Shot 1] ${cleanBody}`
+          : `[Shot ${idx + 1}] At 00:${String(t0).padStart(2, "0")}.000, the camera cuts to ${cleanBody}`;
+      case "vidu":
+        return `镜头${idx + 1}：${cleanBody}`;
+      case "wan":
+        return idx === 0
+          ? `第1个镜头[${t0}-${t1}秒]${cleanBody}`
+          : `第${idx + 1}个镜头[${t0}-${t1}秒]硬切转场，${cleanBody}`;
+      case "pika":
+        return idx === 0
+          ? `[Shot 1] ${cleanBody}`
+          : `[Shot ${idx + 1}] at 00:${String(t0).padStart(2, "0")}: ${cleanBody}`;
+      default:
+        return cleanBody;
+    }
+  });
+}
+
+// --- R9: Reference Assets Formatting ---
+export function formatReferences(
+  refs: readonly CanonicalReference[],
+  model: TargetModelId,
+  lang: PromptLanguage,
+): string[] {
+  if (refs.length === 0) {
+    return [];
+  }
+
+  return refs.map((ref, idx) => {
+    const num = idx + 1;
+    const keep = ref.keep ?? (lang === "zh" ? "主体特征" : "subject identity");
+    const drop = ref.drop ?? (lang === "zh" ? "无关背景" : "original background");
+
+    switch (model) {
+      case "kling": {
+        const tag =
+          ref.role === "reference_video" || ref.role === "feature_video" || ref.role === "base_video"
+            ? `@Video${num}`
+            : ref.role === "element"
+              ? `@Element${num}`
+              : `@Image${num}`;
+        return `${tag} (${ref.role}): keep ${keep}, drop ${drop}.`;
+      }
+      case "seedance": {
+        const tag = ref.role.includes("video") ? `[视频${num}]` : `@图片${num}`;
+        return `${tag}作为${ref.role}，保留${keep}，舍弃${drop}`;
+      }
+      case "wan": {
+        const tag = ref.role.includes("video") ? `视频 ${num}` : `图 ${num}`;
+        return `${tag}保留${keep}，去除${drop}`;
+      }
+      case "vidu":
+        return `@${num} 保留${keep}，去除${drop}`;
+      case "hailuo":
+      case "pika": {
+        const tag = ref.role.includes("video")
+          ? `@Video${num}`
+          : ref.role.includes("audio") || ref.role === "voice"
+            ? `@Audio${num}`
+            : `@Image${num}`;
+        return `${tag}: keep ${keep}, drop ${drop}.`;
+      }
+      default:
+        return lang === "zh"
+          ? `参考${num}保留${keep}，去除${drop}`
+          : `Reference ${num}: preserve ${keep}, replace ${drop}.`;
+    }
+  });
+}
+
+// --- R8: Duration & Aspect Ratio Clamping ---
+export function clampDurationRange(
+  requested: number | undefined,
+  min: number,
+  max: number,
+  defaultSec: number,
+  warnings: CompileWarning[],
+  model: TargetModelId,
+): number {
+  if (requested === undefined) {
+    return defaultSec;
+  }
+  const rounded = Math.round(requested);
+  if (rounded < min) {
+    pushUniqueWarning(warnings, {
+      code: "R8_DURATION_CLAMPED",
+      message: `${model} clamped duration from ${requested}s to minimum ${min}s.`,
+      field: "specs.duration_and_fps.duration_sec",
+    });
+    return min;
+  }
+  if (rounded > max) {
+    pushUniqueWarning(warnings, {
+      code: "R8_DURATION_CLAMPED",
+      message: `${model} clamped duration from ${requested}s to maximum ${max}s.`,
+      field: "specs.duration_and_fps.duration_sec",
+    });
+    return max;
+  }
+  return rounded;
+}
+
+export function clampDurationDiscrete(
+  requested: number | undefined,
+  allowed: readonly number[],
+  defaultSec: number,
+  warnings: CompileWarning[],
+  model: TargetModelId,
+): number {
+  if (requested === undefined) {
+    return defaultSec;
+  }
+  if (allowed.includes(requested)) {
+    return requested;
+  }
+  let best = allowed[0] ?? defaultSec;
+  let bestDist = Math.abs(requested - best);
+  for (const candidate of allowed) {
+    const dist = Math.abs(requested - candidate);
+    // On tie (e.g. 5s between 4 and 6), prefer larger safe duration (6s)
+    if (dist < bestDist || (dist === bestDist && candidate > best)) {
+      best = candidate;
+      bestDist = dist;
+    }
+  }
+  pushUniqueWarning(warnings, {
+    code: "R8_DURATION_CLAMPED",
+    message: `${model} clamped duration from ${requested}s to nearest supported value ${best}s.`,
+    field: "specs.duration_and_fps.duration_sec",
+  });
+  return best;
+}
+
+export interface AspectClampResult {
+  readonly ratio: string;
+  readonly clamped: boolean;
+  readonly compositionHint?: string;
+}
+
+export function clampAspectRatio(
+  requested: string | undefined,
+  allowed: readonly string[],
+  fallback: string,
+  warnings: CompileWarning[],
+  model: TargetModelId,
+): AspectClampResult {
+  if (!requested) {
+    return { ratio: fallback, clamped: false };
+  }
+  if (allowed.includes(requested)) {
+    return { ratio: requested, clamped: false };
+  }
+
+  // Choose orientation-preserving fallback when possible
+  let chosen = fallback;
+  if (requested === "9:16" || requested === "3:4" || requested === "9:21" || requested === "2:3") {
+    chosen = allowed.find((r) => r === "9:16" || r === "3:4") ?? fallback;
+  } else if (requested === "21:9" || requested === "16:9" || requested === "4:3" || requested === "3:2") {
+    chosen = allowed.find((r) => r === "16:9" || r === "4:3") ?? fallback;
+  } else if (requested === "1:1") {
+    chosen = allowed.find((r) => r === "1:1") ?? fallback;
+  }
+
+  pushUniqueWarning(warnings, {
+    code: "R8_ASPECT_RATIO_CLAMPED",
+    message: `${model} does not support aspect_ratio "${requested}"; clamped to "${chosen}" in params.`,
+    field: "specs.aspect_ratio",
+  });
+
+  // Composition guidance WITHOUT injecting D4 ratio numbers into prompt text
+  const compositionHint =
+    requested === "21:9"
+      ? "cinematic widescreen framing"
+      : requested === "9:16" || requested === "3:4"
+        ? "vertical portrait framing"
+        : undefined;
+
+  return {
+    ratio: chosen,
+    clamped: true,
+    ...(compositionHint !== undefined ? { compositionHint } : {}),
+  };
+}
+
+// --- R12: Length Budget Trimming ---
+export function enforceLengthBudget(
+  sections: Array<{ readonly priority: number; readonly text: string }>,
+  joiner: string,
+  maxLengthChars: number,
+  warnings: CompileWarning[],
+  model: TargetModelId,
+): string {
+  const assemble = (items: Array<{ readonly priority: number; readonly text: string }>): string =>
+    items
+      .map((s) => s.text.trim())
+      .filter(Boolean)
+      .join(joiner);
+
+  const working = [...sections];
+  let compiled = assemble(working);
+  if (compiled.length <= maxLengthChars) {
+    return compiled;
+  }
+
+  // Drop lowest priority (higher priority number) optional clauses first; priority <= 1 is protected (subject/action/cameraMove/dialogue)
+  const removableIndices = working
+    .map((s, idx) => ({ idx, priority: s.priority }))
+    .filter((item) => item.priority > 1)
+    .sort((a, b) => b.priority - a.priority);
+
+  for (const item of removableIndices) {
+    working[item.idx] = { priority: item.priority, text: "" };
+    compiled = assemble(working);
+    if (compiled.length <= maxLengthChars) {
+      pushUniqueWarning(warnings, {
+        code: "R12_PROMPT_TRUNCATED",
+        message: `${model} prompt exceeded ${maxLengthChars} chars and was trimmed by R12 slot priority.`,
+        field: "prompt",
+      });
+      return compiled;
+    }
+  }
+
+  // Hard fallback slice on word/sentence boundary if still over budget
+  pushUniqueWarning(warnings, {
+    code: "R12_PROMPT_TRUNCATED",
+    message: `${model} prompt exceeded ${maxLengthChars} chars and was hard-truncated.`,
+    field: "prompt",
+  });
+  return compiled.slice(0, maxLengthChars).trimEnd();
+}
+
+// --- Slot Collector ---
+type ElementSlotKey =
+  | "subject"
+  | "look"
+  | "action"
+  | "scene"
+  | "era"
+  | "timeWeather"
+  | "style"
+  | "lighting"
+  | "color"
+  | "fx"
+  | "shot"
+  | "angle"
+  | "cameraMove"
+  | "lens"
+  | "speed"
+  | "edit"
+  | "texture"
+  | "ambience"
+  | "sfx"
+  | "voice"
+  | "music"
+  | "other";
+
+function classifyElementSlot(el: Element): ElementSlotKey {
+  const f = el.field;
+  const id = el.id;
+  if (f === "1.1_role" || id.startsWith("D1.ROLE.")) {
+    return "subject";
+  }
+  if (f === "1.2_look" || id.startsWith("D1.LOOK.")) {
+    return "look";
+  }
+  if (f === "1.3_action" || id.startsWith("D1.ACT.")) {
+    return "action";
+  }
+  if (f === "2.1_scene" || id.startsWith("D2.SCENE.")) {
+    return "scene";
+  }
+  if (f === "2.2_era" || id.startsWith("D2.ERA.")) {
+    return "era";
+  }
+  if (f === "2.3_time" || id.startsWith("D2.TIME.")) {
+    return "timeWeather";
+  }
+  if (f === "3.1_art_style" || id.startsWith("D3.ART.")) {
+    return "style";
+  }
+  if (f === "3.2_genre" || id.startsWith("D3.GENRE.")) {
+    return "style";
+  }
+  if (f === "3.3_lighting" || id.startsWith("D3.LIGHT.")) {
+    return "lighting";
+  }
+  if (f === "3.4_color" || id.startsWith("D3.COLOR.")) {
+    return "color";
+  }
+  if (f === "3.6_texture" || id.startsWith("D3.LOOK.") || id.startsWith("D3.MAT.")) {
+    return "texture";
+  }
+  if (id.startsWith("D3.FX.")) {
+    return "fx";
+  }
+  if (id.startsWith("D3.SHOT.")) {
+    return "shot";
+  }
+  if (id.startsWith("D3.ANGLE.")) {
+    return "angle";
+  }
+  if (id.startsWith("D3.MOVE.")) {
+    return "cameraMove";
+  }
+  if (id.startsWith("D3.LENS.")) {
+    return "lens";
+  }
+  if (id.startsWith("D3.SPEED.")) {
+    return "speed";
+  }
+  if (id.startsWith("D3.EDIT.")) {
+    return "edit";
+  }
+  if (f === "3.5_camera") {
+    const bag = buildElementTextBag(el);
+    if (bag.includes("angle") || bag.includes("机位") || bag.includes("视角")) {
+      return "angle";
+    }
+    if (bag.includes("shot") || bag.includes("景别") || bag.includes("特写") || bag.includes("中景")) {
+      return "shot";
+    }
+    if (bag.includes("lens") || bag.includes("景深") || bag.includes("焦")) {
+      return "lens";
+    }
+    return "cameraMove";
+  }
+  if (f === "A.1_bgm" || id.startsWith("SND.BGM.")) {
+    return "music";
+  }
+  if (f === "A.2_sfx" || id.startsWith("SND.AMB.") || id.startsWith("SND.SFX.")) {
+    return id.startsWith("SND.SFX.") ? "sfx" : "ambience";
+  }
+  if (f === "A.3_voice" || id.startsWith("SND.VOICE.")) {
+    return "voice";
+  }
+  if (f === "A.4_asmr" || id.startsWith("SND.ASMR.")) {
+    return "ambience";
+  }
+  return "other";
+}
+
+export function collectNormalizedSlots(
+  ctx: RoutedContext,
+  lang: PromptLanguage,
+  negativeMode: NegativeHandlingMode,
+  options: {
+    readonly supportsAudio: boolean;
+    readonly ignoreNegativeField?: boolean;
+    readonly dropCameraMoveForImage?: boolean;
+  },
+  warnings: CompileWarning[],
+): NormalizedSlots {
+  const slots: {
+    subject: string[];
+    look: string[];
+    action: string[];
+    scene: string[];
+    era: string[];
+    timeWeather: string[];
+    style: string[];
+    lighting: string[];
+    color: string[];
+    fx: string[];
+    shot: string[];
+    angle: string[];
+    cameraMove: string[];
+    lens: string[];
+    speed: string[];
+    edit: string[];
+    texture: string[];
+    ambience: string[];
+    sfx: string[];
+    voice: string[];
+    music: string[];
+    other: string[];
+  } = {
+    subject: [],
+    look: [],
+    action: [],
+    scene: [],
+    era: [],
+    timeWeather: [],
+    style: [],
+    lighting: [],
+    color: [],
+    fx: [],
+    shot: [],
+    angle: [],
+    cameraMove: [],
+    lens: [],
+    speed: [],
+    edit: [],
+    texture: [],
+    ambience: [],
+    sfx: [],
+    voice: [],
+    music: [],
+    other: [],
+  };
+
+  let droppedAudio = false;
+  let droppedCameraMove = false;
+
+  for (const el of ctx.elements) {
+    const slotKey = classifyElementSlot(el);
+    if (
+      !options.supportsAudio &&
+      (slotKey === "ambience" || slotKey === "sfx" || slotKey === "voice" || slotKey === "music" || el.dimension === "SND")
+    ) {
+      droppedAudio = true;
+      continue;
+    }
+
+    if (options.dropCameraMoveForImage && (slotKey === "cameraMove" || slotKey === "speed" || slotKey === "edit")) {
+      droppedCameraMove = true;
+      continue;
+    }
+
+    const phrase = selectElementPhrase(el, ctx.model, lang, warnings);
+    if (phrase) {
+      slots[slotKey].push(phrase);
+    }
+  }
+
+  const rawDialogue = ctx.input.canonicalOverrides?.dialogue ?? [];
+  const dialogueLines = options.supportsAudio
+    ? rawDialogue.map((d) => ({
+        speaker: d.speaker ?? (lang === "zh" ? "角色" : "A character"),
+        emotion: d.emotion ?? (lang === "zh" ? "自然" : "calmly"),
+        text: d.text,
+        language: d.language ?? lang,
+      }))
+    : [];
+
+  if (!options.supportsAudio && (droppedAudio || rawDialogue.length > 0)) {
+    pushUniqueWarning(warnings, {
+      code: "AUDIO_UNSUPPORTED_DROPPED",
+      message: `Model "${ctx.model}" (${ctx.modelVersion}) does not support native audio; SND slots and dialogue were dropped.`,
+      field: "sound",
+    });
+  }
+
+  if (droppedCameraMove) {
+    pushUniqueWarning(warnings, {
+      code: "CAMERA_MOVE_IGNORED_FOR_IMAGE",
+      message: `Image model "${ctx.model}" ignores temporal camera movement/speed slots.`,
+      field: "camera_move",
+    });
+  }
+
+  const rawFreeText =
+    (lang === "zh"
+      ? ctx.input.canonicalOverrides?.freeText?.zh ?? ctx.input.canonicalOverrides?.freeText?.en
+      : ctx.input.canonicalOverrides?.freeText?.en ?? ctx.input.canonicalOverrides?.freeText?.zh) ??
+    "";
+  let freeText = applyR4IpStyleRewrite(rawFreeText.trim(), lang, warnings);
+  freeText = applyR11AbstractReplacement(freeText, lang, warnings);
+  if (negativeMode === "positive_rewrite" && freeText) {
+    freeText = sanitizeStrictlyPositive(freeText);
+  }
+
+  const negResult = normalizeNegatives(
+    ctx.input.canonicalOverrides?.negativeHints ?? [],
+    negativeMode,
+    lang,
+    warnings,
+    {
+      model: ctx.model,
+      ...(options.ignoreNegativeField !== undefined
+        ? { ignoreNegativeField: options.ignoreNegativeField }
+        : {}),
+    },
+  );
+
+  const referencesText = formatReferences(
+    ctx.input.canonicalOverrides?.references ?? [],
+    ctx.model,
+    lang,
+  );
+  const segmentsText = formatSegments(
+    ctx.input.canonicalOverrides?.segments ?? [],
+    ctx.model,
+    lang,
+    warnings,
+  );
+
+  return {
+    language: lang,
+    ...slots,
+    freeText,
+    negativeItems: negResult.dedicatedField ? [negResult.dedicatedField] : negResult.cliNoTerms,
+    inlineExclusions: negResult.inlineExclusions,
+    positiveAnchors: negResult.positiveAnchors,
+    referencesText,
+    dialogueLines,
+    segmentsText,
+  };
+}

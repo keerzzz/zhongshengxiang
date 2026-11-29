@@ -1,8 +1,954 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import {
+  createLexiconRegistry,
+  type LexiconBundleInput,
+  type LexiconRegistry,
+} from "@zsx/lexicon";
+import type { Element, ModelProfile, Recipe, Spec, SpecItem } from "@zsx/spec";
+import {
+  createCompiler,
+  listModelAdapters,
+  type CompileInput,
+  type TargetModelId,
+} from "./index.js";
 
-describe("@zsx/compiler skeleton", () => {
-  it("passes placeholder test before implementation", () => {
-    const status = "TODO";
-    expect(status).toBe("TODO");
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const GOLDEN_FIXTURE_PATH = path.resolve(
+  __dirname,
+  "..",
+  "..",
+  "lexicon",
+  "fixtures",
+  "sample-lexicon.json",
+);
+
+const ALL_16_MODELS: readonly TargetModelId[] = [
+  "kling",
+  "seedance",
+  "hailuo",
+  "vidu",
+  "wan",
+  "pixverse",
+  "veo",
+  "runway",
+  "luma",
+  "pika",
+  "midjourney",
+  "seedream",
+  "nano_banana",
+  "gpt_image",
+  "flux",
+  "qwen_image",
+];
+
+const VIDEO_10_MODELS: readonly TargetModelId[] = ALL_16_MODELS.slice(0, 10);
+const IMAGE_6_MODELS: readonly TargetModelId[] = ALL_16_MODELS.slice(10);
+
+function makeTestElement(
+  partial: Omit<Element, "layer" | "prompt_injection_allowed" | "lifecycle" | "version" | "path"> & {
+    readonly path?: string[];
+    readonly lifecycle?: Element["lifecycle"];
+  },
+): Element {
+  return {
+    layer: "element",
+    prompt_injection_allowed: true,
+    lifecycle: partial.lifecycle ?? "active",
+    version: "0.1.0",
+    path: partial.path ?? ["测试", partial.field],
+    ...partial,
+  };
+}
+
+function buildTestRegistry(): LexiconRegistry {
+  const rawFixture = JSON.parse(readFileSync(GOLDEN_FIXTURE_PATH, "utf8")) as {
+    elements: Element[];
+    specs: SpecItem[];
+    recipes: Recipe[];
+    models: ModelProfile[];
+  };
+
+  const extraElements: Element[] = [
+    // 古镇雪夜橘猫 Golden elements complementing sample-lexicon.json
+    makeTestElement({
+      id: "D1.ROLE.ANIMAL.cat_orange",
+      dimension: "D1",
+      field: "1.1_role",
+      name: { zh: "橘猫", en: "orange tabby cat" },
+      prompt: {
+        zh: "一只戴着红色针织围巾的橘猫",
+        en: "exactly one orange tabby cat wearing a red knitted scarf",
+      },
+    }),
+    makeTestElement({
+      id: "D1.ACT.LOCOMOTION.trot_and_look_back",
+      dimension: "D1",
+      field: "1.3_action",
+      name: { zh: "小跑并回头", en: "trot and look back" },
+      prompt: {
+        zh: "沿着积雪石板路向前小跑，随后停下转头回望镜头",
+        en: "trots forward along the snowy stone pavement, then stops and turns its head to look back into the lens",
+      },
+    }),
+    makeTestElement({
+      id: "D2.SCENE.CN_OLD_TOWN.stone_alley_lanterns",
+      dimension: "D2",
+      field: "2.1_scene",
+      name: { zh: "古镇石板小巷", en: "old town stone alley with lanterns" },
+      prompt: {
+        zh: "古镇石板小巷，两侧墙上挂满红灯笼",
+        en: "a narrow stone-paved alley in an old Chinese town with red paper lanterns glowing on both walls",
+      },
+    }),
+    makeTestElement({
+      id: "D2.TIME.NIGHT.light_snow",
+      dimension: "D2",
+      field: "2.3_time",
+      name: { zh: "雪夜", en: "snowy night" },
+      prompt: {
+        zh: "雪夜，细雪缓缓飘落",
+        en: "at night with light snow drifting softly",
+      },
+    }),
+    makeTestElement({
+      id: "D3.LIGHT.PRACTICAL.lantern_warm",
+      dimension: "D3",
+      field: "3.3_lighting",
+      name: { zh: "暖橙灯笼光", en: "warm lantern light" },
+      prompt: {
+        zh: "暖橙色灯笼光与冷蓝夜色对比，逆光勾出猫毛轮廓",
+        en: "warm orange lantern light against a cool blue night with soft rim backlight on the fur",
+      },
+    }),
+    makeTestElement({
+      id: "D3.SHOT.STD.medium",
+      dimension: "D3",
+      field: "3.5_camera",
+      name: { zh: "中景", en: "medium shot" },
+      prompt: { zh: "中景", en: "medium shot" },
+    }),
+    makeTestElement({
+      id: "D3.ANGLE.VERT.low",
+      dimension: "D3",
+      field: "3.5_camera",
+      name: { zh: "低机位", en: "low angle" },
+      prompt: { zh: "低角度机位", en: "low-angle view" },
+      api_param_bindings: { luma: "low_angle" },
+    }),
+    makeTestElement({
+      id: "D3.MOVE.FOLLOW.follow_behind",
+      dimension: "D3",
+      field: "3.5_camera",
+      name: { zh: "缓慢后跟", en: "slow follow behind" },
+      prompt: {
+        zh: "镜头在身后缓慢跟随",
+        en: "the camera slowly follows behind at ground level",
+      },
+    }),
+    makeTestElement({
+      id: "D3.LENS.SHALLOW_DOF",
+      dimension: "D3",
+      field: "3.5_camera",
+      name: { zh: "浅景深", en: "shallow depth of field" },
+      prompt: { zh: "浅景深", en: "shallow depth of field" },
+    }),
+    makeTestElement({
+      id: "SND.SFX.paw_steps_snow",
+      dimension: "SND",
+      field: "A.2_sfx",
+      name: { zh: "踩雪声", en: "soft paw steps in snow" },
+      prompt: {
+        zh: "猫爪踩在薄雪上发出轻轻的沙沙声",
+        en: "soft paw steps crunching in thin snow",
+      },
+    }),
+    // Guardrail / Conflict / R11 test elements
+    makeTestElement({
+      id: "D3.LIGHT.SUN.noon_hard",
+      dimension: "D3",
+      field: "3.3_lighting",
+      name: { zh: "正午硬光", en: "hard midday sunlight" },
+      prompt: { zh: "正午强烈硬直射阳光", en: "harsh midday direct sunlight" },
+    }),
+    makeTestElement({
+      id: "D3.LIGHT.NIGHT.moonlight",
+      dimension: "D3",
+      field: "3.3_lighting",
+      name: { zh: "冷蓝月光", en: "cool blue moonlight" },
+      prompt: { zh: "冷蓝色月光洒满地面", en: "cool blue moonlight across the ground" },
+    }),
+    makeTestElement({
+      id: "D3.MOVE.DOLLY.pull_out",
+      dimension: "D3",
+      field: "3.5_camera",
+      name: { zh: "拉远", en: "pull out" },
+      prompt: { zh: "镜头向后拉远", en: "the camera pulls back away from the subject" },
+    }),
+    makeTestElement({
+      id: "D3.MOVE.LENS.zoom_in",
+      dimension: "D3",
+      field: "3.5_camera",
+      name: { zh: "光学变焦推近", en: "optical zoom in" },
+      prompt: { zh: "镜头光学变焦推近", en: "optical zoom in toward the subject" },
+    }),
+    makeTestElement({
+      id: "D3.MOVE.DOLLY_ZOOM.hitchcock",
+      dimension: "D3",
+      field: "3.5_camera",
+      name: { zh: "希区柯克变焦", en: "Hitchcock dolly zoom" },
+      prompt: { zh: "希区柯克变焦效果", en: "Hitchcock dolly zoom effect" },
+    }),
+    makeTestElement({
+      id: "D3.MOVE.ROTATE.pan_left",
+      dimension: "D3",
+      field: "3.5_camera",
+      name: { zh: "左摇", en: "pan left" },
+      prompt: { zh: "镜头向左平摇", en: "the camera pans left" },
+      api_param_bindings: { hailuo: "[Pan left]", pixverse: "pan_left" },
+    }),
+    makeTestElement({
+      id: "D3.MOVE.TRUCK.truck_left",
+      dimension: "D3",
+      field: "3.5_camera",
+      name: { zh: "左移", en: "truck left" },
+      prompt: { zh: "机位向左横移", en: "the camera trucks left" },
+      api_param_bindings: { hailuo: "[Truck left]" },
+    }),
+    makeTestElement({
+      id: "D3.MOVE.ORBIT.orbit",
+      dimension: "D3",
+      field: "3.5_camera",
+      name: { zh: "环绕", en: "orbit" },
+      prompt: { zh: "镜头360度环绕主体", en: "the camera orbits around the subject" },
+    }),
+    makeTestElement({
+      id: "D3.MOVE.FPV.fpv",
+      dimension: "D3",
+      field: "3.5_camera",
+      name: { zh: "FPV穿越机", en: "FPV drone" },
+      prompt: { zh: "FPV穿越机高速俯冲", en: "high-speed FPV drone fly-through" },
+    }),
+    makeTestElement({
+      id: "D3.MOVE.WHIP.whip_pan",
+      dimension: "D3",
+      field: "3.5_camera",
+      name: { zh: "甩镜", en: "whip pan" },
+      prompt: { zh: "极速甩镜转场", en: "fast whip pan" },
+    }),
+    makeTestElement({
+      id: "D3.SHOT.STD.extreme_long",
+      dimension: "D3",
+      field: "3.5_camera",
+      name: { zh: "大远景", en: "extreme long shot" },
+      prompt: { zh: "大远景展示宏大环境", en: "extreme wide long shot showing the vast landscape" },
+    }),
+    makeTestElement({
+      id: "D3.ANGLE.VERT.worms_eye",
+      dimension: "D3",
+      field: "3.5_camera",
+      name: { zh: "虫视", en: "worm's eye view" },
+      prompt: { zh: "贴地虫视仰拍", en: "worm's-eye low upward view" },
+    }),
+    makeTestElement({
+      id: "D3.SPEED.TIME.slow_mo",
+      dimension: "D3",
+      field: "3.5_camera",
+      name: { zh: "慢动作", en: "slow motion" },
+      prompt: { zh: "慢动作升格拍摄", en: "slow motion capture" },
+    }),
+    makeTestElement({
+      id: "D3.SPEED.TIME.timelapse",
+      dimension: "D3",
+      field: "3.5_camera",
+      name: { zh: "延时摄影", en: "time-lapse" },
+      prompt: { zh: "延时摄影加速流逝", en: "time-lapse acceleration" },
+    }),
+    makeTestElement({
+      id: "D1.ACT.FX.time_freeze",
+      dimension: "D1",
+      field: "1.3_action",
+      name: { zh: "时间冻结冲击波", en: "time-freeze shockwave" },
+      prompt: { zh: "时间冻结瞬间定格冲击波", en: "time-freeze shockwave freezing mid-air motion" },
+    }),
+    makeTestElement({
+      id: "SND.VOICE.DIALOGUE.calm",
+      dimension: "SND",
+      field: "A.3_voice",
+      name: { zh: "平静对白", en: "calm dialogue" },
+      prompt: { zh: "清晰平静的人物对白声", en: "clear calm spoken dialogue" },
+    }),
+    makeTestElement({
+      id: "D1.ROLE.NSFW.blocked_test",
+      dimension: "D1",
+      field: "1.1_role",
+      name: { zh: "违规测试", en: "blocked nsfw test" },
+      prompt: { zh: "违规测试", en: "blocked nsfw test" },
+      safety: { nsfw: true },
+    }),
+    makeTestElement({
+      id: "D1.ROLE.CELEB.unlicensed",
+      dimension: "D1",
+      field: "1.1_role",
+      name: { zh: "未授权真人肖像", en: "unlicensed likeness" },
+      prompt: { zh: "某知名演员肖像", en: "portrait of a real celebrity" },
+      safety: { likeness: true },
+    }),
+    makeTestElement({
+      id: "D3.ART.LEGACY.abstract_buzz",
+      dimension: "D3",
+      field: "3.1_art_style",
+      lifecycle: "deprecated",
+      name: { zh: "抽象测试词", en: "abstract buzzword test" },
+      prompt: {
+        zh: "高级感电影感氛围感风格",
+        en: "premium feel with cinematic look and beautiful aesthetic",
+      },
+    }),
+  ];
+
+  const bundle: LexiconBundleInput = {
+    elements: [...rawFixture.elements, ...extraElements],
+    specs: rawFixture.specs,
+    recipes: rawFixture.recipes,
+    models: rawFixture.models,
+  };
+  return createLexiconRegistry(bundle);
+}
+
+const registry = buildTestRegistry();
+const compiler = createCompiler(registry);
+
+const GOLDEN_CAT_ELEMENTS = [
+  "D1.ROLE.ANIMAL.cat_orange",
+  "D1.ACT.LOCOMOTION.trot_and_look_back",
+  "D2.SCENE.CN_OLD_TOWN.stone_alley_lanterns",
+  "D2.TIME.NIGHT.light_snow",
+  "D3.ART.ANIME.JP.ghibli",
+  "D3.LIGHT.PRACTICAL.lantern_warm",
+  "D3.SHOT.STD.medium",
+  "D3.ANGLE.VERT.low",
+  "D3.MOVE.FOLLOW.follow_behind",
+  "D3.LENS.SHALLOW_DOF",
+  "SND.SFX.paw_steps_snow",
+  "SND.AMB.wind",
+];
+
+function makeBaseSpec(overrides?: Partial<Spec>): Spec {
+  return {
+    id: "SPC.JOB.golden_cat",
+    layer: "spec",
+    dimension: "D4",
+    prompt_injection_allowed: false,
+    input_mode: "t2v",
+    aspect_ratio: "9:16",
+    duration_and_fps: {
+      duration_sec: 5,
+      fps: 24,
+    },
+    resolution_and_quality: {
+      resolution: "1080p",
+    },
+    audio_track_spec: {
+      enabled: true,
+      mode: "sfx_only",
+      has_bgm: false,
+    },
+    rights_and_compliance: {
+      commercial_license_tier: "commercial",
+    },
+    ...overrides,
+  };
+}
+
+describe("@zsx/compiler adapter registry", () => {
+  it("registers all 16 model adapters (10 video + 6 image)", () => {
+    const adapters = listModelAdapters();
+    expect(adapters).toHaveLength(16);
+    expect(adapters.map((a) => a.id).sort()).toEqual([...ALL_16_MODELS].sort());
+  });
+});
+
+describe("@zsx/compiler 10-model Golden Regression (古镇雪夜橘猫)", () => {
+  it("compiles Kling 4.0 with structured sections, inline exclusions, and R4 IP rewrite", () => {
+    const res = compiler.compile({
+      elementIds: GOLDEN_CAT_ELEMENTS,
+      specs: makeBaseSpec(),
+      targetModel: "kling",
+      canonicalOverrides: {
+        language: "en",
+        negativeHints: ["subtitles", "extra cats"],
+        segments: [
+          {
+            index: 0,
+            startSec: 0,
+            endSec: 3,
+            prompt: { en: "The orange tabby cat trots along the snowy stone alley." },
+          },
+          {
+            index: 1,
+            startSec: 3,
+            endSec: 5,
+            prompt: { en: "The cat stops and looks back at the lens." },
+          },
+        ],
+      },
+    });
+    expect(res.blocked).toEqual([]);
+    expect(res.model).toBe("kling");
+    expect(res.prompt).toContain("[Overall Settings]");
+    expect(res.prompt).toContain("[Sequence of Events]");
+    expect(res.prompt).toContain("0–3s |");
+    expect(res.prompt).toContain("[Audio]");
+    expect(res.prompt).not.toMatch(/\bghibli\b/i);
+    expect(res.params).toMatchObject({
+      model: "kling-4.0",
+      settings: { duration: 5, aspect_ratio: "9:16", resolution: "1080p" },
+    });
+    expect(res.warnings.some((w) => w.code === "R4_IP_STYLE_REWRITTEN")).toBe(true);
+  });
+
+  it("compiles Seedance 2.5 in Chinese with dialogue colon-quote syntax and BGM double guard", () => {
+    const res = compiler.compile({
+      elementIds: GOLDEN_CAT_ELEMENTS,
+      specs: makeBaseSpec(),
+      targetModel: "seedance",
+      canonicalOverrides: {
+        negativeHints: ["subtitles", "bgm"],
+        dialogue: [{ speaker: "路人", emotion: "轻声", text: "下雪了" }],
+        segments: [
+          { index: 0, startSec: 0, endSec: 3, prompt: { zh: "橘猫在雪夜石板路小跑。" } },
+          { index: 1, startSec: 3, endSec: 5, prompt: { zh: "橘猫停下回头看镜头。" } },
+        ],
+      },
+    });
+    expect(res.blocked).toEqual([]);
+    expect(res.prompt).toContain("0-3秒：");
+    expect(res.prompt).toContain('路人台词（轻声）："下雪了"');
+    expect(res.prompt).toContain("无bgm");
+    expect(res.prompt).toContain("不要字幕");
+    expect(res.params).toMatchObject({ ratio: "9:16", duration: 5 });
+  });
+
+  it("compiles Hailuo H3 with 3-field format and <d> dialogue, and Hailuo 2.3 drops audio", () => {
+    const h3 = compiler.compile({
+      elementIds: GOLDEN_CAT_ELEMENTS,
+      specs: makeBaseSpec(),
+      targetModel: "hailuo",
+      canonicalOverrides: {
+        dialogue: [{ speaker: "Narrator", text: "A quiet snowy night." }],
+      },
+    });
+    expect(h3.blocked).toEqual([]);
+    expect(h3.prompt).toContain("integrated_multimodal_description:");
+    expect(h3.prompt).toContain("<d>A quiet snowy night.</d>");
+    expect(h3.prompt).toContain("overall_soundscape:");
+    expect(h3.prompt).toContain("non_diegetic_music:");
+
+    const h23 = compiler.compile({
+      elementIds: [...GOLDEN_CAT_ELEMENTS, "D3.MOVE.DOLLY.push_in"],
+      specs: makeBaseSpec(),
+      targetModel: "hailuo",
+      modelVersion: "2.3",
+    });
+    expect(h23.blocked).toEqual([]);
+    expect(h23.prompt).toContain("[Push in]");
+    expect(h23.params["duration"]).toBe(6);
+    expect(h23.warnings.some((w) => w.code === "AUDIO_UNSUPPORTED_DROPPED")).toBe(true);
+  });
+
+  it("compiles Vidu Q3 in Chinese and converts silent-deprecated style/motion/bgm into prose with warning", () => {
+    const res = compiler.compile({
+      elementIds: GOLDEN_CAT_ELEMENTS,
+      specs: makeBaseSpec({
+        ai_reusability: { motion_amplitude_level: "small" },
+      }),
+      targetModel: "vidu",
+    });
+    expect(res.blocked).toEqual([]);
+    expect(res.prompt).toContain("小动态");
+    expect(res.prompt).toContain("环境音：");
+    expect(res.params["style"]).toBeUndefined();
+    expect(res.params["movement_amplitude"]).toBeUndefined();
+    expect(res.params["bgm"]).toBeUndefined();
+    expect(res.warnings.some((w) => w.code === "VIDU_SILENT_DEPRECATED_PARAMS")).toBe(true);
+  });
+
+  it("compiles Wan 3.0 with Chinese negative_prompt field and single-shot suffix", () => {
+    const res = compiler.compile({
+      elementIds: GOLDEN_CAT_ELEMENTS,
+      specs: makeBaseSpec(),
+      targetModel: "wan",
+      canonicalOverrides: {
+        negativeHints: ["subtitles", "extra cats", "blurry"],
+      },
+    });
+    expect(res.blocked).toEqual([]);
+    expect(res.prompt).toContain("生成单镜头");
+    expect(res.negative).toContain("字幕");
+    expect(res.params["negative_prompt"]).toBe(res.negative);
+    expect(res.params["size"]).toBe("1080*1920");
+  });
+
+  it("compiles PixVerse V6 with native style='anime' and converts V6 negative_prompt to positive", () => {
+    const res = compiler.compile({
+      elementIds: GOLDEN_CAT_ELEMENTS,
+      specs: makeBaseSpec(),
+      targetModel: "pixverse",
+      canonicalOverrides: {
+        negativeHints: ["extra cats"],
+      },
+    });
+    expect(res.blocked).toEqual([]);
+    expect(res.params["style"]).toBe("anime");
+    expect(res.params["negative_prompt"]).toBeUndefined();
+    expect(res.negative).toBeUndefined();
+    expect(res.warnings.some((w) => w.code === "PIXVERSE_V6_NEGATIVE_TO_POSITIVE")).toBe(true);
+  });
+
+  it("compiles Veo 3.1 clamping 5s -> 6s, colon dialogue without quotes, and negativePrompt field", () => {
+    const res = compiler.compile({
+      elementIds: GOLDEN_CAT_ELEMENTS,
+      specs: makeBaseSpec(),
+      targetModel: "veo",
+      canonicalOverrides: {
+        negativeHints: ["subtitles", "extra cats"],
+        dialogue: [{ speaker: "A woman", text: "My name is Clara." }],
+      },
+    });
+    expect(res.blocked).toEqual([]);
+    expect(res.params["durationSeconds"]).toBe(6);
+    expect(res.params["aspectRatio"]).toBe("9:16");
+    expect(res.params["negativePrompt"]).toContain("subtitles");
+    expect(res.prompt).toContain("A woman says: My name is Clara.");
+    expect(res.prompt).not.toContain('"My name is Clara."');
+    expect(res.warnings.some((w) => w.code === "R8_DURATION_CLAMPED")).toBe(true);
+  });
+
+  it("compiles Runway Gen-4.5 and Luma Ray 3.2 with zero negation words and dropped audio warning", () => {
+    for (const model of ["runway", "luma"] as const) {
+      const res = compiler.compile({
+        elementIds: GOLDEN_CAT_ELEMENTS,
+        specs: makeBaseSpec(),
+        targetModel: model,
+        canonicalOverrides: {
+          negativeHints: ["no blur", "without subtitles", "extra cats"],
+          freeText: { en: "no shaky camera, not crowded" },
+        },
+      });
+      expect(res.blocked).toEqual([]);
+      expect(res.negative).toBeUndefined();
+      expect(res.prompt).not.toMatch(/\b(no|not|without)\b/i);
+      expect(res.warnings.some((w) => w.code === "AUDIO_UNSUPPORTED_DROPPED")).toBe(true);
+      expect(res.warnings.some((w) => w.code === "R5_NEGATIVE_REWRITTEN_POSITIVE")).toBe(true);
+    }
+
+    const lumaRes = compiler.compile({
+      elementIds: GOLDEN_CAT_ELEMENTS,
+      specs: makeBaseSpec(),
+      targetModel: "luma",
+    });
+    expect(lumaRes.params["concepts"]).toEqual([{ key: "low_angle" }]);
+    expect(lumaRes.params["video"]).toEqual({ duration: "5s" });
+    // Camera movement/angle is placed first
+    expect(lumaRes.prompt.toLowerCase().startsWith("the camera slowly follows behind")).toBe(true);
+  });
+
+  it("compiles Pika H3 Flex with Sound/Music lines and Pika 2.5 drops audio", () => {
+    const h3f = compiler.compile({
+      elementIds: GOLDEN_CAT_ELEMENTS,
+      specs: makeBaseSpec(),
+      targetModel: "pika",
+    });
+    expect(h3f.blocked).toEqual([]);
+    expect(h3f.prompt).toContain("Sound:");
+    expect(h3f.prompt).toContain("Music:");
+    expect(h3f.prompt).toContain("No subtitles. No other text.");
+
+    const p25 = compiler.compile({
+      elementIds: GOLDEN_CAT_ELEMENTS,
+      specs: makeBaseSpec(),
+      targetModel: "pika",
+      modelVersion: "2.5",
+    });
+    expect(p25.prompt).not.toContain("Sound:");
+    expect(p25.warnings.some((w) => w.code === "AUDIO_UNSUPPORTED_DROPPED")).toBe(true);
+  });
+});
+
+describe("@zsx/compiler 6 Image Models", () => {
+  it("compiles Midjourney with params.cli_flags and 5 JSON image models cleanly", () => {
+    const mj = compiler.compile({
+      elementIds: GOLDEN_CAT_ELEMENTS,
+      specs: makeBaseSpec({ seed: 4242 }),
+      targetModel: "midjourney",
+      canonicalOverrides: {
+        negativeHints: ["text", "watermark"],
+      },
+    });
+    expect(mj.blocked).toEqual([]);
+    expect(mj.params["cli_flags"]).toEqual([
+      "--ar 9:16",
+      "--v 7",
+      "--seed 4242",
+      "--no text, watermark",
+    ]);
+    expect(mj.prompt).not.toContain("--ar");
+    expect(mj.prompt).not.toContain("9:16");
+
+    for (const imgModel of IMAGE_6_MODELS.filter((m) => m !== "midjourney")) {
+      const res = compiler.compile({
+        elementIds: GOLDEN_CAT_ELEMENTS,
+        specs: makeBaseSpec({ seed: 4242 }),
+        targetModel: imgModel,
+      });
+      expect(res.blocked).toEqual([]);
+      expect(res.prompt.length).toBeGreaterThan(10);
+      expect(typeof res.params["model"]).toBe("string");
+      expect(res.params["seed"]).toBe(4242);
+    }
+  });
+});
+
+describe("@zsx/compiler RED LINE: Zero D4 Spec Leakage across all 16 models", () => {
+  const sentinelSpec = makeBaseSpec({
+    aspect_ratio: "9:16",
+    duration_and_fps: {
+      duration_sec: 5,
+      fps: 60,
+    },
+    resolution_and_quality: {
+      resolution: "4k",
+    },
+    seed: 987654,
+    rights_and_compliance: {
+      commercial_license_tier: "commercial",
+      audit_record_hash: "AUDIT_SENTINEL_999",
+      watermark_provenance: "WM_SENTINEL_XYZ",
+    },
+  });
+
+  const FORBIDDEN_SENTINELS = [
+    "AUDIT_SENTINEL_999",
+    "WM_SENTINEL_XYZ",
+    "987654",
+    "9:16",
+    "1080p",
+    "4k",
+    "60fps",
+    "5s",
+    "SPC.",
+    "commercial",
+  ];
+
+  it("never leaks any sentinel D4 spec values into CompileResult.prompt for any of the 16 models", () => {
+    for (const model of ALL_16_MODELS) {
+      const res = compiler.compile({
+        elementIds: GOLDEN_CAT_ELEMENTS,
+        specs: sentinelSpec,
+        targetModel: model,
+      });
+      expect(res.blocked).toEqual([]);
+      expect(res.prompt.length).toBeGreaterThan(0);
+      for (const sentinel of FORBIDDEN_SENTINELS) {
+        expect(res.prompt, `Model "${model}" leaked D4 sentinel "${sentinel}"`).not.toContain(
+          sentinel,
+        );
+      }
+    }
+  });
+
+  it("blocks SPC.* or RCP.* passed directly inside elementIds", () => {
+    const res = compiler.compile({
+      elementIds: ["D1.ROLE.ANIMAL.cat_orange", "SPC.RATIO.9_16"],
+      specs: makeBaseSpec(),
+      targetModel: "kling",
+    });
+    expect(res.blocked.some((b) => b.ruleId === "SPEC_IN_ELEMENTS_FORBIDDEN")).toBe(true);
+    expect(res.prompt).toBe("");
+  });
+});
+
+describe("@zsx/compiler 6 Guardrail Categories, Recipes, R11, R12 & Retired Routing", () => {
+  it("1. enforces all parameter mutexes and Seedance adaptive auto-lock", () => {
+    // Wan flf2v + reference assets
+    const wanMutex = compiler.compile({
+      elementIds: ["D1.ROLE.ANIMAL.cat_orange"],
+      specs: makeBaseSpec({ input_mode: "flf2v" }),
+      targetModel: "wan",
+      canonicalOverrides: {
+        references: [{ role: "reference_image", uri: "https://example.com/ref.png" }],
+      },
+    });
+    expect(wanMutex.blocked.some((b) => b.ruleId === "WAN_FLF2V_REF_MUTEX")).toBe(true);
+
+    // Seedance edit/flf2v clamps aspect_ratio to adaptive with warning
+    const seedanceLock = compiler.compile({
+      elementIds: ["D1.ROLE.ANIMAL.cat_orange"],
+      specs: makeBaseSpec({ input_mode: "flf2v", aspect_ratio: "16:9" }),
+      targetModel: "seedance",
+    });
+    expect(seedanceLock.blocked).toEqual([]);
+    expect(seedanceLock.params["ratio"]).toBe("adaptive");
+    expect(seedanceLock.lockedSlots?.["aspect_ratio"]).toBe("adaptive");
+    expect(seedanceLock.warnings.some((w) => w.code === "SEEDANCE_ADAPTIVE_RATIO_LOCKED")).toBe(
+      true,
+    );
+
+    // PixVerse fast mode invalid on 1080p or duration !== 5
+    const pixFast = compiler.compile({
+      elementIds: ["D1.ROLE.ANIMAL.cat_orange"],
+      specs: makeBaseSpec({
+        resolution_and_quality: { resolution: "1080p" },
+        duration_and_fps: { duration_sec: 5, speed_mode: "fast" },
+      }),
+      targetModel: "pixverse",
+    });
+    expect(pixFast.blocked.some((b) => b.ruleId === "PIXVERSE_FAST_MODE_INVALID")).toBe(true);
+
+    // PixVerse template_id + camera_movement mutex
+    const pixTemplateCam = compiler.compile({
+      elementIds: ["D1.ROLE.ANIMAL.cat_orange", "D3.MOVE.ROTATE.pan_left"],
+      specs: makeBaseSpec(),
+      targetModel: "pixverse",
+      templateId: "ghibli_live",
+    });
+    expect(pixTemplateCam.blocked.some((b) => b.ruleId === "PIXVERSE_TEMPLATE_CAMERA_MUTEX")).toBe(
+      true,
+    );
+
+    // Kling voice_profile_id + preset_voice_id mutex
+    const klingVoice = compiler.compile({
+      elementIds: ["D1.ROLE.ANIMAL.cat_orange"],
+      specs: makeBaseSpec({
+        audio_track_spec: {
+          enabled: true,
+          voice_profile_id: "vp_1",
+          preset_voice_id: "preset_1",
+        },
+      }),
+      targetModel: "kling",
+    });
+    expect(klingVoice.blocked.some((b) => b.ruleId === "KLING_VOICE_MUTEX")).toBe(true);
+
+    // Hailuo H3 t2v + adaptive forbidden & flf2v + reference mutex
+    const hailuoT2vAdaptive = compiler.compile({
+      elementIds: ["D1.ROLE.ANIMAL.cat_orange"],
+      specs: makeBaseSpec({ input_mode: "t2v", aspect_ratio: "adaptive" }),
+      targetModel: "hailuo",
+    });
+    expect(
+      hailuoT2vAdaptive.blocked.some((b) => b.ruleId === "HAILUO_H3_T2V_ADAPTIVE_FORBIDDEN"),
+    ).toBe(true);
+
+    const hailuoFlf2vRef = compiler.compile({
+      elementIds: ["D1.ROLE.ANIMAL.cat_orange"],
+      specs: makeBaseSpec({ input_mode: "flf2v" }),
+      targetModel: "hailuo",
+      hasReferenceAssets: true,
+    });
+    expect(hailuoFlf2vRef.blocked.some((b) => b.ruleId === "HAILUO_H3_FLF2V_REF_MUTEX")).toBe(
+      true,
+    );
+
+    // Luma loop mutex with 10s / HDR / last_frame
+    const lumaLoop = compiler.compile({
+      elementIds: ["D1.ROLE.ANIMAL.cat_orange"],
+      specs: makeBaseSpec({
+        duration_and_fps: { duration_sec: 10 },
+        ai_reusability: { loop_mode: "seamless" },
+      }),
+      targetModel: "luma",
+    });
+    expect(lumaLoop.blocked.some((b) => b.ruleId === "LUMA_LOOP_MUTEX")).toBe(true);
+  });
+
+  it("2. enforces semantic conflicts (light, move opposite, dolly+zoom vs hitchcock, speed, Hailuo pan+truck)", () => {
+    const lightConflict = compiler.compile({
+      elementIds: ["D3.LIGHT.SUN.noon_hard", "D3.LIGHT.NIGHT.moonlight"],
+      specs: makeBaseSpec(),
+      targetModel: "veo",
+    });
+    expect(lightConflict.blocked.some((b) => b.ruleId === "SEMANTIC_LIGHT_MUTEX")).toBe(true);
+
+    const moveOpposite = compiler.compile({
+      elementIds: ["D3.MOVE.DOLLY.push_in", "D3.MOVE.DOLLY.pull_out"],
+      specs: makeBaseSpec(),
+      targetModel: "kling",
+    });
+    expect(moveOpposite.blocked.some((b) => b.ruleId === "SEMANTIC_MOVE_OPPOSITE")).toBe(true);
+
+    const dollyZoomConflict = compiler.compile({
+      elementIds: ["D3.MOVE.DOLLY.push_in", "D3.MOVE.LENS.zoom_in"],
+      specs: makeBaseSpec(),
+      targetModel: "kling",
+    });
+    expect(dollyZoomConflict.blocked.some((b) => b.ruleId === "SEMANTIC_DOLLY_ZOOM_MUTEX")).toBe(
+      true,
+    );
+
+    const hitchcockOk = compiler.compile({
+      elementIds: ["D1.ROLE.ANIMAL.cat_orange", "D3.MOVE.DOLLY_ZOOM.hitchcock"],
+      specs: makeBaseSpec(),
+      targetModel: "kling",
+    });
+    expect(hitchcockOk.blocked).toEqual([]);
+
+    const speedConflict = compiler.compile({
+      elementIds: ["D3.SPEED.TIME.slow_mo", "D3.SPEED.TIME.timelapse"],
+      specs: makeBaseSpec(),
+      targetModel: "kling",
+    });
+    expect(speedConflict.blocked.some((b) => b.ruleId === "SEMANTIC_SPEED_MUTEX")).toBe(true);
+
+    const hailuoPanTruck = compiler.compile({
+      elementIds: ["D3.MOVE.ROTATE.pan_left", "D3.MOVE.TRUCK.truck_left"],
+      specs: makeBaseSpec(),
+      targetModel: "hailuo",
+    });
+    expect(hailuoPanTruck.blocked.some((b) => b.ruleId === "HAILUO_PAN_TRUCK_MUTEX")).toBe(true);
+  });
+
+  it("3. enforces I2V first-frame shot boundary on Runway & Hailuo", () => {
+    for (const model of ["runway", "hailuo"] as const) {
+      const res = compiler.compile({
+        elementIds: ["D1.ROLE.ANIMAL.cat_orange", "D3.SHOT.STD.extreme_long"],
+        specs: makeBaseSpec({ input_mode: "i2v" }),
+        targetModel: model,
+        firstFrameShotHint: "close_up",
+      });
+      expect(res.blocked.some((b) => b.ruleId === "I2V_SHOT_BOUNDARY_EXCEEDED")).toBe(true);
+    }
+  });
+
+  it("4. enforces NSFW and commercial likeness/IP compliance blocks", () => {
+    const nsfw = compiler.compile({
+      elementIds: ["D1.ROLE.NSFW.blocked_test"],
+      specs: makeBaseSpec(),
+      targetModel: "kling",
+    });
+    expect(nsfw.blocked.some((b) => b.ruleId === "COMPLIANCE_BLOCKED")).toBe(true);
+
+    const likeness = compiler.compile({
+      elementIds: ["D1.ROLE.CELEB.unlicensed"],
+      specs: makeBaseSpec({ rights_and_compliance: { commercial_license_tier: "commercial" } }),
+      targetModel: "kling",
+    });
+    expect(likeness.blocked.some((b) => b.ruleId === "COMPLIANCE_BLOCKED")).toBe(true);
+  });
+
+  it("5. enforces lip-sync shot protection when dialogue or SND.VOICE is active", () => {
+    const badShot = compiler.compile({
+      elementIds: ["D1.ROLE.HUMAN.AGE.young_adult", "SND.VOICE.DIALOGUE.calm", "D3.MOVE.FPV.fpv"],
+      specs: makeBaseSpec(),
+      targetModel: "kling",
+    });
+    expect(badShot.blocked.some((b) => b.ruleId === "LIP_SYNC_SHOT_PROTECTED")).toBe(true);
+
+    const badAngle = compiler.compile({
+      elementIds: ["D1.ROLE.HUMAN.AGE.young_adult", "D3.ANGLE.VERT.worms_eye"],
+      specs: makeBaseSpec(),
+      targetModel: "veo",
+      canonicalOverrides: {
+        dialogue: [{ speaker: "Speaker", text: "Hello there." }],
+      },
+    });
+    expect(badAngle.blocked.some((b) => b.ruleId === "LIP_SYNC_SHOT_PROTECTED")).toBe(true);
+  });
+
+  it("6. enforces time-freeze static camera prohibition", () => {
+    const res = compiler.compile({
+      elementIds: ["D1.ACT.FX.time_freeze", "D3.MOVE.STATIC.locked"],
+      specs: makeBaseSpec(),
+      targetModel: "kling",
+    });
+    expect(res.blocked.some((b) => b.ruleId === "TIME_FREEZE_STATIC_FORBIDDEN")).toBe(true);
+  });
+
+  it("expands recipe FORCE_LOCK and blocks FORBID violations (RCP.squish_it)", () => {
+    const locked = compiler.compile({
+      elementIds: ["D1.ROLE.ANIMAL.cat_orange"],
+      recipeIds: ["RCP.squish_it"],
+      specs: makeBaseSpec({ input_mode: "t2v" }),
+      targetModel: "kling",
+    });
+    expect(locked.blocked).toEqual([]);
+    expect(locked.lockedSlots?.["input_mode"]).toBe("i2v");
+    expect(locked.lockedSlots?.["camera_move"]).toBe("D3.MOVE.STATIC.locked");
+    expect(locked.lockedSlots?.["shot"]).toBe("D3.SHOT.STD.close_up");
+    expect(locked.warnings.some((w) => w.code === "RECIPE_FORCE_LOCK_APPLIED")).toBe(true);
+
+    const forbiddenMove = compiler.compile({
+      elementIds: ["D1.ROLE.ANIMAL.cat_orange", "D3.MOVE.ORBIT.orbit"],
+      recipeIds: ["RCP.009"],
+      specs: makeBaseSpec(),
+      targetModel: "kling",
+    });
+    expect(forbiddenMove.blocked.some((b) => b.ruleId === "RECIPE_FORBID_VIOLATION")).toBe(true);
+
+    const forbiddenMotionLevel = compiler.compile({
+      elementIds: ["D1.ROLE.ANIMAL.cat_orange"],
+      recipeIds: ["RCP.squish_it"],
+      specs: makeBaseSpec({ ai_reusability: { motion_amplitude_level: 3 } }),
+      targetModel: "kling",
+    });
+    expect(forbiddenMotionLevel.blocked.some((b) => b.ruleId === "RECIPE_FORBID_VIOLATION")).toBe(
+      true,
+    );
+  });
+
+  it("applies R11 abstract buzzword replacement and R12 length budget trimming", () => {
+    const r11 = compiler.compile({
+      elementIds: ["D1.ROLE.ANIMAL.cat_orange", "D3.ART.LEGACY.abstract_buzz"],
+      specs: makeBaseSpec(),
+      targetModel: "veo",
+    });
+    expect(r11.blocked).toEqual([]);
+    expect(r11.prompt).not.toMatch(/\b(premium|cinematic look|beautiful)\b/i);
+    expect(r11.warnings.some((w) => w.code === "R11_ABSTRACT_TERM_REPLACED")).toBe(true);
+    expect(r11.warnings.some((w) => w.code === "DEPRECATED_ELEMENT")).toBe(true);
+
+    // R12 Runway 1000 char trim
+    const longFreeText = "vivid lantern reflection across wet stone walls, ".repeat(30);
+    const r12 = compiler.compile({
+      elementIds: GOLDEN_CAT_ELEMENTS,
+      specs: makeBaseSpec(),
+      targetModel: "runway",
+      canonicalOverrides: {
+        freeText: { en: longFreeText },
+      },
+    });
+    expect(r12.prompt.length).toBeLessThanOrEqual(1000);
+    expect(r12.prompt).toContain("orange tabby cat");
+    expect(r12.warnings.some((w) => w.code === "R12_PROMPT_TRUNCATED")).toBe(true);
+  });
+
+  it("routes retired sora_2 via LIFECYCLE_FALLBACK to active fallback model with warning", () => {
+    const input: CompileInput = {
+      elementIds: GOLDEN_CAT_ELEMENTS,
+      specs: makeBaseSpec(),
+      targetModel: "sora_2",
+    };
+    const res = compiler.compile(input);
+    expect(res.blocked).toEqual([]);
+    expect(res.routedFromModel).toBe("sora_2");
+    expect(VIDEO_10_MODELS).toContain(res.model);
+    expect(res.model).toBe("kling");
+    expect(res.warnings.some((w) => w.code === "MODEL_RETIRED_FALLBACK")).toBe(true);
+
+    const veoPref = compiler.compile({
+      elementIds: GOLDEN_CAT_ELEMENTS,
+      specs: makeBaseSpec({
+        model_compatibility: {
+          primary_routed_model: "sora-2",
+          compatible_models: ["veo"],
+        },
+      }),
+      targetModel: "sora-2",
+    });
+    expect(veoPref.routedFromModel).toBe("sora-2");
+    expect(veoPref.model).toBe("veo");
   });
 });
