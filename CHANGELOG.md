@@ -18,6 +18,9 @@
 - 修复 `apps/web` 本地完整词库加载覆盖 Starter 演示要素的问题（`mergeLocalWithStarterBundle` 按 ID/alias 去重合并），并修复 `StudioView` 左栏全量渲染与校验卡顿（改为 `40` 条分页增量校验）及 `Stage3DViewport` 外传 `aspectRatio` 实时同步。
 
 ### Added
+- 落地词库列表「方案 A（2+1+1 空间分层）+ 方案 B（分面过滤与已激活筛选芯片栏）」融合设计：
+  - `@zsx/ui`：基于 `@radix-ui/react-{collapsible,popover}` 与语义地标新增 `Collapsible`、`Popover` 与 `Breadcrumb` 标准原语（13/13 单测通过）；
+  - `apps/web`：新增 `apps/web/src/utils/taxonomy.ts` 以 2 段语义前缀归并 `core`/`extended` 双树分裂并实现排除自身分面计数；左栏重构为 L0 维度（含独立 `配方` 目录浏览全部 114 配方）+ 2 级 `Collapsible` 树 + 自动解锁展开的折叠式 D4 规格区；中栏新增 `LibraryFilterHeader.tsx`（面包屑 + 搜索 + 虚线分面 `Popover` + L3 孙分类胶囊 + Active Filter 芯片栏 + 网格/紧凑列表切换）与 `RecipeGrid.tsx`，`ElementGrid.tsx` 支持双视图密度与虚拟化 L3 分组标题（17/17 单测与 9/9 Playwright 端到端测试通过）。
 - 新增 `@zsx/compiler` 资产与模型绑定保真回归测试套件（`packages/compiler/src/index.test.ts`）：覆盖 16 模型独立 `overrides`、Hailuo / PixVerse / Luma / Kling `api_param_bindings`、Kling / Seedance / Wan / Vidu 多模态 `canonicalOverrides.references` 及 Veo 参考图锁 8s、10 视频与 6 图片模型模态分化及零 D4 泄漏校验（26 项单测通过）。
 - 打通 `apps/web` 分镜工作室共享画布资产连线至 `@zsx/compiler` 实时编译输入（`resolveShotCompileBindings`）：支持 `asset`/`image`/`prompt`/`recipe` 连线自动并入 `elementIds`/`recipeIds`/`canonicalOverrides.references`/`hasReferenceAssets`，在右栏检查器展示「画布连线共享资产」面板、快捷连入参考图、一键断开连线与 Veo 8s 时长自动同步，并新增 Vitest 集成测试与第 6 项 Playwright 端到端验收（6/6 通过）。
 - 新增 `@zsx/web` Playwright 真实浏览器端到端验收套件（`apps/web/playwright.config.ts`、`apps/web/e2e/workbench.spec.ts`）：在真实 Chromium + SwiftShader WebGL 下覆盖 v0.1 全量词库/剪贴板/跨模型 `<dialog>`/`⌘K`/主题切换/`FORBID` 与 `blocked` 拦截、v0.2 分镜画布/时间轴钳制与真实 IndexedDB 持久化、v0.3 3D 导演台运镜回写与 PNG 控制包像素尺寸校验（5/5 通过）。

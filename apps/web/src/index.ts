@@ -36,6 +36,21 @@ export {
   type ResolvedShotCompileBindings,
 } from "./utils/resolve-shot-assets.js";
 export {
+  buildRecipeTaxonomy,
+  computeLibraryFacets,
+  getElementTaxonomy,
+  getRecipeGroupInfo,
+  type ElementTaxonomyInfo,
+  type LibraryFacetInput,
+  type LibraryFacetResult,
+  type LibraryScope,
+  type RecipeGroupNode,
+  type TaxonomyL1Node,
+  type TaxonomyL2Node,
+  type TaxonomyL3Option,
+  type TaxonomyLabel,
+} from "./utils/taxonomy.js";
+export {
   CAT_SNOW_NIGHT_PRESET_ELEMENTS,
   MODEL_CATALOG,
   STARTER_LEXICON_BUNDLE,

@@ -1,9 +1,18 @@
 import type { Element, Recipe, TargetModelId } from "@zsx/spec";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Button, ElementCard } from "@zsx/ui";
+import {
+  Button,
+  DimensionBadge,
+  ElementCard,
+  GuardrailBadge,
+  SupportLevelDot,
+} from "@zsx/ui";
+import { Check, Eye, Lock } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Locale } from "../i18n.js";
+import { getElementTaxonomy } from "../utils/taxonomy.js";
+import type { LibraryViewDensity } from "./LibraryFilterHeader.js";
 
 export interface ElementGridProps {
   readonly locale: Locale;
@@ -13,12 +22,29 @@ export interface ElementGridProps {
   readonly forbiddenIds: readonly string[];
   readonly lockedSlots: Record<string, unknown>;
   readonly activeRecipes: readonly Recipe[];
+  readonly density: LibraryViewDensity;
+  readonly groupByL3?: boolean | undefined;
   readonly onToggleElement: (id: string) => void;
   readonly onInspectElement: (id: string) => void;
   readonly onResetFilters: () => void;
 }
 
-const ESTIMATED_ROW_HEIGHT = 188;
+type VirtualRowDescriptor =
+  | {
+      readonly kind: "header";
+      readonly key: string;
+      readonly label: string;
+      readonly count: number;
+    }
+  | {
+      readonly kind: "cards";
+      readonly key: string;
+      readonly items: readonly Element[];
+    };
+
+const ESTIMATED_GRID_ROW_HEIGHT = 188;
+const ESTIMATED_LIST_ROW_HEIGHT = 48;
+const ESTIMATED_HEADER_HEIGHT = 34;
 
 function resolveColumnsForWidth(width: number): 1 | 2 | 3 {
   if (width <= 0 || width >= 900) {
@@ -94,7 +120,8 @@ function isElementLocked(el: Element, lockedSlots: Record<string, unknown>): boo
 }
 
 /**
- * Virtualized center asset grid rendering restrained `ElementCard` items via `@tanstack/react-virtual`.
+ * Virtualized center asset browser supporting 3-column grid and compact 1-line list density
+ * with optional L3 group divider headers via `@tanstack/react-virtual`.
  */
 export function ElementGrid({
   locale,
@@ -104,6 +131,8 @@ export function ElementGrid({
   forbiddenIds,
   lockedSlots,
   activeRecipes,
+  density,
+  groupByL3 = false,
   onToggleElement,
   onInspectElement,
   onResetFilters,
@@ -136,7 +165,7 @@ export function ElementGrid({
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [elements.length]);
+  }, [elements.length, density]);
 
   useEffect(() => {
     if (scrollParentRef.current) {
@@ -144,18 +173,73 @@ export function ElementGrid({
     }
   }, [elements]);
 
-  const rows = useMemo(() => {
-    const grouped: Element[][] = [];
-    for (let i = 0; i < elements.length; i += columns) {
-      grouped.push(elements.slice(i, i + columns));
+  const rows = useMemo<readonly VirtualRowDescriptor[]>(() => {
+    const effectiveCols = density === "list" ? 1 : columns;
+
+    const pushChunkedCards = (
+      target: VirtualRowDescriptor[],
+      items: readonly Element[],
+      prefix: string,
+    ) => {
+      for (let i = 0; i < items.length; i += effectiveCols) {
+        const slice = items.slice(i, i + effectiveCols);
+        target.push({
+          kind: "cards",
+          key: `${prefix}:row:${i}`,
+          items: slice,
+        });
+      }
+    };
+
+    if (groupByL3 && elements.length > 0) {
+      const groups = new Map<string, { label: string; items: Element[] }>();
+      for (const el of elements) {
+        const l3 = getElementTaxonomy(el).l3;
+        const gKey = l3?.key ?? "__ungrouped__";
+        const gLabel = l3
+          ? locale === "en-US"
+            ? l3.labelEn
+            : l3.labelZh
+          : t("ungroupedGroup");
+        const existing = groups.get(gKey);
+        if (existing) {
+          existing.items.push(el);
+        } else {
+          groups.set(gKey, { label: gLabel, items: [el] });
+        }
+      }
+
+      if (groups.size >= 2) {
+        const result: VirtualRowDescriptor[] = [];
+        for (const [gKey, group] of groups.entries()) {
+          result.push({
+            kind: "header",
+            key: `hdr:${gKey}`,
+            label: group.label,
+            count: group.items.length,
+          });
+          pushChunkedCards(result, group.items, `grp:${gKey}`);
+        }
+        return result;
+      }
     }
-    return grouped;
-  }, [columns, elements]);
+
+    const flat: VirtualRowDescriptor[] = [];
+    pushChunkedCards(flat, elements, "flat");
+    return flat;
+  }, [columns, density, elements, groupByL3, locale, t]);
 
   const rowVirtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollParentRef.current,
-    estimateSize: () => ESTIMATED_ROW_HEIGHT,
+    getItemKey: (index) => rows[index]?.key ?? index,
+    estimateSize: (index) => {
+      const row = rows[index];
+      if (row?.kind === "header") {
+        return ESTIMATED_HEADER_HEIGHT;
+      }
+      return density === "list" ? ESTIMATED_LIST_ROW_HEIGHT : ESTIMATED_GRID_ROW_HEIGHT;
+    },
     overscan: 6,
     initialRect: { width: 1024, height: 900 },
     observeElementRect: (instance, cb) => {
@@ -183,16 +267,24 @@ export function ElementGrid({
         return Math.round(boxSize);
       }
       const height = el instanceof HTMLElement ? el.offsetHeight : 0;
-      return height > 0 ? height : ESTIMATED_ROW_HEIGHT;
+      return height > 0
+        ? height
+        : density === "list"
+          ? ESTIMATED_LIST_ROW_HEIGHT
+          : ESTIMATED_GRID_ROW_HEIGHT;
     },
   });
+
+  useEffect(() => {
+    rowVirtualizer.measure();
+  }, [density, rows, rowVirtualizer]);
 
   const selectedSet = useMemo(() => new Set(selectedElementIds), [selectedElementIds]);
   const gridColsClass =
     columns === 3 ? "grid-cols-3" : columns === 2 ? "grid-cols-2" : "grid-cols-1";
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3">
+    <div className="flex min-h-0 flex-1 flex-col gap-2.5">
       <div className="flex shrink-0 items-center justify-between text-xs text-[var(--zsx-text-secondary)]">
         <span className="zsx-mono">{t("elementsCount", { count: elements.length })}</span>
       </div>
@@ -211,6 +303,7 @@ export function ElementGrid({
           className="zsx-scroll min-h-0 flex-1 overflow-y-auto pr-1"
         >
           <div
+            data-testid={density === "list" ? "element-list-view" : undefined}
             style={{
               height: `${rowVirtualizer.getTotalSize()}px`,
               width: "100%",
@@ -218,7 +311,38 @@ export function ElementGrid({
             }}
           >
             {rowVirtualizer.getVirtualItems().map((virtualRow) => {
-              const rowItems = rows[virtualRow.index] ?? [];
+              const row = rows[virtualRow.index];
+              if (!row) {
+                return null;
+              }
+
+              if (row.kind === "header") {
+                return (
+                  <div
+                    key={virtualRow.key}
+                    data-index={virtualRow.index}
+                    ref={rowVirtualizer.measureElement}
+                    style={{
+                      position: "absolute",
+                      top: 0,
+                      left: 0,
+                      width: "100%",
+                      transform: `translateY(${virtualRow.start}px)`,
+                    }}
+                    className="pb-2 pt-1"
+                  >
+                    <div className="flex items-center gap-2 border-b border-[var(--zsx-border-subtle)] pb-1">
+                      <span className="text-xs font-semibold text-[var(--zsx-text-primary)]">
+                        {row.label}
+                      </span>
+                      <span className="zsx-mono text-[11px] tabular-nums text-[var(--zsx-text-muted)]">
+                        {row.count}
+                      </span>
+                    </div>
+                  </div>
+                );
+              }
+
               return (
                 <div
                   key={virtualRow.key}
@@ -231,38 +355,131 @@ export function ElementGrid({
                     width: "100%",
                     transform: `translateY(${virtualRow.start}px)`,
                   }}
-                  className="pb-3"
+                  className={density === "list" ? "pb-1.5" : "pb-3"}
                 >
-                  <div className={`grid gap-3 ${gridColsClass}`}>
-                    {rowItems.map((el) => {
+                  {density === "list" ? (
+                    row.items.map((el) => {
                       const forbiddenReason = resolveForbiddenReason(
                         el,
                         forbiddenIds,
                         activeRecipes,
                         locale,
                       );
+                      const isForbidden = Boolean(forbiddenReason);
+                      const selected = selectedSet.has(el.id);
                       const locked = isElementLocked(el, lockedSlots);
+                      const supportLevel = el.support?.[targetModel];
+                      const title = locale === "en-US" ? el.name.en : el.name.zh;
                       return (
-                        <ElementCard
+                        <article
                           key={el.id}
-                          id={el.id}
-                          dimension={el.dimension}
-                          nameZh={el.name.zh}
-                          nameEn={el.name.en}
-                          tier={el.tier}
-                          support={el.support}
-                          selectedModel={targetModel}
-                          selected={selectedSet.has(el.id)}
-                          locked={locked}
-                          forbiddenReason={forbiddenReason}
-                          promptPreview={locale === "en-US" ? el.prompt.en : el.prompt.zh}
-                          locale={locale}
-                          onToggle={onToggleElement}
-                          onInspect={onInspectElement}
-                        />
+                          data-element-id={el.id}
+                          data-forbidden={isForbidden ? "true" : "false"}
+                          data-selected={selected ? "true" : "false"}
+                          className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 transition-colors ${
+                            selected
+                              ? "border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)]"
+                              : "border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] hover:border-[var(--zsx-border-strong)]"
+                          } ${isForbidden ? "opacity-45" : ""}`}
+                        >
+                          <div className="flex min-w-0 flex-1 items-center gap-2">
+                            <DimensionBadge dimension={el.dimension} />
+                            <span className="truncate text-xs font-semibold text-[var(--zsx-text-primary)]">
+                              {title}
+                            </span>
+                            <span className="zsx-mono hidden truncate text-[11px] text-[var(--zsx-text-muted)] sm:inline">
+                              {el.id}
+                            </span>
+                            {locked && (
+                              <Lock
+                                className="h-3 w-3 shrink-0 text-[var(--zsx-lock)]"
+                                strokeWidth={2}
+                                aria-label={t("lockedTag")}
+                              />
+                            )}
+                            {isForbidden && forbiddenReason && (
+                              <GuardrailBadge
+                                mode="forbid"
+                                reason={forbiddenReason}
+                                locale={locale}
+                              />
+                            )}
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {supportLevel && (
+                              <SupportLevelDot
+                                level={supportLevel}
+                                modelName={targetModel}
+                                locale={locale}
+                                compact
+                              />
+                            )}
+                            <Button
+                              variant={selected ? "default" : "outline"}
+                              size="xs"
+                              aria-disabled={isForbidden ? "true" : undefined}
+                              aria-pressed={selected}
+                              onClick={() => {
+                                if (!isForbidden) {
+                                  onToggleElement(el.id);
+                                }
+                              }}
+                            >
+                              {selected ? (
+                                <>
+                                  <Check className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+                                  <span>{t("recipeSelected")}</span>
+                                </>
+                              ) : (
+                                <span>{t("recipeSelect")}</span>
+                              )}
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="icon"
+                              onClick={() => onInspectElement(el.id)}
+                              aria-label={t("recipeInspectAria", { id: el.id })}
+                              className="h-6 w-6"
+                            >
+                              <Eye className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                            </Button>
+                          </div>
+                        </article>
                       );
-                    })}
-                  </div>
+                    })
+                  ) : (
+                    <div className={`grid gap-3 ${gridColsClass}`}>
+                      {row.items.map((el) => {
+                        const forbiddenReason = resolveForbiddenReason(
+                          el,
+                          forbiddenIds,
+                          activeRecipes,
+                          locale,
+                        );
+                        const locked = isElementLocked(el, lockedSlots);
+                        return (
+                          <ElementCard
+                            key={el.id}
+                            id={el.id}
+                            dimension={el.dimension}
+                            nameZh={el.name.zh}
+                            nameEn={el.name.en}
+                            tier={el.tier}
+                            support={el.support}
+                            selectedModel={targetModel}
+                            selected={selectedSet.has(el.id)}
+                            locked={locked}
+                            forbiddenReason={forbiddenReason}
+                            promptPreview={locale === "en-US" ? el.prompt.en : el.prompt.zh}
+                            locale={locale}
+                            onToggle={onToggleElement}
+                            onInspect={onInspectElement}
+                          />
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               );
             })}

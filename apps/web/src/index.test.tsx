@@ -4,13 +4,17 @@ import { validateDropElementOnShot, ZSX_ELEMENT_DRAG_MIME } from "@zsx/canvas";
 import { createLexiconRegistry, validateLexiconIntegrity, type LexiconBundleInput } from "@zsx/lexicon";
 import { ProjectSchema } from "@zsx/spec";
 import { decodeDataUrlDimensions } from "@zsx/stage3d";
+import type { Element, Recipe } from "@zsx/spec";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   LOCALE_STORAGE_KEY,
   STARTER_LEXICON_BUNDLE,
   Workbench,
+  buildRecipeTaxonomy,
+  computeLibraryFacets,
   createDefaultStudioProject,
   createLocalProjectStore,
+  getElementTaxonomy,
   resolveShotCompileBindings,
 } from "./index.js";
 
@@ -635,5 +639,214 @@ describe("@zsx/web Studio shared asset bindings to @zsx/compiler (P0)", () => {
     expect(window.location.pathname).toBe("/");
     expect(window.location.hash).toBe("");
     expect(screen.getByRole("button", { name: /一键试用「古镇雪夜橘猫」/ })).toBeTruthy();
+  });
+});
+
+describe("@zsx/web Stage 3 Plan A + Plan B taxonomy, exclude-own-facet & recipe browser", () => {
+  beforeEach(() => {
+    document.head.innerHTML = '<meta name="color-scheme" content="light dark" />';
+    window.localStorage.clear();
+    window.history.replaceState(null, "", "/");
+    HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
+      this.setAttribute("open", "");
+    });
+    HTMLDialogElement.prototype.close = vi.fn(function (this: HTMLDialogElement) {
+      this.removeAttribute("open");
+      this.dispatchEvent(new Event("close"));
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("unifies core + extended dual trees, maps pure English labels, groups recipes, and computes exclude-own-facet counts", () => {
+    const baseEl = STARTER_LEXICON_BUNDLE.elements[0]!;
+    const coreHuman: Element = {
+      ...baseEl,
+      id: "D1.ROLE.HUMAN.AGE.toddler",
+      path: ["人物和表演", "角色", "人类", "年龄段"],
+      name: { zh: "幼儿", en: "Toddler" },
+      prompt: { zh: "幼儿", en: "toddler" },
+      support: { kling: "native" },
+      tier: "core",
+    };
+    const extHuman: Element = {
+      ...baseEl,
+      id: "D1.ROLE.EXT_PROF.engineer",
+      path: ["角色主体", "人类", "现代与当代职业身份"],
+      name: { zh: "工程师", en: "Engineer" },
+      prompt: { zh: "工程师", en: "engineer" },
+      support: { kling: "prompt" },
+      tier: "extended",
+    };
+    const unmappedL3: Element = {
+      ...baseEl,
+      id: "D1.ROLE.CUSTOM_ARCHETYPE.mystic_monk",
+      path: ["角色主体", "人类", "未映射冷门子目录"],
+      name: { zh: "神秘僧侣", en: "Mystic Monk" },
+      prompt: { zh: "神秘僧侣", en: "mystic monk" },
+      support: { kling: "prompt-weak" },
+      tier: "extended",
+    };
+    const camShot: Element = {
+      ...baseEl,
+      dimension: "D3",
+      id: "D3.CAM.GROUP.extreme_wide",
+      path: ["摄影与运镜", "景别", "环境与全景尺度"],
+      name: { zh: "大远景", en: "Extreme Wide" },
+      prompt: { zh: "大远景", en: "extreme wide shot" },
+      support: { kling: "prompt" },
+      tier: "extended",
+    };
+    const coreShot: Element = {
+      ...baseEl,
+      dimension: "D3",
+      id: "D3.SHOT.STD.close_up",
+      path: ["视听和镜头", "景别", "标准景别"],
+      name: { zh: "特写", en: "Close-up" },
+      prompt: { zh: "特写", en: "close-up" },
+      support: { kling: "native" },
+      tier: "core",
+    };
+
+    const taxCore = getElementTaxonomy(coreHuman);
+    const taxExt = getElementTaxonomy(extHuman);
+    const taxUnmapped = getElementTaxonomy(unmappedL3);
+    expect(taxCore.l1.key).toBe("D1.ROLE");
+    expect(taxExt.l1.key).toBe("D1.ROLE");
+    expect(taxCore.l2.key).toBe("人类");
+    expect(taxExt.l2.key).toBe("人类");
+    expect(taxUnmapped.l3?.labelEn).toBe("Custom Archetype");
+    expect(taxUnmapped.l3?.labelEn).not.toMatch(/[\u4e00-\u9fff]/);
+
+    // D3.SHOT + D3.CAM unify into D3_CAMERA -> "景别"
+    expect(getElementTaxonomy(camShot).l1.key).toBe("D3_CAMERA");
+    expect(getElementTaxonomy(coreShot).l1.key).toBe("D3_CAMERA");
+    expect(getElementTaxonomy(camShot).l2.key).toBe("景别");
+    expect(getElementTaxonomy(coreShot).l2.key).toBe("景别");
+
+    const baseRecipe = STARTER_LEXICON_BUNDLE.recipes[0]!;
+    const rcp1: Recipe = { ...baseRecipe, id: "RCP.TEST.001", path: ["配方层", "01 双人互动", "拥抱"] };
+    const rcp2: Recipe = { ...baseRecipe, id: "RCP.TEST.002", path: ["配方层", "01 双人互动", "牵手"] };
+    const rcp3: Recipe = { ...baseRecipe, id: "RCP.TEST.003", path: ["配方层", "04 变身变装", "机甲"] };
+    const recipeGroups = buildRecipeTaxonomy([rcp1, rcp2, rcp3]);
+    expect(recipeGroups.map((g) => ({ key: g.key, en: g.labelEn, count: g.count }))).toEqual([
+      { key: "双人互动", en: "Duo Interactions", count: 2 },
+      { key: "变身变装", en: "Transform & Dress-Up", count: 1 },
+    ]);
+
+    // Exclude-own-facet counting: filtering tier="core" still preserves extended count,
+    // filtering support="native" still preserves prompt/prompt-weak counts, and filtering l3 preserves sibling L3 counts
+    const facets = computeLibraryFacets({
+      elements: [coreHuman, extHuman, unmappedL3, camShot, coreShot],
+      recipes: [rcp1, rcp2, rcp3],
+      targetModel: "kling",
+      scope: "D1",
+      l1Key: "D1.ROLE",
+      l2Key: "人类",
+      l3Key: "年龄段",
+      recipeGroupKey: null,
+      tierFilter: "core",
+      supportFilter: "native",
+      searchText: "",
+    });
+
+    expect(facets.filteredElements.map((e) => e.id)).toEqual(["D1.ROLE.HUMAN.AGE.toddler"]);
+    expect(facets.dimensionCounts).toEqual({
+      ALL: 2,
+      RCP: 3,
+      D1: 1,
+      D2: 0,
+      D3: 1,
+      SND: 0,
+    });
+    expect(facets.l3Options.map((o) => ({ key: o.key, count: o.count }))).toEqual([
+      { key: "年龄段", count: 1 },
+    ]);
+    // With tierFilter="core" & supportFilter="native" & l3Key="年龄段", tierCounts excludes tierFilter
+    expect(facets.tierCounts).toEqual({ core: 1, extended: 0 });
+    // Now broaden l3Key to null and keep tierFilter="extended", supportFilter="prompt" to verify exclude-own-facet
+    const facetsExtended = computeLibraryFacets({
+      elements: [coreHuman, extHuman, unmappedL3, camShot, coreShot],
+      recipes: [rcp1, rcp2, rcp3],
+      targetModel: "kling",
+      scope: "D1",
+      l1Key: "D1.ROLE",
+      l2Key: "人类",
+      l3Key: null,
+      recipeGroupKey: null,
+      tierFilter: "extended",
+      supportFilter: "prompt",
+      searchText: "",
+    });
+    expect(facetsExtended.filteredElements.map((e) => e.id)).toEqual(["D1.ROLE.EXT_PROF.engineer"]);
+    expect(facetsExtended.tierCounts).toEqual({ core: 0, extended: 1 });
+    expect(facetsExtended.supportCounts).toEqual({
+      native: 0,
+      prompt: 1,
+      "prompt-weak": 1,
+      unsupported: 0,
+    });
+    expect(facetsExtended.l3Options.map((o) => ({ key: o.key, count: o.count }))).toEqual([
+      { key: "现代与当代职业身份", count: 1 },
+    ]);
+  });
+
+  it("supports Plan A taxonomy tree + L3 pills, Plan B facet popovers + chips, density toggle, and RCP recipe browser", async () => {
+    render(<Workbench skipAutoFetch />);
+
+    // D4 section starts collapsed by default; expanding shows #zsx-d4-mode
+    expect(document.querySelector("#zsx-d4-mode")).toBeNull();
+    fireEvent.click(screen.getByTestId("d4-collapsible-trigger"));
+    expect(document.querySelector("#zsx-d4-mode")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("d4-collapsible-trigger"));
+
+    // Select D1 -> D1.ROLE -> 动物 -> 猫 (L3 pill)
+    fireEvent.click(screen.getByTestId("dim-tab-D1"));
+    fireEvent.click(screen.getByTestId("taxonomy-l1-D1.ROLE"));
+    fireEvent.click(screen.getByTestId("taxonomy-l2-动物"));
+    expect(screen.getByTestId("taxonomy-l3-bar")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("taxonomy-l3-猫"));
+    expect(document.querySelector('[data-element-id="D1.ROLE.ANIMAL.cat_orange"]')).toBeTruthy();
+
+    // Active filter bar shows directory chip and clear-all button
+    expect(screen.getByTestId("active-filter-bar")).toBeTruthy();
+    expect(screen.getByTestId("active-chip-directory")).toBeTruthy();
+
+    // Facet popovers: Support = native, Tier = core
+    fireEvent.click(screen.getByTestId("facet-support-btn"));
+    fireEvent.click(screen.getByTestId("facet-support-option-native"));
+    expect(screen.getByTestId("active-chip-support")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("facet-tier-btn"));
+    fireEvent.click(screen.getByTestId("facet-tier-option-core"));
+    expect(screen.getByTestId("active-chip-tier")).toBeTruthy();
+
+    // Compact list density toggle preserves data-element-id & aria-pressed
+    fireEvent.click(screen.getByTestId("view-density-list"));
+    const listView = screen.getByTestId("element-list-view");
+    expect(listView.querySelector('[data-element-id="D1.ROLE.ANIMAL.cat_orange"]')).toBeTruthy();
+    fireEvent.click(screen.getByTestId("view-density-grid"));
+    expect(screen.queryByTestId("element-list-view")).toBeNull();
+
+    // Clear all filters restores unfiltered ALL view
+    fireEvent.click(screen.getByTestId("clear-all-filters-btn"));
+    expect(screen.queryByTestId("active-filter-bar")).toBeNull();
+
+    // Switch to RCP scope -> RecipeGrid mounts and toggling RCP.009 auto-opens D4 locked mode
+    fireEvent.click(screen.getByTestId("dim-tab-RCP"));
+    const recipeGrid = screen.getByTestId("recipe-browser-grid");
+    expect(recipeGrid.querySelector('[data-recipe-id="RCP.009"]')).toBeTruthy();
+    const rcpToggle = recipeGrid.querySelector(
+      '[data-recipe-id="RCP.009"] button[aria-pressed]',
+    ) as HTMLButtonElement;
+    fireEvent.click(rcpToggle);
+
+    const modeSelect = document.querySelector("#zsx-d4-mode") as HTMLButtonElement | null;
+    expect(modeSelect).toBeTruthy();
+    expect(modeSelect?.disabled).toBe(true);
+    expect(modeSelect?.getAttribute("data-value")).toBe("i2v");
   });
 });

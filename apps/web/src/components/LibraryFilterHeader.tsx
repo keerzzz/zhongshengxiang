@@ -1,0 +1,625 @@
+import type { Spec, SupportLevel, Tier } from "@zsx/spec";
+import {
+  Badge,
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+  Button,
+  Input,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  SupportLevelDot,
+} from "@zsx/ui";
+import { Check, LayoutGrid, List, Search, X } from "lucide-react";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+import type { Locale } from "../i18n.js";
+import type {
+  LibraryScope,
+  RecipeGroupNode,
+  TaxonomyL1Node,
+  TaxonomyL3Option,
+} from "../utils/taxonomy.js";
+
+export type LibraryViewDensity = "grid" | "list";
+
+export interface LibraryFilterHeaderProps {
+  readonly locale: Locale;
+  readonly scope: LibraryScope;
+  readonly l1Key: string | null;
+  readonly l2Key: string | null;
+  readonly l3Key: string | null;
+  readonly recipeGroupKey: string | null;
+  readonly tierFilter: Tier | "ALL";
+  readonly supportFilter: SupportLevel | "ALL";
+  readonly searchText: string;
+  readonly density: LibraryViewDensity;
+  readonly specs: Spec;
+  readonly lockedSlots: Record<string, unknown>;
+  readonly resultCount: number;
+  readonly l1Tree: readonly TaxonomyL1Node[];
+  readonly l3Options: readonly TaxonomyL3Option[];
+  readonly recipeGroups: readonly RecipeGroupNode[];
+  readonly tierCounts: Record<Tier, number>;
+  readonly supportCounts: Record<SupportLevel, number>;
+  readonly onSearchTextChange: (value: string) => void;
+  readonly onSelectScope: (scope: LibraryScope) => void;
+  readonly onSelectL1: (l1Key: string) => void;
+  readonly onSelectL2: (l1Key: string, l2Key: string) => void;
+  readonly onSelectL3: (l3Key: string | null) => void;
+  readonly onTierFilterChange: (tier: Tier | "ALL") => void;
+  readonly onSupportFilterChange: (support: SupportLevel | "ALL") => void;
+  readonly onDensityChange: (density: LibraryViewDensity) => void;
+  readonly onClearDirectory: () => void;
+  readonly onClearAllFilters: () => void;
+}
+
+const SUPPORT_OPTIONS: readonly SupportLevel[] = [
+  "native",
+  "prompt",
+  "prompt-weak",
+  "unsupported",
+];
+
+/**
+ * Plan A + Plan B center library header: Breadcrumb, search, dashed Popover facets,
+ * L3 horizontal grandchild pills, density toggle, and removable active filter chips.
+ */
+export function LibraryFilterHeader({
+  locale,
+  scope,
+  l1Key,
+  l2Key,
+  l3Key,
+  recipeGroupKey,
+  tierFilter,
+  supportFilter,
+  searchText,
+  density,
+  specs,
+  lockedSlots,
+  resultCount,
+  l1Tree,
+  l3Options,
+  recipeGroups,
+  tierCounts,
+  supportCounts,
+  onSearchTextChange,
+  onSelectScope,
+  onSelectL1,
+  onSelectL2,
+  onSelectL3,
+  onTierFilterChange,
+  onSupportFilterChange,
+  onDensityChange,
+  onClearDirectory,
+  onClearAllFilters,
+}: LibraryFilterHeaderProps) {
+  const { t } = useTranslation();
+  const [supportOpen, setSupportOpen] = useState(false);
+  const [tierOpen, setTierOpen] = useState(false);
+
+  const activeL1 = l1Key ? l1Tree.find((node) => node.key === l1Key) : undefined;
+  const activeL2 =
+    l2Key && activeL1 ? activeL1.children.find((child) => child.key === l2Key) : undefined;
+  const activeL3 = l3Key ? l3Options.find((opt) => opt.key === l3Key) : undefined;
+  const activeRecipeGroup = recipeGroupKey
+    ? recipeGroups.find((group) => group.key === recipeGroupKey)
+    : undefined;
+
+  const effectiveScope: LibraryScope =
+    scope !== "ALL" ? scope : activeL1 ? activeL1.dimension : "ALL";
+
+  const scopeLabel =
+    effectiveScope === "RCP"
+      ? t("scopeRecipes")
+      : effectiveScope === "ALL"
+        ? t("breadcrumbAll")
+        : effectiveScope;
+
+  const l1Label = activeL1 ? (locale === "en-US" ? activeL1.labelEn : activeL1.labelZh) : null;
+  const l2Label = activeL2 ? (locale === "en-US" ? activeL2.labelEn : activeL2.labelZh) : null;
+  const l3Label = activeL3 ? (locale === "en-US" ? activeL3.labelEn : activeL3.labelZh) : null;
+  const recipeGroupLabel = activeRecipeGroup
+    ? locale === "en-US"
+      ? activeRecipeGroup.labelEn
+      : activeRecipeGroup.labelZh
+    : null;
+
+  const supportLabelMap: Record<SupportLevel, string> = {
+    native: t("supportNative"),
+    prompt: t("supportPrompt"),
+    "prompt-weak": t("supportWeak"),
+    unsupported: t("supportUnsupported"),
+  };
+
+  const hasDirectoryFilter =
+    scope !== "ALL" ||
+    l1Key !== null ||
+    l2Key !== null ||
+    l3Key !== null ||
+    recipeGroupKey !== null;
+  const hasSearch = searchText.trim().length > 0;
+  const hasAnyFilter =
+    hasDirectoryFilter ||
+    tierFilter !== "ALL" ||
+    supportFilter !== "ALL" ||
+    hasSearch;
+
+  const l3TotalCount = l3Options.reduce((sum, opt) => sum + opt.count, 0);
+  const totalSupportCount =
+    supportCounts.native +
+    supportCounts.prompt +
+    supportCounts["prompt-weak"] +
+    supportCounts.unsupported;
+  const totalTierCount = tierCounts.core + tierCounts.extended;
+
+  const currentAspect =
+    typeof lockedSlots["aspect_ratio"] === "string"
+      ? lockedSlots["aspect_ratio"]
+      : specs.aspect_ratio ?? "16:9";
+  const currentMode = (
+    typeof lockedSlots["input_mode"] === "string"
+      ? lockedSlots["input_mode"]
+      : specs.input_mode ?? "t2v"
+  ).toUpperCase();
+
+  const directoryChipText =
+    scope === "RCP"
+      ? recipeGroupLabel
+        ? `${t("scopeRecipes")} · ${recipeGroupLabel}`
+        : t("scopeRecipes")
+      : [
+          effectiveScope !== "ALL" ? effectiveScope : null,
+          l1Label,
+          l2Label,
+          l3Label,
+        ]
+          .filter(Boolean)
+          .join(" · ");
+
+  return (
+    <div className="flex shrink-0 flex-col gap-2">
+      {/* Row 1: Breadcrumb + Search + Dashed Facet Popovers + Density Toggle */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <Breadcrumb>
+            <BreadcrumbList>
+              <BreadcrumbItem>
+                {effectiveScope === "ALL" && !activeL1 && !activeRecipeGroup ? (
+                  <BreadcrumbPage>{t("breadcrumbAll")}</BreadcrumbPage>
+                ) : (
+                  <BreadcrumbLink onClick={() => onSelectScope("ALL")}>
+                    {t("breadcrumbAll")}
+                  </BreadcrumbLink>
+                )}
+              </BreadcrumbItem>
+
+              {effectiveScope !== "ALL" && (
+                <>
+                  <BreadcrumbSeparator />
+                  <BreadcrumbItem>
+                    {activeL1 || activeRecipeGroup ? (
+                      <BreadcrumbLink onClick={() => onSelectScope(effectiveScope)}>
+                        {scopeLabel}
+                      </BreadcrumbLink>
+                    ) : (
+                      <BreadcrumbPage>{scopeLabel}</BreadcrumbPage>
+                    )}
+                  </BreadcrumbItem>
+                </>
+              )}
+
+              {scope === "RCP" && activeRecipeGroup && recipeGroupLabel && (
+                <>
+                  <BreadcrumbSeparator />
+                  <BreadcrumbItem>
+                    <BreadcrumbPage>{recipeGroupLabel}</BreadcrumbPage>
+                  </BreadcrumbItem>
+                </>
+              )}
+
+              {scope !== "RCP" && activeL1 && l1Label && (
+                <>
+                  <BreadcrumbSeparator />
+                  <BreadcrumbItem>
+                    {activeL2 ? (
+                      <BreadcrumbLink onClick={() => onSelectL1(activeL1.key)}>
+                        {l1Label}
+                      </BreadcrumbLink>
+                    ) : (
+                      <BreadcrumbPage>{l1Label}</BreadcrumbPage>
+                    )}
+                  </BreadcrumbItem>
+                </>
+              )}
+
+              {scope !== "RCP" && activeL1 && activeL2 && l2Label && (
+                <>
+                  <BreadcrumbSeparator />
+                  <BreadcrumbItem>
+                    {activeL3 && l3Label ? (
+                      <BreadcrumbLink onClick={() => onSelectL2(activeL1.key, activeL2.key)}>
+                        {l2Label}
+                      </BreadcrumbLink>
+                    ) : (
+                      <BreadcrumbPage>{l2Label}</BreadcrumbPage>
+                    )}
+                  </BreadcrumbItem>
+                </>
+              )}
+
+              {scope !== "RCP" && activeL3 && l3Label && (
+                <>
+                  <BreadcrumbSeparator />
+                  <BreadcrumbItem>
+                    <BreadcrumbPage>{l3Label}</BreadcrumbPage>
+                  </BreadcrumbItem>
+                </>
+              )}
+            </BreadcrumbList>
+          </Breadcrumb>
+
+          <Badge
+            variant="muted"
+            className="zsx-mono shrink-0 rounded-full px-1.5 py-0.5 text-[10px] tabular-nums"
+          >
+            {resultCount}
+          </Badge>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {/* Search Input */}
+          <div className="relative flex w-52 items-center sm:w-60">
+            <label htmlFor="zsx-element-search" className="sr-only">
+              {t("searchPlaceholder")}
+            </label>
+            <Search
+              className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--zsx-text-muted)]"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+            <Input
+              id="zsx-element-search"
+              type="search"
+              value={searchText}
+              onChange={(e) => onSearchTextChange(e.target.value)}
+              placeholder={t("searchPlaceholder")}
+              className="h-7 bg-[var(--zsx-bg-muted)] pl-8 text-xs"
+            />
+          </div>
+
+          {/* Dashed Faceted Popovers (Elements Mode Only) */}
+          {scope !== "RCP" && (
+            <>
+              <Popover open={supportOpen} onOpenChange={setSupportOpen}>
+                <PopoverTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    data-testid="facet-support-btn"
+                    className={`border-dashed ${
+                      supportFilter !== "ALL"
+                        ? "border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)] text-[var(--zsx-text-primary)]"
+                        : "text-[var(--zsx-text-secondary)]"
+                    }`}
+                  >
+                    <span>
+                      {supportFilter === "ALL"
+                        ? t("facetSupportBtn")
+                        : supportLabelMap[supportFilter]}
+                    </span>
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent align="end" className="w-52 p-1.5">
+                  <div className="flex flex-col gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSupportFilterChange("ALL");
+                        setSupportOpen(false);
+                      }}
+                      className={`flex w-full items-center justify-between rounded px-2 py-1.5 text-xs transition-colors hover:bg-[var(--zsx-bg-muted)] ${
+                        supportFilter === "ALL" ? "font-semibold text-[var(--zsx-accent)]" : ""
+                      }`}
+                    >
+                      <span className="flex items-center gap-1.5">
+                        {supportFilter === "ALL" && <Check className="h-3 w-3" aria-hidden="true" />}
+                        <span>{t("supportAll")}</span>
+                      </span>
+                      <span className="zsx-mono text-[11px] tabular-nums text-[var(--zsx-text-muted)]">
+                        {totalSupportCount}
+                      </span>
+                    </button>
+                    {SUPPORT_OPTIONS.map((level) => {
+                      const active = supportFilter === level;
+                      return (
+                        <button
+                          key={level}
+                          type="button"
+                          data-testid={`facet-support-option-${level}`}
+                          onClick={() => {
+                            onSupportFilterChange(active ? "ALL" : level);
+                            setSupportOpen(false);
+                          }}
+                          className={`flex w-full items-center justify-between rounded px-2 py-1.5 text-xs transition-colors hover:bg-[var(--zsx-bg-muted)] ${
+                            active ? "bg-[var(--zsx-accent-soft)] font-semibold" : ""
+                          }`}
+                        >
+                          <span className="flex items-center gap-1.5">
+                            <SupportLevelDot level={level} locale={locale} compact />
+                            <span>{supportLabelMap[level]}</span>
+                          </span>
+                          <span className="zsx-mono text-[11px] tabular-nums text-[var(--zsx-text-muted)]">
+                            {supportCounts[level]}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </PopoverContent>
+              </Popover>
+
+              <Popover open={tierOpen} onOpenChange={setTierOpen}>
+                <PopoverTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    data-testid="facet-tier-btn"
+                    className={`border-dashed ${
+                      tierFilter !== "ALL"
+                        ? "border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)] text-[var(--zsx-text-primary)]"
+                        : "text-[var(--zsx-text-secondary)]"
+                    }`}
+                  >
+                    <span>
+                      {tierFilter === "ALL"
+                        ? t("facetTierBtn")
+                        : tierFilter === "core"
+                          ? t("tierCore")
+                          : t("tierExtended")}
+                    </span>
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent align="end" className="w-44 p-1.5">
+                  <div className="flex flex-col gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onTierFilterChange("ALL");
+                        setTierOpen(false);
+                      }}
+                      className={`flex w-full items-center justify-between rounded px-2 py-1.5 text-xs transition-colors hover:bg-[var(--zsx-bg-muted)] ${
+                        tierFilter === "ALL" ? "font-semibold text-[var(--zsx-accent)]" : ""
+                      }`}
+                    >
+                      <span className="flex items-center gap-1.5">
+                        {tierFilter === "ALL" && <Check className="h-3 w-3" aria-hidden="true" />}
+                        <span>{t("allTiers")}</span>
+                      </span>
+                      <span className="zsx-mono text-[11px] tabular-nums text-[var(--zsx-text-muted)]">
+                        {totalTierCount}
+                      </span>
+                    </button>
+                    {(["core", "extended"] as const).map((tier) => {
+                      const active = tierFilter === tier;
+                      return (
+                        <button
+                          key={tier}
+                          type="button"
+                          data-testid={`facet-tier-option-${tier}`}
+                          onClick={() => {
+                            onTierFilterChange(active ? "ALL" : tier);
+                            setTierOpen(false);
+                          }}
+                          className={`flex w-full items-center justify-between rounded px-2 py-1.5 text-xs transition-colors hover:bg-[var(--zsx-bg-muted)] ${
+                            active ? "bg-[var(--zsx-accent-soft)] font-semibold" : ""
+                          }`}
+                        >
+                          <span>{tier === "core" ? t("tierCore") : t("tierExtended")}</span>
+                          <span className="zsx-mono text-[11px] tabular-nums text-[var(--zsx-text-muted)]">
+                            {tierCounts[tier]}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </PopoverContent>
+              </Popover>
+            </>
+          )}
+
+          {/* Grid / Compact List Density Toggle */}
+          <div className="inline-flex items-center rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-0.5">
+            <Button
+              variant={density === "grid" ? "secondary" : "ghost"}
+              size="icon"
+              data-testid="view-density-grid"
+              aria-label={t("densityGridAria")}
+              aria-pressed={density === "grid"}
+              onClick={() => onDensityChange("grid")}
+              className="h-6 w-6"
+            >
+              <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+            </Button>
+            <Button
+              variant={density === "list" ? "secondary" : "ghost"}
+              size="icon"
+              data-testid="view-density-list"
+              aria-label={t("densityListAria")}
+              aria-pressed={density === "list"}
+              onClick={() => onDensityChange("list")}
+              className="h-6 w-6"
+            >
+              <List className="h-3.5 w-3.5" aria-hidden="true" />
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      {/* Row 2: L3 Horizontal Grandchild Pills */}
+      {scope !== "RCP" && l2Key !== null && l3Options.length > 0 && (
+        <div
+          data-testid="taxonomy-l3-bar"
+          className="zsx-scroll flex items-center gap-1.5 overflow-x-auto pb-0.5"
+        >
+          <button
+            type="button"
+            data-testid="taxonomy-l3-ALL"
+            aria-pressed={l3Key === null}
+            onClick={() => onSelectL3(null)}
+            className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+              l3Key === null
+                ? "border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)] text-[var(--zsx-text-primary)]"
+                : "border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] text-[var(--zsx-text-secondary)] hover:border-[var(--zsx-border-strong)] hover:text-[var(--zsx-text-primary)]"
+            }`}
+          >
+            <span>{t("l3All")}</span>
+            <span className="zsx-mono text-[10px] tabular-nums text-[var(--zsx-text-muted)]">
+              {l3TotalCount}
+            </span>
+          </button>
+
+          {l3Options.map((opt) => {
+            const active = l3Key === opt.key;
+            const label = locale === "en-US" ? opt.labelEn : opt.labelZh;
+            return (
+              <button
+                key={opt.key}
+                type="button"
+                data-testid={`taxonomy-l3-${opt.key}`}
+                aria-pressed={active}
+                onClick={() => onSelectL3(active ? null : opt.key)}
+                className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                  active
+                    ? "border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)] text-[var(--zsx-text-primary)]"
+                    : "border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] text-[var(--zsx-text-secondary)] hover:border-[var(--zsx-border-strong)] hover:text-[var(--zsx-text-primary)]"
+                }`}
+              >
+                <span>{label}</span>
+                <span className="zsx-mono text-[10px] tabular-nums text-[var(--zsx-text-muted)]">
+                  {opt.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Row 3: Active Filter Chips Strip */}
+      {hasAnyFilter && (
+        <div
+          data-testid="active-filter-bar"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-2.5 py-1.5"
+        >
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            {hasDirectoryFilter && directoryChipText && (
+              <Badge
+                variant="accent"
+                data-testid="active-chip-directory"
+                className="gap-1 py-0.5 pr-1 text-[11px]"
+              >
+                <span className="max-w-64 truncate">{directoryChipText}</span>
+                <button
+                  type="button"
+                  onClick={onClearDirectory}
+                  aria-label={t("activeChipRemoveAria", { label: directoryChipText })}
+                  className="rounded-sm p-0.5 hover:bg-[var(--zsx-bg-muted)]"
+                >
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </Badge>
+            )}
+
+            {scope !== "RCP" && supportFilter !== "ALL" && (
+              <Badge
+                variant="default"
+                data-testid="active-chip-support"
+                className="gap-1 py-0.5 pr-1 text-[11px]"
+              >
+                <span>
+                  {t("activeChipSupport", { label: supportLabelMap[supportFilter] })}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onSupportFilterChange("ALL")}
+                  aria-label={t("activeChipRemoveAria", {
+                    label: supportLabelMap[supportFilter],
+                  })}
+                  className="rounded-sm p-0.5 hover:bg-[var(--zsx-bg-muted)]"
+                >
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </Badge>
+            )}
+
+            {scope !== "RCP" && tierFilter !== "ALL" && (
+              <Badge
+                variant="default"
+                data-testid="active-chip-tier"
+                className="gap-1 py-0.5 pr-1 text-[11px]"
+              >
+                <span>
+                  {t("activeChipTier", {
+                    label: tierFilter === "core" ? t("tierCore") : t("tierExtended"),
+                  })}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onTierFilterChange("ALL")}
+                  aria-label={t("activeChipRemoveAria", {
+                    label: tierFilter === "core" ? t("tierCore") : t("tierExtended"),
+                  })}
+                  className="rounded-sm p-0.5 hover:bg-[var(--zsx-bg-muted)]"
+                >
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </Badge>
+            )}
+
+            {hasSearch && (
+              <Badge
+                variant="default"
+                data-testid="active-chip-search"
+                className="gap-1 py-0.5 pr-1 text-[11px]"
+              >
+                <span className="max-w-44 truncate">
+                  {t("activeChipSearch", { query: searchText.trim() })}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onSearchTextChange("")}
+                  aria-label={t("activeChipRemoveAria", { label: searchText.trim() })}
+                  className="rounded-sm p-0.5 hover:bg-[var(--zsx-bg-muted)]"
+                >
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </Badge>
+            )}
+
+            <Badge
+              variant="muted"
+              className="zsx-mono border border-[var(--zsx-border-subtle)] py-0.5 text-[10px] text-[var(--zsx-dim-d4)]"
+            >
+              D4: {currentAspect}·{currentMode}
+            </Badge>
+          </div>
+
+          <Button
+            variant="ghost"
+            size="xs"
+            data-testid="clear-all-filters-btn"
+            onClick={onClearAllFilters}
+            className="shrink-0 text-[11px] text-[var(--zsx-text-secondary)] hover:text-[var(--zsx-text-primary)]"
+          >
+            {t("clearAllFilters")}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}

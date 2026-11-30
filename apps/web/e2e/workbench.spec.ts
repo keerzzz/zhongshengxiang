@@ -418,4 +418,80 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
 
     expect(pageErrors).toEqual([]);
   });
+
+  test("Stage 3 Plan A + Plan B: unified L1->L2->L3 taxonomy, exclude-own-facet popovers, chips, density toggle & 114-recipe browser", async ({
+    page,
+  }) => {
+    const pageErrors = attachErrorCollector(page);
+    await page.goto("/");
+
+    // Wait for full >= 4,351-element / >= 114-recipe local lexicon
+    await expect(page.getByText(/本地全量词库/)).toBeVisible();
+    const rcpTabText = (await page.getByTestId("dim-tab-RCP").textContent()) ?? "";
+    const rcpCount = Number(rcpTabText.replace(/\D+/g, ""));
+    expect(rcpCount).toBeGreaterThanOrEqual(114);
+    const allTabText = (await page.getByTestId("dim-tab-ALL").textContent()) ?? "";
+    const allCount = Number(allTabText.replace(/\D+/g, ""));
+    expect(allCount).toBeGreaterThanOrEqual(4351);
+
+    // D4 section starts collapsed by default with 1-line summary
+    await expect(page.getByTestId("d4-collapsible-trigger")).toContainText("16:9");
+    await expect(page.locator("#zsx-d4-mode")).toHaveCount(0);
+
+    // 1. Recipe Browser (all recipes) + theme group filtering
+    await page.getByTestId("dim-tab-RCP").click();
+    const recipeGrid = page.getByTestId("recipe-browser-grid");
+    await expect(recipeGrid).toBeVisible();
+    await expect(recipeGrid).toContainText(`共 ${rcpCount} 条配方`);
+    await page.getByTestId("taxonomy-rcp-双人互动").click();
+    await expect(recipeGrid).toContainText("共 8 条配方");
+
+    // 2. Unified D1 -> Characters -> Humans -> L3 grandchild pills
+    await page.getByTestId("dim-tab-D1").click();
+    await page.getByTestId("taxonomy-l1-D1.ROLE").click();
+    await page.getByTestId("taxonomy-l2-人类").click();
+    const l3Bar = page.getByTestId("taxonomy-l3-bar");
+    await expect(l3Bar).toBeVisible();
+    await expect(l3Bar).toContainText("年龄段");
+    await expect(l3Bar).toContainText("现代与当代职业身份");
+    await page.getByTestId("taxonomy-l3-年龄段").click();
+
+    // 3. Active filter bar & faceted Popovers (Support + Tier)
+    const activeBar = page.getByTestId("active-filter-bar");
+    await expect(activeBar).toBeVisible();
+    await expect(page.getByTestId("active-chip-directory")).toBeVisible();
+
+    await page.getByTestId("facet-tier-btn").click();
+    await page.getByTestId("facet-tier-option-core").click();
+    await expect(page.getByTestId("active-chip-tier")).toBeVisible();
+
+    await page.getByTestId("facet-support-btn").click();
+    await page.getByTestId("facet-support-option-prompt").click();
+    await expect(page.getByTestId("active-chip-support")).toBeVisible();
+
+    // 4. Compact List / Grid density toggle
+    await page.getByTestId("view-density-list").click();
+    await expect(page.getByTestId("element-list-view")).toBeVisible();
+    await page.getByTestId("view-density-grid").click();
+    await expect(page.getByTestId("element-list-view")).toHaveCount(0);
+
+    // 5. Switch to en-US and verify pure English taxonomy & header copy (zero raw Chinese)
+    await page.getByTestId("language-toggle-btn").click();
+    await expect(page.getByTestId("dim-tab-RCP")).toContainText("Recipes");
+    await expect(page.getByTestId("taxonomy-l1-D1.ROLE")).toContainText("Characters");
+    await expect(page.getByTestId("taxonomy-l2-人类")).toContainText("Humans");
+    await expect(page.getByTestId("taxonomy-l3-年龄段")).toContainText("Age Groups");
+    const l3TextEn = (await l3Bar.textContent()) ?? "";
+    expect(l3TextEn).not.toMatch(/[\u4e00-\u9fff]/);
+    const activeBarTextEn = (await activeBar.textContent()) ?? "";
+    expect(activeBarTextEn).not.toMatch(/[\u4e00-\u9fff]/);
+
+    // 6. Clear all filters & switch back to zh-CN
+    await page.getByTestId("clear-all-filters-btn").click();
+    await expect(page.getByTestId("active-filter-bar")).toHaveCount(0);
+    await page.getByTestId("language-toggle-btn").click();
+    await expect(page.getByText(`共 ${allCount} 条要素`)).toBeVisible();
+
+    expect(pageErrors).toEqual([]);
+  });
 });

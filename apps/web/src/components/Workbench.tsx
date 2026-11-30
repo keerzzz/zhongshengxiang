@@ -1,12 +1,12 @@
 import { createCompiler } from "@zsx/compiler";
 import { createLexiconRegistry, type LexiconBundleInput } from "@zsx/lexicon";
 import type {
-  ElementDimension,
   ElementId,
   Project,
   RecipeId,
   Shot,
   Spec,
+  SupportLevel,
   TargetModelId,
   Tier,
 } from "@zsx/spec";
@@ -15,7 +15,6 @@ import {
   AppShell,
   Badge,
   Button,
-  DimensionBadge,
   ThemeToggle,
   Tooltip,
   TooltipContent,
@@ -58,11 +57,14 @@ import {
   createDefaultStudioProject,
   createLocalProjectStore,
 } from "../store/local-project-store.js";
+import { computeLibraryFacets, type LibraryScope } from "../utils/taxonomy.js";
 import { AssetDetailDialog, type InspectableAsset } from "./AssetDetailDialog.js";
 import { CommandDialog } from "./CommandDialog.js";
 import { CompilerPanel } from "./CompilerPanel.js";
 import { ElementGrid } from "./ElementGrid.js";
 import { FilterSidebar } from "./FilterSidebar.js";
+import { LibraryFilterHeader, type LibraryViewDensity } from "./LibraryFilterHeader.js";
+import { RecipeGrid } from "./RecipeGrid.js";
 import { alignProjectTimeline, StudioView, type StudioStageMode } from "./StudioView.js";
 
 export type WorkbenchViewMode = "library" | "studio";
@@ -196,8 +198,14 @@ function WorkbenchInner({
   const [importNotice, setImportNotice] = useState<string | null>(null);
 
   const [searchText, setSearchText] = useState("");
-  const [dimensionFilter, setDimensionFilter] = useState<ElementDimension | "ALL">("ALL");
+  const [scope, setScope] = useState<LibraryScope>("ALL");
+  const [l1Key, setL1Key] = useState<string | null>(null);
+  const [l2Key, setL2Key] = useState<string | null>(null);
+  const [l3Key, setL3Key] = useState<string | null>(null);
+  const [recipeGroupKey, setRecipeGroupKey] = useState<string | null>(null);
   const [tierFilter, setTierFilter] = useState<Tier | "ALL">("ALL");
+  const [supportFilter, setSupportFilter] = useState<SupportLevel | "ALL">("ALL");
+  const [density, setDensity] = useState<LibraryViewDensity>("grid");
   const [specs, setSpecs] = useState<Spec>(DEFAULT_SPECS);
 
   const [targetModel, setTargetModel] = useState<TargetModelId>(initialTargetModel);
@@ -351,14 +359,38 @@ function WorkbenchInner({
   const registry = useMemo(() => createLexiconRegistry(bundle), [bundle]);
   const compiler = useMemo(() => createCompiler(registry), [registry]);
 
-  const filteredElements = useMemo(() => {
-    const query: Parameters<typeof registry.searchElements>[0] = {
-      ...(searchText.trim() ? { text: searchText } : {}),
-      ...(dimensionFilter !== "ALL" ? { dimension: dimensionFilter } : {}),
-      ...(tierFilter !== "ALL" ? { tier: tierFilter } : {}),
-    };
-    return registry.searchElements(query);
-  }, [dimensionFilter, registry, searchText, tierFilter]);
+  const activeElements = useMemo(() => registry.searchElements({}), [registry]);
+  const recipes = useMemo(() => registry.listRecipes(), [registry]);
+
+  const facets = useMemo(
+    () =>
+      computeLibraryFacets({
+        elements: activeElements,
+        recipes,
+        targetModel,
+        scope,
+        l1Key,
+        l2Key,
+        l3Key,
+        recipeGroupKey,
+        tierFilter,
+        supportFilter,
+        searchText,
+      }),
+    [
+      activeElements,
+      l1Key,
+      l2Key,
+      l3Key,
+      recipeGroupKey,
+      recipes,
+      scope,
+      searchText,
+      supportFilter,
+      targetModel,
+      tierFilter,
+    ],
+  );
 
   const activeRecipes = useMemo(
     () =>
@@ -383,14 +415,49 @@ function WorkbenchInner({
 
   const lockedSlots = compileResult.lockedSlots ?? {};
   const forbiddenIds = compileResult.forbiddenIds ?? [];
-  const recipes = useMemo(() => registry.listRecipes(), [registry]);
-  const quickRecipes = useMemo(() => {
-    const activeSet = new Set(activeRecipeIds);
-    const head = recipes.slice(0, 8);
-    const headIds = new Set(head.map((r) => r.id));
-    const extras = recipes.filter((r) => activeSet.has(r.id) && !headIds.has(r.id));
-    return [...extras, ...head];
-  }, [activeRecipeIds, recipes]);
+
+  const handleSelectScope = (nextScope: LibraryScope) => {
+    setScope(nextScope);
+    setL1Key(null);
+    setL2Key(null);
+    setL3Key(null);
+    setRecipeGroupKey(null);
+  };
+
+  const handleSelectL1 = (nextL1Key: string) => {
+    if (scope === "RCP") {
+      setScope("ALL");
+    }
+    setL1Key(nextL1Key);
+    setL2Key(null);
+    setL3Key(null);
+    setRecipeGroupKey(null);
+  };
+
+  const handleSelectL2 = (nextL1Key: string, nextL2Key: string) => {
+    if (scope === "RCP") {
+      setScope("ALL");
+    }
+    setL1Key(nextL1Key);
+    setL2Key(nextL2Key);
+    setL3Key(null);
+    setRecipeGroupKey(null);
+  };
+
+  const handleClearDirectory = () => {
+    setScope("ALL");
+    setL1Key(null);
+    setL2Key(null);
+    setL3Key(null);
+    setRecipeGroupKey(null);
+  };
+
+  const handleClearAllFilters = () => {
+    handleClearDirectory();
+    setTierFilter("ALL");
+    setSupportFilter("ALL");
+    setSearchText("");
+  };
 
   const toggleElement = (id: string) => {
     setSelectedElementIds((prev) =>
@@ -815,12 +882,17 @@ function WorkbenchInner({
           viewMode === "library" ? (
             <FilterSidebar
               locale={locale}
-              searchText={searchText}
-              onSearchTextChange={setSearchText}
-              dimensionFilter={dimensionFilter}
-              onDimensionFilterChange={setDimensionFilter}
-              tierFilter={tierFilter}
-              onTierFilterChange={setTierFilter}
+              scope={scope}
+              l1Key={l1Key}
+              l2Key={l2Key}
+              recipeGroupKey={recipeGroupKey}
+              dimensionCounts={facets.dimensionCounts}
+              l1Tree={facets.l1Tree}
+              recipeGroups={facets.recipeGroups}
+              onSelectScope={handleSelectScope}
+              onSelectL1={handleSelectL1}
+              onSelectL2={handleSelectL2}
+              onSelectRecipeGroup={setRecipeGroupKey}
               specs={specs}
               onSpecsChange={setSpecs}
               lockedSlots={lockedSlots}
@@ -932,65 +1004,78 @@ function WorkbenchInner({
               </div>
             )}
 
-            {/* Quick Recipe Capsules (bounded to 8 + active; rest searchable via Cmd+K) */}
-            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-              <span className="mr-1 text-xs font-medium text-[var(--zsx-text-secondary)]">
-                {t("quickRecipesLabel")}:
-              </span>
-              {quickRecipes.map((recipe) => {
-                const active = activeRecipeIds.includes(recipe.id);
-                return (
-                  <div key={recipe.id} className="inline-flex items-center">
-                    <Button
-                      variant={active ? "secondary" : "outline"}
-                      size="sm"
-                      aria-pressed={active}
-                      onClick={() => toggleRecipe(recipe.id)}
-                      className={`h-7 rounded-full px-2.5 text-xs ${
-                        active
-                          ? "border-[var(--zsx-dim-rcp)] bg-[var(--zsx-accent-soft)] text-[var(--zsx-text-primary)]"
-                          : "bg-[var(--zsx-bg-elevated)] text-[var(--zsx-text-secondary)] hover:text-[var(--zsx-text-primary)]"
-                      }`}
-                    >
-                      <DimensionBadge dimension="RCP" />
-                      <span>{locale === "en-US" ? recipe.name.en : recipe.name.zh}</span>
-                    </Button>
-                  </div>
-                );
-              })}
-              {recipes.length > quickRecipes.length && (
-                <Button
-                  variant="outline"
-                  size="xs"
-                  onClick={() => setCommandOpen(true)}
-                  className="zsx-mono rounded-full border-dashed text-[11px] text-[var(--zsx-text-muted)]"
-                >
-                  +{recipes.length - quickRecipes.length} (⌘K)
-                </Button>
-              )}
-            </div>
-
-            <ElementGrid
+            <LibraryFilterHeader
               locale={locale}
-              elements={filteredElements}
-              selectedElementIds={selectedElementIds}
-              targetModel={targetModel}
-              forbiddenIds={forbiddenIds}
+              scope={scope}
+              l1Key={l1Key}
+              l2Key={l2Key}
+              l3Key={l3Key}
+              recipeGroupKey={recipeGroupKey}
+              tierFilter={tierFilter}
+              supportFilter={supportFilter}
+              searchText={searchText}
+              density={density}
+              specs={specs}
               lockedSlots={lockedSlots}
-              activeRecipes={activeRecipes}
-              onToggleElement={toggleElement}
-              onInspectElement={(id) => {
-                const found = registry.getElement(id);
-                if (found) {
-                  setInspectTarget({ kind: "element", asset: found });
-                }
-              }}
-              onResetFilters={() => {
-                setSearchText("");
-                setDimensionFilter("ALL");
-                setTierFilter("ALL");
-              }}
+              resultCount={
+                scope === "RCP"
+                  ? facets.filteredRecipes.length
+                  : facets.filteredElements.length
+              }
+              l1Tree={facets.l1Tree}
+              l3Options={facets.l3Options}
+              recipeGroups={facets.recipeGroups}
+              tierCounts={facets.tierCounts}
+              supportCounts={facets.supportCounts}
+              onSearchTextChange={setSearchText}
+              onSelectScope={handleSelectScope}
+              onSelectL1={handleSelectL1}
+              onSelectL2={handleSelectL2}
+              onSelectL3={setL3Key}
+              onTierFilterChange={setTierFilter}
+              onSupportFilterChange={setSupportFilter}
+              onDensityChange={setDensity}
+              onClearDirectory={handleClearDirectory}
+              onClearAllFilters={handleClearAllFilters}
             />
+
+            {scope === "RCP" ? (
+              <RecipeGrid
+                locale={locale}
+                recipes={facets.filteredRecipes}
+                activeRecipeIds={activeRecipeIds}
+                targetModel={targetModel}
+                density={density}
+                onToggleRecipe={toggleRecipe}
+                onInspectRecipe={(id) => {
+                  const found = registry.getRecipe(id);
+                  if (found) {
+                    setInspectTarget({ kind: "recipe", asset: found });
+                  }
+                }}
+                onResetFilters={handleClearAllFilters}
+              />
+            ) : (
+              <ElementGrid
+                locale={locale}
+                elements={facets.filteredElements}
+                selectedElementIds={selectedElementIds}
+                targetModel={targetModel}
+                forbiddenIds={forbiddenIds}
+                lockedSlots={lockedSlots}
+                activeRecipes={activeRecipes}
+                density={density}
+                groupByL3={l2Key !== null && l3Key === null}
+                onToggleElement={toggleElement}
+                onInspectElement={(id) => {
+                  const found = registry.getElement(id);
+                  if (found) {
+                    setInspectTarget({ kind: "element", asset: found });
+                  }
+                }}
+                onResetFilters={handleClearAllFilters}
+              />
+            )}
           </div>
         )}
       </AppShell>
