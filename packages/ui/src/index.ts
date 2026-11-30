@@ -1,4 +1,29 @@
 import type { DimensionKind, SupportLevel } from "@zsx/spec";
-/** TODO: Implement Tailwind CSS 4 tokens & shadcn/ui components per docs/design/DESIGN_SYSTEM.md. */
-export interface GuardrailBadgeProps { readonly mode: "force_lock" | "forbid" | "blocked" | "warning"; readonly reason: string; }
-export interface ElementCardProps { readonly id: string; readonly dimension: DimensionKind; readonly support?: Record<string, SupportLevel>; }
+
+export interface UiComponentToken {
+  readonly name: string;
+  readonly dimension?: DimensionKind | undefined;
+  readonly supportLevel?: SupportLevel | undefined;
+}
+
+export { cn } from "./utils/cn.js";
+
+export { AppShell, type AppShellProps } from "./components/AppShell.js";
+export { DimensionBadge, type DimensionBadgeProps } from "./components/DimensionBadge.js";
+export { ElementCard, type ElementCardProps } from "./components/ElementCard.js";
+export { GuardrailBadge, type GuardrailBadgeProps } from "./components/GuardrailBadge.js";
+export { NativeDialog, type NativeDialogProps } from "./components/NativeDialog.js";
+export { SupportLevelDot, type SupportLevelDotProps } from "./components/SupportLevelDot.js";
+export {
+  SupportMatrixBadge,
+  type SupportMatrixBadgeProps,
+} from "./components/SupportMatrixBadge.js";
+export {
+  COLOR_SCHEME_STORAGE_KEY,
+  ThemeToggle,
+  useColorScheme,
+  type ColorScheme,
+  type StoredColorScheme,
+  type ThemeToggleProps,
+  type UseColorSchemeResult,
+} from "./components/ThemeToggle.js";

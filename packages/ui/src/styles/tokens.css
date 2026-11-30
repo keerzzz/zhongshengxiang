@@ -1,0 +1,128 @@
+/* 众生相 (ZhongShengXiang) — 墨韵片场 (Dark Default) / 素纸分镜 (Light) Design Tokens */
+
+:root {
+  color-scheme: light dark;
+
+  &:has(> head > meta[name="color-scheme"][content="dark"]) {
+    color-scheme: dark;
+  }
+
+  &:has(> head > meta[name="color-scheme"][content="light"]) {
+    color-scheme: light;
+  }
+
+  /* Core surfaces & foreground */
+  --zsx-bg-canvas: light-dark(#F5F6F8, #0B0D11);
+  --zsx-bg-panel: light-dark(#FFFFFF, #12151C);
+  --zsx-bg-elevated: light-dark(#FFFFFF, #181C26);
+  --zsx-bg-muted: light-dark(#ECEEF2, #222836);
+  --zsx-border-subtle: light-dark(rgba(15, 23, 42, 0.09), rgba(255, 255, 255, 0.08));
+  --zsx-border-strong: light-dark(rgba(15, 23, 42, 0.18), rgba(255, 255, 255, 0.16));
+  --zsx-highlight-top: light-dark(rgba(255, 255, 255, 0.65), rgba(255, 255, 255, 0.05));
+
+  --zsx-text-primary: light-dark(#0F172A, #F1F5F9);
+  --zsx-text-secondary: light-dark(#475569, #94A3B8);
+  --zsx-text-muted: light-dark(#64748B, #7E8BA0);
+
+  /* Accent */
+  --zsx-accent: light-dark(#4F46E5, #5B6CFF);
+  --zsx-accent-hover: light-dark(#4338CA, #6D7CFF);
+  --zsx-accent-fg: light-dark(#FFFFFF, #FFFFFF);
+  --zsx-accent-soft: light-dark(rgba(79, 70, 229, 0.1), rgba(91, 108, 255, 0.16));
+
+  /* Four orthogonal dimensions + RCP + D4 isolation */
+  --zsx-dim-d1: light-dark(#0284C7, #38BDF8);
+  --zsx-dim-d2: light-dark(#059669, #34D399);
+  --zsx-dim-d3: light-dark(#7C3AED, #A78BFA);
+  --zsx-dim-snd: light-dark(#EA580C, #FB923C);
+  --zsx-dim-rcp: light-dark(#DB2777, #F472B6);
+  --zsx-dim-d4: light-dark(#64748B, #94A3B8);
+
+  /* Support levels */
+  --zsx-support-native: light-dark(#059669, #10B981);
+  --zsx-support-prompt: light-dark(#0284C7, #38BDF8);
+  --zsx-support-weak: light-dark(#D97706, #F59E0B);
+  --zsx-support-unsupported: light-dark(rgba(220, 38, 38, 0.65), rgba(239, 68, 68, 0.6));
+
+  /* Guardrail states */
+  --zsx-lock: light-dark(#D97706, #F59E0B);
+  --zsx-lock-soft: light-dark(rgba(217, 119, 6, 0.1), rgba(245, 158, 11, 0.14));
+  --zsx-blocked: light-dark(#DC2626, #EF4444);
+  --zsx-blocked-soft: light-dark(rgba(220, 38, 38, 0.1), rgba(239, 68, 68, 0.14));
+  --zsx-warning: light-dark(#D97706, #F59E0B);
+  --zsx-warning-soft: light-dark(rgba(217, 119, 6, 0.1), rgba(245, 158, 11, 0.14));
+
+  /* Scrollbar (>= 3:1 contrast against track & canvas) */
+  --zsx-scrollbar-thumb: light-dark(#64748B, #64748B);
+  --zsx-scrollbar-track: light-dark(#ECEEF2, #12151C);
+}
+
+html,
+body {
+  background-color: var(--zsx-bg-canvas);
+  color: var(--zsx-text-primary);
+  font-family:
+    "Inter",
+    "PingFang SC",
+    "Hiragino Sans GB",
+    "Microsoft YaHei",
+    system-ui,
+    -apple-system,
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.zsx-mono {
+  font-family:
+    "JetBrains Mono",
+    ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Monaco,
+    Consolas,
+    monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Standard scrollbar styling with WCAG 1.4.11 >=3:1 contrast + WebKit fallback */
+.zsx-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--zsx-scrollbar-thumb) var(--zsx-scrollbar-track);
+}
+
+@supports not (scrollbar-color: auto) {
+  .zsx-scroll {
+    scrollbar-width: auto;
+  }
+
+  .zsx-scroll::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  .zsx-scroll::-webkit-scrollbar-thumb {
+    background: var(--zsx-scrollbar-thumb);
+    border-radius: 4px;
+  }
+
+  .zsx-scroll::-webkit-scrollbar-track {
+    background: var(--zsx-scrollbar-track);
+  }
+}
+
+/* Native <dialog> modal scroll containment (no body overflow locking) */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: light-dark(rgba(15, 23, 42, 0.48), rgba(4, 6, 10, 0.72));
+  backdrop-filter: blur(4px);
+}
+
+dialog.zsx-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}

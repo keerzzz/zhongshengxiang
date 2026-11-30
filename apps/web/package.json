@@ -2,7 +2,7 @@
   "name": "@zsx/web",
   "version": "0.1.0",
   "private": true,
-  "description": "ZhongShengXiang full-featured Web shell (skeleton)",
+  "description": "ZhongShengXiang full-featured Web workbench shell",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -13,20 +13,36 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "dev": "vite",
+    "build": "tsc -p tsconfig.json && vite build",
+    "preview": "vite preview",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "lint": "oxlint src"
   },
   "dependencies": {
-    "@zsx/spec": "workspace:*",
-    "@zsx/lexicon": "workspace:*",
-    "@zsx/compiler": "workspace:*",
     "@zsx/camera": "workspace:*",
-    "@zsx/ui": "workspace:*",
     "@zsx/canvas": "workspace:*",
+    "@zsx/compiler": "workspace:*",
+    "@zsx/lexicon": "workspace:*",
+    "@zsx/spec": "workspace:*",
+    "@zsx/stage3d": "workspace:*",
     "@zsx/timeline": "workspace:*",
-    "@zsx/stage3d": "workspace:*"
+    "@zsx/ui": "workspace:*",
+    "lucide-react": "^0.475.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.0.14",
+    "@testing-library/react": "^16.2.0",
+    "@types/node": "^22.13.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "jsdom": "^26.0.0",
+    "tailwindcss": "^4.0.14",
+    "vite": "^6.2.0"
   },
   "license": "AGPL-3.0-only"
 }

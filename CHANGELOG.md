@@ -10,6 +10,10 @@
 - 升级 `AGENTS.md` 协作根协议：纳入第一性原理、十二荣十二耻、四大拒绝、五步闭环、四条核心执行约束（验证反馈/根因收敛/按需防御/按需抽象）、元规则、极致减法/方案对冲及表达规范，并同步已定项目基线（三元协议、6 家图片模型、VRM 策略、方案 5A 与四层双语）。
 
 ### Added
+- 完成 Sprint 4 `@zsx/ui`、`apps/web` v0.1 与 `@zsx/mcp` 核心落地：
+  - `@zsx/ui`：建立「墨韵片场 / 素纸分镜」Tailwind CSS v4 `light-dark()` 语义令牌、无硬编码色值 `AppShell` / `DimensionBadge` / `SupportMatrixBadge` / `GuardrailBadge` / `ElementCard` / 原生 `<dialog>` `NativeDialog` / `ThemeToggle` 组件及 6 项 jsdom 单测；
+  - `apps/web` v0.1：实现 React 19 + Vite 三列实时编译工作台（左栏筛选与 D4 隔离参数区、中栏防呆分页网格与配方 `FORBID` 45% 置灰禁用、右栏 16 模型切换与 `@zsx/compiler` 实时输出、`⌘K` 快速命令与详情弹窗）及 4 项 jsdom 集成测试；
+  - `@zsx/mcp`：实现基于 `@modelcontextprotocol/sdk` 的 stdio MCP Server 与 4 大标准工具（`search_elements`、`compile_prompt`、`get_recipe`、`list_models`），支持本地完整词库与公开 Golden Fixture 无缝降级加载、路径脱敏及 12 项协议/编译单测。
 - 完成 Sprint 3 `@zsx/compiler` 核心实现：实现四步编译管线（`expandRecipes → validateGuardrails → routeModel → renderModel`）、全部 6 类防呆拦截、R1–R12 归一化规则、10 视频 + 6 图片模型独立适配器及 22 项 Golden / D4 红线回归单测。
 - 完成 Sprint 2 `@zsx/lexicon` 核心实现与数据管线：实现 RFC 4180 CSV 解析、四维 ID 映射（剥离 18 条 `AV.RATIO.*` 至 `SPC.RATIO.*`）、`core`/`extended` 三层漏斗合并与树状规则继承、`LexiconRegistry` 检索注册表、公开 Golden Fixture 及全量 `scripts/validate-data.mjs` 校验器。
 - 完成 Sprint 1 `@zsx/spec` 核心实现：定义 Element / Spec / Recipe / CharacterPack / Shot / Project / CanonicalPrompt / ModelProfile 全套 Zod Schema 与层隔离强校验，并导出 9 份标准 JSON Schema 至 `packages/spec/schema/`。
