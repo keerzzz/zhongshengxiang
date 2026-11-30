@@ -1,5 +1,5 @@
 import type { DimensionKind, SupportLevel } from "@zsx/spec";
-import { Check, Eye, Lock } from "lucide-react";
+import { Check, CircleDot, Eye, Info, Lock, RefreshCw } from "lucide-react";
 import { cn } from "../utils/cn.js";
 import { DimensionBadge } from "./DimensionBadge.js";
 import { GuardrailBadge } from "./GuardrailBadge.js";
@@ -17,6 +17,9 @@ export interface ElementCardProps {
   readonly selected?: boolean | undefined;
   readonly locked?: boolean | undefined;
   readonly forbiddenReason?: string | undefined;
+  readonly selectionMode?: "single" | "multi" | undefined;
+  readonly willReplace?: boolean | undefined;
+  readonly modalityNotice?: string | undefined;
   readonly promptPreview?: string | undefined;
   readonly previewImage?: string | undefined;
   readonly showSemanticId?: boolean | undefined;
@@ -42,6 +45,9 @@ export function ElementCard({
   selected = false,
   locked = false,
   forbiddenReason,
+  selectionMode = "multi",
+  willReplace = false,
+  modalityNotice,
   promptPreview,
   previewImage,
   showSemanticId = false,
@@ -157,6 +163,21 @@ export function ElementCard({
         {isForbidden && forbiddenReason && (
           <GuardrailBadge mode="forbid" reason={forbiddenReason} locale={locale} />
         )}
+
+        {modalityNotice && (
+          <div
+            role="note"
+            data-modality-notice="true"
+            className="flex items-start gap-1.5 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-muted)] px-2 py-1 text-[11px] leading-snug text-[var(--zsx-text-secondary)]"
+          >
+            <Info
+              className="mt-0.5 h-3 w-3 shrink-0 text-[var(--zsx-warning)]"
+              strokeWidth={2}
+              aria-hidden="true"
+            />
+            <span className="min-w-0 break-words">{modalityNotice}</span>
+          </div>
+        )}
       </div>
 
       <div className="flex items-center justify-between gap-2 pt-1">
@@ -164,6 +185,8 @@ export function ElementCard({
           type="button"
           aria-disabled={isForbidden ? "true" : undefined}
           aria-pressed={selected}
+          data-selection-mode={selectionMode}
+          data-will-replace={willReplace ? "true" : "false"}
           onClick={handleToggle}
           className={cn(
             "inline-flex flex-1 items-center justify-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium leading-normal transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--zsx-accent)]",
@@ -179,6 +202,18 @@ export function ElementCard({
               <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />
               <span>{locale === "en-US" ? "Selected" : "已选"}</span>
             </>
+          ) : selectionMode === "single" ? (
+            willReplace ? (
+              <>
+                <RefreshCw className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />
+                <span>{locale === "en-US" ? "Replace" : "替换"}</span>
+              </>
+            ) : (
+              <>
+                <CircleDot className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />
+                <span>{locale === "en-US" ? "Select" : "单选"}</span>
+              </>
+            )
           ) : (
             <span>{locale === "en-US" ? "+ Select" : "+ 选用"}</span>
           )}

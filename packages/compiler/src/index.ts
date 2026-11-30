@@ -11,6 +11,15 @@ import type {
 } from "./types.js";
 
 export * from "./types.js";
+export {
+  getElementSelectionMode,
+  getExclusiveSlotGroup,
+  isElementApplicableToModality,
+  mergeElementSelections,
+  toggleElementSelection,
+  type ElementSelectionMode,
+  type SelectionToggleResult,
+} from "./pipeline/cardinality.js";
 export { expandRecipes } from "./pipeline/expand-recipes.js";
 export { validateGuardrails } from "./pipeline/guardrails.js";
 export {

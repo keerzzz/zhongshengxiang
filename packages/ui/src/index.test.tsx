@@ -241,6 +241,78 @@ describe("@zsx/ui components", () => {
     expect(screen.queryByRole("img")).toBeNull();
   });
 
+  it("renders ElementCard selectionMode='single', willReplace, and non-blocking modalityNotice", () => {
+    const onToggle = vi.fn();
+    const { rerender } = render(
+      <ElementCard
+        id="D3.SHOT.STD.medium"
+        dimension="D3"
+        nameZh="中景"
+        nameEn="Medium shot"
+        selectionMode="single"
+        onToggle={onToggle}
+      />,
+    );
+
+    const singleBtn = screen.getByRole("button", { name: "单选" });
+    expect(singleBtn.getAttribute("data-selection-mode")).toBe("single");
+    expect(singleBtn.getAttribute("data-will-replace")).toBe("false");
+    expect(singleBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(singleBtn.getAttribute("aria-disabled")).toBeNull();
+
+    rerender(
+      <ElementCard
+        id="D3.SHOT.BODY.cowboy"
+        dimension="D3"
+        nameZh="七分身景"
+        nameEn="Cowboy shot"
+        selectionMode="single"
+        willReplace
+        modalityNotice="仅视频模型支持运镜，图片模型将忽略"
+        onToggle={onToggle}
+      />,
+    );
+
+    const replaceBtn = screen.getByRole("button", { name: "替换" });
+    expect(replaceBtn.getAttribute("data-selection-mode")).toBe("single");
+    expect(replaceBtn.getAttribute("data-will-replace")).toBe("true");
+    expect(replaceBtn.getAttribute("aria-disabled")).toBeNull();
+
+    const notice = screen.getByRole("note");
+    expect(notice.getAttribute("data-modality-notice")).toBe("true");
+    expect(notice.textContent).toContain("仅视频模型支持运镜，图片模型将忽略");
+
+    fireEvent.click(replaceBtn);
+    expect(onToggle).toHaveBeenCalledWith("D3.SHOT.BODY.cowboy");
+
+    rerender(
+      <ElementCard
+        id="D3.SHOT.BODY.cowboy"
+        dimension="D3"
+        nameZh="七分身景"
+        nameEn="Cowboy shot"
+        selectionMode="single"
+        willReplace
+        locale="en-US"
+        onToggle={onToggle}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Replace" })).toBeTruthy();
+
+    rerender(
+      <ElementCard
+        id="D3.SHOT.STD.medium"
+        dimension="D3"
+        nameZh="中景"
+        nameEn="Medium shot"
+        selectionMode="single"
+        locale="en-US"
+        onToggle={onToggle}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Select" })).toBeTruthy();
+  });
+
   it("renders GuardrailBadge modes with icons, recipe attribution, and bilingual labels", () => {
     const { rerender } = render(
       <div>

@@ -10,7 +10,12 @@ import {
 import type { Element, ModelProfile, Recipe, Spec, SpecItem } from "@zsx/spec";
 import {
   createCompiler,
+  getElementSelectionMode,
+  getExclusiveSlotGroup,
+  isElementApplicableToModality,
   listModelAdapters,
+  mergeElementSelections,
+  toggleElementSelection,
   type CompileInput,
   type TargetModelId,
 } from "./index.js";
@@ -1392,5 +1397,164 @@ describe("@zsx/compiler localized warnings & blocked issues (zh vs en)", () => {
       language: "zh",
     });
     expect(veo31.params["model"]).toBe("veo-3.1-generate-001");
+  });
+});
+
+describe("@zsx/compiler cardinality & modality applicability", () => {
+  it("assigns exclusive slot groups to all physical single-select axes and leaves multi-select axes null", () => {
+    expect(getExclusiveSlotGroup("D2.ERA")).toBe("D2.ERA");
+    expect(getExclusiveSlotGroup("D2.ERA.CN.tang")).toBe("D2.ERA");
+    expect(getExclusiveSlotGroup("D2.TIME.SEASON.winter")).toBe("D2.TIME.SEASON");
+    expect(getExclusiveSlotGroup("D2.TIME.DAYPART.dusk")).toBe("D2.TIME.DAYPART");
+    expect(getExclusiveSlotGroup("D2.TIME.WEATHER.snow")).toBe("D2.TIME.WEATHER");
+
+    // Shared D3.SHOT.SCALE exclusive group
+    expect(getExclusiveSlotGroup("D3.SHOT.STD.medium")).toBe("D3.SHOT.SCALE");
+    expect(getExclusiveSlotGroup("D3.SHOT.BODY.cowboy")).toBe("D3.SHOT.SCALE");
+    expect(getExclusiveSlotGroup("D3.SHOT.FRAMING.over_shoulder")).toBeNull();
+    expect(getExclusiveSlotGroup("D3.SHOT.FUNC.establishing")).toBeNull();
+    expect(getExclusiveSlotGroup("D3.SHOT.SEQ.insert")).toBeNull();
+
+    // Angle axes
+    for (const axis of ["VERT", "HORIZ", "HEIGHT", "SUBJ", "TILT"] as const) {
+      expect(getExclusiveSlotGroup(`D3.ANGLE.${axis}.sample`)).toBe(`D3.ANGLE.${axis}`);
+      expect(getElementSelectionMode(`D3.ANGLE.${axis}.sample`)).toBe("single");
+    }
+
+    // Lens axes
+    expect(getExclusiveSlotGroup("D3.LENS.FOCAL.35mm")).toBe("D3.LENS.FOCAL");
+    expect(getExclusiveSlotGroup("D3.LENS.DOF.shallow")).toBe("D3.LENS.DOF");
+    expect(getExclusiveSlotGroup("D3.LENS.FORMAT.anamorphic")).toBe("D3.LENS.FORMAT");
+    expect(getExclusiveSlotGroup("D3.LENS.OPTIC.flare")).toBeNull();
+    expect(getExclusiveSlotGroup("D3.LENS.FOCUS.rack_focus")).toBeNull();
+
+    // Color, Art, Light, Look, Speed, Move
+    expect(getExclusiveSlotGroup("D3.COLOR.TONE.warm")).toBe("D3.COLOR.TONE");
+    expect(getExclusiveSlotGroup("D3.COLOR.SAT.muted")).toBe("D3.COLOR.SAT");
+    expect(getExclusiveSlotGroup("D3.COLOR.GRADE.teal_orange")).toBe("D3.COLOR.GRADE");
+    expect(getExclusiveSlotGroup("D3.COLOR.SCHEME.complementary")).toBeNull();
+    expect(getExclusiveSlotGroup("D3.COLOR.GROUP.neon")).toBeNull();
+
+    expect(getExclusiveSlotGroup("D3.ART.ANIME.JP.ghibli")).toBe("D3.ART");
+    expect(getExclusiveSlotGroup("D3.LIGHT.QUALITY.soft")).toBe("D3.LIGHT.QUALITY");
+    expect(getExclusiveSlotGroup("D3.LIGHT.SETUP.rembrandt")).toBe("D3.LIGHT.SETUP");
+    expect(getExclusiveSlotGroup("D3.LIGHT.SOURCE.lantern")).toBeNull();
+    expect(getExclusiveSlotGroup("D3.LIGHT.GROUP.practical")).toBeNull();
+    expect(getExclusiveSlotGroup("D3.LOOK.MONO.bw_noir")).toBe("D3.LOOK.MONO");
+    expect(getExclusiveSlotGroup("D3.SPEED.TIME.slow_mo")).toBe("D3.SPEED");
+    expect(getExclusiveSlotGroup("D3.MOVE.PARAM.speed_slow")).toBe("D3.MOVE.PARAM");
+    expect(getExclusiveSlotGroup("D3.MOVE.RIG.steadicam")).toBe("D3.MOVE.RIG");
+
+    // Multi-select categories stay null / multi
+    for (const multiId of [
+      "D1.ROLE.HUMAN.warrior",
+      "D1.LOOK.CLOTHING.hanfu",
+      "D1.ACT.BODY.run",
+      "D2.SCENE.NATURE.mountain",
+      "D2.FX.PARTICLE.embers",
+      "D3.MOVE.DOLLY.push_in",
+      "D3.MOVE.ORBIT.360",
+      "SND.SFX.rain",
+    ]) {
+      expect(getExclusiveSlotGroup(multiId)).toBeNull();
+      expect(getElementSelectionMode(multiId)).toBe("multi");
+    }
+  });
+
+  it("supports orthogonal stacking and cross-prefix replacement in toggleElementSelection & mergeElementSelections", () => {
+    // Orthogonal stacking: D2.TIME.SEASON + DAYPART + WEATHER
+    let selected: string[] = [];
+    selected = toggleElementSelection(selected, "D2.TIME.SEASON.winter").nextIds;
+    selected = toggleElementSelection(selected, "D2.TIME.DAYPART.night").nextIds;
+    selected = toggleElementSelection(selected, "D2.TIME.WEATHER.snow").nextIds;
+    expect(selected).toEqual([
+      "D2.TIME.SEASON.winter",
+      "D2.TIME.DAYPART.night",
+      "D2.TIME.WEATHER.snow",
+    ]);
+
+    // Orthogonal stacking: D3.SHOT.STD + D3.SHOT.FRAMING and D3.COLOR.TONE + SAT + GRADE
+    selected = toggleElementSelection(selected, "D3.SHOT.STD.medium").nextIds;
+    selected = toggleElementSelection(selected, "D3.SHOT.FRAMING.two_shot").nextIds;
+    selected = toggleElementSelection(selected, "D3.COLOR.TONE.cool").nextIds;
+    selected = toggleElementSelection(selected, "D3.COLOR.SAT.vivid").nextIds;
+    selected = toggleElementSelection(selected, "D3.COLOR.GRADE.film_print").nextIds;
+    expect(selected).toContain("D3.SHOT.STD.medium");
+    expect(selected).toContain("D3.SHOT.FRAMING.two_shot");
+    expect(selected).toContain("D3.COLOR.TONE.cool");
+    expect(selected).toContain("D3.COLOR.SAT.vivid");
+    expect(selected).toContain("D3.COLOR.GRADE.film_print");
+
+    // Cross-prefix replacement: D3.SHOT.BODY replaces D3.SHOT.STD while keeping D3.SHOT.FRAMING
+    const replaced = toggleElementSelection(selected, "D3.SHOT.BODY.cowboy");
+    expect(replaced.slotGroup).toBe("D3.SHOT.SCALE");
+    expect(replaced.replacedId).toBe("D3.SHOT.STD.medium");
+    expect(replaced.nextIds).not.toContain("D3.SHOT.STD.medium");
+    expect(replaced.nextIds).toContain("D3.SHOT.BODY.cowboy");
+    expect(replaced.nextIds).toContain("D3.SHOT.FRAMING.two_shot");
+
+    // Toggle off removes only targetId
+    const toggledOff = toggleElementSelection(replaced.nextIds, "D3.SHOT.BODY.cowboy");
+    expect(toggledOff.replacedId).toBeUndefined();
+    expect(toggledOff.slotGroup).toBe("D3.SHOT.SCALE");
+    expect(toggledOff.nextIds).not.toContain("D3.SHOT.BODY.cowboy");
+
+    // Multi-select stacks without blocking
+    let multi = toggleElementSelection([], "D1.ROLE.HUMAN.girl").nextIds;
+    multi = toggleElementSelection(multi, "D1.ROLE.ANIMAL.cat").nextIds;
+    multi = toggleElementSelection(multi, "D2.SCENE.URBAN.alley").nextIds;
+    multi = toggleElementSelection(multi, "D3.LIGHT.SOURCE.neon").nextIds;
+    multi = toggleElementSelection(multi, "D3.LIGHT.SOURCE.moonlight").nextIds;
+    expect(multi).toHaveLength(5);
+
+    // mergeElementSelections keeps shared IDs, stacks multi, and replaces same exclusive slotGroup
+    const merged = mergeElementSelections(
+      ["D1.ROLE.HUMAN.girl", "D3.SHOT.STD.wide", "D3.LIGHT.QUALITY.hard"],
+      ["D1.ROLE.HUMAN.girl", "D3.SHOT.BODY.medium_close_up", "D3.LIGHT.SOURCE.lantern"],
+    );
+    expect(merged).toEqual([
+      "D1.ROLE.HUMAN.girl",
+      "D3.LIGHT.QUALITY.hard",
+      "D3.SHOT.BODY.medium_close_up",
+      "D3.LIGHT.SOURCE.lantern",
+    ]);
+  });
+
+  it("evaluates isElementApplicableToModality accurately for video, multimodal, and image", () => {
+    const sampleIds = [
+      "SND.SFX.rain",
+      "D3.MOVE.DOLLY.push_in",
+      "D3.MOVE",
+      "D3.SPEED.TIME.slow_mo",
+      "D3.SPEED",
+      "D3.EDIT.CUT.match_cut",
+      "D3.EDIT",
+      "D1.ACT.MOTION_QUALITY.fluid",
+      "D1.ACT.MOTION_QUALITY",
+      "D3.SHOT.STD.medium",
+      "D1.ROLE.ANIMAL.cat",
+      "D2.SCENE.NATURE.forest",
+    ];
+
+    for (const id of sampleIds) {
+      expect(isElementApplicableToModality(id, "video")).toBe(true);
+      expect(isElementApplicableToModality(id, "multimodal")).toBe(true);
+    }
+
+    expect(isElementApplicableToModality("SND.SFX.rain", "image")).toBe(false);
+    expect(isElementApplicableToModality({ id: "CUSTOM.AUDIO.chime", dimension: "SND" }, "image")).toBe(false);
+    expect(isElementApplicableToModality("D3.MOVE.DOLLY.push_in", "image")).toBe(false);
+    expect(isElementApplicableToModality("D3.MOVE", "image")).toBe(false);
+    expect(isElementApplicableToModality("D3.SPEED.TIME.slow_mo", "image")).toBe(false);
+    expect(isElementApplicableToModality("D3.SPEED", "image")).toBe(false);
+    expect(isElementApplicableToModality("D3.EDIT.CUT.match_cut", "image")).toBe(false);
+    expect(isElementApplicableToModality("D3.EDIT", "image")).toBe(false);
+    expect(isElementApplicableToModality("D1.ACT.MOTION_QUALITY.fluid", "image")).toBe(false);
+    expect(isElementApplicableToModality("D1.ACT.MOTION_QUALITY", "image")).toBe(false);
+
+    expect(isElementApplicableToModality("D3.SHOT.STD.medium", "image")).toBe(true);
+    expect(isElementApplicableToModality("D1.ROLE.ANIMAL.cat", "image")).toBe(true);
+    expect(isElementApplicableToModality("D2.SCENE.NATURE.forest", "image")).toBe(true);
+    expect(isElementApplicableToModality({ id: "D1.ACT.EXPR.smile", dimension: "D1" }, "image")).toBe(true);
   });
 });

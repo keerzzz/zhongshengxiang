@@ -681,6 +681,18 @@ function findMatchingSection62Rule(
   return undefined;
 }
 
+function resolveElementLifecycle(
+  id: string,
+  baseLifecycle: Element["lifecycle"] = "active",
+): Element["lifecycle"] {
+  // SND.SYNTAX.* rows are model-specific syntax hints superseded by @zsx/compiler adapters;
+  // preserve IDs per AGENTS.md Red Line 2 while marking them deprecated.
+  if (id.startsWith("SND.SYNTAX.")) {
+    return "deprecated";
+  }
+  return baseLifecycle;
+}
+
 function convertCoreElementToSpecElement(
   coreEl: CoreParsedElement,
   usedIds: Set<string>,
@@ -716,7 +728,7 @@ function convertCoreElementToSpecElement(
       : {}),
     ...(conflictRules ? { conflict_rules: conflictRules } : {}),
     tier: "core",
-    lifecycle: coreEl.lifecycle,
+    lifecycle: resolveElementLifecycle(id, coreEl.lifecycle),
     examples: coreEl.examples,
     sources: ["AI视频提示词中台架构调研.md"],
     version: DEFAULT_VERSION,
@@ -1027,7 +1039,7 @@ export function mergeLexiconSources(sources: LexiconRawSources): MergedLexiconBu
       ...(ext.permodel.overrides ? { overrides: ext.permodel.overrides } : {}),
       ...(conflictRules ? { conflict_rules: conflictRules } : {}),
       tier: "core",
-      lifecycle: coreEl.lifecycle,
+      lifecycle: resolveElementLifecycle(elId, coreEl.lifecycle),
       ...(ext.notes || coreEl.examples ? { examples: ext.notes || coreEl.examples } : {}),
       ...(mergedSources.length > 0 ? { sources: mergedSources } : {}),
       version: DEFAULT_VERSION,
@@ -1109,7 +1121,7 @@ export function mergeLexiconSources(sources: LexiconRawSources): MergedLexiconBu
       ...(ext.permodel.overrides ? { overrides: ext.permodel.overrides } : {}),
       ...(inherited ? { conflict_rules: inherited.conflictRules } : {}),
       tier: "extended",
-      lifecycle: "active",
+      lifecycle: resolveElementLifecycle(elId, "active"),
       ...(ext.notes ? { examples: ext.notes } : {}),
       ...(ext.sourcesList.length > 0 ? { sources: ext.sourcesList } : {}),
       version: DEFAULT_VERSION,

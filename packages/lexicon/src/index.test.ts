@@ -444,4 +444,41 @@ describe("@zsx/lexicon Golden Fixture & Registry integrity", () => {
     expect(pushIn?.overrides?.["runway"]).toBeUndefined();
     expect(pushIn?.overrides?.["seedance"]?.prompt).toBe("缓慢推近");
   });
+
+  it("preserves SND.SYNTAX.* elements with lifecycle='deprecated' while normal SND.AMB.* and D1.* elements remain 'active'", () => {
+    const perRoleCsv =
+      '"id","L1","L2","L3","L4","name_zh","name_en","prompt_zh","prompt_en","notes","source"\n' +
+      '"PER.ROLE.HUMAN.AGE.young_adult","人物","角色","人类","青年","青年","young adult","一名青年","a young adult","","test"\n';
+    const perActCsv =
+      '"id","L1","L2","L3","L4","name_zh","name_en","prompt_zh","prompt_en","notes","source"\n';
+    const worldStyleCsv =
+      '"id","L1","L2","L3","L4","name_zh","name_en","prompt_zh","prompt_en","notes","source"\n';
+    const avCameraCsv =
+      '"id","L1","L2","L3","L4","name_zh","name_en","prompt_zh","prompt_en","notes","source"\n' +
+      '"AV.SOUND.SYNTAX.veo_dialogue","视听","声音","原生音频提示写法","Veo对白写法","Veo对白写法","Veo: quoted dialogue","人物 说：\\"台词\\"","A woman says, \\"hello\\"","","test"\n' +
+      '"AV.SOUND.SYNTAX.sd_ts","视听","声音","原生音频提示写法","Seedance时间戳声音","Seedance时间戳声音","Seedance: timestamped sound","0-3秒：声音设计","0-3s: Sound design","","test"\n' +
+      '"AV.SOUND.AMB.wind","视听","声音","环境音","","微风","soft wind","轻柔的风声","soft wind blowing","","test"\n';
+
+    const bundle = mergeLexiconSources({
+      perRoleCsv,
+      perActCsv,
+      worldStyleCsv,
+      avCameraCsv,
+    });
+
+    const veoDialogue = bundle.elements.find((e) => e.id === "SND.SYNTAX.veo_dialogue");
+    const sdTs = bundle.elements.find((e) => e.id === "SND.SYNTAX.sd_ts");
+    const ambWind = bundle.elements.find((e) => e.id === "SND.AMB.wind");
+    const youngAdult = bundle.elements.find((e) => e.id === "D1.ROLE.HUMAN.AGE.young_adult");
+
+    expect(veoDialogue).toBeDefined();
+    expect(veoDialogue?.lifecycle).toBe("deprecated");
+    expect(veoDialogue?.alias_ids).toContain("AV.SOUND.SYNTAX.veo_dialogue");
+
+    expect(sdTs).toBeDefined();
+    expect(sdTs?.lifecycle).toBe("deprecated");
+
+    expect(ambWind?.lifecycle).toBe("active");
+    expect(youngAdult?.lifecycle).toBe("active");
+  });
 });
