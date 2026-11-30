@@ -191,7 +191,13 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     await page.locator('#zsx-studio, [data-testid="studio-inspector"] button[data-model-id="veo"]').first().click();
     await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText("8s");
     await expect(page.getByTestId("timeline-clip-shot-1")).toContainText("8s");
-    await expect(page.getByTestId("studio-inspector")).toContainText("R8_DURATION_CLAMPED");
+    const r8Warning = page
+      .getByTestId("studio-inspector")
+      .locator('[data-warning-code="R8_DURATION_CLAMPED"]');
+    await expect(r8Warning).toBeVisible();
+    await expect(r8Warning).toContainText(/veo/i);
+    await expect(r8Warning).toContainText("8 秒");
+    await expect(r8Warning).not.toContainText("R8_DURATION_CLAMPED:");
 
     // Verify prompt contains zero duration / aspect ratio specs
     const promptText = (await page.getByTestId("compiled-prompt").textContent()) ?? "";
@@ -576,11 +582,28 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     await page.getByTestId("dock-open-compiler-btn").click();
     await expect(page.getByTestId("compiler-model-switcher")).toBeVisible();
 
-    // 3. Toggle Developer Mode in /settings and confirm semantic ID appears on library card
+    // 2c. Switch back from midjourney (image tab) to Kling 4.0 (video tab) and select D3.MOVE.DOLLY.push_in -> pure Chinese warning without raw code prefix
+    const modelSwitcher = page.getByTestId("compiler-model-switcher").first();
+    await modelSwitcher.getByRole("tab", { name: /10 视频模型|10 Video Models/ }).click();
+    await modelSwitcher.locator('button[data-model-id="kling"]').first().click();
+    await searchInput.fill("D3.MOVE.DOLLY.push_in");
+    const pushInBtn = page.locator('[data-element-id="D3.MOVE.DOLLY.push_in"] button[aria-pressed]');
+    await pushInBtn.click();
+    await expect(pushInBtn).toHaveAttribute("aria-pressed", "true");
+    const klingWarningOff = page.locator('[data-warning-code="KLING_V4_LEGACY_PARAMS_IGNORED"]').first();
+    await expect(klingWarningOff).toBeVisible();
+    await expect(klingWarningOff).toContainText("可灵 4.0");
+    await expect(klingWarningOff).not.toContainText("Kling 4.0 ignores");
+    await expect(klingWarningOff).not.toContainText("KLING_V4_LEGACY_PARAMS_IGNORED:");
+
+    // 3. Toggle Developer Mode in /settings and confirm semantic ID appears on library card & compiler warnings
     await page.getByTestId("view-tab-settings").click();
     await expect(page.getByTestId("settings-view")).toBeVisible();
     await page.getByTestId("settings-dev-mode-switch").click();
     await page.getByTestId("view-tab-library").click();
+    await expect(
+      page.locator('[data-warning-code="KLING_V4_LEGACY_PARAMS_IGNORED"]').first(),
+    ).toContainText("KLING_V4_LEGACY_PARAMS_IGNORED:");
     await page.locator("#zsx-element-search").fill("D1.ROLE.ANIMAL.cat_orange");
     await expect(
       page.locator('[data-element-id="D1.ROLE.ANIMAL.cat_orange"] .zsx-mono', {

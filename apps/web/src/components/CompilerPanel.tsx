@@ -41,6 +41,7 @@ export interface CompilerPanelProps {
   readonly onClearAll: () => void;
   readonly compileResult: CompileResult;
   readonly onResolveConflicts: (conflictingIds: readonly string[]) => void;
+  readonly showSemanticIds?: boolean | undefined;
 }
 
 /**
@@ -62,6 +63,7 @@ export function CompilerPanel({
   onClearAll,
   compileResult,
   onResolveConflicts,
+  showSemanticIds = false,
 }: CompilerPanelProps) {
   const { t } = useTranslation();
   const [toastText, setToastText] = useState<string | null>(null);
@@ -302,16 +304,26 @@ export function CompilerPanel({
             </Button>
           </div>
           <div className="flex flex-col gap-1.5">
-            {compileResult.blocked.map((issue, idx) => (
-              <GuardrailBadge
-                key={`${issue.ruleId}-${idx}`}
-                mode="blocked"
-                locale={locale}
-                reason={`${issue.ruleId}: ${issue.message}${
-                  issue.suggestedFix ? ` (${issue.suggestedFix})` : ""
-                }`}
-              />
-            ))}
+            {compileResult.blocked.map((issue, idx) => {
+              const fixSuffix = issue.suggestedFix
+                ? locale === "zh-CN"
+                  ? `（${issue.suggestedFix}）`
+                  : ` (${issue.suggestedFix})`
+                : "";
+              return (
+                <div key={`${issue.ruleId}-${idx}`} data-blocked-rule={issue.ruleId}>
+                  <GuardrailBadge
+                    mode="blocked"
+                    locale={locale}
+                    reason={
+                      showSemanticIds
+                        ? `${issue.ruleId}: ${issue.message}${fixSuffix}`
+                        : `${issue.message}${fixSuffix}`
+                    }
+                  />
+                </div>
+              );
+            })}
           </div>
         </div>
       )}
@@ -320,12 +332,13 @@ export function CompilerPanel({
       {compileResult.warnings.length > 0 && (
         <div className="flex flex-col gap-1.5" aria-label={t("warningsTitle")}>
           {compileResult.warnings.map((w, idx) => (
-            <GuardrailBadge
-              key={`${w.code}-${idx}`}
-              mode="warning"
-              locale={locale}
-              reason={`${w.code}: ${w.message}`}
-            />
+            <div key={`${w.code}-${idx}`} data-warning-code={w.code}>
+              <GuardrailBadge
+                mode="warning"
+                locale={locale}
+                reason={showSemanticIds ? `${w.code}: ${w.message}` : w.message}
+              />
+            </div>
           ))}
         </div>
       )}

@@ -1080,6 +1080,7 @@ function WorkbenchInner({
                 }}
                 compileResult={compileResult}
                 onResolveConflicts={handleResolveConflicts}
+                showSemanticIds={userSettings.showSemanticIds}
               />
               <div className="flex flex-col gap-1.5 border-t border-[var(--zsx-border-subtle)] px-3 py-2.5">
                 <Button

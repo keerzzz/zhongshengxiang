@@ -360,7 +360,13 @@ describe("@zsx/web v0.2 storyboard studio & local project persistence", () => {
     expect(screen.getByTestId("studio-shot-duration-badge").textContent).toBe("8s");
     expect(screen.getByTestId("timeline-clip-shot-1").textContent).toContain("8s");
     expect(screen.getByTestId("timeline-warning-pill").textContent).toContain("1");
-    expect(screen.getByTestId("studio-inspector").textContent).toContain("R8_DURATION_CLAMPED");
+    const r8Warning = screen
+      .getByTestId("studio-inspector")
+      .querySelector('[data-warning-code="R8_DURATION_CLAMPED"]');
+    expect(r8Warning).toBeTruthy();
+    expect(r8Warning?.textContent).toMatch(/veo/i);
+    expect(r8Warning?.textContent).toContain("8 秒");
+    expect(r8Warning?.textContent).not.toContain("R8_DURATION_CLAMPED:");
 
     // Bind RCP.001 (which FORBIDs "orbit") to shot-1
     const recipeSelect = screen.getByTestId("studio-recipe-select");
@@ -1208,5 +1214,57 @@ describe("@zsx/web Stage 3 cardinality, /settings, interactive AssetDetailDialog
     fireEvent.click(screen.getByTestId("dock-open-compiler-btn"));
     expect(toggleBtn.getAttribute("aria-pressed")).toBe("true");
     expect(screen.getAllByTestId("compiler-model-switcher").length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("hides raw warning/blocked codes by default in zh-CN and reveals prefixes when Developer Mode is enabled", () => {
+    const { unmount } = render(
+      <Workbench
+        skipAutoFetch
+        initialSelectedElementIds={["D3.ANGLE.VERT.low"]}
+      />,
+    );
+
+    // Default mode (Developer Mode OFF): pure Chinese warning copy without raw code prefix
+    const klingWarnOff = document.querySelector('[data-warning-code="KLING_V4_LEGACY_PARAMS_IGNORED"]');
+    expect(klingWarnOff).toBeTruthy();
+    expect(klingWarnOff?.textContent).toContain("可灵 4.0");
+    expect(klingWarnOff?.textContent).not.toContain("KLING_V4_LEGACY_PARAMS_IGNORED:");
+    expect(klingWarnOff?.textContent).not.toContain("Kling 4.0 ignores");
+
+    // Enable Developer Mode in /settings -> warning prefix becomes visible
+    fireEvent.click(screen.getByTestId("view-tab-settings"));
+    fireEvent.click(screen.getByTestId("settings-dev-mode-switch"));
+    fireEvent.click(screen.getByTestId("view-tab-library"));
+
+    const klingWarnOn = document.querySelector('[data-warning-code="KLING_V4_LEGACY_PARAMS_IGNORED"]');
+    expect(klingWarnOn).toBeTruthy();
+    expect(klingWarnOn?.textContent).toContain("KLING_V4_LEGACY_PARAMS_IGNORED:");
+
+    // Verify blocked rule prefix follows Developer Mode toggle as well
+    unmount();
+    window.localStorage.clear();
+    render(
+      <Workbench
+        skipAutoFetch
+        initialSelectedElementIds={[
+          "D3.LIGHT.SUN.noon_hard",
+          "D3.LIGHT.NIGHT.cool_moonlight",
+        ]}
+      />,
+    );
+
+    const blockedOff = document.querySelector("[data-blocked-rule]");
+    expect(blockedOff).toBeTruthy();
+    const ruleId = blockedOff?.getAttribute("data-blocked-rule") ?? "";
+    expect(ruleId.length).toBeGreaterThan(0);
+    expect(blockedOff?.textContent).not.toContain(`${ruleId}:`);
+
+    fireEvent.click(screen.getByTestId("view-tab-settings"));
+    fireEvent.click(screen.getByTestId("settings-dev-mode-switch"));
+    fireEvent.click(screen.getByTestId("view-tab-library"));
+
+    const blockedOn = document.querySelector(`[data-blocked-rule="${ruleId}"]`);
+    expect(blockedOn).toBeTruthy();
+    expect(blockedOn?.textContent).toContain(`${ruleId}:`);
   });
 });

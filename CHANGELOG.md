@@ -7,6 +7,10 @@
 ## [Unreleased]
 
 ### Fixed
+- 修复 `@zsx/lexicon` 与 `@zsx/compiler` 词库覆写污染及英文告警直出问题：
+  - `@zsx/lexicon` + `scripts/validate-data.mjs`：在 `merge.ts` 新增 `isMetaAnnotationText` 清洗规则（移除调研备注、`camera_control ... or prompt`、`…` 占位符等元文本污染，使全库 4,351 条词条 37,959 条模型覆写 0 污染并重建本地 `data/generated/`，同时清洗公开 `sample-lexicon.json` 对应样例并在 `validate-data.mjs` 增加 `[POLLUTED_OVERRIDE]` 确定性拦截）；
+  - `@zsx/compiler`：按 `input.language`（界面语言而非目标模型首选语言）全量中英双语化 11 家适配器与 4 段编译管线（`expand-recipes` / `guardrails` / `route` / `rules`）的全部告警与阻断说明（29/29 单测通过）；
+  - `apps/web`：`CompilerPanel` 默认隐藏大写规则码前缀（仅在 `/settings` 开启开发者模式时展示），并在 `StudioView` 同步本地化 `@zsx/timeline` 产生的时长钳制告警（24/24 Vitest 单测与 10/10 Playwright 端到端通过）。
 - 修复 `@zsx/compiler` 可灵适配器（`packages/compiler/src/adapters/kling.ts`）多主体拼接与空段头缺陷：中文/英文主体槽分别以 `、` / `, ` 连接、外观槽以 `，` / `, ` 连接，并在 `[Overall Settings]` / `[Audio]` 无实际内容时自动省略空段头（补充回归单测，27/27 通过）。
 
 ### Added

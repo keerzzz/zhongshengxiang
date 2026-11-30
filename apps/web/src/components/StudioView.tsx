@@ -156,6 +156,40 @@ function resolveTargetModel(shot: Shot): TargetModelId {
   return "kling";
 }
 
+const DURATION_WARNING_ZH_RULES: ReadonlyArray<
+  readonly [RegExp, (match: RegExpExecArray) => string]
+> = [
+  [
+    /^([a-z0-9_]+) clamped duration from ([0-9.]+)s to minimum ([0-9.]+)s\.$/i,
+    (m) => `${m[1]} 已将时长从 ${m[2]} 秒限制为最短支持时长 ${m[3]} 秒。`,
+  ],
+  [
+    /^([a-z0-9_]+) clamped duration from ([0-9.]+)s to maximum ([0-9.]+)s\.$/i,
+    (m) => `${m[1]} 已将时长从 ${m[2]} 秒限制为最长支持时长 ${m[3]} 秒。`,
+  ],
+  [
+    /^([a-z0-9_]+) clamped duration from ([0-9.]+)s to nearest supported value ([0-9.]+)s\.$/i,
+    (m) => `${m[1]} 已将时长从 ${m[2]} 秒匹配为最接近的支持档位 ${m[3]} 秒。`,
+  ],
+  [
+    /^([a-z0-9_]+) clamped non-finite duration to default ([0-9.]+)s\.$/i,
+    (m) => `${m[1]} 已将无效时长重置为默认 ${m[2]} 秒。`,
+  ],
+];
+
+function localizeDurationWarning(warning: CompileWarning, locale: Locale): CompileWarning {
+  if (locale !== "zh-CN" || warning.code !== "R8_DURATION_CLAMPED") {
+    return warning;
+  }
+  for (const [pattern, format] of DURATION_WARNING_ZH_RULES) {
+    const match = pattern.exec(warning.message);
+    if (match) {
+      return { ...warning, message: format(match) };
+    }
+  }
+  return warning;
+}
+
 function getShotTitle(shot: Shot, locale: Locale): string {
   if (!shot.name) {
     return shot.id;
@@ -711,15 +745,20 @@ export function StudioView({
     });
   }, [compiler, locale, resolvedBindings, selectedShot, selectedShotModel, selectedShotVersion]);
 
+  const localizedDurationWarnings = useMemo(
+    () => durationWarnings.map((w) => localizeDurationWarning(w, locale)),
+    [durationWarnings, locale],
+  );
+
   const effectiveCompileResult = useMemo<CompileResult | null>(() => {
     if (!rawCompileResult) {
       return null;
     }
-    if (durationWarnings.length === 0) {
+    if (localizedDurationWarnings.length === 0) {
       return rawCompileResult;
     }
     const mergedWarnings = [...rawCompileResult.warnings];
-    for (const w of durationWarnings) {
+    for (const w of localizedDurationWarnings) {
       if (!mergedWarnings.some((existing) => existing.code === w.code && existing.message === w.message)) {
         mergedWarnings.push(w);
       }
@@ -728,7 +767,7 @@ export function StudioView({
       ...rawCompileResult,
       warnings: mergedWarnings,
     };
-  }, [durationWarnings, rawCompileResult]);
+  }, [localizedDurationWarnings, rawCompileResult]);
 
   const activeRecipes = useMemo(() => {
     if (!resolvedBindings || resolvedBindings.mergedRecipeIds.length === 0) {
@@ -2700,6 +2739,7 @@ export function StudioView({
                 }}
                 compileResult={effectiveCompileResult}
                 onResolveConflicts={handleResolveConflicts}
+                showSemanticIds={showSemanticIds}
               />
             </div>
           )}
@@ -2712,7 +2752,7 @@ export function StudioView({
         currentTimeSec={currentTimeSec}
         isPlaying={isPlaying}
         selectedShotId={selectedShotId}
-        warnings={durationWarnings}
+        warnings={localizedDurationWarnings}
         locale={locale}
         onSelectShot={handleSelectShot}
         onSeek={(timeSec) => {
