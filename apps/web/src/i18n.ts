@@ -91,6 +91,16 @@ export interface WebMessages {
   readonly studioNoRecipe: string;
   readonly studioDurationClampedNotice: (model: string, sec: number) => string;
   readonly studioShotsSummary: (count: number, totalSec: number) => string;
+  // Studio v0.3 2D/3D Director Stage messages
+  readonly studioStageMode2D: string;
+  readonly studioStageMode3D: string;
+  readonly studioStageModeSplit: string;
+  readonly studioCameraSyncNotice: (shotTitle: string, ids: readonly string[]) => string;
+  readonly studioCameraSyncNoNewNotice: string;
+  readonly studioControlPackPreview: string;
+  readonly studioControlPackExportedNotice: (width: number, height: number) => string;
+  readonly studioD3SyncLabel: string;
+  readonly studioStageSelectShotHint: string;
 }
 
 export const WEB_MESSAGES: Record<Locale, WebMessages> = {
@@ -186,6 +196,16 @@ export const WEB_MESSAGES: Record<Locale, WebMessages> = {
     studioNoRecipe: "无配方（自由组合）",
     studioDurationClampedNotice: (model, sec) => `模型 ${model} 已将镜头时长钳制为 ${sec}s`,
     studioShotsSummary: (count, totalSec) => `${count} 镜 · ${totalSec}s`,
+    studioStageMode2D: "2D 分镜画布",
+    studioStageMode3D: "3D 导演台",
+    studioStageModeSplit: "2D+3D 分屏",
+    studioCameraSyncNotice: (shotTitle, ids) =>
+      `已将运镜要素回写至「${shotTitle}」：${ids.join("、")}`,
+    studioCameraSyncNoNewNotice: "当前运镜要素未在词库匹配或无新增变化",
+    studioControlPackPreview: "控制包预览",
+    studioControlPackExportedNotice: (width, height) => `已导出控制图包（${width}×${height}）`,
+    studioD3SyncLabel: "D3 运镜同步",
+    studioStageSelectShotHint: "请先在时间轴或画布选中一个镜头，以进入 3D 导演台预演。",
   },
   "en-US": {
     brandTitle: "ZhongShengXiang",
@@ -279,5 +299,16 @@ export const WEB_MESSAGES: Record<Locale, WebMessages> = {
     studioNoRecipe: "No Recipe (Freeform)",
     studioDurationClampedNotice: (model, sec) => `Model ${model} clamped duration to ${sec}s`,
     studioShotsSummary: (count, totalSec) => `${count} shots · ${totalSec}s`,
+    studioStageMode2D: "2D Canvas",
+    studioStageMode3D: "3D Stage",
+    studioStageModeSplit: "2D+3D Split",
+    studioCameraSyncNotice: (shotTitle, ids) =>
+      `Synced camera elements to "${shotTitle}": ${ids.join(", ")}`,
+    studioCameraSyncNoNewNotice: "No camera elements matched in active lexicon",
+    studioControlPackPreview: "Control Pack Preview",
+    studioControlPackExportedNotice: (width, height) =>
+      `Exported control pack (${width}×${height})`,
+    studioD3SyncLabel: "D3 Camera Sync",
+    studioStageSelectShotHint: "Select a shot on the timeline or canvas to open the 3D Director Stage.",
   },
 };

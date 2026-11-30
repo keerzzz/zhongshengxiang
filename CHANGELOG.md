@@ -10,6 +10,10 @@
 - 升级 `AGENTS.md` 协作根协议：纳入第一性原理、十二荣十二耻、四大拒绝、五步闭环、四条核心执行约束（验证反馈/根因收敛/按需防御/按需抽象）、元规则、极致减法/方案对冲及表达规范，并同步已定项目基线（三元协议、6 家图片模型、VRM 策略、方案 5A 与四层双语）。
 
 ### Added
+- 完成 Sprint 6 `@zsx/camera`、`@zsx/stage3d` 与 `apps/web` v0.3 2D/3D 导演台落地：
+  - `@zsx/camera`：实现零 DOM / 零 Three.js 的纯数学 6 自由度相机轨迹分析器（希区柯克变焦、环绕轨道、推拉/横移/升降、摇/俯仰/滚转/变焦、R2 定量速度定级、9 档景别与俯仰/荷兰角机位），严格映射至已注册的 42 条标准 D3 元素 ID，定义 `ControlPackManifest` 规范并附 13 项 Vitest 单测；
+  - `@zsx/stage3d`：基于 `three` + `@react-three/fiber` v9 + `@react-three/drei` v10 + `@pixiv/three-vrm` v3 实现全年龄多体型 VRM 1.0 参数化替身与 OpenPose 18 关键点推导、WebGL 与无头 SVG 双模预演视口、`exportControlPack`（首尾帧/OpenPose/深度图尺寸与画幅精确匹配），及 7 项 jsdom 单测；
+  - `apps/web` v0.3：在 `StudioView` 集成「2D 分镜画布 / 3D 导演台 / 2D+3D 分屏」视图切换、时间轴与 3D 预演同步、基于 `@zsx/camera` 识别结果自动校验回写镜头 D3 要素并重编提示词，及 9 项集成单测。
 - 完成 Sprint 5 `@zsx/canvas`、`@zsx/timeline` 与 `apps/web` v0.2 分镜工作室落地：
   - `@zsx/canvas`：实现基于 `@xyflow/react` + `zustand` 的轻量分镜画布（仅跨镜头共享角色包/参考图/全局风格/配方拉线）、8 端口连线校验矩阵、`validateDropElementOnShot` 配方 `FORBID` / `SPC.*` 拖放前置拦截及 6 项 jsdom 单测；
   - `@zsx/timeline`：复用 `@zsx/compiler` 实现全 16 模型时长规则与自动钳制引擎（离散吸附与 Veo 参考图锁 8s）、自研 `<canvas>` 刻度标尺、默认 `44px` 紧凑条可展开多轨关键帧的 `TimelinePlayer`（支持 `readOnly` 只读态）及 7 项 jsdom 单测；

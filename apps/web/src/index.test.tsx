@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { validateDropElementOnShot, ZSX_ELEMENT_DRAG_MIME } from "@zsx/canvas";
 import { createLexiconRegistry, validateLexiconIntegrity } from "@zsx/lexicon";
 import { ProjectSchema } from "@zsx/spec";
+import { decodeDataUrlDimensions } from "@zsx/stage3d";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   STARTER_LEXICON_BUNDLE,
@@ -269,5 +270,110 @@ describe("@zsx/web v0.2 storyboard studio & local project persistence", () => {
       "RECIPE_FORBID_VIOLATION",
     );
     expect(shotNode.querySelector('[data-element-tag="D3.MOVE.ORBIT.360"]')).toBeNull();
+  });
+});
+
+describe("@zsx/web v0.3 2D/3D director stage & camera-to-D3 sync", () => {
+  beforeEach(() => {
+    document.head.innerHTML = '<meta name="color-scheme" content="light dark" />';
+    window.localStorage.clear();
+    window.location.hash = "#/studio";
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("switches to 3D director stage, applies camera preset to D3 elements with live compile & zero D4 leakage, and supports 2D+3D split", () => {
+    render(<Workbench skipAutoFetch initialView="studio" />);
+
+    // Switch from default 2D canvas to 3D director stage
+    fireEvent.click(screen.getByTestId("studio-mode-stage3d"));
+    expect(screen.getByTestId("studio-stage3d-pane")).toBeTruthy();
+    expect(screen.getByTestId("stage3d-svg-fallback")).toBeTruthy();
+
+    const hud = screen.getByTestId("camera-analysis-hud");
+    expect(hud.textContent).toContain("D3.MOVE.DOLLY.push_in");
+
+    // Select "左弧绕" (orbit_left) preset -> HUD recognizes D3.MOVE.ORBIT.arc_left
+    const orbitLeftBtn = document.querySelector('button[data-preset-id="orbit_left"]') as HTMLButtonElement;
+    expect(orbitLeftBtn).toBeTruthy();
+    fireEvent.click(orbitLeftBtn);
+    expect(hud.textContent).toContain("D3.MOVE.ORBIT.arc_left");
+
+    // Apply recognized camera elements to current shot
+    fireEvent.click(screen.getByRole("button", { name: "应用运镜到镜头" }));
+
+    expect(screen.getByTestId("studio-camera-sync-toast").textContent).toContain(
+      "D3.MOVE.ORBIT.arc_left",
+    );
+
+    // Inspector & live @zsx/compiler update immediately with new D3 move and zero D4 leakage
+    const inspector = screen.getByTestId("studio-inspector");
+    expect(inspector.textContent).toContain("左弧绕");
+    expect(inspector.querySelector('button[aria-label="Remove D3.MOVE.DOLLY.push_in"]')).toBeNull();
+    expect(inspector.querySelector('button[aria-label="Remove D3.MOVE.ORBIT.arc_left"]')).toBeTruthy();
+
+    const promptText = screen.getByTestId("compiled-prompt").textContent ?? "";
+    expect(promptText).toContain("左弧");
+    expect(promptText).not.toContain("9:16");
+    expect(promptText).not.toContain("720");
+    expect(promptText).not.toContain("1280");
+    expect(promptText).not.toContain("t2v");
+    expect(promptText).not.toContain("commercial");
+
+    // Switch to 2D+3D Split mode -> both StoryboardCanvas and Stage3DViewport mount simultaneously
+    fireEvent.click(screen.getByTestId("studio-mode-split"));
+    expect(screen.getByTestId("studio-split-pane")).toBeTruthy();
+    expect(screen.getByTestId("storyboard-canvas")).toBeTruthy();
+    expect(screen.getByTestId("stage3d-svg-fallback")).toBeTruthy();
+    expect(
+      screen.getByTestId("shot-node-shot-1").querySelector('[data-element-tag="D3.MOVE.ORBIT.arc_left"]'),
+    ).toBeTruthy();
+  });
+
+  it("exports control pack matching current shot D4 aspect ratio (9:16 -> 720x1280, 16:9 -> 1280x720) with zero prompt leakage", async () => {
+    render(<Workbench skipAutoFetch initialView="studio" />);
+    fireEvent.click(screen.getByTestId("studio-mode-stage3d"));
+
+    // Shot 1 defaults to D4 aspect_ratio = "9:16" -> 720x1280
+    fireEvent.click(screen.getByRole("button", { name: "导出控制包" }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("control-pack-preview")).toBeTruthy();
+    });
+
+    const preview9x16 = screen.getByTestId("control-pack-preview");
+    const imgs9x16 = Array.from(preview9x16.querySelectorAll("img"));
+    expect(imgs9x16).toHaveLength(4);
+    expect(preview9x16.textContent).toContain("720×1280");
+    for (const img of imgs9x16) {
+      const src = img.getAttribute("src") ?? "";
+      expect(decodeDataUrlDimensions(src)).toEqual({ width: 720, height: 1280 });
+    }
+
+    // Switch Shot 1 D4 aspect ratio to 16:9 and export again -> 1280x720
+    const aspectSelect = screen.getByTestId("studio-d4-aspect") as HTMLSelectElement;
+    fireEvent.change(aspectSelect, { target: { value: "16:9" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "导出控制包" }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("control-pack-preview").textContent).toContain("1280×720");
+    });
+
+    const imgs16x9 = Array.from(screen.getByTestId("control-pack-preview").querySelectorAll("img"));
+    expect(imgs16x9).toHaveLength(4);
+    for (const img of imgs16x9) {
+      const src = img.getAttribute("src") ?? "";
+      expect(decodeDataUrlDimensions(src)).toEqual({ width: 1280, height: 720 });
+    }
+
+    const promptText = screen.getByTestId("compiled-prompt").textContent ?? "";
+    expect(promptText).not.toContain("16:9");
+    expect(promptText).not.toContain("9:16");
+    expect(promptText).not.toContain("1280");
+    expect(promptText).not.toContain("720");
   });
 });

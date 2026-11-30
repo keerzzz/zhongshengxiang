@@ -4,6 +4,7 @@
 @source "../../../packages/ui/src";
 @source "../../../packages/canvas/src";
 @source "../../../packages/timeline/src";
+@source "../../../packages/stage3d/src";
 
 .react-flow,
 .react-flow.dark {

@@ -1,4 +1,10 @@
 import {
+  REGISTERED_CAMERA_D3_IDS,
+  type CameraAnalysisResult,
+  type CameraKeyframe,
+  type ControlPackExportSpec,
+} from "@zsx/camera";
+import {
   StoryboardCanvas,
   ZSX_ELEMENT_DRAG_MIME,
   validateDropElementOnShot,
@@ -19,9 +25,19 @@ import type {
   TargetModelId,
 } from "@zsx/spec";
 import {
+  AGE_STAGE_PRESETS,
+  CAMERA_PATH_PRESETS,
+  Stage3DViewport,
+  clampVrmBodyParams,
+  exportControlPack,
+  type StageActor,
+  type StageExportResult,
+} from "@zsx/stage3d";
+import {
   TimelinePlayer,
   clampClipDuration,
   clampKeyframeOffset,
+  findActiveClipAtTime,
   getDurationRuleForModel,
   getTotalDurationSec,
   type TimelineClip,
@@ -30,12 +46,15 @@ import {
 } from "@zsx/timeline";
 import { DimensionBadge, GuardrailBadge } from "@zsx/ui";
 import {
+  Box,
   Check,
   ChevronLeft,
   ChevronRight,
+  Columns2,
   Film,
   FolderPlus,
   GripVertical,
+  LayoutGrid,
   Lock,
   Plus,
   Save,
@@ -53,6 +72,8 @@ import {
 } from "../store/local-project-store.js";
 import { CompilerPanel } from "./CompilerPanel.js";
 
+export type StudioStageMode = "canvas2d" | "stage3d" | "split";
+
 export interface StudioViewProps {
   readonly locale?: Locale | undefined;
   readonly messages?: WebMessages | undefined;
@@ -63,6 +84,7 @@ export interface StudioViewProps {
   readonly onSelectShot?: ((shotId: string | null) => void) | undefined;
   readonly projectStore?: LocalProjectStore | undefined;
   readonly colorMode?: "light" | "dark" | undefined;
+  readonly initialStageMode?: StudioStageMode | undefined;
 }
 
 const ASPECT_RATIO_OPTIONS = ["16:9", "9:16", "1:1", "21:9", "4:3", "3:4", "adaptive"] as const;
@@ -220,9 +242,87 @@ function deriveCanvasEdges(project: Project): CanvasEdgeRecord[] {
   return edges;
 }
 
+function deriveStageActorsForShot(
+  project: Project,
+  shot: Shot | null,
+  locale: Locale,
+): StageActor[] {
+  const packIds = shot?.characterPackIds ?? [];
+  const matchedChars =
+    packIds.length > 0
+      ? project.characters.filter((c) => packIds.includes(c.id))
+      : project.characters;
+  const sourceChars = matchedChars.length > 0 ? matchedChars : project.characters;
+
+  if (sourceChars.length === 0) {
+    return [
+      {
+        id: "actor-default",
+        name: locale === "en-US" ? "Lead Actor" : "主角替身",
+        vrmUrl: "",
+        bodyParams: clampVrmBodyParams(AGE_STAGE_PRESETS.adult),
+        position: [0, 0, 0],
+        rotationYDeg: 0,
+        poseId: "idle",
+      },
+    ];
+  }
+
+  return sourceChars.map((char, idx) => {
+    const offset = idx === 0 ? 0 : idx % 2 === 1 ? idx * 0.65 : -idx * 0.65;
+    const vrmRef = char.refs.find((r) => r.kind === "vrm")?.uri;
+    const rawParams = char.vrmParams
+      ? {
+          ageStage: char.vrmParams.ageStage,
+          heightMeters: char.vrmParams.heightMeters,
+          ...(char.vrmParams.shoulderRatio !== undefined
+            ? { shoulderRatio: char.vrmParams.shoulderRatio }
+            : {}),
+          ...(char.vrmParams.bodyMassRatio !== undefined
+            ? { bodyMassRatio: char.vrmParams.bodyMassRatio }
+            : {}),
+          ...(char.vrmParams.vrmUrl !== undefined
+            ? { vrmUrl: char.vrmParams.vrmUrl }
+            : {}),
+        }
+      : AGE_STAGE_PRESETS.adult;
+    return {
+      id: char.id,
+      name: locale === "en-US" ? char.name.en : char.name.zh,
+      vrmUrl: char.vrmParams?.vrmUrl ?? vrmRef ?? "",
+      bodyParams: clampVrmBodyParams(rawParams),
+      position: [offset, 0, 0],
+      rotationYDeg: 0,
+      poseId: "idle",
+    };
+  });
+}
+
+function matchCameraPresetId(keyframes: readonly CameraKeyframe[]): string | undefined {
+  const matched = CAMERA_PATH_PRESETS.find(
+    (preset) =>
+      preset.keyframes.length === keyframes.length &&
+      preset.keyframes.every((kf, idx) => {
+        const other = keyframes[idx];
+        return (
+          other !== undefined &&
+          kf.timeSec === other.timeSec &&
+          kf.fovDeg === other.fovDeg &&
+          kf.position[0] === other.position[0] &&
+          kf.position[1] === other.position[1] &&
+          kf.position[2] === other.position[2] &&
+          kf.target[0] === other.target[0] &&
+          kf.target[1] === other.target[1] &&
+          kf.target[2] === other.target[2]
+        );
+      }),
+  );
+  return matched?.id;
+}
+
 /**
- * ZhongShengXiang v0.2 Storyboard Studio integrating `@zsx/canvas`, `@zsx/timeline`,
- * `@zsx/compiler`, and `LocalProjectStore` persistence.
+ * ZhongShengXiang v0.3 Storyboard Studio integrating `@zsx/canvas`, `@zsx/stage3d`,
+ * `@zsx/camera`, `@zsx/timeline`, `@zsx/compiler`, and `LocalProjectStore`.
  */
 export function StudioView({
   locale = "zh-CN",
@@ -234,6 +334,7 @@ export function StudioView({
   onSelectShot,
   projectStore: providedStore,
   colorMode = "dark",
+  initialStageMode = "canvas2d",
 }: StudioViewProps) {
   const messages = providedMessages ?? WEB_MESSAGES[locale];
   const fallbackRegistry = useMemo(
@@ -318,11 +419,14 @@ export function StudioView({
     });
   }, [project.shots, sharedAssets]);
 
+  const [stageMode, setStageMode] = useState<StudioStageMode>(initialStageMode);
+  const [stageActorsByShot, setStageActorsByShot] = useState<Record<string, StageActor[]>>({});
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [elementSearch, setElementSearch] = useState("");
   const [dropAlert, setDropAlert] = useState<CanvasGuardrailAlert | null>(null);
   const [durationWarnings, setDurationWarnings] = useState<CompileWarning[]>([]);
   const [saveToast, setSaveToast] = useState<string | null>(null);
+  const [cameraSyncToast, setCameraSyncToast] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
   const [currentTimeSec, setCurrentTimeSec] = useState(0);
@@ -335,6 +439,14 @@ export function StudioView({
     const timer = window.setTimeout(() => setSaveToast(null), 2400);
     return () => window.clearTimeout(timer);
   }, [saveToast]);
+
+  useEffect(() => {
+    if (!cameraSyncToast) {
+      return;
+    }
+    const timer = window.setTimeout(() => setCameraSyncToast(null), 2800);
+    return () => window.clearTimeout(timer);
+  }, [cameraSyncToast]);
 
   const selectedShot = useMemo(
     () => project.shots.find((s) => s.id === selectedShotId) ?? null,
@@ -762,6 +874,8 @@ export function StudioView({
     const fresh = createDefaultStudioProject();
     setDurationWarnings([]);
     setDropAlert(null);
+    setCameraSyncToast(null);
+    setStageActorsByShot({});
     setCurrentTimeSec(0);
     setIsPlaying(false);
     setSharedAssets(deriveSharedAssets(fresh, locale));
@@ -769,6 +883,232 @@ export function StudioView({
     updateProject(fresh);
     handleSelectShot(fresh.shots[0]?.id ?? null);
   }, [handleSelectShot, locale, updateProject]);
+
+  const activeClipInfo = useMemo(
+    () => findActiveClipAtTime(timelineClips, currentTimeSec),
+    [currentTimeSec, timelineClips],
+  );
+
+  const stageActors = useMemo<StageActor[]>(() => {
+    if (selectedShot && stageActorsByShot[selectedShot.id]) {
+      return stageActorsByShot[selectedShot.id]!;
+    }
+    return deriveStageActorsForShot(project, selectedShot, locale);
+  }, [locale, project, selectedShot, stageActorsByShot]);
+
+  const activeCameraPath = useMemo<readonly CameraKeyframe[]>(() => {
+    if (selectedShot?.cameraPath?.keyframes && selectedShot.cameraPath.keyframes.length > 0) {
+      return selectedShot.cameraPath.keyframes.map((kf) => ({
+        timeSec: kf.timeSec,
+        position: [...kf.position] as [number, number, number],
+        target: [...kf.target] as [number, number, number],
+        fovDeg: kf.fovDeg,
+        ...(kf.rollDeg !== undefined ? { rollDeg: kf.rollDeg } : {}),
+      }));
+    }
+    return CAMERA_PATH_PRESETS[0]!.keyframes;
+  }, [selectedShot?.cameraPath]);
+
+  const matchedPresetId = useMemo(
+    () => matchCameraPresetId(activeCameraPath),
+    [activeCameraPath],
+  );
+
+  const stagePreviewTimeSec = useMemo(() => {
+    if (!selectedShot || activeCameraPath.length < 2) {
+      return 0;
+    }
+    const localOffsetSec =
+      activeClipInfo && activeClipInfo.clip.shotId === selectedShot.id
+        ? activeClipInfo.localOffsetSec
+        : 0;
+    const sorted = [...activeCameraPath].sort((a, b) => a.timeSec - b.timeSec);
+    const startSec = sorted[0]?.timeSec ?? 0;
+    const endSec = sorted[sorted.length - 1]?.timeSec ?? startSec;
+    const pathSpanSec = Math.max(0, endSec - startSec);
+    if (pathSpanSec <= 0 || selectedShot.durationSec <= 0) {
+      return startSec;
+    }
+    const ratio = Math.max(0, Math.min(1, localOffsetSec / selectedShot.durationSec));
+    return Number((startSec + ratio * pathSpanSec).toFixed(3));
+  }, [activeCameraPath, activeClipInfo, selectedShot]);
+
+  const handleStageActorsChange = useCallback(
+    (nextActors: StageActor[]) => {
+      if (!selectedShot) {
+        return;
+      }
+      setStageActorsByShot((prev) => ({
+        ...prev,
+        [selectedShot.id]: nextActors,
+      }));
+    },
+    [selectedShot],
+  );
+
+  const handleCameraPathChange = useCallback(
+    (nextKeyframes: CameraKeyframe[]) => {
+      if (!selectedShot || nextKeyframes.length === 0) {
+        return;
+      }
+      updateSelectedShot((shot) => ({
+        ...shot,
+        cameraPath: {
+          ...(shot.cameraPath?.interpolation !== undefined
+            ? { interpolation: shot.cameraPath.interpolation }
+            : {}),
+          ...(shot.cameraPath?.closed !== undefined
+            ? { closed: shot.cameraPath.closed }
+            : {}),
+          keyframes: nextKeyframes.map((kf) => ({
+            timeSec: kf.timeSec,
+            position: [...kf.position] as [number, number, number],
+            target: [...kf.target] as [number, number, number],
+            fovDeg: kf.fovDeg,
+            ...(kf.rollDeg !== undefined ? { rollDeg: kf.rollDeg } : {}),
+          })),
+        },
+      }));
+    },
+    [selectedShot, updateSelectedShot],
+  );
+
+  const handleApplyCameraElements = useCallback(
+    (analysis: CameraAnalysisResult) => {
+      if (!selectedShot) {
+        return;
+      }
+      const filterValidCameraIds = (
+        ids: readonly (string | undefined)[],
+        prefix: string,
+      ): ElementId[] => {
+        const out: ElementId[] = [];
+        for (const rawId of ids) {
+          if (!rawId || !rawId.startsWith(prefix)) {
+            continue;
+          }
+          if (!REGISTERED_CAMERA_D3_IDS.has(rawId) || !registry.getElement(rawId)) {
+            continue;
+          }
+          if (!out.includes(rawId as ElementId)) {
+            out.push(rawId as ElementId);
+          }
+        }
+        return out;
+      };
+
+      const categoryGroups: Array<{
+        readonly prefix: string;
+        readonly candidates: readonly ElementId[];
+      }> = [
+        {
+          prefix: "D3.MOVE.",
+          candidates: filterValidCameraIds(analysis.moveElementIds, "D3.MOVE."),
+        },
+        {
+          prefix: "D3.SHOT.",
+          candidates: filterValidCameraIds([analysis.shotSizeElementId], "D3.SHOT."),
+        },
+        {
+          prefix: "D3.ANGLE.",
+          candidates: filterValidCameraIds([analysis.angleElementId], "D3.ANGLE."),
+        },
+      ];
+
+      // Strip categories we are about to replace so mutually exclusive moves (e.g. push_in -> pull_out) validate cleanly
+      const replaceablePrefixes = categoryGroups
+        .filter((g) => g.candidates.length > 0)
+        .map((g) => g.prefix);
+
+      let workingElements: ElementId[] = selectedShot.elements.filter(
+        (elId) => !replaceablePrefixes.some((p) => elId.startsWith(p)),
+      );
+      const acceptedByPrefix = new Map<string, ElementId[]>();
+      let firstBlocked: CanvasGuardrailAlert | null = null;
+
+      for (const group of categoryGroups) {
+        const accepted: ElementId[] = [];
+        for (const candidateId of group.candidates) {
+          const probeShot: Shot = {
+            ...selectedShot,
+            elements: [...workingElements],
+          };
+          const verdict = validateDropElementOnShot(candidateId, probeShot, registry);
+          if (verdict.allowed) {
+            accepted.push(candidateId);
+            if (!workingElements.includes(candidateId)) {
+              workingElements = [...workingElements, candidateId];
+            }
+          } else if (!firstBlocked) {
+            firstBlocked = {
+              ruleId: verdict.ruleId ?? "GUARDRAIL_BLOCKED",
+              message: verdict.reason ?? "Blocked by guardrail.",
+            };
+          }
+        }
+        acceptedByPrefix.set(group.prefix, accepted);
+      }
+
+      if (firstBlocked) {
+        setDropAlert(firstBlocked);
+      } else {
+        setDropAlert(null);
+      }
+
+      // Preserve existing elements for any category whose candidates were all blocked
+      const finalPrefixesToStrip = categoryGroups
+        .filter((g) => (acceptedByPrefix.get(g.prefix)?.length ?? 0) > 0)
+        .map((g) => g.prefix);
+
+      const appliedIds: ElementId[] = [];
+      for (const group of categoryGroups) {
+        for (const id of acceptedByPrefix.get(group.prefix) ?? []) {
+          if (!appliedIds.includes(id)) {
+            appliedIds.push(id);
+          }
+        }
+      }
+
+      if (appliedIds.length === 0) {
+        if (!firstBlocked) {
+          setCameraSyncToast(messages.studioCameraSyncNoNewNotice);
+        }
+        return;
+      }
+
+      const nextElements: ElementId[] = selectedShot.elements.filter(
+        (elId) => !finalPrefixesToStrip.some((p) => elId.startsWith(p)),
+      );
+      for (const id of appliedIds) {
+        if (!nextElements.includes(id)) {
+          nextElements.push(id);
+        }
+      }
+
+      updateSelectedShot((shot) => ({
+        ...shot,
+        elements: nextElements,
+      }));
+      setCameraSyncToast(
+        messages.studioCameraSyncNotice(getShotTitle(selectedShot, locale), appliedIds),
+      );
+    },
+    [locale, messages, registry, selectedShot, updateSelectedShot],
+  );
+
+  const handleExportControlPack = useCallback(
+    async (spec: ControlPackExportSpec): Promise<StageExportResult> => {
+      const result = await exportControlPack(stageActors, activeCameraPath, spec);
+      setCameraSyncToast(
+        messages.studioControlPackExportedNotice(
+          result.manifest.width,
+          result.manifest.height,
+        ),
+      );
+      return result;
+    },
+    [activeCameraPath, messages, stageActors],
+  );
 
   const handleSaveProject = useCallback(async () => {
     setIsSaving(true);
@@ -807,7 +1147,68 @@ export function StudioView({
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {/* v0.3 2D/3D/Split Stage Mode Switcher */}
+          <nav
+            aria-label={messages.studioD3SyncLabel}
+            className="inline-flex items-center rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-muted)] p-0.5"
+          >
+            <button
+              type="button"
+              data-testid="studio-mode-canvas2d"
+              aria-pressed={stageMode === "canvas2d"}
+              onClick={() => setStageMode("canvas2d")}
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors ${
+                stageMode === "canvas2d"
+                  ? "bg-[var(--zsx-bg-panel)] text-[var(--zsx-text-primary)] shadow-xs"
+                  : "text-[var(--zsx-text-secondary)] hover:text-[var(--zsx-text-primary)]"
+              }`}
+            >
+              <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{messages.studioStageMode2D}</span>
+            </button>
+            <button
+              type="button"
+              data-testid="studio-mode-stage3d"
+              aria-pressed={stageMode === "stage3d"}
+              onClick={() => setStageMode("stage3d")}
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors ${
+                stageMode === "stage3d"
+                  ? "bg-[var(--zsx-bg-panel)] text-[var(--zsx-text-primary)] shadow-xs"
+                  : "text-[var(--zsx-text-secondary)] hover:text-[var(--zsx-text-primary)]"
+              }`}
+            >
+              <Box className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{messages.studioStageMode3D}</span>
+            </button>
+            <button
+              type="button"
+              data-testid="studio-mode-split"
+              aria-pressed={stageMode === "split"}
+              onClick={() => setStageMode("split")}
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors ${
+                stageMode === "split"
+                  ? "bg-[var(--zsx-bg-panel)] text-[var(--zsx-text-primary)] shadow-xs"
+                  : "text-[var(--zsx-text-secondary)] hover:text-[var(--zsx-text-primary)]"
+              }`}
+            >
+              <Columns2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{messages.studioStageModeSplit}</span>
+            </button>
+          </nav>
+
+          {cameraSyncToast && (
+            <div
+              role="status"
+              data-testid="studio-camera-sync-toast"
+              className="inline-flex max-w-[320px] items-center gap-1 truncate rounded-md border border-[var(--zsx-dim-d3)] bg-[var(--zsx-bg-elevated)] px-2 py-1 text-xs font-medium text-[var(--zsx-dim-d3)]"
+              title={cameraSyncToast}
+            >
+              <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">{cameraSyncToast}</span>
+            </div>
+          )}
+
           {saveToast && (
             <div
               role="status"
@@ -982,33 +1383,127 @@ export function StudioView({
           </aside>
         )}
 
-        {/* Center Storyboard Canvas */}
-        <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
-          <StoryboardCanvas
-            projectId={project.id}
-            shots={project.shots}
-            sharedAssets={sharedAssets}
-            edges={canvasEdges}
-            selectedShotId={selectedShotId}
-            registry={registry}
-            locale={locale}
-            colorMode={colorMode}
-            onSelectShot={handleSelectShot}
-            onShotsChange={(nextShots) => {
-              updateProject((prev) => ({
-                ...prev,
-                shots: nextShots,
-              }));
-            }}
-            onSharedAssetsChange={setSharedAssets}
-            onEdgesChange={setCanvasEdges}
-            onAddElementToShot={() => {
-              setDropAlert(null);
-            }}
-            onGuardrailBlocked={(issue) => {
-              setDropAlert(issue);
-            }}
-          />
+        {/* Center Storyboard Canvas / 3D Director Stage / Split View */}
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          {stageMode === "canvas2d" && (
+            <div className="relative min-h-0 flex-1 overflow-hidden">
+              <StoryboardCanvas
+                projectId={project.id}
+                shots={project.shots}
+                sharedAssets={sharedAssets}
+                edges={canvasEdges}
+                selectedShotId={selectedShotId}
+                registry={registry}
+                locale={locale}
+                colorMode={colorMode}
+                onSelectShot={handleSelectShot}
+                onShotsChange={(nextShots) => {
+                  updateProject((prev) => ({
+                    ...prev,
+                    shots: nextShots,
+                  }));
+                }}
+                onSharedAssetsChange={setSharedAssets}
+                onEdgesChange={setCanvasEdges}
+                onAddElementToShot={() => {
+                  setDropAlert(null);
+                }}
+                onGuardrailBlocked={(issue) => {
+                  setDropAlert(issue);
+                }}
+              />
+            </div>
+          )}
+
+          {stageMode === "stage3d" && (
+            <div
+              data-testid="studio-stage3d-pane"
+              className="zsx-scroll min-h-0 flex-1 overflow-y-auto p-3"
+            >
+              {selectedShot ? (
+                <Stage3DViewport
+                  key={`${selectedShot.id}:${selectedShot.specs.aspect_ratio ?? "16:9"}`}
+                  actors={stageActors}
+                  cameraPath={activeCameraPath}
+                  previewTimeSec={stagePreviewTimeSec}
+                  aspectRatio={selectedShot.specs.aspect_ratio}
+                  locale={locale === "zh-CN" ? "zh" : "en"}
+                  selectedPresetId={matchedPresetId}
+                  onActorsChange={handleStageActorsChange}
+                  onCameraPathChange={handleCameraPathChange}
+                  onApplyCameraElements={handleApplyCameraElements}
+                  onExportControlPack={handleExportControlPack}
+                />
+              ) : (
+                <div className="flex h-full min-h-[240px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-6 text-center">
+                  <Box className="h-6 w-6 text-[var(--zsx-text-muted)]" aria-hidden="true" />
+                  <p className="text-xs text-[var(--zsx-text-secondary)]">
+                    {messages.studioStageSelectShotHint}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
+          {stageMode === "split" && (
+            <div
+              data-testid="studio-split-pane"
+              className="grid min-h-0 flex-1 grid-rows-2 gap-2 overflow-hidden p-2"
+            >
+              <div className="relative min-h-0 overflow-hidden rounded-xl border border-[var(--zsx-border-subtle)]">
+                <StoryboardCanvas
+                  projectId={project.id}
+                  shots={project.shots}
+                  sharedAssets={sharedAssets}
+                  edges={canvasEdges}
+                  selectedShotId={selectedShotId}
+                  registry={registry}
+                  locale={locale}
+                  colorMode={colorMode}
+                  onSelectShot={handleSelectShot}
+                  onShotsChange={(nextShots) => {
+                    updateProject((prev) => ({
+                      ...prev,
+                      shots: nextShots,
+                    }));
+                  }}
+                  onSharedAssetsChange={setSharedAssets}
+                  onEdgesChange={setCanvasEdges}
+                  onAddElementToShot={() => {
+                    setDropAlert(null);
+                  }}
+                  onGuardrailBlocked={(issue) => {
+                    setDropAlert(issue);
+                  }}
+                />
+              </div>
+
+              <div className="zsx-scroll min-h-0 overflow-y-auto">
+                {selectedShot ? (
+                  <Stage3DViewport
+                    key={`${selectedShot.id}:${selectedShot.specs.aspect_ratio ?? "16:9"}`}
+                    actors={stageActors}
+                    cameraPath={activeCameraPath}
+                    previewTimeSec={stagePreviewTimeSec}
+                    aspectRatio={selectedShot.specs.aspect_ratio}
+                    locale={locale === "zh-CN" ? "zh" : "en"}
+                    selectedPresetId={matchedPresetId}
+                    onActorsChange={handleStageActorsChange}
+                    onCameraPathChange={handleCameraPathChange}
+                    onApplyCameraElements={handleApplyCameraElements}
+                    onExportControlPack={handleExportControlPack}
+                  />
+                ) : (
+                  <div className="flex h-full min-h-[180px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-4 text-center">
+                    <Box className="h-5 w-5 text-[var(--zsx-text-muted)]" aria-hidden="true" />
+                    <p className="text-xs text-[var(--zsx-text-secondary)]">
+                      {messages.studioStageSelectShotHint}
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Right Shot Inspector (360px) */}
