@@ -1,0 +1,699 @@
+import type { LexiconRegistry } from "@zsx/lexicon";
+import type { Shot } from "@zsx/spec";
+import { GuardrailBadge } from "@zsx/ui";
+import {
+  Background,
+  BackgroundVariant,
+  Controls,
+  MiniMap,
+  Panel,
+  ReactFlow,
+  ReactFlowProvider,
+  type ColorMode,
+  type Connection,
+  type Edge,
+  type IsValidConnection,
+  type NodeChange,
+  type EdgeChange,
+} from "@xyflow/react";
+import { ImagePlus, LayoutGrid, Plus, UserPlus, X } from "lucide-react";
+import { useCallback, useMemo, useRef, type CSSProperties } from "react";
+import {
+  CANVAS_PORT_TYPES,
+  validateCanvasConnection,
+  type CanvasPortType,
+  type StoryboardNodeData,
+  type StoryboardNodeKind,
+} from "../rules.js";
+import {
+  createStoryboardStore,
+  useStoryboardStore,
+  type CanvasEdgeRecord,
+  type CanvasGuardrailAlert,
+  type CanvasPosition,
+  type SharedCanvasAsset,
+  type StoryboardStoreApi,
+} from "../store.js";
+import {
+  STORYBOARD_NODE_TYPES,
+  StoryboardNodeContext,
+  type StoryboardFlowNode,
+} from "./StoryboardNodes.js";
+
+export interface StoryboardCanvasProps {
+  readonly projectId: string;
+  readonly shots?: readonly Shot[] | undefined;
+  readonly sharedAssets?: readonly SharedCanvasAsset[] | undefined;
+  readonly edges?: readonly CanvasEdgeRecord[] | undefined;
+  readonly selectedShotId?: string | null | undefined;
+  readonly registry?: LexiconRegistry | undefined;
+  readonly store?: StoryboardStoreApi | undefined;
+  readonly locale?: "zh-CN" | "en-US" | undefined;
+  readonly readOnly?: boolean | undefined;
+  readonly colorMode?: ColorMode | undefined;
+  readonly className?: string | undefined;
+  readonly onSelectShot?: ((shotId: string | null) => void) | undefined;
+  readonly onShotsChange?: ((shots: Shot[]) => void) | undefined;
+  readonly onSharedAssetsChange?: ((assets: SharedCanvasAsset[]) => void) | undefined;
+  readonly onEdgesChange?: ((edges: CanvasEdgeRecord[]) => void) | undefined;
+  readonly onAddElementToShot?: ((shotId: string, elementId: string) => void) | undefined;
+  readonly onGuardrailBlocked?: ((issue: CanvasGuardrailAlert) => void) | undefined;
+}
+
+const PORT_STROKE_VAR: Record<CanvasPortType, string> = {
+  subject: "var(--zsx-dim-d1)",
+  world: "var(--zsx-dim-d2)",
+  style: "var(--zsx-dim-d3)",
+  canonical_prompt: "var(--zsx-dim-d3)",
+  sound: "var(--zsx-dim-snd)",
+  first_frame: "var(--zsx-accent)",
+  last_frame: "var(--zsx-accent)",
+  ref_image: "var(--zsx-accent)",
+};
+
+function isCanvasPortType(value: string | null | undefined): value is CanvasPortType {
+  return typeof value === "string" && (CANVAS_PORT_TYPES as readonly string[]).includes(value);
+}
+
+function getShotTitle(shot: Shot, locale: "zh-CN" | "en-US"): string {
+  if (!shot.name) {
+    return shot.id;
+  }
+  if (typeof shot.name === "string") {
+    return shot.name;
+  }
+  return locale === "en-US" ? shot.name.en : shot.name.zh;
+}
+
+function nextUniqueId(prefix: string, existingIds: ReadonlySet<string>): string {
+  let idx = existingIds.size + 1;
+  while (existingIds.has(`${prefix}-${idx}`)) {
+    idx += 1;
+  }
+  return `${prefix}-${idx}`;
+}
+
+function StoryboardCanvasInner({
+  projectId,
+  shots: controlledShots,
+  sharedAssets: controlledAssets,
+  edges: controlledEdges,
+  selectedShotId: controlledSelectedShotId,
+  registry,
+  store,
+  locale = "zh-CN",
+  readOnly = false,
+  colorMode = "dark",
+  className,
+  onSelectShot,
+  onShotsChange,
+  onSharedAssetsChange,
+  onEdgesChange,
+  onAddElementToShot,
+  onGuardrailBlocked,
+}: StoryboardCanvasProps) {
+  const fallbackStoreRef = useRef<StoryboardStoreApi | null>(null);
+  if (!fallbackStoreRef.current) {
+    fallbackStoreRef.current = createStoryboardStore({
+      shots: controlledShots ?? [],
+      sharedAssets: controlledAssets ?? [],
+      edges: controlledEdges ?? [],
+      selectedShotId: controlledSelectedShotId ?? null,
+    });
+  }
+  const activeStore = store ?? fallbackStoreRef.current;
+
+  const storeShots = useStoryboardStore(activeStore, (s) => s.shots);
+  const storeAssets = useStoryboardStore(activeStore, (s) => s.sharedAssets);
+  const storeEdges = useStoryboardStore(activeStore, (s) => s.edges);
+  const storeShotPositions = useStoryboardStore(activeStore, (s) => s.shotPositions);
+  const storeSelectedShotId = useStoryboardStore(activeStore, (s) => s.selectedShotId);
+  const lastAlert = useStoryboardStore(activeStore, (s) => s.lastAlert);
+
+  const activeShots = controlledShots ?? storeShots;
+  const activeAssets = controlledAssets ?? storeAssets;
+  const activeEdges = controlledEdges ?? storeEdges;
+  const activeSelectedShotId =
+    controlledSelectedShotId !== undefined ? controlledSelectedShotId : storeSelectedShotId;
+
+  const assetPositionsRef = useRef<Record<string, CanvasPosition>>({});
+
+  const nodeKindMap = useMemo(() => {
+    const map = new Map<string, StoryboardNodeKind>();
+    for (const shot of activeShots) {
+      map.set(shot.id, "shot");
+    }
+    for (const asset of activeAssets) {
+      map.set(asset.id, asset.kind);
+    }
+    return map;
+  }, [activeShots, activeAssets]);
+
+  const flowNodes = useMemo<StoryboardFlowNode[]>(() => {
+    const assetNodes: StoryboardFlowNode[] = activeAssets.map((asset, index) => {
+      const overridePos = assetPositionsRef.current[asset.id];
+      const position = overridePos ?? asset.position ?? { x: 48, y: 60 + index * 180 };
+      const data: StoryboardNodeData = {
+        id: asset.id,
+        kind: asset.kind,
+        label: asset.label,
+        ...(asset.elementIds !== undefined ? { elementIds: asset.elementIds } : {}),
+        ...(asset.recipeId !== undefined ? { recipeId: asset.recipeId } : {}),
+        ...(asset.imageUri !== undefined ? { imageUrl: asset.imageUri } : {}),
+      };
+      return {
+        id: asset.id,
+        type: asset.kind,
+        position,
+        initialWidth: 220,
+        initialHeight: 120,
+        data,
+      };
+    });
+
+    const shotNodes: StoryboardFlowNode[] = activeShots.map((shot, index) => {
+      const position = storeShotPositions[shot.id] ?? {
+        x: 420 + (index % 2) * 380,
+        y: 60 + Math.floor(index / 2) * 260,
+      };
+      const data: StoryboardNodeData = {
+        id: shot.id,
+        kind: "shot",
+        label: getShotTitle(shot, locale),
+        shot,
+        elementIds: shot.elements,
+        ...(shot.recipeId !== undefined ? { recipeId: shot.recipeId } : {}),
+      };
+      return {
+        id: shot.id,
+        type: "shot",
+        position,
+        selected: shot.id === activeSelectedShotId,
+        initialWidth: 300,
+        initialHeight: 224,
+        data,
+      };
+    });
+
+    return [...assetNodes, ...shotNodes];
+  }, [activeAssets, activeShots, activeSelectedShotId, locale, storeShotPositions]);
+
+  const flowEdges = useMemo<Edge[]>(() => {
+    return activeEdges.map((edge) => {
+      const stroke = PORT_STROKE_VAR[edge.portType] ?? "var(--zsx-accent)";
+      return {
+        id: edge.id,
+        source: edge.source,
+        target: edge.target,
+        sourceHandle: edge.sourceHandle ?? "source",
+        targetHandle: edge.targetHandle ?? edge.portType,
+        label: edge.portType,
+        style: { stroke, strokeWidth: 1.75 },
+        labelStyle: { fill: "var(--zsx-text-secondary)", fontSize: 10 },
+        labelBgStyle: { fill: "var(--zsx-bg-panel)" },
+      };
+    });
+  }, [activeEdges]);
+
+  const handleDropElement = useCallback(
+    (shotId: string, elementId: string) => {
+      if (readOnly || !registry) {
+        return;
+      }
+      const targetShot = activeShots.find((s) => s.id === shotId);
+      if (!targetShot) {
+        return;
+      }
+
+      if (controlledShots === undefined) {
+        const verdict = activeStore.getState().addElementToShot(shotId, elementId, registry);
+        if (!verdict.allowed) {
+          onGuardrailBlocked?.({
+            ruleId: verdict.ruleId ?? "GUARDRAIL_BLOCKED",
+            message: verdict.reason ?? "Blocked by guardrail.",
+          });
+          return;
+        }
+        onAddElementToShot?.(shotId, elementId);
+        onShotsChange?.(activeStore.getState().shots);
+        return;
+      }
+
+      // Controlled shots mode: sync into temp store check via rule validator directly
+      const checkStore = createStoryboardStore({ shots: activeShots });
+      const verdict = checkStore.getState().addElementToShot(shotId, elementId, registry);
+      if (!verdict.allowed) {
+        const alert: CanvasGuardrailAlert = {
+          ruleId: verdict.ruleId ?? "GUARDRAIL_BLOCKED",
+          message: verdict.reason ?? "Blocked by guardrail.",
+        };
+        activeStore.setState({ lastAlert: alert });
+        onGuardrailBlocked?.(alert);
+        return;
+      }
+
+      activeStore.getState().clearAlert();
+      onAddElementToShot?.(shotId, elementId);
+      onShotsChange?.(checkStore.getState().shots);
+    },
+    [
+      activeShots,
+      activeStore,
+      controlledShots,
+      onAddElementToShot,
+      onGuardrailBlocked,
+      onShotsChange,
+      readOnly,
+      registry,
+    ],
+  );
+
+  const handleRemoveElement = useCallback(
+    (shotId: string, elementId: string) => {
+      if (readOnly) {
+        return;
+      }
+      if (controlledShots === undefined) {
+        activeStore.getState().removeElementFromShot(shotId, elementId);
+        onShotsChange?.(activeStore.getState().shots);
+        return;
+      }
+      const nextShots = activeShots.map((shot) =>
+        shot.id === shotId
+          ? { ...shot, elements: shot.elements.filter((id) => id !== elementId) }
+          : shot,
+      );
+      onShotsChange?.(nextShots);
+    },
+    [activeShots, activeStore, controlledShots, onShotsChange, readOnly],
+  );
+
+  const isValidConnection = useCallback<IsValidConnection>(
+    (connection) => {
+      const sourceKind = nodeKindMap.get(connection.source);
+      const targetKind = nodeKindMap.get(connection.target);
+      if (!sourceKind || !targetKind || !isCanvasPortType(connection.targetHandle)) {
+        return false;
+      }
+      const verdict = validateCanvasConnection({
+        sourceId: connection.source,
+        sourceKind,
+        targetId: connection.target,
+        targetKind,
+        portType: connection.targetHandle,
+        existingEdges: activeEdges.map((e) => ({
+          source: e.source,
+          target: e.target,
+          targetHandle: e.targetHandle ?? e.portType,
+        })),
+      });
+      return verdict.valid;
+    },
+    [activeEdges, nodeKindMap],
+  );
+
+  const handleConnect = useCallback(
+    (connection: Connection) => {
+      if (readOnly) {
+        return;
+      }
+      const sourceKind = nodeKindMap.get(connection.source);
+      const targetKind = nodeKindMap.get(connection.target);
+      const portType = connection.targetHandle;
+
+      if (!sourceKind || !targetKind || !isCanvasPortType(portType)) {
+        const alert: CanvasGuardrailAlert = {
+          ruleId: "INVALID_CANVAS_CONNECTION",
+          message: `Invalid connection port "${String(portType)}" from "${connection.source}" to "${connection.target}".`,
+        };
+        activeStore.setState({ lastAlert: alert });
+        onGuardrailBlocked?.(alert);
+        return;
+      }
+
+      const verdict = validateCanvasConnection({
+        sourceId: connection.source,
+        sourceKind,
+        targetId: connection.target,
+        targetKind,
+        portType,
+        existingEdges: activeEdges.map((e) => ({
+          source: e.source,
+          target: e.target,
+          targetHandle: e.targetHandle ?? e.portType,
+        })),
+      });
+
+      if (!verdict.valid) {
+        const alert: CanvasGuardrailAlert = {
+          ruleId: "INVALID_CANVAS_CONNECTION",
+          message: verdict.reason ?? "Invalid connection.",
+        };
+        activeStore.setState({ lastAlert: alert });
+        onGuardrailBlocked?.(alert);
+        return;
+      }
+
+      const nextEdge: CanvasEdgeRecord = {
+        id: `edge:${connection.source}->${connection.target}:${portType}`,
+        source: connection.source,
+        target: connection.target,
+        portType,
+        ...(connection.sourceHandle ? { sourceHandle: connection.sourceHandle } : {}),
+        targetHandle: portType,
+      };
+
+      activeStore.getState().clearAlert();
+      if (controlledEdges === undefined) {
+        activeStore.setState((s) => ({ edges: [...s.edges, nextEdge] }));
+        onEdgesChange?.(activeStore.getState().edges);
+      } else {
+        onEdgesChange?.([...activeEdges, nextEdge]);
+      }
+    },
+    [
+      activeEdges,
+      activeStore,
+      controlledEdges,
+      nodeKindMap,
+      onEdgesChange,
+      onGuardrailBlocked,
+      readOnly,
+    ],
+  );
+
+  const handleNodesChange = useCallback(
+    (changes: NodeChange<StoryboardFlowNode>[]) => {
+      for (const change of changes) {
+        if (change.type === "position" && change.position) {
+          const kind = nodeKindMap.get(change.id);
+          if (kind === "shot") {
+            activeStore.getState().setShotPosition(change.id, change.position);
+          } else if (kind) {
+            assetPositionsRef.current[change.id] = change.position;
+            if (controlledAssets === undefined) {
+              activeStore.getState().setAssetPosition(change.id, change.position);
+            } else {
+              const nextAssets = activeAssets.map((a) =>
+                a.id === change.id ? { ...a, position: change.position! } : a,
+              );
+              onSharedAssetsChange?.(nextAssets);
+            }
+          }
+        }
+      }
+    },
+    [activeAssets, activeStore, controlledAssets, nodeKindMap, onSharedAssetsChange],
+  );
+
+  const handleEdgesChange = useCallback(
+    (changes: EdgeChange[]) => {
+      if (readOnly) {
+        return;
+      }
+      const removedIds = new Set<string>();
+      for (const change of changes) {
+        if (change.type === "remove") {
+          removedIds.add(change.id);
+        }
+      }
+      if (removedIds.size === 0) {
+        return;
+      }
+      if (controlledEdges === undefined) {
+        for (const edgeId of removedIds) {
+          activeStore.getState().removeEdge(edgeId);
+        }
+        onEdgesChange?.(activeStore.getState().edges);
+      } else {
+        onEdgesChange?.(activeEdges.filter((edge) => !removedIds.has(edge.id)));
+      }
+    },
+    [activeEdges, activeStore, controlledEdges, onEdgesChange, readOnly],
+  );
+
+  const handleAddShot = useCallback(() => {
+    if (readOnly) {
+      return;
+    }
+    const existingIds = new Set(activeShots.map((s) => s.id));
+    const newId = nextUniqueId("shot", existingIds);
+    const index = activeShots.length;
+    const newShot: Shot = {
+      id: newId,
+      name: {
+        zh: `镜头 ${index + 1}`,
+        en: `Shot ${index + 1}`,
+      },
+      elements: [],
+      specs: {
+        input_mode: "t2v",
+        aspect_ratio: "16:9",
+        duration_and_fps: { duration_sec: 5 },
+      },
+      durationSec: 5,
+      targetModel: "kling",
+      keyframes: [],
+    };
+    const pos: CanvasPosition = {
+      x: 420 + (index % 2) * 380,
+      y: 60 + Math.floor(index / 2) * 260,
+    };
+
+    activeStore.getState().setShotPosition(newId, pos);
+    if (controlledShots === undefined) {
+      activeStore.getState().addShot(newShot, pos);
+      onShotsChange?.(activeStore.getState().shots);
+    } else {
+      onShotsChange?.([...activeShots, newShot]);
+    }
+    activeStore.getState().selectShot(newId);
+    onSelectShot?.(newId);
+  }, [activeShots, activeStore, controlledShots, onSelectShot, onShotsChange, readOnly]);
+
+  const handleAddAsset = useCallback(
+    (kind: "asset" | "image") => {
+      if (readOnly) {
+        return;
+      }
+      const existingIds = new Set(activeAssets.map((a) => a.id));
+      const prefix = kind === "asset" ? "pack" : "img";
+      const newId = nextUniqueId(prefix, existingIds);
+      const index = activeAssets.length;
+      const asset: SharedCanvasAsset = {
+        id: newId,
+        kind,
+        label:
+          kind === "asset"
+            ? locale === "en-US"
+              ? `Character Pack ${index + 1}`
+              : `角色资产包 ${index + 1}`
+            : locale === "en-US"
+              ? `Reference Frame ${index + 1}`
+              : `参考图 ${index + 1}`,
+        position: { x: 48, y: 60 + index * 180 },
+      };
+
+      if (controlledAssets === undefined) {
+        activeStore.getState().addSharedAsset(asset);
+        onSharedAssetsChange?.(activeStore.getState().sharedAssets);
+      } else {
+        onSharedAssetsChange?.([...activeAssets, asset]);
+      }
+    },
+    [activeAssets, activeStore, controlledAssets, locale, onSharedAssetsChange, readOnly],
+  );
+
+  const handleAutoLayout = useCallback(() => {
+    if (readOnly) {
+      return;
+    }
+    const nextPositions: Record<string, CanvasPosition> = {};
+    activeShots.forEach((shot, index) => {
+      const pos = {
+        x: 420 + (index % 2) * 380,
+        y: 60 + Math.floor(index / 2) * 260,
+      };
+      nextPositions[shot.id] = pos;
+      activeStore.getState().setShotPosition(shot.id, pos);
+    });
+
+    const nextAssets = activeAssets.map((asset, index) => {
+      const pos = { x: 48, y: 60 + index * 180 };
+      assetPositionsRef.current[asset.id] = pos;
+      return { ...asset, position: pos };
+    });
+
+    if (controlledAssets === undefined) {
+      for (const asset of nextAssets) {
+        activeStore.getState().setAssetPosition(asset.id, asset.position);
+      }
+    } else {
+      onSharedAssetsChange?.(nextAssets);
+    }
+  }, [activeAssets, activeShots, activeStore, controlledAssets, onSharedAssetsChange, readOnly]);
+
+  const nodeContextValue = useMemo(
+    () => ({
+      locale,
+      readOnly,
+      registry,
+      onRemoveElement: handleRemoveElement,
+      onDropElement: handleDropElement,
+    }),
+    [handleDropElement, handleRemoveElement, locale, readOnly, registry],
+  );
+
+  const containerStyle: CSSProperties = {
+    width: "100%",
+    height: "100%",
+    minHeight: 420,
+    backgroundColor: "var(--zsx-bg-canvas)",
+  };
+
+  return (
+    <StoryboardNodeContext.Provider value={nodeContextValue}>
+      <div
+        data-project-id={projectId}
+        data-testid="storyboard-canvas"
+        style={containerStyle}
+        className={className}
+      >
+        <ReactFlow
+          nodes={flowNodes}
+          edges={flowEdges}
+          nodeTypes={STORYBOARD_NODE_TYPES}
+          colorMode={colorMode}
+          isValidConnection={isValidConnection}
+          onConnect={handleConnect}
+          onNodesChange={handleNodesChange}
+          onEdgesChange={handleEdgesChange}
+          onNodeClick={(_event, node) => {
+            if (node.type === "shot") {
+              activeStore.getState().selectShot(node.id);
+              onSelectShot?.(node.id);
+            }
+          }}
+          onPaneClick={() => {
+            activeStore.getState().selectShot(null);
+            onSelectShot?.(null);
+          }}
+          nodesDraggable={!readOnly}
+          nodesConnectable={!readOnly}
+          elementsSelectable
+          defaultEdgeOptions={{
+            style: { stroke: "var(--zsx-accent)", strokeWidth: 1.75 },
+          }}
+          connectionLineStyle={{
+            stroke: "var(--zsx-accent)",
+            strokeWidth: 1.75,
+          }}
+          fitView
+        >
+          <Background
+            variant={BackgroundVariant.Dots}
+            color="var(--zsx-border-strong)"
+            bgColor="var(--zsx-bg-canvas)"
+            gap={20}
+            size={1}
+          />
+          <Controls
+            style={{
+              backgroundColor: "var(--zsx-bg-panel)",
+              borderColor: "var(--zsx-border-subtle)",
+              color: "var(--zsx-text-primary)",
+            }}
+          />
+          <MiniMap
+            bgColor="var(--zsx-bg-panel)"
+            maskColor="var(--zsx-bg-canvas)"
+            maskStrokeColor="var(--zsx-border-strong)"
+            nodeColor={(node) =>
+              node.type === "shot" ? "var(--zsx-accent)" : "var(--zsx-dim-d1)"
+            }
+            nodeStrokeColor="var(--zsx-border-subtle)"
+          />
+
+          <Panel position="top-left">
+            <div
+              style={{
+                backgroundColor: "var(--zsx-bg-panel)",
+                borderColor: "var(--zsx-border-subtle)",
+                color: "var(--zsx-text-primary)",
+              }}
+              className="flex flex-wrap items-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs shadow-sm"
+            >
+              <button
+                type="button"
+                disabled={readOnly}
+                onClick={handleAddShot}
+                className="inline-flex items-center gap-1 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-2 py-1 font-medium transition-colors hover:border-[var(--zsx-accent)] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Plus className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+                <span>{locale === "en-US" ? "Add Shot" : "新建镜头卡"}</span>
+              </button>
+              <button
+                type="button"
+                disabled={readOnly}
+                onClick={() => handleAddAsset("asset")}
+                className="inline-flex items-center gap-1 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-2 py-1 font-medium transition-colors hover:border-[var(--zsx-dim-d1)] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <UserPlus className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+                <span>{locale === "en-US" ? "Add Pack" : "新增角色包"}</span>
+              </button>
+              <button
+                type="button"
+                disabled={readOnly}
+                onClick={() => handleAddAsset("image")}
+                className="inline-flex items-center gap-1 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-2 py-1 font-medium transition-colors hover:border-[var(--zsx-accent)] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <ImagePlus className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+                <span>{locale === "en-US" ? "Add Image" : "新增参考图"}</span>
+              </button>
+              <button
+                type="button"
+                disabled={readOnly}
+                onClick={handleAutoLayout}
+                className="inline-flex items-center gap-1 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-2 py-1 font-medium transition-colors hover:border-[var(--zsx-border-strong)] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <LayoutGrid className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+                <span>{locale === "en-US" ? "Auto Layout" : "自动排布"}</span>
+              </button>
+            </div>
+          </Panel>
+
+          {lastAlert && (
+            <Panel position="top-right">
+              <div className="flex max-w-md items-start gap-1.5">
+                <GuardrailBadge
+                  mode="blocked"
+                  reason={`${lastAlert.ruleId}: ${lastAlert.message}`}
+                />
+                <button
+                  type="button"
+                  aria-label={locale === "en-US" ? "Dismiss alert" : "关闭拦截提示"}
+                  onClick={() => activeStore.getState().clearAlert()}
+                  className="rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-1 text-[var(--zsx-text-muted)] hover:text-[var(--zsx-text-primary)]"
+                >
+                  <X className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+                </button>
+              </div>
+            </Panel>
+          )}
+        </ReactFlow>
+      </div>
+    </StoryboardNodeContext.Provider>
+  );
+}
+
+/**
+ * Lightweight React Flow storyboard workspace supporting typed port validation,
+ * shared asset wiring, and non-bypassable `FORBID` / `SPC.*` element drop guardrails.
+ */
+export function StoryboardCanvas(props: StoryboardCanvasProps) {
+  return (
+    <ReactFlowProvider>
+      <StoryboardCanvasInner {...props} />
+    </ReactFlowProvider>
+  );
+}

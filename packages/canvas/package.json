@@ -2,7 +2,7 @@
   "name": "@zsx/canvas",
   "version": "0.1.0",
   "private": true,
-  "description": "zsx-canvas React Flow storyboard workspace (skeleton)",
+  "description": "zsx-canvas lightweight React Flow storyboard workspace with port and FORBID guardrails",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -19,10 +19,25 @@
     "lint": "oxlint src"
   },
   "dependencies": {
-    "@zsx/spec": "workspace:*",
-    "@zsx/lexicon": "workspace:*",
+    "@xyflow/react": "^12.4.4",
     "@zsx/compiler": "workspace:*",
-    "@zsx/ui": "workspace:*"
+    "@zsx/lexicon": "workspace:*",
+    "@zsx/spec": "workspace:*",
+    "@zsx/ui": "workspace:*",
+    "lucide-react": "^0.475.0",
+    "zustand": "^5.0.3"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@testing-library/react": "^16.2.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "jsdom": "^26.0.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
   },
   "license": "AGPL-3.0-only"
 }

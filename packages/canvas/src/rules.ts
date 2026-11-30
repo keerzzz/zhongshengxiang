@@ -1,0 +1,326 @@
+import { expandRecipes, validateGuardrails, type CompileInput } from "@zsx/compiler";
+import type { LexiconRegistry } from "@zsx/lexicon";
+import type { Element, Shot, Spec } from "@zsx/spec";
+
+export type StoryboardNodeKind = "asset" | "image" | "prompt" | "shot" | "recipe";
+
+export type CanvasPortType =
+  | "subject"
+  | "world"
+  | "style"
+  | "sound"
+  | "first_frame"
+  | "last_frame"
+  | "ref_image"
+  | "canonical_prompt";
+
+export const CANVAS_PORT_TYPES: readonly CanvasPortType[] = [
+  "subject",
+  "world",
+  "style",
+  "sound",
+  "first_frame",
+  "last_frame",
+  "ref_image",
+  "canonical_prompt",
+] as const;
+
+export const ZSX_ELEMENT_DRAG_MIME = "application/x-zsx-element";
+
+export interface StoryboardNodeData extends Record<string, unknown> {
+  readonly id: string;
+  readonly kind: StoryboardNodeKind;
+  readonly label: string;
+  readonly shot?: Shot | undefined;
+  readonly elementIds?: readonly string[] | undefined;
+  readonly recipeId?: string | undefined;
+  readonly imageUrl?: string | undefined;
+  readonly lockReason?: string | undefined;
+}
+
+export interface CanvasConnectionRule {
+  readonly sourceKind: StoryboardNodeKind;
+  readonly targetKind: StoryboardNodeKind;
+  readonly portType: CanvasPortType;
+}
+
+export const CANVAS_CONNECTION_RULES: readonly CanvasConnectionRule[] = [
+  { sourceKind: "asset", targetKind: "shot", portType: "subject" },
+  { sourceKind: "asset", targetKind: "shot", portType: "world" },
+  { sourceKind: "asset", targetKind: "shot", portType: "sound" },
+  { sourceKind: "image", targetKind: "shot", portType: "first_frame" },
+  { sourceKind: "image", targetKind: "shot", portType: "last_frame" },
+  { sourceKind: "image", targetKind: "shot", portType: "ref_image" },
+  { sourceKind: "prompt", targetKind: "shot", portType: "style" },
+  { sourceKind: "prompt", targetKind: "shot", portType: "canonical_prompt" },
+  { sourceKind: "recipe", targetKind: "shot", portType: "style" },
+  { sourceKind: "recipe", targetKind: "shot", portType: "canonical_prompt" },
+] as const;
+
+export interface CanvasEdgeLike {
+  readonly source: string;
+  readonly target: string;
+  readonly targetHandle?: string | null | undefined;
+}
+
+export interface ValidateCanvasConnectionInput {
+  readonly sourceId: string;
+  readonly sourceKind: StoryboardNodeKind;
+  readonly targetId: string;
+  readonly targetKind: StoryboardNodeKind;
+  readonly portType: CanvasPortType | string;
+  readonly existingEdges?: readonly CanvasEdgeLike[] | undefined;
+}
+
+export interface CanvasConnectionValidationResult {
+  readonly valid: boolean;
+  readonly reason?: string | undefined;
+}
+
+/**
+ * Validates whether a connection between two storyboard canvas nodes satisfies
+ * self-loop, target-kind, duplicate-port, and `CANVAS_CONNECTION_RULES` constraints.
+ */
+export function validateCanvasConnection(
+  input: ValidateCanvasConnectionInput,
+): CanvasConnectionValidationResult {
+  const { sourceId, sourceKind, targetId, targetKind, portType, existingEdges } = input;
+
+  if (!sourceId || !targetId) {
+    return {
+      valid: false,
+      reason: "Connection requires non-empty source and target node IDs.",
+    };
+  }
+
+  if (sourceId === targetId) {
+    return {
+      valid: false,
+      reason: `Self-loop connection on "${sourceId}" is not allowed.`,
+    };
+  }
+
+  if (targetKind !== "shot") {
+    return {
+      valid: false,
+      reason: `Connections must target a "shot" node (received "${targetKind}").`,
+    };
+  }
+
+  const ruleMatched = CANVAS_CONNECTION_RULES.some(
+    (rule) =>
+      rule.sourceKind === sourceKind &&
+      rule.targetKind === targetKind &&
+      rule.portType === portType,
+  );
+
+  if (!ruleMatched) {
+    const allowedPorts = CANVAS_CONNECTION_RULES.filter(
+      (rule) => rule.sourceKind === sourceKind && rule.targetKind === "shot",
+    ).map((rule) => rule.portType);
+
+    return {
+      valid: false,
+      reason:
+        allowedPorts.length > 0
+          ? `Node kind "${sourceKind}" cannot connect to port "${portType}" (allowed: ${allowedPorts.join(", ")}).`
+          : `Node kind "${sourceKind}" cannot initiate connections to a shot node.`,
+    };
+  }
+
+  if (existingEdges) {
+    const isDuplicate = existingEdges.some(
+      (edge) =>
+        edge.source === sourceId &&
+        edge.target === targetId &&
+        (edge.targetHandle ?? "") === portType,
+    );
+    if (isDuplicate) {
+      return {
+        valid: false,
+        reason: `Duplicate connection from "${sourceId}" to "${targetId}" port "${portType}".`,
+      };
+    }
+  }
+
+  return { valid: true };
+}
+
+export interface DropElementValidationResult {
+  readonly allowed: boolean;
+  readonly ruleId?: string | undefined;
+  readonly reason?: string | undefined;
+}
+
+function normalizeToken(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/（[^）]*）/g, "")
+    .replace(/\([^)]*\)/g, "")
+    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+}
+
+function extractLeafSegment(id: string): string {
+  const parts = id.split(".");
+  return parts[parts.length - 1] ?? id;
+}
+
+function tokenMatchesCandidate(
+  candidateId: string,
+  resolvedElement: Element | undefined,
+  forbidToken: string,
+): boolean {
+  if (candidateId === forbidToken || resolvedElement?.id === forbidToken) {
+    return true;
+  }
+
+  if (resolvedElement?.alias_ids?.includes(forbidToken)) {
+    return true;
+  }
+
+  const parenMatch = /^([A-Za-z0-9_.-]+)\(([^)]+)\)$/.exec(forbidToken.trim());
+  if (parenMatch) {
+    const prefix = parenMatch[1];
+    const inner = parenMatch[2];
+    if (
+      prefix &&
+      (prefix === candidateId ||
+        prefix === resolvedElement?.id ||
+        resolvedElement?.alias_ids?.includes(prefix))
+    ) {
+      return true;
+    }
+    if (inner && tokenMatchesCandidate(candidateId, resolvedElement, inner)) {
+      return true;
+    }
+  }
+
+  const normForbid = normalizeToken(forbidToken);
+  if (!normForbid || normForbid.length < 2) {
+    return false;
+  }
+
+  const candidateIdsToCheck = [
+    candidateId,
+    ...(resolvedElement ? [resolvedElement.id, ...(resolvedElement.alias_ids ?? [])] : []),
+  ];
+
+  for (const id of candidateIdsToCheck) {
+    if (normalizeToken(id) === normForbid || normalizeToken(extractLeafSegment(id)) === normForbid) {
+      return true;
+    }
+  }
+
+  if (resolvedElement) {
+    if (
+      normalizeToken(resolvedElement.name.en) === normForbid ||
+      normalizeToken(resolvedElement.name.zh) === normForbid
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Validates dropping an element ID onto a Shot via `@zsx/compiler` guardrails
+ * (`expandRecipes` + `validateGuardrails`) and strict D4/Spec layer isolation.
+ * Never bypasses `FORBID` rules or `SPC.*` isolation.
+ */
+export function validateDropElementOnShot(
+  elementId: string,
+  shot: Shot,
+  registry: LexiconRegistry,
+): DropElementValidationResult {
+  const trimmedId = elementId.trim();
+  if (!trimmedId) {
+    return {
+      allowed: false,
+      ruleId: "INVALID_ELEMENT_ID",
+      reason: "Element ID cannot be empty.",
+    };
+  }
+
+  if (
+    trimmedId.startsWith("SPC.") ||
+    trimmedId.startsWith("AV.RATIO.") ||
+    registry.getSpecItem(trimmedId) !== undefined
+  ) {
+    return {
+      allowed: false,
+      ruleId: "SPEC_IN_ELEMENTS_FORBIDDEN",
+      reason: `Spec item "${trimmedId}" (layer="spec") cannot be dropped into shot elements.`,
+    };
+  }
+
+  const resolvedElement = registry.getElement(trimmedId);
+  const candidateElements = shot.elements.includes(trimmedId)
+    ? [...shot.elements]
+    : [...shot.elements, trimmedId];
+
+  const targetModel =
+    shot.targetModel ?? shot.specs.model_compatibility?.primary_routed_model ?? "kling";
+
+  const normalizedSpecs: Spec = {
+    ...shot.specs,
+    id: shot.specs.id ?? `SPC.SHOT.${shot.id.replace(/[^A-Za-z0-9_]/g, "_") || "default"}`,
+    layer: "spec",
+    prompt_injection_allowed: false,
+  };
+
+  const compileInput: CompileInput = {
+    elementIds: candidateElements,
+    ...(shot.recipeId !== undefined ? { recipeIds: [shot.recipeId] } : {}),
+    specs: normalizedSpecs,
+    targetModel,
+  };
+
+  const expanded = expandRecipes(compileInput, registry);
+  const validated = validateGuardrails(expanded);
+
+  if (validated.blocked.length > 0) {
+    const matchingIssue =
+      validated.blocked.find(
+        (issue) =>
+          issue.conflictingIds?.includes(trimmedId) ||
+          (resolvedElement !== undefined && issue.conflictingIds?.includes(resolvedElement.id)),
+      ) ?? validated.blocked[0];
+
+    if (matchingIssue) {
+      return {
+        allowed: false,
+        ruleId: matchingIssue.ruleId,
+        reason: matchingIssue.message,
+      };
+    }
+  }
+
+  for (const forbiddenToken of validated.forbiddenIds) {
+    if (tokenMatchesCandidate(trimmedId, resolvedElement, forbiddenToken)) {
+      return {
+        allowed: false,
+        ruleId: "RECIPE_FORBID_VIOLATION",
+        reason: `Element "${trimmedId}" is forbidden by active recipe or element rule ("${forbiddenToken}").`,
+      };
+    }
+  }
+
+  return { allowed: true };
+}
+
+/**
+ * Checks whether a port type is valid for the given source node kind.
+ */
+export function isPortCompatibleWithSource(
+  sourceKind: StoryboardNodeKind,
+  portType: CanvasPortType,
+): boolean {
+  return CANVAS_CONNECTION_RULES.some(
+    (rule) =>
+      rule.sourceKind === sourceKind &&
+      rule.targetKind === "shot" &&
+      rule.portType === portType,
+  );
+}
