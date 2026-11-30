@@ -36,6 +36,8 @@ export interface CompilerPanelProps {
   readonly onRemoveElement: (id: string) => void;
   readonly activeRecipes: readonly Recipe[];
   readonly onRemoveRecipe: (id: string) => void;
+  readonly onInspectElement?: ((id: string) => void) | undefined;
+  readonly onInspectRecipe?: ((id: string) => void) | undefined;
   readonly onClearAll: () => void;
   readonly compileResult: CompileResult;
   readonly onResolveConflicts: (conflictingIds: readonly string[]) => void;
@@ -55,6 +57,8 @@ export function CompilerPanel({
   onRemoveElement,
   activeRecipes,
   onRemoveRecipe,
+  onInspectElement,
+  onInspectRecipe,
   onClearAll,
   compileResult,
   onResolveConflicts,
@@ -149,8 +153,106 @@ export function CompilerPanel({
         )}
       </div>
 
+      {/* Selected Elements & Active Recipes Chips */}
+      <div data-testid="compiler-selected-section" className="flex flex-col gap-2">
+        {activeRecipes.length > 0 && (
+          <div className="flex flex-col gap-1">
+            <span className="text-[11px] font-medium text-[var(--zsx-text-secondary)]">
+              {t("activeRecipesLabel")}
+            </span>
+            <div className="flex flex-wrap gap-1">
+              {activeRecipes.map((recipe) => {
+                const recipeLabel = locale === "en-US" ? recipe.name.en : recipe.name.zh;
+                return (
+                  <span
+                    key={recipe.id}
+                    className="inline-flex items-center gap-1 rounded-full border border-[var(--zsx-dim-rcp)] bg-[var(--zsx-bg-elevated)] px-2 py-0.5 text-[11px] text-[var(--zsx-text-primary)]"
+                  >
+                    <DimensionBadge dimension="RCP" />
+                    {onInspectRecipe ? (
+                      <button
+                        type="button"
+                        data-inspect-recipe-id={recipe.id}
+                        onClick={() => onInspectRecipe(recipe.id)}
+                        className="max-w-[160px] truncate text-left hover:text-[var(--zsx-accent)] hover:underline focus-visible:outline-none focus-visible:underline"
+                      >
+                        {recipeLabel}
+                      </button>
+                    ) : (
+                      <span className="max-w-[160px] truncate">{recipeLabel}</span>
+                    )}
+                    {recipe.conflict_rules?.FORCE_LOCK && (
+                      <Lock className="h-3 w-3 text-[var(--zsx-lock)]" aria-hidden="true" />
+                    )}
+                    <button
+                      type="button"
+                      data-remove-recipe-id={recipe.id}
+                      onClick={() => onRemoveRecipe(recipe.id)}
+                      aria-label={t("removeRecipeAria", { id: recipe.id })}
+                      className="rounded-full p-0.5 text-[var(--zsx-text-secondary)] hover:bg-[var(--zsx-bg-muted)] hover:text-[var(--zsx-text-primary)]"
+                    >
+                      <X className="h-3 w-3" aria-hidden="true" />
+                    </button>
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        <div className="flex flex-col gap-1">
+          <span className="text-[11px] font-medium text-[var(--zsx-text-secondary)]">
+            {t("selectedAssetsLabel")} ({selectedElementIds.length})
+          </span>
+          {selectedElementIds.length === 0 && activeRecipes.length === 0 ? (
+            <p className="rounded-md border border-dashed border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-2.5 text-xs text-[var(--zsx-text-muted)]">
+              {t("noSelectionHint")}
+            </p>
+          ) : (
+            <div className="flex flex-wrap gap-1">
+              {selectedElementIds.map((id) => {
+                const el = registry.getElement(id);
+                const elLabel = el ? (locale === "en-US" ? el.name.en : el.name.zh) : id;
+                return (
+                  <span
+                    key={id}
+                    className="inline-flex items-center gap-1 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-1.5 py-0.5 text-[11px] text-[var(--zsx-text-primary)]"
+                  >
+                    {el && <DimensionBadge dimension={el.dimension} />}
+                    {onInspectElement && el ? (
+                      <button
+                        type="button"
+                        data-inspect-element-id={id}
+                        onClick={() => onInspectElement(id)}
+                        className="max-w-[140px] truncate text-left hover:text-[var(--zsx-accent)] hover:underline focus-visible:outline-none focus-visible:underline"
+                      >
+                        {elLabel}
+                      </button>
+                    ) : (
+                      <span className="max-w-[140px] truncate">{elLabel}</span>
+                    )}
+                    <button
+                      type="button"
+                      data-remove-element-id={id}
+                      onClick={() => onRemoveElement(id)}
+                      aria-label={t("removeElementAria", { id })}
+                      className="rounded p-0.5 text-[var(--zsx-text-secondary)] hover:bg-[var(--zsx-bg-muted)] hover:text-[var(--zsx-text-primary)]"
+                    >
+                      <X className="h-3 w-3" aria-hidden="true" />
+                    </button>
+                  </span>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+
       {/* 16 Model Switcher (10 Video + 6 Image tabs) */}
-      <div className="flex flex-col gap-2 rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-2">
+      <div
+        data-testid="compiler-model-switcher"
+        className="flex flex-col gap-2 rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-2"
+      >
         <Tabs value={modelTab} onValueChange={(v) => setModelTab(v as "video" | "image")}>
           <TabsList className="grid w-full grid-cols-2">
             <TabsTrigger value="video" className="text-[11px]">
@@ -181,79 +283,6 @@ export function CompilerPanel({
               </Button>
             );
           })}
-        </div>
-      </div>
-
-      {/* Selected Elements & Active Recipes Chips */}
-      <div className="flex flex-col gap-2">
-        {activeRecipes.length > 0 && (
-          <div className="flex flex-col gap-1">
-            <span className="text-[11px] font-medium text-[var(--zsx-text-secondary)]">
-              {t("activeRecipesLabel")}
-            </span>
-            <div className="flex flex-wrap gap-1">
-              {activeRecipes.map((recipe) => (
-                <span
-                  key={recipe.id}
-                  className="inline-flex items-center gap-1 rounded-full border border-[var(--zsx-dim-rcp)] bg-[var(--zsx-bg-elevated)] px-2 py-0.5 text-[11px] text-[var(--zsx-text-primary)]"
-                >
-                  <DimensionBadge dimension="RCP" />
-                  <span className="max-w-[160px] truncate">
-                    {locale === "en-US" ? recipe.name.en : recipe.name.zh}
-                  </span>
-                  {recipe.conflict_rules?.FORCE_LOCK && (
-                    <Lock className="h-3 w-3 text-[var(--zsx-lock)]" aria-hidden="true" />
-                  )}
-                  <button
-                    type="button"
-                    data-remove-recipe-id={recipe.id}
-                    onClick={() => onRemoveRecipe(recipe.id)}
-                    aria-label={t("removeRecipeAria", { id: recipe.id })}
-                    className="rounded-full p-0.5 text-[var(--zsx-text-secondary)] hover:bg-[var(--zsx-bg-muted)] hover:text-[var(--zsx-text-primary)]"
-                  >
-                    <X className="h-3 w-3" aria-hidden="true" />
-                  </button>
-                </span>
-              ))}
-            </div>
-          </div>
-        )}
-
-        <div className="flex flex-col gap-1">
-          <span className="text-[11px] font-medium text-[var(--zsx-text-secondary)]">
-            {t("selectedAssetsLabel")} ({selectedElementIds.length})
-          </span>
-          {selectedElementIds.length === 0 && activeRecipes.length === 0 ? (
-            <p className="rounded-md border border-dashed border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-2.5 text-xs text-[var(--zsx-text-muted)]">
-              {t("noSelectionHint")}
-            </p>
-          ) : (
-            <div className="flex flex-wrap gap-1">
-              {selectedElementIds.map((id) => {
-                const el = registry.getElement(id);
-                return (
-                  <span
-                    key={id}
-                    className="inline-flex items-center gap-1 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-1.5 py-0.5 text-[11px] text-[var(--zsx-text-primary)]"
-                  >
-                    {el && <DimensionBadge dimension={el.dimension} />}
-                    <span className="max-w-[140px] truncate">
-                      {el ? (locale === "en-US" ? el.name.en : el.name.zh) : id}
-                    </span>
-                    <button
-                      type="button"
-                      data-remove-element-id={id}
-                      onClick={() => onRemoveElement(id)}
-                      aria-label={t("removeElementAria", { id })}
-                      className="rounded p-0.5 text-[var(--zsx-text-secondary)] hover:bg-[var(--zsx-bg-muted)] hover:text-[var(--zsx-text-primary)]"
-                    >
-                      <X className="h-3 w-3" aria-hidden="true" />
-                    </button>
-                  </span>
-                );
-              })}
-            </div>
-          )}
         </div>
       </div>
 

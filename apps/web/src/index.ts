@@ -65,6 +65,10 @@ export {
   type SettingsViewProps,
 } from "./components/SettingsView.js";
 export {
+  SelectionDock,
+  type SelectionDockProps,
+} from "./components/SelectionDock.js";
+export {
   DEFAULT_USER_SETTINGS,
   MODEL_VERSIONS_BY_MODEL,
   MULTI_VERSION_MODELS,

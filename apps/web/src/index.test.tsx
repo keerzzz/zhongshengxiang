@@ -159,7 +159,8 @@ describe("@zsx/web v0.1 workbench", () => {
     fireEvent.click(moonCard?.querySelector("button[aria-pressed]") as HTMLButtonElement);
 
     expect(document.querySelector('[data-compiler-blocked="true"]')).toBeTruthy();
-    const copyPromptBtn = screen.getByRole("button", { name: /复制 Prompt/ }) as HTMLButtonElement;
+    const copyPromptBtn = screen.getByTestId("copy-prompt-btn") as HTMLButtonElement;
+    expect(copyPromptBtn.textContent).toContain("复制 Prompt");
     const copyParamsBtn = screen.getByTestId("copy-params-btn") as HTMLButtonElement;
     expect(copyParamsBtn.textContent).toContain("复制参数 JSON");
     const copyFullBtn = screen.getByRole("button", { name: /复制完整 JSON/ }) as HTMLButtonElement;
@@ -1062,11 +1063,9 @@ describe("@zsx/web Stage 3 cardinality, /settings, interactive AssetDetailDialog
     ) as { model?: string };
     expect(mainParamsAfter.model).toBe("midjourney-v7");
 
-    // Pagination buttons navigate next and previous
-    fireEvent.click(screen.getByTestId("detail-next-btn"));
-    expect(within(dialog).getByRole("heading", { level: 1 }).textContent).not.toContain("橘猫");
-    fireEvent.click(screen.getByTestId("detail-prev-btn"));
-    expect(within(dialog).getByRole("heading", { level: 1 }).textContent).toContain("橘猫");
+    // Pagination buttons are removed
+    expect(screen.queryByTestId("detail-next-btn")).toBeNull();
+    expect(screen.queryByTestId("detail-prev-btn")).toBeNull();
 
     // Close dialog, activate RCP.001 (FORBIDs "orbit"), inspect D3.MOVE.ORBIT.360 -> footer "+ 选用" is disabled
     fireEvent.click(screen.getByTestId("detail-close-footer-btn"));
@@ -1133,5 +1132,81 @@ describe("@zsx/web Stage 3 cardinality, /settings, interactive AssetDetailDialog
     expect(screen.getByTestId("studio-image-inspector")).toBeTruthy();
     expect(screen.getByTestId("studio-image-label-input")).toBeTruthy();
     expect(screen.getByTestId("studio-image-uri-input")).toBeTruthy();
+  });
+
+  it("promotes selected chips above model switcher in CompilerPanel, supports collapsible right inspector & SelectionDock", () => {
+    render(
+      <Workbench
+        skipAutoFetch
+        initialRecipeIds={["RCP.001"]}
+        initialSelectedElementIds={[
+          "D1.ROLE.ANIMAL.cat_orange",
+          "D3.LIGHT.SUN.noon_hard",
+          "D3.LIGHT.NIGHT.cool_moonlight",
+          "D2.SCENE.CN_OLD_TOWN.stone_alley_lanterns",
+          "D3.MOVE.DOLLY.push_in",
+        ]}
+      />,
+    );
+
+    // Selected chips appear BEFORE 16-model switcher in CompilerPanel
+    const selectedSection = screen.getByTestId("compiler-selected-section");
+    const modelSwitcher = screen.getByTestId("compiler-model-switcher");
+    expect(
+      Boolean(selectedSection.compareDocumentPosition(modelSwitcher) & Node.DOCUMENT_POSITION_FOLLOWING),
+    ).toBe(true);
+
+    // Clicking a selected chip in CompilerPanel opens AssetDetailDialog
+    const inspectCatBtn = selectedSection.querySelector(
+      'button[data-inspect-element-id="D1.ROLE.ANIMAL.cat_orange"]',
+    ) as HTMLButtonElement;
+    expect(inspectCatBtn).toBeTruthy();
+    fireEvent.click(inspectCatBtn);
+    const dialogAfterPanelClick = document.querySelector("dialog[open]") as HTMLDialogElement;
+    expect(dialogAfterPanelClick).toBeTruthy();
+    expect(within(dialogAfterPanelClick).getByRole("heading", { level: 1 }).textContent).toContain("橘猫");
+    fireEvent.click(screen.getByTestId("detail-close-footer-btn"));
+
+    // Collapse desktop right inspector -> SelectionDock renders with 4 preview chips, +N overflow, and blocked state
+    const toggleBtn = screen.getByTestId("toggle-right-inspector-btn");
+    expect(toggleBtn.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(toggleBtn);
+    expect(toggleBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.queryByTestId("compiler-model-switcher")).toBeNull();
+
+    const dock = screen.getByTestId("selection-dock");
+    expect(dock).toBeTruthy();
+    expect(dock.querySelectorAll("[data-dock-chip-id]")).toHaveLength(4);
+    expect(screen.getByTestId("dock-overflow-count").textContent).toBe("+2");
+
+    // Blocked conflict disables dock-copy-prompt-btn and shows blocked badge
+    expect(screen.getByTestId("dock-blocked-badge")).toBeTruthy();
+    const dockCopyBtn = screen.getByTestId("dock-copy-prompt-btn") as HTMLButtonElement;
+    expect(dockCopyBtn.disabled).toBe(true);
+
+    // Clicking a dock chip label opens AssetDetailDialog
+    const dockInspectRecipeBtn = dock.querySelector(
+      'button[data-dock-inspect-id="RCP.001"]',
+    ) as HTMLButtonElement;
+    expect(dockInspectRecipeBtn).toBeTruthy();
+    fireEvent.click(dockInspectRecipeBtn);
+    const dialogAfterDockClick = document.querySelector("dialog[open]") as HTMLDialogElement;
+    expect(dialogAfterDockClick).toBeTruthy();
+    fireEvent.click(screen.getByTestId("detail-close-footer-btn"));
+
+    // Clicking × on conflicting element removes it, clears blocked state, and updates +N overflow
+    const removeMoonBtn = dock.querySelector(
+      'button[data-dock-remove-id="D3.LIGHT.NIGHT.cool_moonlight"]',
+    ) as HTMLButtonElement;
+    expect(removeMoonBtn).toBeTruthy();
+    fireEvent.click(removeMoonBtn);
+    expect(screen.queryByTestId("dock-blocked-badge")).toBeNull();
+    expect(dockCopyBtn.disabled).toBe(false);
+    expect(screen.getByTestId("dock-overflow-count").textContent).toBe("+1");
+
+    // Clicking dock-open-compiler-btn restores the right compiler panel
+    fireEvent.click(screen.getByTestId("dock-open-compiler-btn"));
+    expect(toggleBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getAllByTestId("compiler-model-switcher").length).toBeGreaterThanOrEqual(1);
   });
 });

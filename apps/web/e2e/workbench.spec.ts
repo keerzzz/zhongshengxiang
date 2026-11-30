@@ -548,18 +548,9 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     ) as { model?: string };
     expect(paramsAfterSync.model).toBe("midjourney-v7");
 
-    // Pagination in unfiltered list (starting from first visible card at scroll top)
-    await page.getByTestId("detail-close-footer-btn").click();
-    await searchInput.fill("");
-    const firstVisibleCardBtn = page.locator('[data-element-id] button[aria-label*="详情"]').first();
-    await expect(firstVisibleCardBtn).toBeVisible();
-    await firstVisibleCardBtn.click();
-    const initialTitle = ((await dialog.locator("h1").textContent()) ?? "").trim();
-    expect(initialTitle.length).toBeGreaterThan(0);
-    await page.getByTestId("detail-next-btn").click();
-    await expect(dialog.locator("h1")).not.toHaveText(initialTitle);
-    await page.getByTestId("detail-prev-btn").click();
-    await expect(dialog.locator("h1")).toHaveText(initialTitle);
+    // Pagination buttons are removed from AssetDetailDialog
+    await expect(page.getByTestId("detail-next-btn")).toHaveCount(0);
+    await expect(page.getByTestId("detail-prev-btn")).toHaveCount(0);
     await page.getByTestId("detail-close-footer-btn").click();
 
     // 2. Single-select slot replacement (D3.SHOT)
@@ -572,6 +563,18 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     await expect(mediumBtn).toHaveAttribute("aria-pressed", "true");
     await expect(closeUpBtn).toHaveAttribute("aria-pressed", "false");
     await expect(page.getByTestId("cardinality-notice")).toBeVisible();
+
+    // 2b. Collapse desktop right compiler -> SelectionDock appears with selected element -> inspect from dock -> restore
+    await page.getByTestId("toggle-right-inspector-btn").click();
+    const dock = page.getByTestId("selection-dock");
+    await expect(dock).toBeVisible();
+    await expect(dock).toContainText("中景");
+    await dock.locator('button[data-dock-inspect-id="D3.SHOT.STD.medium"]').click();
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator("h1")).toContainText("中景");
+    await page.getByTestId("detail-close-footer-btn").click();
+    await page.getByTestId("dock-open-compiler-btn").click();
+    await expect(page.getByTestId("compiler-model-switcher")).toBeVisible();
 
     // 3. Toggle Developer Mode in /settings and confirm semantic ID appears on library card
     await page.getByTestId("view-tab-settings").click();

@@ -30,6 +30,8 @@ import {
   Layers,
   PanelLeft,
   PanelRight,
+  PanelRightClose,
+  PanelRightOpen,
   Plus,
   Save,
   Send,
@@ -74,6 +76,7 @@ import { ElementGrid, resolveElementForbiddenReason } from "./ElementGrid.js";
 import { FilterSidebar } from "./FilterSidebar.js";
 import { LibraryFilterHeader, type LibraryViewDensity } from "./LibraryFilterHeader.js";
 import { RecipeGrid } from "./RecipeGrid.js";
+import { SelectionDock } from "./SelectionDock.js";
 import { SettingsView } from "./SettingsView.js";
 import { alignProjectTimeline, StudioView, type StudioStageMode } from "./StudioView.js";
 
@@ -265,6 +268,7 @@ function WorkbenchInner({
   const [inspectTarget, setInspectTarget] = useState<InspectableAsset | null>(null);
   const [leftDrawerOpen, setLeftDrawerOpen] = useState(false);
   const [rightDrawerOpen, setRightDrawerOpen] = useState(false);
+  const [rightCollapsed, setRightCollapsed] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -471,12 +475,25 @@ function WorkbenchInner({
     [updateUserSettings, userSettings],
   );
 
-  const inspectableItems = useMemo<InspectableAsset[]>(() => {
-    if (scope === "RCP") {
-      return facets.filteredRecipes.map((asset) => ({ kind: "recipe", asset }));
-    }
-    return facets.filteredElements.map((asset) => ({ kind: "element", asset }));
-  }, [facets.filteredElements, facets.filteredRecipes, scope]);
+  const handleInspectElementById = useCallback(
+    (id: string) => {
+      const found = registry.getElement(id);
+      if (found) {
+        setInspectTarget({ kind: "element", asset: found });
+      }
+    },
+    [registry],
+  );
+
+  const handleInspectRecipeById = useCallback(
+    (id: string) => {
+      const found = registry.getRecipe(id);
+      if (found) {
+        setInspectTarget({ kind: "recipe", asset: found });
+      }
+    },
+    [registry],
+  );
 
   // Authoritative compilation solely through @zsx/compiler
   const compileResult = useMemo(
@@ -965,16 +982,40 @@ function WorkbenchInner({
         </Button>
 
         {viewMode === "library" && (
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => setRightDrawerOpen((v) => !v)}
-            aria-label={t("compilerToggle")}
-            className="border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)] xl:hidden"
-          >
-            <PanelRight className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="hidden sm:inline">{t("compilerToggle")}</span>
-          </Button>
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              data-testid="toggle-right-inspector-btn"
+              aria-pressed={!rightCollapsed}
+              onClick={() => {
+                const nextCollapsed = !rightCollapsed;
+                setRightCollapsed(nextCollapsed);
+                if (nextCollapsed) {
+                  setRightDrawerOpen(false);
+                }
+              }}
+              className="hidden xl:inline-flex"
+            >
+              {rightCollapsed ? (
+                <PanelRightOpen className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <PanelRightClose className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>{rightCollapsed ? t("expandCompiler") : t("collapseCompiler")}</span>
+            </Button>
+
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setRightDrawerOpen((v) => !v)}
+              aria-label={t("compilerToggle")}
+              className="border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)] xl:hidden"
+            >
+              <PanelRight className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">{t("compilerToggle")}</span>
+            </Button>
+          </>
         )}
       </div>
     </div>
@@ -1014,7 +1055,7 @@ function WorkbenchInner({
           ) : undefined
         }
         rightInspector={
-          viewMode === "library" ? (
+          viewMode === "library" && (!rightCollapsed || rightDrawerOpen) ? (
             <div className="flex flex-col">
               <CompilerPanel
                 locale={locale}
@@ -1031,6 +1072,8 @@ function WorkbenchInner({
                 onRemoveRecipe={(id) =>
                   setActiveRecipeIds((prev) => prev.filter((item) => item !== id))
                 }
+                onInspectElement={handleInspectElementById}
+                onInspectRecipe={handleInspectRecipeById}
                 onClearAll={() => {
                   setSelectedElementIds([]);
                   setActiveRecipeIds([]);
@@ -1099,7 +1142,14 @@ function WorkbenchInner({
             onTriggerImportFile={() => fileInputRef.current?.click()}
           />
         ) : (
-          <div className="flex min-h-0 flex-1 flex-col gap-3 p-4">
+          <div className="relative flex min-h-0 flex-1 flex-col">
+            <div
+              className={`flex min-h-0 flex-1 flex-col gap-3 p-4 ${
+                rightCollapsed && (selectedElementIds.length > 0 || activeRecipes.length > 0)
+                  ? "pb-24"
+                  : ""
+              }`}
+            >
             {importNotice && (
               <div
                 role="status"
@@ -1209,12 +1259,7 @@ function WorkbenchInner({
                 density={density}
                 showSemanticIds={userSettings.showSemanticIds}
                 onToggleRecipe={toggleRecipe}
-                onInspectRecipe={(id) => {
-                  const found = registry.getRecipe(id);
-                  if (found) {
-                    setInspectTarget({ kind: "recipe", asset: found });
-                  }
-                }}
+                onInspectRecipe={handleInspectRecipeById}
                 onResetFilters={handleClearAllFilters}
               />
             ) : (
@@ -1230,13 +1275,38 @@ function WorkbenchInner({
                 showSemanticIds={userSettings.showSemanticIds}
                 groupByL3={l2Key !== null && l3Key === null}
                 onToggleElement={toggleElement}
-                onInspectElement={(id) => {
-                  const found = registry.getElement(id);
-                  if (found) {
-                    setInspectTarget({ kind: "element", asset: found });
+                onInspectElement={handleInspectElementById}
+                onResetFilters={handleClearAllFilters}
+              />
+            )}
+            </div>
+
+            {!rightDrawerOpen && (
+              <SelectionDock
+                locale={locale}
+                registry={registry}
+                selectedElementIds={selectedElementIds}
+                activeRecipes={activeRecipes}
+                compileResult={compileResult}
+                alwaysVisible={rightCollapsed}
+                onRemoveElement={(id) =>
+                  setSelectedElementIds((prev) => prev.filter((item) => item !== id))
+                }
+                onRemoveRecipe={(id) =>
+                  setActiveRecipeIds((prev) => prev.filter((item) => item !== id))
+                }
+                onInspectElement={handleInspectElementById}
+                onInspectRecipe={handleInspectRecipeById}
+                onClearAll={() => {
+                  setSelectedElementIds([]);
+                  setActiveRecipeIds([]);
+                }}
+                onOpenCompiler={() => {
+                  setRightCollapsed(false);
+                  if (typeof window !== "undefined" && window.innerWidth < 1280) {
+                    setRightDrawerOpen(true);
                   }
                 }}
-                onResetFilters={handleClearAllFilters}
               />
             )}
           </div>
@@ -1264,7 +1334,6 @@ function WorkbenchInner({
               )
             : undefined
         }
-        items={inspectableItems}
         showSemanticIds={userSettings.showSemanticIds}
         onClose={() => setInspectTarget(null)}
         onNavigate={(next) => setInspectTarget(next)}
@@ -1276,12 +1345,7 @@ function WorkbenchInner({
           }
         }}
         onSyncTargetModel={(model) => setTargetModel(model)}
-        onInspectElementById={(id) => {
-          const found = registry.getElement(id);
-          if (found) {
-            setInspectTarget({ kind: "element", asset: found });
-          }
-        }}
+        onInspectElementById={handleInspectElementById}
       />
 
       <CommandDialog

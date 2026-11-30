@@ -14,14 +14,12 @@ import {
   SupportMatrixBadge,
 } from "@zsx/ui";
 import {
-  ArrowLeft,
-  ArrowRight,
   Check,
   ChevronDown,
   Copy,
   Sparkles,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { MODEL_CATALOG } from "../data/starter-lexicon.js";
 import type { Locale } from "../i18n.js";
@@ -42,7 +40,6 @@ export interface AssetDetailDialogProps {
   readonly selectedElementIds: readonly string[];
   readonly activeRecipeIds: readonly string[];
   readonly forbiddenReason?: string | undefined;
-  readonly items?: readonly InspectableAsset[] | undefined;
   readonly showSemanticIds?: boolean | undefined;
   readonly onClose: () => void;
   readonly onNavigate?: ((target: InspectableAsset) => void) | undefined;
@@ -72,7 +69,7 @@ function extractRecipeElementIds(recipe: Recipe): string[] {
 
 /**
  * Interactive native `<dialog>` asset inspector with 16-model live compilation comparator,
- * bilingual prompt copy controls, recipe constituent navigation, `← / →` pagination,
+ * bilingual prompt copy controls, recipe constituent navigation,
  * collapsible developer metadata, and selection footer.
  */
 export function AssetDetailDialog({
@@ -87,7 +84,6 @@ export function AssetDetailDialog({
   selectedElementIds,
   activeRecipeIds,
   forbiddenReason,
-  items,
   showSemanticIds = false,
   onClose,
   onNavigate,
@@ -129,63 +125,6 @@ export function AssetDetailDialog({
       ? `${asset.id} · ${asset.path.join(" / ")}`
       : asset.path.join(" / ")
     : undefined;
-
-  const currentIndex = useMemo(() => {
-    if (!target || !items || items.length === 0) {
-      return -1;
-    }
-    return items.findIndex(
-      (item) => item.kind === target.kind && item.asset.id === target.asset.id,
-    );
-  }, [items, target]);
-
-  const canGoPrev = Boolean(onNavigate && items && currentIndex > 0);
-  const canGoNext = Boolean(
-    onNavigate && items && currentIndex >= 0 && currentIndex < items.length - 1,
-  );
-
-  const handlePrev = useCallback(() => {
-    if (!canGoPrev || !items || !onNavigate) {
-      return;
-    }
-    const prevItem = items[currentIndex - 1];
-    if (prevItem) {
-      setBackRecipe(null);
-      onNavigate(prevItem);
-    }
-  }, [canGoPrev, currentIndex, items, onNavigate]);
-
-  const handleNext = useCallback(() => {
-    if (!canGoNext || !items || !onNavigate) {
-      return;
-    }
-    const nextItem = items[currentIndex + 1];
-    if (nextItem) {
-      setBackRecipe(null);
-      onNavigate(nextItem);
-    }
-  }, [canGoNext, currentIndex, items, onNavigate]);
-
-  useEffect(() => {
-    if (!open || !onNavigate || !items || items.length <= 1) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      const tag = (event.target as HTMLElement | null)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
-        return;
-      }
-      if (event.key === "ArrowLeft" && canGoPrev) {
-        event.preventDefault();
-        handlePrev();
-      } else if (event.key === "ArrowRight" && canGoNext) {
-        event.preventDefault();
-        handleNext();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [canGoNext, canGoPrev, handleNext, handlePrev, items, onNavigate, open]);
 
   const copyText = async (key: string, value: string) => {
     try {
@@ -294,32 +233,6 @@ export function AssetDetailDialog({
         )}
         <span>{copiedKey === "id" ? t("detailCopied") : t("detailCopyId")}</span>
       </Button>
-      {items && items.length > 1 && onNavigate && (
-        <div className="flex items-center gap-1">
-          <Button
-            variant="outline"
-            size="icon"
-            data-testid="detail-prev-btn"
-            aria-label={t("detailPrevAsset")}
-            disabled={!canGoPrev}
-            onClick={handlePrev}
-            className="h-7 w-7"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-          </Button>
-          <Button
-            variant="outline"
-            size="icon"
-            data-testid="detail-next-btn"
-            aria-label={t("detailNextAsset")}
-            disabled={!canGoNext}
-            onClick={handleNext}
-            className="h-7 w-7"
-          >
-            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-          </Button>
-        </div>
-      )}
     </div>
   ) : undefined;
 
