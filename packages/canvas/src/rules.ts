@@ -25,6 +25,20 @@ export const CANVAS_PORT_TYPES: readonly CanvasPortType[] = [
   "canonical_prompt",
 ] as const;
 
+export const CANVAS_PORT_LABELS: Record<
+  CanvasPortType,
+  { readonly zh: string; readonly en: string }
+> = {
+  subject: { zh: "主体", en: "Subject" },
+  world: { zh: "世界", en: "World" },
+  style: { zh: "风格", en: "Style" },
+  sound: { zh: "声音", en: "Sound" },
+  first_frame: { zh: "首帧", en: "First" },
+  last_frame: { zh: "尾帧", en: "Last" },
+  ref_image: { zh: "参考图", en: "Ref" },
+  canonical_prompt: { zh: "语义", en: "Prompt" },
+};
+
 export const ZSX_ELEMENT_DRAG_MIME = "application/x-zsx-element";
 
 export interface StoryboardNodeData extends Record<string, unknown> {

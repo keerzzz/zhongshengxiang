@@ -94,14 +94,19 @@ export const klingAdapter: ModelAdapter = {
       slots.texture.length > 0 ? joinNonEmpty(slots.texture, sep) : "",
       ratioClamp.compositionHint ?? "",
     ];
-    const overallBlock = `[Overall Settings] ${joinNonEmpty(overallParts, lang === "zh" ? "。" : ". ")}`;
+    const overallBody = joinNonEmpty(overallParts, lang === "zh" ? "。" : ". ");
+    const overallBlock = overallBody ? `[Overall Settings] ${overallBody}` : "";
+
+    const subjectText = joinNonEmpty(slots.subject, lang === "zh" ? "、" : ", ");
+    const lookText = joinNonEmpty(slots.look, sep);
+    const subjectLookLine = joinNonEmpty([subjectText, lookText], lang === "zh" ? "，" : ", ");
 
     const seqBody =
       slots.segmentsText.length > 0
         ? slots.segmentsText.join("\n")
         : joinNonEmpty(
             [
-              joinNonEmpty([...slots.subject, ...slots.look], lang === "zh" ? "" : " "),
+              subjectLookLine,
               joinNonEmpty(slots.action, sep),
               slots.cameraMove.length > 0
                 ? `${lang === "zh" ? "运镜：" : "Camera: "}${joinNonEmpty(slots.cameraMove, sep)}`
@@ -121,10 +126,8 @@ export const klingAdapter: ModelAdapter = {
       audio.music,
       ...slots.inlineExclusions,
     ];
-    const audioBlock =
-      audioParts.length > 0
-        ? `[Audio] ${joinNonEmpty(audioParts, lang === "zh" ? "。" : ". ")}`
-        : "";
+    const audioBody = joinNonEmpty(audioParts, lang === "zh" ? "。" : ". ");
+    const audioBlock = audioBody ? `[Audio] ${audioBody}` : "";
 
     const prompt = finalizePromptSections(
       [

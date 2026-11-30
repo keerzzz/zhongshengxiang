@@ -5,6 +5,7 @@ import type { Element, ModelProfile, Recipe, Shot, SpecItem } from "@zsx/spec";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   CANVAS_CONNECTION_RULES,
+  CANVAS_PORT_LABELS,
   StoryboardCanvas,
   ZSX_ELEMENT_DRAG_MIME,
   createStoryboardStore,
@@ -441,5 +442,144 @@ describe("@zsx/canvas <StoryboardCanvas /> jsdom rendering", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "移除要素 D3.MOVE.DOLLY.push_in" }));
     expect(store.getState().shots[0]?.elements).toEqual(["D1.ROLE.ANIMAL.cat_orange"]);
+  });
+
+  it("supports onSelectAsset, showSemanticIds toggling, localized edge labels, and shot quick-action callbacks", () => {
+    const registry = createTestRegistry();
+    const onSelectShot = vi.fn();
+    const onSelectAsset = vi.fn();
+    const onCopyShotPrompt = vi.fn();
+    const onDuplicateShot = vi.fn();
+    const onDeleteShot = vi.fn();
+    const onOpenShotStage3D = vi.fn();
+
+    const shot = makeShot({
+      id: "shot-1",
+      elements: ["D1.ROLE.ANIMAL.cat_orange"],
+    });
+    const sharedAssets: SharedCanvasAsset[] = [
+      {
+        id: "pack-cat",
+        kind: "asset",
+        label: "橘猫主角包",
+        elementIds: ["D1.ROLE.ANIMAL.cat_orange"],
+        position: { x: 40, y: 80 },
+      },
+      {
+        id: "img-ref",
+        kind: "image",
+        label: "雪夜参考帧",
+        imageUri: "https://example.com/snow.png",
+        position: { x: 40, y: 240 },
+      },
+    ];
+    const edges: CanvasEdgeRecord[] = [
+      {
+        id: "edge:pack-cat->shot-1:subject",
+        source: "pack-cat",
+        target: "shot-1",
+        portType: "subject",
+        targetHandle: "subject",
+      },
+    ];
+
+    const { rerender, container } = render(
+      <StoryboardCanvas
+        projectId="proj-actions"
+        shots={[shot]}
+        sharedAssets={sharedAssets}
+        edges={edges}
+        selectedAssetId="pack-cat"
+        registry={registry}
+        onSelectShot={onSelectShot}
+        onSelectAsset={onSelectAsset}
+        onCopyShotPrompt={onCopyShotPrompt}
+        onDuplicateShot={onDuplicateShot}
+        onDeleteShot={onDeleteShot}
+        onOpenShotStage3D={onOpenShotStage3D}
+      />,
+    );
+
+    // Semantic IDs and fake bottom port row hidden by default
+    expect(screen.queryByText("pack-cat")).toBeNull();
+    expect(screen.queryByText("cat_orange")).toBeNull();
+    expect(screen.queryByText("世界")).toBeNull();
+
+    // Localized edge port label map matches zh/en contract
+    expect(CANVAS_PORT_LABELS).toEqual({
+      subject: { zh: "主体", en: "Subject" },
+      world: { zh: "世界", en: "World" },
+      style: { zh: "风格", en: "Style" },
+      sound: { zh: "声音", en: "Sound" },
+      first_frame: { zh: "首帧", en: "First" },
+      last_frame: { zh: "尾帧", en: "Last" },
+      ref_image: { zh: "参考图", en: "Ref" },
+      canonical_prompt: { zh: "语义", en: "Prompt" },
+    });
+
+    // Image thumbnail preview visible
+    const previewImg = screen.getByRole("img", { name: "雪夜参考帧" }) as HTMLImageElement;
+    expect(previewImg.getAttribute("src")).toBe("https://example.com/snow.png");
+
+    // Clicking shared asset selects asset and clears shot
+    fireEvent.click(screen.getByText("橘猫主角包"));
+    expect(onSelectShot).toHaveBeenCalledWith(null);
+    expect(onSelectAsset).toHaveBeenCalledWith("pack-cat");
+
+    // Clicking shot selects shot and clears asset
+    fireEvent.click(screen.getByText("镜头 1：雪夜初见"));
+    expect(onSelectAsset).toHaveBeenCalledWith(null);
+    expect(onSelectShot).toHaveBeenCalledWith("shot-1");
+
+    // Clicking pane clears both selections
+    const pane = container.querySelector(".react-flow__pane");
+    expect(pane).toBeTruthy();
+    if (pane) {
+      fireEvent.click(pane);
+    }
+    expect(onSelectShot).toHaveBeenLastCalledWith(null);
+    expect(onSelectAsset).toHaveBeenLastCalledWith(null);
+
+    // Quick actions fire with shotId and stop propagation
+    const selectShotCallsBeforeActions = onSelectShot.mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "复制提示词" }));
+    fireEvent.click(screen.getByRole("button", { name: "复制镜头" }));
+    fireEvent.click(screen.getByRole("button", { name: "打开 3D 舞台" }));
+    fireEvent.click(screen.getByRole("button", { name: "删除镜头" }));
+    expect(onCopyShotPrompt).toHaveBeenCalledWith("shot-1");
+    expect(onDuplicateShot).toHaveBeenCalledWith("shot-1");
+    expect(onOpenShotStage3D).toHaveBeenCalledWith("shot-1");
+    expect(onDeleteShot).toHaveBeenCalledWith("shot-1");
+    expect(onSelectShot).toHaveBeenCalledTimes(selectShotCallsBeforeActions);
+
+    // showSemanticIds=true reveals raw asset ID and element suffix; locale=en-US localizes quick actions & handles
+    rerender(
+      <StoryboardCanvas
+        projectId="proj-actions"
+        shots={[shot]}
+        sharedAssets={sharedAssets}
+        edges={edges}
+        locale="en-US"
+        showSemanticIds
+        readOnly
+        registry={registry}
+        onSelectShot={onSelectShot}
+        onSelectAsset={onSelectAsset}
+        onCopyShotPrompt={onCopyShotPrompt}
+        onDuplicateShot={onDuplicateShot}
+        onDeleteShot={onDeleteShot}
+        onOpenShotStage3D={onOpenShotStage3D}
+      />,
+    );
+
+    expect(screen.getByText("pack-cat")).toBeTruthy();
+    expect(screen.getByText("cat_orange")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy prompt" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Duplicate shot" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open 3D Stage" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Delete shot" })).toBeNull();
+    expect(container.querySelector('[aria-label="Port subject"]')?.getAttribute("title")).toBe(
+      "Subject",
+    );
   });
 });

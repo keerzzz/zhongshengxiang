@@ -19,6 +19,7 @@ import {
 import { ImagePlus, LayoutGrid, Plus, UserPlus, X } from "lucide-react";
 import { useCallback, useMemo, useRef, type CSSProperties } from "react";
 import {
+  CANVAS_PORT_LABELS,
   CANVAS_PORT_TYPES,
   validateCanvasConnection,
   type CanvasPortType,
@@ -46,18 +47,25 @@ export interface StoryboardCanvasProps {
   readonly sharedAssets?: readonly SharedCanvasAsset[] | undefined;
   readonly edges?: readonly CanvasEdgeRecord[] | undefined;
   readonly selectedShotId?: string | null | undefined;
+  readonly selectedAssetId?: string | null | undefined;
   readonly registry?: LexiconRegistry | undefined;
   readonly store?: StoryboardStoreApi | undefined;
   readonly locale?: "zh-CN" | "en-US" | undefined;
   readonly readOnly?: boolean | undefined;
+  readonly showSemanticIds?: boolean | undefined;
   readonly colorMode?: ColorMode | undefined;
   readonly className?: string | undefined;
   readonly onSelectShot?: ((shotId: string | null) => void) | undefined;
+  readonly onSelectAsset?: ((assetId: string | null) => void) | undefined;
   readonly onShotsChange?: ((shots: Shot[]) => void) | undefined;
   readonly onSharedAssetsChange?: ((assets: SharedCanvasAsset[]) => void) | undefined;
   readonly onEdgesChange?: ((edges: CanvasEdgeRecord[]) => void) | undefined;
   readonly onAddElementToShot?: ((shotId: string, elementId: string) => void) | undefined;
   readonly onGuardrailBlocked?: ((issue: CanvasGuardrailAlert) => void) | undefined;
+  readonly onCopyShotPrompt?: ((shotId: string) => void) | undefined;
+  readonly onDuplicateShot?: ((shotId: string) => void) | undefined;
+  readonly onDeleteShot?: ((shotId: string) => void) | undefined;
+  readonly onOpenShotStage3D?: ((shotId: string) => void) | undefined;
 }
 
 const PORT_STROKE_VAR: Record<CanvasPortType, string> = {
@@ -99,18 +107,25 @@ function StoryboardCanvasInner({
   sharedAssets: controlledAssets,
   edges: controlledEdges,
   selectedShotId: controlledSelectedShotId,
+  selectedAssetId,
   registry,
   store,
   locale = "zh-CN",
   readOnly = false,
+  showSemanticIds = false,
   colorMode = "dark",
   className,
   onSelectShot,
+  onSelectAsset,
   onShotsChange,
   onSharedAssetsChange,
   onEdgesChange,
   onAddElementToShot,
   onGuardrailBlocked,
+  onCopyShotPrompt,
+  onDuplicateShot,
+  onDeleteShot,
+  onOpenShotStage3D,
 }: StoryboardCanvasProps) {
   const fallbackStoreRef = useRef<StoryboardStoreApi | null>(null);
   if (!fallbackStoreRef.current) {
@@ -165,6 +180,7 @@ function StoryboardCanvasInner({
         id: asset.id,
         type: asset.kind,
         position,
+        selected: asset.id === selectedAssetId,
         initialWidth: 220,
         initialHeight: 120,
         data,
@@ -196,24 +212,25 @@ function StoryboardCanvasInner({
     });
 
     return [...assetNodes, ...shotNodes];
-  }, [activeAssets, activeShots, activeSelectedShotId, locale, storeShotPositions]);
+  }, [activeAssets, activeShots, activeSelectedShotId, locale, selectedAssetId, storeShotPositions]);
 
   const flowEdges = useMemo<Edge[]>(() => {
     return activeEdges.map((edge) => {
       const stroke = PORT_STROKE_VAR[edge.portType] ?? "var(--zsx-accent)";
+      const portLabel = CANVAS_PORT_LABELS[edge.portType];
       return {
         id: edge.id,
         source: edge.source,
         target: edge.target,
         sourceHandle: edge.sourceHandle ?? "source",
         targetHandle: edge.targetHandle ?? edge.portType,
-        label: edge.portType,
+        label: locale === "en-US" ? portLabel.en : portLabel.zh,
         style: { stroke, strokeWidth: 1.75 },
         labelStyle: { fill: "var(--zsx-text-secondary)", fontSize: 10 },
         labelBgStyle: { fill: "var(--zsx-bg-panel)" },
       };
     });
-  }, [activeEdges]);
+  }, [activeEdges, locale]);
 
   const handleDropElement = useCallback(
     (shotId: string, elementId: string) => {
@@ -468,8 +485,17 @@ function StoryboardCanvasInner({
       onShotsChange?.([...activeShots, newShot]);
     }
     activeStore.getState().selectShot(newId);
+    onSelectAsset?.(null);
     onSelectShot?.(newId);
-  }, [activeShots, activeStore, controlledShots, onSelectShot, onShotsChange, readOnly]);
+  }, [
+    activeShots,
+    activeStore,
+    controlledShots,
+    onSelectAsset,
+    onSelectShot,
+    onShotsChange,
+    readOnly,
+  ]);
 
   const handleAddAsset = useCallback(
     (kind: "asset" | "image") => {
@@ -537,11 +563,27 @@ function StoryboardCanvasInner({
     () => ({
       locale,
       readOnly,
+      showSemanticIds,
       registry,
       onRemoveElement: handleRemoveElement,
       onDropElement: handleDropElement,
+      onCopyShotPrompt,
+      onDuplicateShot,
+      onDeleteShot,
+      onOpenShotStage3D,
     }),
-    [handleDropElement, handleRemoveElement, locale, readOnly, registry],
+    [
+      handleDropElement,
+      handleRemoveElement,
+      locale,
+      onCopyShotPrompt,
+      onDeleteShot,
+      onDuplicateShot,
+      onOpenShotStage3D,
+      readOnly,
+      registry,
+      showSemanticIds,
+    ],
   );
 
   const containerStyle: CSSProperties = {
@@ -571,12 +613,18 @@ function StoryboardCanvasInner({
           onNodeClick={(_event, node) => {
             if (node.type === "shot") {
               activeStore.getState().selectShot(node.id);
+              onSelectAsset?.(null);
               onSelectShot?.(node.id);
+            } else {
+              activeStore.getState().selectShot(null);
+              onSelectShot?.(null);
+              onSelectAsset?.(node.id);
             }
           }}
           onPaneClick={() => {
             activeStore.getState().selectShot(null);
             onSelectShot?.(null);
+            onSelectAsset?.(null);
           }}
           nodesDraggable={!readOnly}
           nodesConnectable={!readOnly}

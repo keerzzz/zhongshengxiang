@@ -7,6 +7,8 @@ export interface NativeDialogProps {
   readonly onClose: (returnValue?: string) => void;
   readonly title: ReactNode;
   readonly subtitle?: ReactNode | undefined;
+  readonly headerActions?: ReactNode | undefined;
+  readonly footer?: ReactNode | undefined;
   readonly children: ReactNode;
   readonly closeLabel?: string | undefined;
   readonly className?: string | undefined;
@@ -23,6 +25,8 @@ export function NativeDialog({
   onClose,
   title,
   subtitle,
+  headerActions,
+  footer,
   children,
   closeLabel = "Close",
   className,
@@ -142,7 +146,7 @@ export function NativeDialog({
         className,
       )}
     >
-      <header className="flex items-start justify-between gap-4 border-b border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-5 py-3.5">
+      <header className="flex shrink-0 items-start justify-between gap-4 border-b border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-5 py-3.5">
         <div className="min-w-0 flex-1">
           <h1
             id={titleId}
@@ -156,16 +160,24 @@ export function NativeDialog({
             </div>
           )}
         </div>
-        <button
-          type="button"
-          onClick={handleCloseButton}
-          aria-label={closeLabel}
-          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] text-[var(--zsx-text-secondary)] transition-colors hover:border-[var(--zsx-border-strong)] hover:text-[var(--zsx-text-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--zsx-accent)]"
-        >
-          <X className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-        </button>
+        <div className="flex shrink-0 items-center gap-2">
+          {headerActions}
+          <button
+            type="button"
+            onClick={handleCloseButton}
+            aria-label={closeLabel}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] text-[var(--zsx-text-secondary)] transition-colors hover:border-[var(--zsx-border-strong)] hover:text-[var(--zsx-text-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--zsx-accent)]"
+          >
+            <X className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+          </button>
+        </div>
       </header>
       <div className="zsx-scroll min-h-0 flex-1 overflow-y-auto p-5">{children}</div>
+      {footer && (
+        <footer className="shrink-0 border-t border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-5 py-3">
+          {footer}
+        </footer>
+      )}
     </dialog>
   );
 }

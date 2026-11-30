@@ -1,5 +1,6 @@
 export {
   CANVAS_CONNECTION_RULES,
+  CANVAS_PORT_LABELS,
   CANVAS_PORT_TYPES,
   ZSX_ELEMENT_DRAG_MIME,
   isPortCompatibleWithSource,

@@ -9,16 +9,21 @@ import {
 } from "@xyflow/react";
 import {
   BookMarked,
+  Box,
   Clock,
+  Copy,
+  CopyPlus,
   Film,
   Image as ImageIcon,
   Lock,
   Sparkles,
+  Trash2,
   UserRound,
   X,
 } from "lucide-react";
 import { createContext, useContext, useState, type CSSProperties, type DragEvent } from "react";
 import {
+  CANVAS_PORT_LABELS,
   ZSX_ELEMENT_DRAG_MIME,
   type CanvasPortType,
   type StoryboardNodeData,
@@ -35,33 +40,37 @@ export type StoryboardFlowNode = ShotFlowNode | SharedAssetFlowNode;
 export interface StoryboardNodeContextValue {
   readonly locale: "zh-CN" | "en-US";
   readonly readOnly: boolean;
+  readonly showSemanticIds: boolean;
   readonly registry?: LexiconRegistry | undefined;
   readonly onRemoveElement?: ((shotId: string, elementId: string) => void) | undefined;
   readonly onDropElement?: ((shotId: string, elementId: string) => void) | undefined;
+  readonly onCopyShotPrompt?: ((shotId: string) => void) | undefined;
+  readonly onDuplicateShot?: ((shotId: string) => void) | undefined;
+  readonly onDeleteShot?: ((shotId: string) => void) | undefined;
+  readonly onOpenShotStage3D?: ((shotId: string) => void) | undefined;
 }
 
 export const StoryboardNodeContext = createContext<StoryboardNodeContextValue>({
   locale: "zh-CN",
   readOnly: false,
+  showSemanticIds: false,
 });
 
 interface ShotPortSpec {
   readonly id: CanvasPortType;
-  readonly labelZh: string;
-  readonly labelEn: string;
   readonly topPercent: number;
   readonly colorVar: string;
 }
 
 const SHOT_TARGET_PORTS: readonly ShotPortSpec[] = [
-  { id: "subject", labelZh: "主体", labelEn: "Subject", topPercent: 18, colorVar: "var(--zsx-dim-d1)" },
-  { id: "world", labelZh: "世界", labelEn: "World", topPercent: 28, colorVar: "var(--zsx-dim-d2)" },
-  { id: "style", labelZh: "风格", labelEn: "Style", topPercent: 38, colorVar: "var(--zsx-dim-d3)" },
-  { id: "sound", labelZh: "声音", labelEn: "Sound", topPercent: 48, colorVar: "var(--zsx-dim-snd)" },
-  { id: "first_frame", labelZh: "首帧", labelEn: "First", topPercent: 58, colorVar: "var(--zsx-accent)" },
-  { id: "last_frame", labelZh: "尾帧", labelEn: "Last", topPercent: 68, colorVar: "var(--zsx-accent)" },
-  { id: "ref_image", labelZh: "参考图", labelEn: "Ref", topPercent: 78, colorVar: "var(--zsx-accent)" },
-  { id: "canonical_prompt", labelZh: "语义", labelEn: "Prompt", topPercent: 88, colorVar: "var(--zsx-dim-d3)" },
+  { id: "subject", topPercent: 18, colorVar: "var(--zsx-dim-d1)" },
+  { id: "world", topPercent: 28, colorVar: "var(--zsx-dim-d2)" },
+  { id: "style", topPercent: 38, colorVar: "var(--zsx-dim-d3)" },
+  { id: "sound", topPercent: 48, colorVar: "var(--zsx-dim-snd)" },
+  { id: "first_frame", topPercent: 58, colorVar: "var(--zsx-accent)" },
+  { id: "last_frame", topPercent: 68, colorVar: "var(--zsx-accent)" },
+  { id: "ref_image", topPercent: 78, colorVar: "var(--zsx-accent)" },
+  { id: "canonical_prompt", topPercent: 88, colorVar: "var(--zsx-dim-d3)" },
 ] as const;
 
 const ASSET_KIND_META: Record<
@@ -122,8 +131,18 @@ function renderAssetKindIcon(kind: Exclude<StoryboardNodeKind, "shot">) {
  * badge display, inline element slots, and HTML5 external element drop (`application/x-zsx-element`).
  */
 export function ShotNodeCard({ data, selected }: NodeProps<ShotFlowNode>) {
-  const { locale, readOnly, registry, onRemoveElement, onDropElement } =
-    useContext(StoryboardNodeContext);
+  const {
+    locale,
+    readOnly,
+    showSemanticIds,
+    registry,
+    onRemoveElement,
+    onDropElement,
+    onCopyShotPrompt,
+    onDuplicateShot,
+    onDeleteShot,
+    onOpenShotStage3D,
+  } = useContext(StoryboardNodeContext);
   const [isDragOver, setIsDragOver] = useState(false);
 
   const shot = data.shot;
@@ -177,6 +196,45 @@ export function ShotNodeCard({ data, selected }: NodeProps<ShotFlowNode>) {
       : "inset 0 1px 0 0 var(--zsx-highlight-top)",
   };
 
+  const quickActions = [
+    onCopyShotPrompt
+      ? {
+          key: "copy",
+          label: locale === "en-US" ? "Copy prompt" : "复制提示词",
+          icon: <Copy className="h-3 w-3" strokeWidth={2} aria-hidden="true" />,
+          onClick: () => onCopyShotPrompt(shotId),
+          danger: false,
+        }
+      : null,
+    !readOnly && onDuplicateShot
+      ? {
+          key: "duplicate",
+          label: locale === "en-US" ? "Duplicate shot" : "复制镜头",
+          icon: <CopyPlus className="h-3 w-3" strokeWidth={2} aria-hidden="true" />,
+          onClick: () => onDuplicateShot(shotId),
+          danger: false,
+        }
+      : null,
+    !readOnly && onOpenShotStage3D
+      ? {
+          key: "stage3d",
+          label: locale === "en-US" ? "Open 3D Stage" : "打开 3D 舞台",
+          icon: <Box className="h-3 w-3" strokeWidth={2} aria-hidden="true" />,
+          onClick: () => onOpenShotStage3D(shotId),
+          danger: false,
+        }
+      : null,
+    !readOnly && onDeleteShot
+      ? {
+          key: "delete",
+          label: locale === "en-US" ? "Delete shot" : "删除镜头",
+          icon: <Trash2 className="h-3 w-3" strokeWidth={2} aria-hidden="true" />,
+          onClick: () => onDeleteShot(shotId),
+          danger: true,
+        }
+      : null,
+  ].filter((item): item is NonNullable<typeof item> => item !== null);
+
   return (
     <div
       data-testid={`shot-node-${shotId}`}
@@ -190,6 +248,7 @@ export function ShotNodeCard({ data, selected }: NodeProps<ShotFlowNode>) {
       className="relative min-h-[224px] w-[300px] rounded-lg border px-3 py-2.5 text-xs transition-colors"
     >
       {SHOT_TARGET_PORTS.map((port) => {
+        const portLabels = CANVAS_PORT_LABELS[port.id];
         const handleStyle: CSSProperties = {
           top: `${port.topPercent}%`,
           width: 9,
@@ -205,7 +264,7 @@ export function ShotNodeCard({ data, selected }: NodeProps<ShotFlowNode>) {
             type="target"
             position={Position.Left}
             style={handleStyle}
-            title={locale === "en-US" ? port.labelEn : port.labelZh}
+            title={locale === "en-US" ? portLabels.en : portLabels.zh}
             aria-label={`Port ${port.id}`}
           />
         );
@@ -272,7 +331,7 @@ export function ShotNodeCard({ data, selected }: NodeProps<ShotFlowNode>) {
                   <span className="truncate" title={elId}>
                     {label}
                   </span>
-                  {label !== elId && (
+                  {showSemanticIds && label !== elId && (
                     <span className="zsx-mono hidden text-[10px] text-[var(--zsx-text-muted)] sm:inline">
                       {elId.split(".").pop()}
                     </span>
@@ -299,13 +358,29 @@ export function ShotNodeCard({ data, selected }: NodeProps<ShotFlowNode>) {
         )}
       </div>
 
-      <div className="mt-2 flex flex-wrap gap-1 border-t border-[var(--zsx-border-subtle)] pt-1.5 pl-1 text-[10px] text-[var(--zsx-text-muted)]">
-        {SHOT_TARGET_PORTS.slice(0, 6).map((port) => (
-          <span key={port.id} className="zsx-mono">
-            {locale === "en-US" ? port.labelEn : port.labelZh}
-          </span>
-        ))}
-      </div>
+      {quickActions.length > 0 && (
+        <div className="mt-2 flex items-center justify-end gap-1 border-t border-[var(--zsx-border-subtle)] pt-1.5 pl-1">
+          {quickActions.map((action) => (
+            <button
+              key={action.key}
+              type="button"
+              title={action.label}
+              aria-label={action.label}
+              onClick={(e) => {
+                e.stopPropagation();
+                action.onClick();
+              }}
+              className={
+                action.danger
+                  ? "nodrag nopan inline-flex items-center justify-center rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-1 leading-normal text-[var(--zsx-text-muted)] transition-colors hover:border-[var(--zsx-blocked)] hover:text-[var(--zsx-blocked)]"
+                  : "nodrag nopan inline-flex items-center justify-center rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-1 leading-normal text-[var(--zsx-text-secondary)] transition-colors hover:border-[var(--zsx-border-strong)] hover:text-[var(--zsx-text-primary)]"
+              }
+            >
+              {action.icon}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -315,7 +390,7 @@ export function ShotNodeCard({ data, selected }: NodeProps<ShotFlowNode>) {
  * for connecting reusable inputs into one or more storyboard shot cards.
  */
 export function SharedAssetNodeCard({ data, selected }: NodeProps<SharedAssetFlowNode>) {
-  const { locale, registry } = useContext(StoryboardNodeContext);
+  const { locale, showSemanticIds, registry } = useContext(StoryboardNodeContext);
   const kind = data.kind === "shot" ? "asset" : data.kind;
   const meta = ASSET_KIND_META[kind];
   const elementIds = data.elementIds ?? [];
@@ -355,9 +430,11 @@ export function SharedAssetNodeCard({ data, selected }: NodeProps<SharedAssetFlo
           {renderAssetKindIcon(kind)}
           <span>{locale === "en-US" ? meta.labelEn : meta.labelZh}</span>
         </span>
-        <span className="zsx-mono truncate text-[10px] text-[var(--zsx-text-muted)]">
-          {data.id}
-        </span>
+        {showSemanticIds && (
+          <span className="zsx-mono truncate text-[10px] text-[var(--zsx-text-muted)]">
+            {data.id}
+          </span>
+        )}
       </div>
 
       <div className="truncate font-semibold text-[var(--zsx-text-primary)]">{data.label}</div>

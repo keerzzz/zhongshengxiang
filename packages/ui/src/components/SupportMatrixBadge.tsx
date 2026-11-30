@@ -6,6 +6,8 @@ export interface SupportMatrixBadgeProps {
   readonly support: Record<string, SupportLevel>;
   readonly selectedModel?: string | undefined;
   readonly showAll?: boolean | undefined;
+  readonly onSelectModel?: ((modelId: string) => void) | undefined;
+  readonly modelLabels?: Record<string, string> | undefined;
   readonly locale?: "zh-CN" | "en-US" | undefined;
   readonly className?: string | undefined;
 }
@@ -17,6 +19,8 @@ export function SupportMatrixBadge({
   support,
   selectedModel,
   showAll = false,
+  onSelectModel,
+  modelLabels,
   locale = "zh-CN",
   className,
 }: SupportMatrixBadgeProps) {
@@ -24,9 +28,10 @@ export function SupportMatrixBadge({
 
   if (selectedModel && !showAll) {
     const level: SupportLevel = support[selectedModel] ?? "prompt";
+    const modelLabel = modelLabels?.[selectedModel] ?? selectedModel;
     return (
       <div className={cn("inline-flex items-center gap-1.5", className)}>
-        <SupportLevelDot level={level} modelName={selectedModel} locale={locale} showLabel />
+        <SupportLevelDot level={level} modelName={modelLabel} locale={locale} showLabel />
       </div>
     );
   }
@@ -46,21 +51,47 @@ export function SupportMatrixBadge({
     >
       {entries.map(([modelId, level]) => {
         const isCurrent = selectedModel === modelId;
+        const displayLabel = modelLabels?.[modelId] ?? modelId;
+        const cellClassName = cn(
+          "flex items-center justify-between gap-2 rounded-md border px-2 py-1 text-xs leading-normal transition-colors",
+          isCurrent
+            ? "border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)]"
+            : "border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-muted)]",
+          onSelectModel &&
+            "cursor-pointer hover:border-[var(--zsx-border-strong)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--zsx-accent)]",
+        );
+        const content = (
+          <>
+            <span className="zsx-mono truncate font-medium text-[var(--zsx-text-primary)]">
+              {displayLabel}
+            </span>
+            <SupportLevelDot level={level} modelName={displayLabel} locale={locale} compact />
+          </>
+        );
+
+        if (onSelectModel) {
+          return (
+            <button
+              key={modelId}
+              type="button"
+              onClick={() => onSelectModel(modelId)}
+              aria-pressed={isCurrent}
+              data-matrix-model-id={modelId}
+              data-selected-model={isCurrent ? "true" : "false"}
+              className={cellClassName}
+            >
+              {content}
+            </button>
+          );
+        }
+
         return (
           <div
             key={modelId}
             data-selected-model={isCurrent ? "true" : "false"}
-            className={cn(
-              "flex items-center justify-between gap-2 rounded-md border px-2 py-1 text-xs",
-              isCurrent
-                ? "border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)]"
-                : "border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-muted)]",
-            )}
+            className={cellClassName}
           >
-            <span className="zsx-mono truncate font-medium text-[var(--zsx-text-primary)]">
-              {modelId}
-            </span>
-            <SupportLevelDot level={level} modelName={modelId} locale={locale} compact />
+            {content}
           </div>
         );
       })}

@@ -115,7 +115,11 @@ describe("@zsx/ui components", () => {
       />,
     );
 
-    const card = screen.getByText("D3.MOVE.STATIC.locked").closest("article");
+    const titleEl = screen.getByText("固定机位");
+    const card = titleEl.closest("article");
+    expect(card?.getAttribute("data-element-id")).toBe("D3.MOVE.STATIC.locked");
+    expect(titleEl.getAttribute("title")).toBe("D3.MOVE.STATIC.locked");
+    expect(screen.queryByText("D3.MOVE.STATIC.locked")).toBeNull();
     expect(card?.className).toContain("opacity-45");
     expect(screen.getByRole("status", { name: "规格锁定" })).toBeTruthy();
     expect(screen.getByText("已锁定")).toBeTruthy();
@@ -208,6 +212,35 @@ describe("@zsx/ui components", () => {
     expect(screen.getByRole("status", { name: "hailuo: prompt-weak" })).toBeTruthy();
   });
 
+  it("supports showSemanticId and previewImage on ElementCard", () => {
+    const { rerender } = render(
+      <ElementCard
+        id="D1.ROLE.ANIMAL.cat_orange"
+        dimension="D1"
+        nameZh="橘猫"
+        nameEn="Orange tabby cat"
+        previewImage="https://example.com/cat.jpg"
+        showSemanticId
+      />,
+    );
+
+    expect(screen.getByText("D1.ROLE.ANIMAL.cat_orange")).toBeTruthy();
+    const img = screen.getByRole("img", { name: "橘猫" }) as HTMLImageElement;
+    expect(img.getAttribute("src")).toBe("https://example.com/cat.jpg");
+    expect(img.parentElement?.className).toContain("aspect-video");
+
+    rerender(
+      <ElementCard
+        id="D1.ROLE.ANIMAL.cat_orange"
+        dimension="D1"
+        nameZh="橘猫"
+        nameEn="Orange tabby cat"
+      />,
+    );
+    expect(screen.queryByText("D1.ROLE.ANIMAL.cat_orange")).toBeNull();
+    expect(screen.queryByRole("img")).toBeNull();
+  });
+
   it("renders GuardrailBadge modes with icons, recipe attribution, and bilingual labels", () => {
     const { rerender } = render(
       <div>
@@ -280,6 +313,29 @@ describe("@zsx/ui components", () => {
     expect(screen.getByText("No model support matrix")).toBeTruthy();
   });
 
+  it("renders interactive SupportMatrixBadge buttons with modelLabels and onSelectModel", () => {
+    const onSelectModel = vi.fn();
+    render(
+      <SupportMatrixBadge
+        support={{ kling: "native", veo: "prompt" }}
+        selectedModel="kling"
+        showAll
+        modelLabels={{ kling: "可灵 4.0", veo: "Veo 3.1" }}
+        onSelectModel={onSelectModel}
+      />,
+    );
+
+    const klingBtn = screen.getByRole("button", { name: /可灵 4.0/ });
+    const veoBtn = screen.getByRole("button", { name: /Veo 3.1/ });
+    expect(klingBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(klingBtn.getAttribute("data-matrix-model-id")).toBe("kling");
+    expect(veoBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(veoBtn.getAttribute("data-matrix-model-id")).toBe("veo");
+
+    fireEvent.click(veoBtn);
+    expect(onSelectModel).toHaveBeenCalledWith("veo");
+  });
+
   it("renders NativeDialog without role=dialog or aria-modal and resets returnValue on close", () => {
     const showModalSpy = vi.fn(function (this: HTMLDialogElement) {
       this.setAttribute("open", "");
@@ -316,6 +372,31 @@ describe("@zsx/ui components", () => {
     dialog.dispatchEvent(new Event("close"));
     expect(onClose).toHaveBeenCalledWith("confirm");
     expect(dialog.returnValue).toBe("");
+  });
+
+  it("renders NativeDialog headerActions and footer when provided", () => {
+    HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
+      this.setAttribute("open", "");
+    });
+    HTMLDialogElement.prototype.close = vi.fn(function (this: HTMLDialogElement) {
+      this.removeAttribute("open");
+    });
+
+    render(
+      <NativeDialog
+        open
+        onClose={vi.fn()}
+        title="Inspect Shot"
+        headerActions={<button type="button">Copy ID</button>}
+        footer={<button type="button">Confirm</button>}
+      >
+        <p>Body</p>
+      </NativeDialog>,
+    );
+
+    expect(screen.getByRole("button", { name: "Copy ID" })).toBeTruthy();
+    const footerBtn = screen.getByRole("button", { name: "Confirm" });
+    expect(footerBtn.closest("footer")).toBeTruthy();
   });
 
   it("ThemeToggle follows two-state override contract, syncs storage events, and preserves overrides on OS change", () => {

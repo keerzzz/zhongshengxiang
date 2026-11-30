@@ -410,6 +410,70 @@ describe("@zsx/compiler 10-model Golden Regression (古镇雪夜橘猫)", () => 
     expect(res.warnings.some((w) => w.code === "R4_IP_STYLE_REWRITTEN")).toBe(true);
   });
 
+  it("joins multiple Chinese subjects with 、 in Kling Sequence of Events and omits empty Overall Settings / Audio", () => {
+    const rawFixture = JSON.parse(readFileSync(GOLDEN_FIXTURE_PATH, "utf8")) as {
+      elements: Element[];
+      specs: SpecItem[];
+      recipes: Recipe[];
+      models: ModelProfile[];
+    };
+    const multiSubjectRegistry = createLexiconRegistry({
+      elements: [
+        ...rawFixture.elements,
+        makeTestElement({
+          id: "D1.ROLE.HUMAN.girl_red",
+          dimension: "D1",
+          field: "1.1_role",
+          name: { zh: "红衣少女", en: "girl in red" },
+          prompt: { zh: "一名红衣少女", en: "a girl in a red dress" },
+        }),
+        makeTestElement({
+          id: "D1.ROLE.HUMAN.boy_blue",
+          dimension: "D1",
+          field: "1.1_role",
+          name: { zh: "蓝衣少年", en: "boy in blue" },
+          prompt: { zh: "一名蓝衣少年", en: "a boy in blue" },
+        }),
+        makeTestElement({
+          id: "D1.ROLE.ANIMAL.cat_orange",
+          dimension: "D1",
+          field: "1.1_role",
+          name: { zh: "橘猫", en: "orange cat" },
+          prompt: { zh: "一只橘猫", en: "an orange cat" },
+        }),
+      ],
+      specs: rawFixture.specs,
+      recipes: rawFixture.recipes,
+      models: rawFixture.models,
+    });
+    const multiSubjectCompiler = createCompiler(multiSubjectRegistry);
+
+    const res = multiSubjectCompiler.compile({
+      elementIds: [
+        "D1.ROLE.HUMAN.girl_red",
+        "D1.ROLE.HUMAN.boy_blue",
+        "D1.ROLE.ANIMAL.cat_orange",
+      ],
+      specs: {
+        id: "SPC.JOB.kling_subjects_only",
+        layer: "spec",
+        dimension: "D4",
+        prompt_injection_allowed: false,
+        input_mode: "t2v",
+        aspect_ratio: "16:9",
+        duration_and_fps: { duration_sec: 5 },
+      },
+      targetModel: "kling",
+      language: "zh",
+    });
+
+    expect(res.blocked).toEqual([]);
+    expect(res.prompt).toContain("[Sequence of Events]");
+    expect(res.prompt).toContain("一名红衣少女、一名蓝衣少年、一只橘猫");
+    expect(res.prompt).not.toContain("[Overall Settings]");
+    expect(res.prompt).not.toContain("[Audio]");
+  });
+
   it("compiles Seedance 2.5 in Chinese with dialogue colon-quote syntax and BGM double guard", () => {
     const res = compiler.compile({
       elementIds: GOLDEN_CAT_ELEMENTS,
