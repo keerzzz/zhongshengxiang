@@ -6,6 +6,7 @@ export interface SupportMatrixBadgeProps {
   readonly support: Record<string, SupportLevel>;
   readonly selectedModel?: string | undefined;
   readonly showAll?: boolean | undefined;
+  readonly locale?: "zh-CN" | "en-US" | undefined;
   readonly className?: string | undefined;
 }
 
@@ -16,6 +17,7 @@ export function SupportMatrixBadge({
   support,
   selectedModel,
   showAll = false,
+  locale = "zh-CN",
   className,
 }: SupportMatrixBadgeProps) {
   const entries = Object.entries(support);
@@ -24,7 +26,7 @@ export function SupportMatrixBadge({
     const level: SupportLevel = support[selectedModel] ?? "prompt";
     return (
       <div className={cn("inline-flex items-center gap-1.5", className)}>
-        <SupportLevelDot level={level} modelName={selectedModel} showLabel />
+        <SupportLevelDot level={level} modelName={selectedModel} locale={locale} showLabel />
       </div>
     );
   }
@@ -32,7 +34,7 @@ export function SupportMatrixBadge({
   if (entries.length === 0) {
     return (
       <span className={cn("text-xs text-[var(--zsx-text-muted)]", className)}>
-        No model support matrix
+        {locale === "en-US" ? "No model support matrix" : "暂无模型支持矩阵"}
       </span>
     );
   }
@@ -40,7 +42,7 @@ export function SupportMatrixBadge({
   return (
     <div
       className={cn("grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-4", className)}
-      aria-label="Model support matrix"
+      aria-label={locale === "en-US" ? "Model support matrix" : "模型支持矩阵"}
     >
       {entries.map(([modelId, level]) => {
         const isCurrent = selectedModel === modelId;
@@ -58,7 +60,7 @@ export function SupportMatrixBadge({
             <span className="zsx-mono truncate font-medium text-[var(--zsx-text-primary)]">
               {modelId}
             </span>
-            <SupportLevelDot level={level} modelName={modelId} compact />
+            <SupportLevelDot level={level} modelName={modelId} locale={locale} compact />
           </div>
         );
       })}

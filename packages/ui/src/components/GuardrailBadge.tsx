@@ -6,6 +6,7 @@ export interface GuardrailBadgeProps {
   readonly mode: "force_lock" | "forbid" | "blocked" | "warning";
   readonly reason: string;
   readonly recipeName?: string | undefined;
+  readonly locale?: "zh-CN" | "en-US" | undefined;
   readonly className?: string | undefined;
 }
 
@@ -14,28 +15,33 @@ const MODE_CONFIG: Record<
   {
     readonly colorVar: string;
     readonly bgVar: string;
-    readonly label: string;
+    readonly labelZh: string;
+    readonly labelEn: string;
   }
 > = {
   force_lock: {
     colorVar: "var(--zsx-lock)",
     bgVar: "var(--zsx-lock-soft)",
-    label: "FORCE_LOCK",
+    labelZh: "规格锁定",
+    labelEn: "FORCE_LOCK",
   },
   forbid: {
     colorVar: "var(--zsx-blocked)",
     bgVar: "var(--zsx-blocked-soft)",
-    label: "FORBID",
+    labelZh: "配方禁用",
+    labelEn: "FORBID",
   },
   blocked: {
     colorVar: "var(--zsx-blocked)",
     bgVar: "var(--zsx-blocked-soft)",
-    label: "BLOCKED",
+    labelZh: "冲突阻断",
+    labelEn: "BLOCKED",
   },
   warning: {
     colorVar: "var(--zsx-warning)",
     bgVar: "var(--zsx-warning-soft)",
-    label: "WARNING",
+    labelZh: "告警",
+    labelEn: "WARNING",
   },
 };
 
@@ -53,10 +59,17 @@ function renderModeIcon(mode: GuardrailBadgeProps["mode"]) {
 }
 
 /**
- * Accessible guardrail indicator combining Lucide icon, status code, recipe attribution, and reason text.
+ * Accessible guardrail indicator combining Lucide icon, localized status label, recipe attribution, and reason text.
  */
-export function GuardrailBadge({ mode, reason, recipeName, className }: GuardrailBadgeProps) {
+export function GuardrailBadge({
+  mode,
+  reason,
+  recipeName,
+  locale = "zh-CN",
+  className,
+}: GuardrailBadgeProps) {
   const cfg = MODE_CONFIG[mode];
+  const label = locale === "en-US" ? cfg.labelEn : cfg.labelZh;
   const style: CSSProperties = {
     color: cfg.colorVar,
     backgroundColor: cfg.bgVar,
@@ -75,7 +88,7 @@ export function GuardrailBadge({ mode, reason, recipeName, className }: Guardrai
     >
       <span className="mt-0.5 shrink-0">{renderModeIcon(mode)}</span>
       <div className="min-w-0 flex-1">
-        <span className="zsx-mono mr-1.5 font-semibold tracking-tight">{cfg.label}</span>
+        <span className="zsx-mono mr-1.5 font-semibold tracking-tight">{label}</span>
         {recipeName && (
           <span className="mr-1.5 font-medium underline decoration-dotted underline-offset-2">
             [{recipeName}]

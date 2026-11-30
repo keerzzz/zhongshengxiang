@@ -1,5 +1,5 @@
 import type { DimensionKind, SupportLevel } from "@zsx/spec";
-import { Check, Eye, Lock, Plus } from "lucide-react";
+import { Check, Eye, Lock } from "lucide-react";
 import { cn } from "../utils/cn.js";
 import { DimensionBadge } from "./DimensionBadge.js";
 import { GuardrailBadge } from "./GuardrailBadge.js";
@@ -26,7 +26,7 @@ export interface ElementCardProps {
 
 /**
  * Restrained asset card displaying single-model support light, dimension badge,
- * semantic dotted ID, and non-bypassable `FORBID` / `FORCE_LOCK` guardrails.
+ * strict single-locale title, semantic dotted ID, and non-bypassable `FORBID` / `FORCE_LOCK` guardrails.
  */
 export function ElementCard({
   id,
@@ -52,7 +52,20 @@ export function ElementCard({
 
   const primaryTitle =
     locale === "en-US" ? (nameEn ?? nameZh ?? id) : (nameZh ?? nameEn ?? id);
-  const secondaryTitle = locale === "en-US" ? nameZh : nameEn;
+
+  const tierLabel =
+    tier === "core"
+      ? locale === "en-US"
+        ? "CORE"
+        : "核心"
+      : tier === "extended"
+        ? locale === "en-US"
+          ? "EXT"
+          : "扩展"
+        : undefined;
+
+  const lockAriaLabel = locale === "en-US" ? "FORCE_LOCK" : "规格锁定";
+  const lockText = locale === "en-US" ? "LOCK" : "已锁定";
 
   const handleToggle = () => {
     if (isForbidden) {
@@ -81,19 +94,19 @@ export function ElementCard({
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-1.5">
             <DimensionBadge dimension={dimension} />
-            {tier && (
+            {tierLabel && (
               <span className="zsx-mono rounded bg-[var(--zsx-bg-muted)] px-1.5 py-0.5 text-[10px] uppercase text-[var(--zsx-text-secondary)]">
-                {tier}
+                {tierLabel}
               </span>
             )}
             {locked && (
               <span
                 role="status"
-                aria-label="FORCE_LOCK"
+                aria-label={lockAriaLabel}
                 className="inline-flex items-center gap-1 rounded border border-[var(--zsx-lock)] bg-[var(--zsx-lock-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--zsx-lock)]"
               >
                 <Lock className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
-                <span className="zsx-mono">LOCK</span>
+                <span className="zsx-mono">{lockText}</span>
               </span>
             )}
           </div>
@@ -101,6 +114,7 @@ export function ElementCard({
             <SupportLevelDot
               level={resolvedSupport}
               modelName={selectedModel}
+              locale={locale}
               compact
             />
           )}
@@ -110,11 +124,6 @@ export function ElementCard({
           <div className="truncate text-sm font-semibold leading-snug text-[var(--zsx-text-primary)]">
             {primaryTitle}
           </div>
-          {secondaryTitle && secondaryTitle !== primaryTitle && (
-            <div className="truncate text-xs text-[var(--zsx-text-secondary)]">
-              {secondaryTitle}
-            </div>
-          )}
           <div className="zsx-mono mt-1 truncate text-[11px] text-[var(--zsx-text-muted)]">
             {id}
           </div>
@@ -127,7 +136,7 @@ export function ElementCard({
         )}
 
         {isForbidden && forbiddenReason && (
-          <GuardrailBadge mode="forbid" reason={forbiddenReason} />
+          <GuardrailBadge mode="forbid" reason={forbiddenReason} locale={locale} />
         )}
       </div>
 
@@ -149,13 +158,10 @@ export function ElementCard({
           {selected ? (
             <>
               <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />
-              <span>{locale === "en-US" ? "Selected" : "已选用"}</span>
+              <span>{locale === "en-US" ? "Selected" : "已选"}</span>
             </>
           ) : (
-            <>
-              <Plus className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />
-              <span>{locale === "en-US" ? "Select" : "选用"}</span>
-            </>
+            <span>{locale === "en-US" ? "+ Select" : "+ 选用"}</span>
           )}
         </button>
 

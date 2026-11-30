@@ -47,6 +47,6 @@ export interface ElementCardProps {
 - 对防呆状态（锁定、禁用理由渲染、键盘焦点可达性与 `aria-*` 属性）编写 Vitest 组件测试。
 
 ## 6. 待办
-- [ ] 配置 Tailwind CSS 4 主题令牌文件与亮/暗色模式切换。
-- [ ] 接入 shadcn/ui 基础组件与四维/支持度/防呆徽章组件。
-- [ ] 配合 `@tanstack/react-virtual` 实现资产库卡片虚拟列表容器。
+- [x] 配置 Tailwind CSS 4 主题令牌文件与亮/暗色模式切换。
+- [x] 接入 shadcn/ui 基础组件与四维/支持度/防呆徽章组件。
+- [x] 配合 `@tanstack/react-virtual` 实现资产库卡片虚拟列表容器。

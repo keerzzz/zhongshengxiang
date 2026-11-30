@@ -2,13 +2,32 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  Badge,
+  Button,
   COLOR_SCHEME_STORAGE_KEY,
   DimensionBadge,
   ElementCard,
   GuardrailBadge,
+  Input,
   NativeDialog,
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  SupportLevelDot,
   SupportMatrixBadge,
+  Switch,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
   ThemeToggle,
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
 } from "./index.js";
 
 function installMatchMediaMock(initialDark: boolean) {
@@ -64,7 +83,7 @@ describe("@zsx/ui components", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders ElementCard with FORBID opacity, aria-disabled, and non-bypassable toggle", () => {
+  it("renders ElementCard with FORBID opacity, aria-disabled, localized zh-CN defaults, and non-bypassable toggle", () => {
     const onToggle = vi.fn();
     const onInspect = vi.fn();
     render(
@@ -85,15 +104,20 @@ describe("@zsx/ui components", () => {
 
     const card = screen.getByText("D3.MOVE.STATIC.locked").closest("article");
     expect(card?.className).toContain("opacity-45");
-    expect(screen.getByRole("status", { name: "FORCE_LOCK" })).toBeTruthy();
+    expect(screen.getByRole("status", { name: "规格锁定" })).toBeTruthy();
+    expect(screen.getByText("已锁定")).toBeTruthy();
+    expect(screen.getByText("核心")).toBeTruthy();
+    expect(screen.getByText("配方禁用")).toBeTruthy();
     expect(screen.getByText("Time-freeze recipe forbids static camera")).toBeTruthy();
+    expect(screen.queryByText("Static Camera")).toBeNull();
 
-    const toggleBtn = screen.getByRole("button", { name: /选用/ });
+    const toggleBtn = screen.getByRole("button", { name: "+ 选用" });
     expect(toggleBtn.getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(toggleBtn);
     expect(onToggle).not.toHaveBeenCalled();
 
     const inspectBtn = screen.getByRole("button", { name: /查看 D3.MOVE.STATIC.locked 详情/ });
+    expect(inspectBtn.getAttribute("title")).toBe("详情");
     fireEvent.click(inspectBtn);
     expect(onInspect).toHaveBeenCalledWith("D3.MOVE.STATIC.locked");
   });
@@ -112,31 +136,104 @@ describe("@zsx/ui components", () => {
       />,
     );
 
-    const toggleBtn = screen.getByRole("button", { name: /选用/ });
+    const toggleBtn = screen.getByRole("button", { name: "+ 选用" });
     expect(toggleBtn.getAttribute("aria-disabled")).toBeNull();
     fireEvent.click(toggleBtn);
     expect(onToggle).toHaveBeenCalledWith("D1.ROLE.ANIMAL.cat_orange");
-    expect(screen.getByRole("status", { name: "kling: native" })).toBeTruthy();
+    expect(screen.getByRole("status", { name: "kling: 原生" })).toBeTruthy();
   });
 
-  it("renders GuardrailBadge modes with icons and recipe attribution", () => {
-    render(
+  it("enforces strict single-language rendering in ElementCard for zh-CN and en-US", () => {
+    const { rerender } = render(
+      <ElementCard
+        id="D1.ROLE.ANIMAL.fox"
+        dimension="D1"
+        nameZh="赤狐"
+        nameEn="Red Fox"
+        tier="extended"
+        locked
+        selected
+        locale="zh-CN"
+        supportLevel="prompt-weak"
+        selectedModel="hailuo"
+        onInspect={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("赤狐")).toBeTruthy();
+    expect(screen.queryByText("Red Fox")).toBeNull();
+    expect(screen.getByText("扩展")).toBeTruthy();
+    expect(screen.getByText("已锁定")).toBeTruthy();
+    expect(screen.getByText("已选")).toBeTruthy();
+    expect(screen.getByRole("status", { name: "hailuo: 弱支持" })).toBeTruthy();
+
+    rerender(
+      <ElementCard
+        id="D1.ROLE.ANIMAL.fox"
+        dimension="D1"
+        nameZh="赤狐"
+        nameEn="Red Fox"
+        tier="extended"
+        locked
+        selected={false}
+        locale="en-US"
+        supportLevel="prompt-weak"
+        selectedModel="hailuo"
+        onInspect={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Red Fox")).toBeTruthy();
+    expect(screen.queryByText("赤狐")).toBeNull();
+    expect(screen.getByText("EXT")).toBeTruthy();
+    expect(screen.getByText("LOCK")).toBeTruthy();
+    expect(screen.getByRole("status", { name: "FORCE_LOCK" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "+ Select" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Inspect D1.ROLE.ANIMAL.fox" }).getAttribute("title")).toBe(
+      "Details",
+    );
+    expect(screen.getByRole("status", { name: "hailuo: prompt-weak" })).toBeTruthy();
+  });
+
+  it("renders GuardrailBadge modes with icons, recipe attribution, and bilingual labels", () => {
+    const { rerender } = render(
       <div>
         <GuardrailBadge mode="force_lock" reason="Locked to 9:16" recipeName="RCP.001" />
+        <GuardrailBadge mode="forbid" reason="Motion disabled" />
         <GuardrailBadge mode="blocked" reason="Lip-sync conflict" />
         <GuardrailBadge mode="warning" reason="Duration clamped to 6s" />
         <DimensionBadge dimension="D4" label="D4 Spec" />
       </div>,
     );
 
-    expect(screen.getByText("FORCE_LOCK")).toBeTruthy();
+    expect(screen.getByText("规格锁定")).toBeTruthy();
+    expect(screen.getByText("配方禁用")).toBeTruthy();
+    expect(screen.getByText("冲突阻断")).toBeTruthy();
+    expect(screen.getByText("告警")).toBeTruthy();
     expect(screen.getByText("[RCP.001]")).toBeTruthy();
+    expect(screen.getByText("D4 Spec")).toBeTruthy();
+
+    rerender(
+      <div>
+        <GuardrailBadge
+          mode="force_lock"
+          reason="Locked to 9:16"
+          recipeName="RCP.001"
+          locale="en-US"
+        />
+        <GuardrailBadge mode="forbid" reason="Motion disabled" locale="en-US" />
+        <GuardrailBadge mode="blocked" reason="Lip-sync conflict" locale="en-US" />
+        <GuardrailBadge mode="warning" reason="Duration clamped to 6s" locale="en-US" />
+      </div>,
+    );
+
+    expect(screen.getByText("FORCE_LOCK")).toBeTruthy();
+    expect(screen.getByText("FORBID")).toBeTruthy();
     expect(screen.getByText("BLOCKED")).toBeTruthy();
     expect(screen.getByText("WARNING")).toBeTruthy();
-    expect(screen.getByText("D4 Spec")).toBeTruthy();
   });
 
-  it("renders SupportMatrixBadge for both single-model and full matrix views", () => {
+  it("renders SupportLevelDot and SupportMatrixBadge with localized zh-CN and en-US labels", () => {
     const support = {
       kling: "native",
       veo: "prompt",
@@ -145,14 +242,29 @@ describe("@zsx/ui components", () => {
     } as const;
 
     const { rerender } = render(
-      <SupportMatrixBadge support={support} selectedModel="kling" />,
+      <div>
+        <SupportLevelDot level="native" showLabel />
+        <SupportMatrixBadge support={support} selectedModel="kling" />
+      </div>,
     );
-    expect(screen.getByRole("status", { name: "kling: native" })).toBeTruthy();
+    expect(screen.getByRole("status", { name: "支持等级: 原生" })).toBeTruthy();
+    expect(screen.getByRole("status", { name: "kling: 原生" })).toBeTruthy();
 
     rerender(<SupportMatrixBadge support={support} selectedModel="veo" showAll />);
+    expect(screen.getByRole("status", { name: "veo: 提示词" })).toBeTruthy();
+    expect(screen.getByRole("status", { name: "hailuo: 弱支持" })).toBeTruthy();
+    expect(screen.getByRole("status", { name: "pika: 不支持" })).toBeTruthy();
+
+    rerender(<SupportMatrixBadge support={support} selectedModel="veo" showAll locale="en-US" />);
     expect(screen.getByRole("status", { name: "veo: prompt" })).toBeTruthy();
     expect(screen.getByRole("status", { name: "hailuo: prompt-weak" })).toBeTruthy();
     expect(screen.getByRole("status", { name: "pika: unsupported" })).toBeTruthy();
+
+    rerender(<SupportMatrixBadge support={{}} />);
+    expect(screen.getByText("暂无模型支持矩阵")).toBeTruthy();
+
+    rerender(<SupportMatrixBadge support={{}} locale="en-US" />);
+    expect(screen.getByText("No model support matrix")).toBeTruthy();
   });
 
   it("renders NativeDialog without role=dialog or aria-modal and resets returnValue on close", () => {
@@ -226,5 +338,112 @@ describe("@zsx/ui components", () => {
       }),
     );
     expect(meta?.content).toBe("light");
+  });
+
+  it("renders Button, Input, and Badge primitives with semantic variants and Slot asChild", () => {
+    const onClick = vi.fn();
+    render(
+      <div>
+        <Button variant="danger" size="sm" onClick={onClick}>
+          Delete
+        </Button>
+        <Button variant="outline" size="xs" asChild>
+          <a href="#docs">Docs</a>
+        </Button>
+        <Input aria-label="Search elements" placeholder="Search..." disabled />
+        <Badge variant="success">Native</Badge>
+      </div>,
+    );
+
+    const btn = screen.getByRole("button", { name: "Delete" });
+    fireEvent.click(btn);
+    expect(onClick).toHaveBeenCalledTimes(1);
+    expect(btn.className).toContain("--zsx-blocked");
+
+    const link = screen.getByRole("link", { name: "Docs" });
+    expect(link.tagName).toBe("A");
+    expect(link.className).toContain("h-6");
+
+    const input = screen.getByLabelText("Search elements") as HTMLInputElement;
+    expect(input.disabled).toBe(true);
+    expect(input.className).toContain("--zsx-bg-panel");
+
+    const badge = screen.getByText("Native");
+    expect(badge.className).toContain("--zsx-support-native");
+  });
+
+  it("renders Radix Tabs and Switch primitives cleanly", () => {
+    const onValueChange = vi.fn();
+    const onCheckedChange = vi.fn();
+
+    render(
+      <div>
+        <Tabs defaultValue="prompt" onValueChange={onValueChange}>
+          <TabsList>
+            <TabsTrigger value="prompt">Prompt</TabsTrigger>
+            <TabsTrigger value="params">Params</TabsTrigger>
+          </TabsList>
+          <TabsContent value="prompt">Prompt body</TabsContent>
+          <TabsContent value="params">Params body</TabsContent>
+        </Tabs>
+
+        <Switch aria-label="Auto compile" checked={false} onCheckedChange={onCheckedChange} />
+      </div>,
+    );
+
+    expect(screen.getByText("Prompt body")).toBeTruthy();
+    const paramsTab = screen.getByRole("tab", { name: "Params" });
+    fireEvent.mouseDown(paramsTab, { button: 0, ctrlKey: false });
+    expect(onValueChange).toHaveBeenCalledWith("params");
+
+    const switchEl = screen.getByRole("switch", { name: "Auto compile" });
+    expect(switchEl.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(switchEl);
+    expect(onCheckedChange).toHaveBeenCalledWith(true);
+  });
+
+  it("renders Radix Select and Tooltip primitives with portal content and forwarded trigger attributes", () => {
+    const { rerender } = render(
+      <Select defaultValue="kling" open>
+        <SelectTrigger
+          id="model-select"
+          data-testid="model-select-trigger"
+          data-value="kling"
+          aria-label="Target model"
+          disabled
+        >
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            <SelectItem value="kling">Kling 4.0</SelectItem>
+            <SelectItem value="veo">Veo 3.1</SelectItem>
+          </SelectGroup>
+        </SelectContent>
+      </Select>,
+    );
+
+    const trigger = screen.getByTestId("model-select-trigger") as HTMLButtonElement;
+    expect(trigger.id).toBe("model-select");
+    expect(trigger.disabled).toBe(true);
+    expect(trigger.getAttribute("data-value")).toBe("kling");
+    expect(trigger.getAttribute("aria-label")).toBe("Target model");
+    expect(screen.getByRole("option", { name: "Kling 4.0" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "Veo 3.1" })).toBeTruthy();
+
+    rerender(
+      <TooltipProvider>
+        <Tooltip open>
+          <TooltipTrigger asChild>
+            <Button variant="ghost" size="icon" aria-label="Info">
+              ?
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Model constraint hint</TooltipContent>
+        </Tooltip>
+      </TooltipProvider>,
+    );
+
+    expect(screen.getByRole("tooltip").textContent).toContain("Model constraint hint");
   });
 });

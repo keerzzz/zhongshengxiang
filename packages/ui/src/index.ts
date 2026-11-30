@@ -1,11 +1,3 @@
-import type { DimensionKind, SupportLevel } from "@zsx/spec";
-
-export interface UiComponentToken {
-  readonly name: string;
-  readonly dimension?: DimensionKind | undefined;
-  readonly supportLevel?: SupportLevel | undefined;
-}
-
 export { cn } from "./utils/cn.js";
 
 export { AppShell, type AppShellProps } from "./components/AppShell.js";
@@ -27,3 +19,35 @@ export {
   type ThemeToggleProps,
   type UseColorSchemeResult,
 } from "./components/ThemeToggle.js";
+
+export { Badge, badgeVariants, type BadgeProps } from "./components/primitives/Badge.js";
+export { Button, buttonVariants, type ButtonProps } from "./components/primitives/Button.js";
+export { Input, type InputProps } from "./components/primitives/Input.js";
+export {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  type SelectContentProps,
+  type SelectItemProps,
+  type SelectTriggerProps,
+} from "./components/primitives/Select.js";
+export { Switch, type SwitchProps } from "./components/primitives/Switch.js";
+export {
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  type TabsContentProps,
+  type TabsListProps,
+  type TabsTriggerProps,
+} from "./components/primitives/Tabs.js";
+export {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+  type TooltipContentProps,
+} from "./components/primitives/Tooltip.js";

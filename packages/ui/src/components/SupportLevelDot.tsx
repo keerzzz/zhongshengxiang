@@ -8,6 +8,7 @@ export interface SupportLevelDotProps {
   readonly modelName?: string | undefined;
   readonly showLabel?: boolean | undefined;
   readonly compact?: boolean | undefined;
+  readonly locale?: "zh-CN" | "en-US" | undefined;
   readonly className?: string | undefined;
 }
 
@@ -16,28 +17,33 @@ const LEVEL_META: Record<
   {
     readonly colorVar: string;
     readonly code: string;
-    readonly label: string;
+    readonly labelZh: string;
+    readonly labelEn: string;
   }
 > = {
   native: {
     colorVar: "var(--zsx-support-native)",
     code: "N",
-    label: "native",
+    labelZh: "原生",
+    labelEn: "native",
   },
   prompt: {
     colorVar: "var(--zsx-support-prompt)",
     code: "P",
-    label: "prompt",
+    labelZh: "提示词",
+    labelEn: "prompt",
   },
   "prompt-weak": {
     colorVar: "var(--zsx-support-weak)",
     code: "W",
-    label: "prompt-weak",
+    labelZh: "弱支持",
+    labelEn: "prompt-weak",
   },
   unsupported: {
     colorVar: "var(--zsx-support-unsupported)",
     code: "×",
-    label: "unsupported",
+    labelZh: "不支持",
+    labelEn: "unsupported",
   },
 };
 
@@ -55,17 +61,23 @@ function renderLevelIcon(level: SupportLevel) {
 }
 
 /**
- * Single-model support status indicator with color + non-color glyph and `aria-label`.
+ * Single-model support status indicator with color + non-color glyph and localized `aria-label`.
  */
 export function SupportLevelDot({
   level,
   modelName,
   showLabel = false,
   compact = false,
+  locale = "zh-CN",
   className,
 }: SupportLevelDotProps) {
   const meta = LEVEL_META[level];
-  const ariaLabel = modelName ? `${modelName}: ${meta.label}` : `Support level: ${meta.label}`;
+  const label = locale === "en-US" ? meta.labelEn : meta.labelZh;
+  const ariaLabel = modelName
+    ? `${modelName}: ${label}`
+    : locale === "en-US"
+      ? `Support level: ${label}`
+      : `支持等级: ${label}`;
   const dotStyle: CSSProperties = { backgroundColor: meta.colorVar };
   const pillStyle: CSSProperties = {
     color: meta.colorVar,
@@ -84,12 +96,12 @@ export function SupportLevelDot({
         className,
       )}
     >
-      <span className="h-1.5 w-1.5 rounded-full shrink-0" style={dotStyle} aria-hidden="true" />
+      <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={dotStyle} aria-hidden="true" />
       {!compact && renderLevelIcon(level)}
       <span className="zsx-mono text-[10px] font-semibold" aria-hidden="true">
         {meta.code}
       </span>
-      {showLabel && <span className="truncate">{meta.label}</span>}
+      {showLabel && <span className="truncate">{label}</span>}
     </span>
   );
 }
