@@ -29,6 +29,7 @@ import { useTranslation } from "react-i18next";
 import { MODEL_CATALOG, type LexiconSourceKind } from "../data/starter-lexicon.js";
 import type { Locale } from "../i18n.js";
 import {
+  getModelDisplayLabel,
   getSupportedVersions,
   MULTI_VERSION_MODELS,
   resolveModelVersion,
@@ -100,7 +101,7 @@ export function SettingsView({
     if (!entry) {
       return modelId;
     }
-    return locale === "en-US" ? entry.labelEn : entry.labelZh;
+    return getModelDisplayLabel(entry, locale, userSettings.modelVersions);
   };
 
   return (
@@ -260,7 +261,7 @@ export function SettingsView({
                   <SelectContent>
                     {MODEL_CATALOG.map((model) => (
                       <SelectItem key={model.id} value={model.id}>
-                        {locale === "en-US" ? model.labelEn : model.labelZh}
+                        {getModelDisplayLabel(model, locale, userSettings.modelVersions)}
                       </SelectItem>
                     ))}
                   </SelectContent>

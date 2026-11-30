@@ -1,23 +1,13 @@
-import type { InputMode, Spec } from "@zsx/spec";
 import {
   Badge,
-  Button,
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
-  DimensionBadge,
-  GuardrailBadge,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-  Switch,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@zsx/ui";
-import { ChevronDown, ChevronRight, Lock, ShieldCheck } from "lucide-react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Locale } from "../i18n.js";
@@ -40,20 +30,7 @@ export interface FilterSidebarProps {
   readonly onSelectL1: (l1Key: string) => void;
   readonly onSelectL2: (l1Key: string, l2Key: string) => void;
   readonly onSelectRecipeGroup: (groupKey: string | null) => void;
-  readonly specs: Spec;
-  readonly onSpecsChange: (next: Spec) => void;
-  readonly lockedSlots: Record<string, unknown>;
 }
-
-const ASPECT_RATIO_OPTIONS = ["16:9", "9:16", "1:1", "21:9", "4:3", "3:4", "adaptive"] as const;
-const INPUT_MODE_OPTIONS: readonly InputMode[] = [
-  "t2v",
-  "i2v",
-  "flf2v",
-  "r2v",
-  "t2i",
-  "i2i",
-];
 
 const SCOPE_DIM_ACCENT: Record<LibraryScope, string | undefined> = {
   ALL: undefined,
@@ -65,7 +42,7 @@ const SCOPE_DIM_ACCENT: Record<LibraryScope, string | undefined> = {
 };
 
 /**
- * Left workbench 2-level taxonomy tree & pinned collapsible D4 specification isolation panel (240px).
+ * Left workbench L0 dimension filter & 2-level taxonomy / recipe directory (240px).
  */
 export function FilterSidebar({
   locale,
@@ -80,73 +57,15 @@ export function FilterSidebar({
   onSelectL1,
   onSelectL2,
   onSelectRecipeGroup,
-  specs,
-  onSpecsChange,
-  lockedSlots,
 }: FilterSidebarProps) {
   const { t } = useTranslation();
   const [expandedL1, setExpandedL1] = useState<Record<string, boolean>>({});
-  const [d4Open, setD4Open] = useState(false);
-
-  const lockedAspect =
-    typeof lockedSlots["aspect_ratio"] === "string" ? lockedSlots["aspect_ratio"] : undefined;
-  const lockedInputMode =
-    typeof lockedSlots["input_mode"] === "string" ? lockedSlots["input_mode"] : undefined;
-
-  const isD4Open = d4Open || Boolean(lockedAspect || lockedInputMode);
 
   useEffect(() => {
     if (l1Key) {
       setExpandedL1((prev) => (prev[l1Key] ? prev : { ...prev, [l1Key]: true }));
     }
   }, [l1Key]);
-
-  const currentAspect = lockedAspect ?? specs.aspect_ratio ?? "16:9";
-  const currentMode = (lockedInputMode as InputMode | undefined) ?? specs.input_mode ?? "t2v";
-  const currentDuration = specs.duration_and_fps?.duration_sec ?? 5;
-  const isCommercial = specs.rights_and_compliance?.commercial_license_tier === "commercial";
-
-  const updateAspectRatio = (ratio: string) => {
-    onSpecsChange({
-      ...specs,
-      aspect_ratio: ratio,
-    });
-  };
-
-  const updateInputMode = (mode: InputMode) => {
-    onSpecsChange({
-      ...specs,
-      input_mode: mode,
-    });
-  };
-
-  const updateDuration = (sec: number) => {
-    const clamped = Math.max(1, Math.min(30, Math.round(sec)));
-    onSpecsChange({
-      ...specs,
-      duration_and_fps: {
-        ...specs.duration_and_fps,
-        duration_sec: clamped,
-      },
-    });
-  };
-
-  const toggleCommercial = (checked: boolean) => {
-    onSpecsChange({
-      ...specs,
-      rights_and_compliance: {
-        ...specs.rights_and_compliance,
-        commercial_license_tier: checked ? "commercial" : "non_commercial",
-      },
-    });
-  };
-
-  const lockDetails = [
-    lockedAspect ? t("lockedSlotAspect", { value: lockedAspect }) : "",
-    lockedInputMode ? t("lockedSlotMode", { value: lockedInputMode }) : "",
-  ]
-    .filter(Boolean)
-    .join(locale === "en-US" ? ", " : "、");
 
   const scopePills: readonly {
     readonly key: LibraryScope;
@@ -163,8 +82,7 @@ export function FilterSidebar({
   ];
 
   return (
-    <div className="flex min-h-full flex-col justify-between">
-      <div className="flex flex-col gap-3 p-3">
+    <div className="flex flex-col gap-3 p-3">
         {/* Top L0 Dimension Scope Pills */}
         <section aria-label={t("dimensionFilterLabel")} className="flex flex-col gap-1.5">
           <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[var(--zsx-text-secondary)]">
@@ -354,208 +272,6 @@ export function FilterSidebar({
             })}
           </section>
         )}
-      </div>
-
-      {/* Bottom Pinned Collapsible D4 Spec Isolation Region */}
-      <Collapsible
-        open={isD4Open}
-        onOpenChange={(open) => setD4Open(open)}
-        className="sticky bottom-0 z-10 border-t border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-2.5"
-      >
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <CollapsibleTrigger asChild>
-              <button
-                type="button"
-                data-testid="d4-collapsible-trigger"
-                aria-label={isD4Open ? t("d4SectionTitle") : `${t("d4SectionTitle")} · ${currentAspect} · ${currentMode.toUpperCase()} · ${currentDuration}s`}
-                className="flex w-full items-center justify-between gap-1.5 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-2 py-1.5 text-left transition-colors hover:border-[var(--zsx-border-strong)]"
-              >
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <DimensionBadge dimension="D4" />
-                  <span className="zsx-mono truncate text-[11px] text-[var(--zsx-dim-d4)]">
-                    {currentAspect} · {currentMode.toUpperCase()} · {currentDuration}s
-                  </span>
-                </div>
-                <div className="flex shrink-0 items-center gap-1">
-                  {(lockedAspect || lockedInputMode) && (
-                    <Lock className="h-3 w-3 text-[var(--zsx-lock)]" strokeWidth={2} aria-hidden="true" />
-                  )}
-                  <ChevronDown
-                    className={`h-3.5 w-3.5 text-[var(--zsx-text-muted)] transition-transform ${
-                      isD4Open ? "rotate-180" : ""
-                    }`}
-                    aria-hidden="true"
-                  />
-                </div>
-              </button>
-            </CollapsibleTrigger>
-          </TooltipTrigger>
-          <TooltipContent side="right">{t("d4Tooltip")}</TooltipContent>
-        </Tooltip>
-
-        <CollapsibleContent className="pt-2.5">
-          <section
-            aria-label={t("d4SectionTitle")}
-            className="flex flex-col gap-2.5 rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-2.5"
-          >
-            <div className="flex items-center justify-between gap-1.5">
-              <h2 className="text-xs font-semibold text-[var(--zsx-text-primary)]">
-                {t("d4SectionTitle")}
-              </h2>
-              <Badge
-                variant="muted"
-                className="border border-[var(--zsx-border-subtle)] py-0.5 text-[10px] text-[var(--zsx-dim-d4)]"
-              >
-                {t("d4SectionBadge")}
-              </Badge>
-            </div>
-            <p className="text-[11px] leading-relaxed text-[var(--zsx-text-muted)]">
-              {t("d4SectionHint")}
-            </p>
-
-            {/* Aspect Ratio */}
-            <div className="flex flex-col gap-1">
-              <div className="flex items-center justify-between">
-                <label
-                  htmlFor="zsx-d4-aspect"
-                  className="text-[11px] font-medium text-[var(--zsx-text-secondary)]"
-                >
-                  {t("d4AspectRatio")}
-                </label>
-                {lockedAspect && (
-                  <Badge variant="warning" className="text-[10px]">
-                    <Lock className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
-                    {t("lockedTag")}
-                  </Badge>
-                )}
-              </div>
-              <Select
-                value={currentAspect}
-                disabled={Boolean(lockedAspect)}
-                onValueChange={updateAspectRatio}
-              >
-                <SelectTrigger
-                  id="zsx-d4-aspect"
-                  data-value={currentAspect}
-                  disabled={Boolean(lockedAspect)}
-                  className="zsx-mono h-8 text-xs"
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {ASPECT_RATIO_OPTIONS.map((ratio) => (
-                    <SelectItem key={ratio} value={ratio}>
-                      {ratio === "adaptive" ? t("aspectRatioAdaptive") : ratio}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* Input Mode */}
-            <div className="flex flex-col gap-1">
-              <div className="flex items-center justify-between">
-                <label
-                  htmlFor="zsx-d4-mode"
-                  className="text-[11px] font-medium text-[var(--zsx-text-secondary)]"
-                >
-                  {t("d4InputMode")}
-                </label>
-                {lockedInputMode && (
-                  <Badge variant="warning" className="text-[10px]">
-                    <Lock className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
-                    {t("lockedTag")}
-                  </Badge>
-                )}
-              </div>
-              <Select
-                value={currentMode}
-                disabled={Boolean(lockedInputMode)}
-                onValueChange={(val) => updateInputMode(val as InputMode)}
-              >
-                <SelectTrigger
-                  id="zsx-d4-mode"
-                  data-value={currentMode}
-                  disabled={Boolean(lockedInputMode)}
-                  className="zsx-mono h-8 text-xs"
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {INPUT_MODE_OPTIONS.map((mode) => (
-                    <SelectItem key={mode} value={mode}>
-                      {t(`inputMode.${mode}`)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* Duration Slider + Presets */}
-            <div className="flex flex-col gap-1">
-              <div className="flex items-center justify-between">
-                <label
-                  htmlFor="zsx-d4-duration"
-                  className="text-[11px] font-medium text-[var(--zsx-text-secondary)]"
-                >
-                  {t("d4DurationSec")}
-                </label>
-                <span className="zsx-mono text-xs font-semibold text-[var(--zsx-text-primary)]">
-                  {currentDuration}s
-                </span>
-              </div>
-              <input
-                id="zsx-d4-duration"
-                type="range"
-                min={3}
-                max={15}
-                step={1}
-                value={currentDuration}
-                onChange={(e) => updateDuration(Number(e.target.value))}
-                className="w-full accent-[var(--zsx-accent)]"
-              />
-              <div className="flex justify-between gap-1">
-                {[4, 5, 6, 8, 10].map((presetSec) => (
-                  <Button
-                    key={presetSec}
-                    variant={currentDuration === presetSec ? "default" : "outline"}
-                    size="xs"
-                    onClick={() => updateDuration(presetSec)}
-                    className="zsx-mono flex-1 px-1 text-[10px]"
-                  >
-                    {presetSec}s
-                  </Button>
-                ))}
-              </div>
-            </div>
-
-            {/* Commercial Only Switch */}
-            <div className="flex items-center justify-between gap-2 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-2 py-1.5 text-xs">
-              <label
-                htmlFor="zsx-d4-commercial"
-                className="flex cursor-pointer items-center gap-1.5 text-[var(--zsx-text-primary)]"
-              >
-                <ShieldCheck className="h-3.5 w-3.5 text-[var(--zsx-support-native)]" aria-hidden="true" />
-                <span>{t("d4CommercialOnly")}</span>
-              </label>
-              <Switch
-                id="zsx-d4-commercial"
-                checked={isCommercial}
-                onCheckedChange={toggleCommercial}
-              />
-            </div>
-
-            {(lockedAspect || lockedInputMode) && (
-              <GuardrailBadge
-                mode="force_lock"
-                locale={locale}
-                reason={t("lockedByRecipeDetail", { details: lockDetails })}
-              />
-            )}
-          </section>
-        </CollapsibleContent>
-      </Collapsible>
     </div>
   );
 }

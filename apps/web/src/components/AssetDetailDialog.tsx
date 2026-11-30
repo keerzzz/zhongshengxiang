@@ -23,6 +23,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { MODEL_CATALOG } from "../data/starter-lexicon.js";
 import type { Locale } from "../i18n.js";
+import { getModelDisplayLabel } from "../utils/user-settings.js";
 
 export type InspectableAsset =
   | { readonly kind: "element"; readonly asset: Element }
@@ -37,6 +38,7 @@ export interface AssetDetailDialogProps {
   readonly specs: Spec;
   readonly selectedModel: TargetModelId;
   readonly modelVersion?: string | undefined;
+  readonly modelVersions?: Partial<Record<TargetModelId, string>> | undefined;
   readonly selectedElementIds: readonly string[];
   readonly activeRecipeIds: readonly string[];
   readonly forbiddenReason?: string | undefined;
@@ -81,6 +83,7 @@ export function AssetDetailDialog({
   specs,
   selectedModel,
   modelVersion,
+  modelVersions,
   selectedElementIds,
   activeRecipeIds,
   forbiddenReason,
@@ -137,13 +140,21 @@ export function AssetDetailDialog({
     setCopiedKey(key);
   };
 
+  const effectiveModelVersions = useMemo<Partial<Record<TargetModelId, string>>>(
+    () => ({
+      ...modelVersions,
+      ...(modelVersion ? { [selectedModel]: modelVersion } : {}),
+    }),
+    [modelVersion, modelVersions, selectedModel],
+  );
+
   const localizedModelLabels = useMemo(() => {
     const map: Record<string, string> = {};
     for (const model of MODEL_CATALOG) {
-      map[model.id] = locale === "en-US" ? model.labelEn : model.labelZh;
+      map[model.id] = getModelDisplayLabel(model, locale, effectiveModelVersions);
     }
     return map;
-  }, [locale]);
+  }, [effectiveModelVersions, locale]);
 
   const matrixSupport = useMemo<Record<string, SupportLevel>>(() => {
     const map: Record<string, SupportLevel> = {};
@@ -160,6 +171,7 @@ export function AssetDetailDialog({
     return map;
   }, [asset?.support]);
 
+  const previewModelVersion = effectiveModelVersions[previewModel];
   const previewCompile = useMemo(() => {
     if (!target) {
       return null;
@@ -169,10 +181,10 @@ export function AssetDetailDialog({
       ...(target.kind === "recipe" ? { recipeIds: [target.asset.id] } : {}),
       specs,
       targetModel: previewModel,
-      ...(previewModel === selectedModel && modelVersion ? { modelVersion } : {}),
+      ...(previewModelVersion ? { modelVersion: previewModelVersion } : {}),
       language: locale === "zh-CN" ? "zh" : "en",
     });
-  }, [compiler, locale, modelVersion, previewModel, selectedModel, specs, target]);
+  }, [compiler, locale, previewModel, previewModelVersion, specs, target]);
 
   const previewOverride = asset?.overrides?.[previewModel];
   const previewModelLabel = localizedModelLabels[previewModel] ?? previewModel;

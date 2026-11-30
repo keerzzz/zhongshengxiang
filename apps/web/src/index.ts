@@ -73,6 +73,7 @@ export {
   MODEL_VERSIONS_BY_MODEL,
   MULTI_VERSION_MODELS,
   USER_SETTINGS_STORAGE_KEY,
+  getModelDisplayLabel,
   getSupportedVersions,
   readUserSettings,
   resolveModelVersion,

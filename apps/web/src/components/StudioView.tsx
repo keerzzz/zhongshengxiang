@@ -2718,6 +2718,7 @@ export function StudioView({
                 targetModel={selectedShotModel}
                 onTargetModelChange={handleShotModelChange}
                 modelVersion={selectedShotVersion}
+                modelVersions={activeModelVersions}
                 onModelVersionChange={handleStudioModelVersionChange}
                 selectedElementIds={selectedShot.elements}
                 onRemoveElement={(id) => {

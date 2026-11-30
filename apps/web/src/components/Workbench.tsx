@@ -1048,9 +1048,6 @@ function WorkbenchInner({
               onSelectL1={handleSelectL1}
               onSelectL2={handleSelectL2}
               onSelectRecipeGroup={setRecipeGroupKey}
-              specs={specs}
-              onSpecsChange={setSpecs}
-              lockedSlots={lockedSlots}
             />
           ) : undefined
         }
@@ -1063,7 +1060,11 @@ function WorkbenchInner({
                 targetModel={targetModel}
                 onTargetModelChange={setTargetModel}
                 modelVersion={activeModelVersion}
+                modelVersions={userSettings.modelVersions}
                 onModelVersionChange={handleModelVersionChange}
+                specs={specs}
+                onSpecsChange={setSpecs}
+                lockedSlots={lockedSlots}
                 selectedElementIds={selectedElementIds}
                 onRemoveElement={(id) =>
                   setSelectedElementIds((prev) => prev.filter((item) => item !== id))
@@ -1323,6 +1324,7 @@ function WorkbenchInner({
         specs={specs}
         selectedModel={targetModel}
         modelVersion={activeModelVersion}
+        modelVersions={userSettings.modelVersions}
         selectedElementIds={selectedElementIds}
         activeRecipeIds={activeRecipeIds}
         forbiddenReason={
@@ -1353,6 +1355,7 @@ function WorkbenchInner({
         open={commandOpen}
         locale={locale}
         registry={registry}
+        modelVersions={userSettings.modelVersions}
         onClose={() => setCommandOpen(false)}
         onSelectElement={toggleElement}
         onSelectRecipe={toggleRecipe}

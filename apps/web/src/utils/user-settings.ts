@@ -1,6 +1,7 @@
 import { DEFAULT_MODEL_VERSIONS } from "@zsx/compiler";
 import type { TargetModelId } from "@zsx/spec";
-import { MODEL_CATALOG } from "../data/starter-lexicon.js";
+import { MODEL_CATALOG, type ModelCatalogEntry } from "../data/starter-lexicon.js";
+import type { Locale } from "../i18n.js";
 
 export const USER_SETTINGS_STORAGE_KEY = "zsx-user-settings";
 
@@ -57,6 +58,30 @@ export function resolveModelVersion(
     return configured;
   }
   return supported[0] ?? DEFAULT_MODEL_VERSIONS[modelId];
+}
+
+const MULTI_VERSION_MODEL_SET = new Set<TargetModelId>(MULTI_VERSION_MODELS);
+
+/**
+ * Formats a model's localized display label, dynamically reflecting the active
+ * configured version for multi-version models (`kling`, `veo`, `seedance`, `hailuo`).
+ */
+export function getModelDisplayLabel(
+  model: ModelCatalogEntry,
+  locale: Locale,
+  configuredVersions?: Partial<Record<TargetModelId, string>>,
+): string {
+  if (MULTI_VERSION_MODEL_SET.has(model.id)) {
+    const supported = MODEL_VERSIONS_BY_MODEL[model.id];
+    const configured = configuredVersions?.[model.id];
+    const effectiveVersion =
+      configured && supported?.includes(configured)
+        ? configured
+        : (supported?.[0] ?? DEFAULT_MODEL_VERSIONS[model.id]);
+    const brand = locale === "en-US" ? model.brandEn : model.brandZh;
+    return `${brand} ${effectiveVersion}`;
+  }
+  return locale === "en-US" ? model.labelEn : model.labelZh;
 }
 
 /**

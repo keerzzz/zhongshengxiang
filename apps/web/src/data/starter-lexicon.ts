@@ -9,27 +9,29 @@ export interface ModelCatalogEntry {
   readonly group: "video" | "image";
   readonly labelZh: string;
   readonly labelEn: string;
+  readonly brandZh: string;
+  readonly brandEn: string;
 }
 
 export const MODEL_CATALOG: readonly ModelCatalogEntry[] = [
   // 10 Video Models
-  { id: "kling", group: "video", labelZh: "可灵 4.0", labelEn: "Kling 4.0" },
-  { id: "seedance", group: "video", labelZh: "即梦 2.5", labelEn: "Seedance 2.5" },
-  { id: "hailuo", group: "video", labelZh: "海螺 H3", labelEn: "Hailuo H3" },
-  { id: "vidu", group: "video", labelZh: "Vidu Q3", labelEn: "Vidu Q3" },
-  { id: "wan", group: "video", labelZh: "通义万相 3.0", labelEn: "Wan 3.0" },
-  { id: "pixverse", group: "video", labelZh: "PixVerse V6", labelEn: "PixVerse V6" },
-  { id: "veo", group: "video", labelZh: "Veo 3.1", labelEn: "Veo 3.1" },
-  { id: "runway", group: "video", labelZh: "Runway Gen-4.5", labelEn: "Runway Gen-4.5" },
-  { id: "luma", group: "video", labelZh: "Luma Ray-3.2", labelEn: "Luma Ray-3.2" },
-  { id: "pika", group: "video", labelZh: "Pika H3", labelEn: "Pika H3" },
+  { id: "kling", group: "video", labelZh: "可灵 4.0", labelEn: "Kling 4.0", brandZh: "可灵", brandEn: "Kling" },
+  { id: "seedance", group: "video", labelZh: "即梦 2.5", labelEn: "Seedance 2.5", brandZh: "即梦", brandEn: "Seedance" },
+  { id: "hailuo", group: "video", labelZh: "海螺 H3", labelEn: "Hailuo H3", brandZh: "海螺", brandEn: "Hailuo" },
+  { id: "vidu", group: "video", labelZh: "Vidu Q3", labelEn: "Vidu Q3", brandZh: "Vidu", brandEn: "Vidu" },
+  { id: "wan", group: "video", labelZh: "通义万相 3.0", labelEn: "Wan 3.0", brandZh: "通义万相", brandEn: "Wan" },
+  { id: "pixverse", group: "video", labelZh: "PixVerse V6", labelEn: "PixVerse V6", brandZh: "PixVerse", brandEn: "PixVerse" },
+  { id: "veo", group: "video", labelZh: "Veo 3.1", labelEn: "Veo 3.1", brandZh: "Veo", brandEn: "Veo" },
+  { id: "runway", group: "video", labelZh: "Runway Gen-4.5", labelEn: "Runway Gen-4.5", brandZh: "Runway", brandEn: "Runway" },
+  { id: "luma", group: "video", labelZh: "Luma Ray-3.2", labelEn: "Luma Ray-3.2", brandZh: "Luma", brandEn: "Luma" },
+  { id: "pika", group: "video", labelZh: "Pika H3", labelEn: "Pika H3", brandZh: "Pika", brandEn: "Pika" },
   // 6 Image Models
-  { id: "midjourney", group: "image", labelZh: "Midjourney v7", labelEn: "Midjourney v7" },
-  { id: "seedream", group: "image", labelZh: "即梦图片 4.0", labelEn: "Seedream 4.0" },
-  { id: "nano_banana", group: "image", labelZh: "Nano Banana 2.0", labelEn: "Nano Banana 2.0" },
-  { id: "gpt_image", group: "image", labelZh: "GPT Image 1.5", labelEn: "GPT Image 1.5" },
-  { id: "flux", group: "image", labelZh: "Flux Pro 1.1", labelEn: "Flux Pro 1.1" },
-  { id: "qwen_image", group: "image", labelZh: "千问图像", labelEn: "Qwen Image" },
+  { id: "midjourney", group: "image", labelZh: "Midjourney v7", labelEn: "Midjourney v7", brandZh: "Midjourney", brandEn: "Midjourney" },
+  { id: "seedream", group: "image", labelZh: "即梦图片 4.0", labelEn: "Seedream 4.0", brandZh: "即梦图片", brandEn: "Seedream" },
+  { id: "nano_banana", group: "image", labelZh: "Nano Banana 2.0", labelEn: "Nano Banana 2.0", brandZh: "Nano Banana", brandEn: "Nano Banana" },
+  { id: "gpt_image", group: "image", labelZh: "GPT Image 1.5", labelEn: "GPT Image 1.5", brandZh: "GPT Image", brandEn: "GPT Image" },
+  { id: "flux", group: "image", labelZh: "Flux Pro 1.1", labelEn: "Flux Pro 1.1", brandZh: "Flux Pro", brandEn: "Flux Pro" },
+  { id: "qwen_image", group: "image", labelZh: "千问图像", labelEn: "Qwen Image", brandZh: "千问图像", brandEn: "Qwen Image" },
 ];
 
 export const CAT_SNOW_NIGHT_PRESET_ELEMENTS: readonly string[] = [

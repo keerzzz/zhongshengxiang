@@ -7,11 +7,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { MODEL_CATALOG } from "../data/starter-lexicon.js";
 import type { Locale } from "../i18n.js";
+import { getModelDisplayLabel } from "../utils/user-settings.js";
 
 export interface CommandDialogProps {
   readonly open: boolean;
   readonly locale: Locale;
   readonly registry: LexiconRegistry;
+  readonly modelVersions?: Partial<Record<TargetModelId, string>> | undefined;
   readonly onClose: () => void;
   readonly onSelectElement: (id: string) => void;
   readonly onSelectRecipe: (id: string) => void;
@@ -26,6 +28,7 @@ export function CommandDialog({
   open,
   locale,
   registry,
+  modelVersions,
   onClose,
   onSelectElement,
   onSelectRecipe,
@@ -91,14 +94,14 @@ export function CommandDialog({
 
             <Command.Group heading={t("commandModelsGroup")} className={groupClass}>
               {MODEL_CATALOG.map((model) => {
-                const title = locale === "en-US" ? model.labelEn : model.labelZh;
+                const title = getModelDisplayLabel(model, locale, modelVersions);
                 const groupLabel =
                   model.group === "video" ? t("modelGroupVideo") : t("modelGroupImage");
                 return (
                   <Command.Item
                     key={`m:${model.id}`}
-                    value={`model ${model.id} ${model.labelZh} ${model.labelEn}`}
-                    keywords={[model.id, model.labelZh, model.labelEn, model.group]}
+                    value={`model ${model.id} ${title} ${model.labelZh} ${model.labelEn}`}
+                    keywords={[model.id, title, model.labelZh, model.labelEn, model.group]}
                     onSelect={() => {
                       onSelectModel(model.id);
                       onClose();

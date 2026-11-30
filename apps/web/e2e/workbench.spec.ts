@@ -585,7 +585,22 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     // 2c. Switch back from midjourney (image tab) to Kling 4.0 (video tab) and select D3.MOVE.DOLLY.push_in -> pure Chinese warning without raw code prefix
     const modelSwitcher = page.getByTestId("compiler-model-switcher").first();
     await modelSwitcher.getByRole("tab", { name: /10 视频模型|10 Video Models/ }).click();
-    await modelSwitcher.locator('button[data-model-id="kling"]').first().click();
+    const klingBtn = modelSwitcher.locator('button[data-model-id="kling"]').first();
+    await klingBtn.click();
+    await expect(page.getByTestId("compiler-model-version-select")).toHaveCount(0);
+
+    // Verify inline version bar updates Kling button label & compiled params, then switch back to 4.0
+    const versionBar = modelSwitcher.getByTestId("compiler-model-version-bar");
+    await expect(versionBar).toBeVisible();
+    await versionBar.getByTestId("compiler-version-opt-3.0").click();
+    await expect(klingBtn).toContainText("可灵 3.0");
+    const kling3Params = JSON.parse(
+      (await page.getByTestId("compiled-params").textContent()) ?? "{}",
+    ) as { model?: string };
+    expect(kling3Params.model).toBe("kling-3.0");
+    await versionBar.getByTestId("compiler-version-opt-4.0").click();
+    await expect(klingBtn).toContainText("可灵 4.0");
+
     await searchInput.fill("D3.MOVE.DOLLY.push_in");
     const pushInBtn = page.locator('[data-element-id="D3.MOVE.DOLLY.push_in"] button[aria-pressed]');
     await pushInBtn.click();

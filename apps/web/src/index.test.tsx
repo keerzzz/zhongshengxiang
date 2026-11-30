@@ -816,10 +816,19 @@ describe("@zsx/web Stage 3 Plan A + Plan B taxonomy, exclude-own-facet & recipe 
   it("supports Plan A taxonomy tree + L3 pills, Plan B facet popovers + chips, density toggle, and RCP recipe browser", async () => {
     render(<Workbench skipAutoFetch />);
 
-    // D4 section starts collapsed by default; expanding shows #zsx-d4-mode
+    // Disconnected header version select is removed; D4 lives inside right CompilerPanel, not left FilterSidebar
+    expect(screen.queryByTestId("compiler-model-version-select")).toBeNull();
+    const leftAside = document.querySelector('aside[aria-label="目录筛选"]');
+    const rightAside = document.querySelector('aside[aria-label="编译台"]');
+    expect(leftAside).toBeTruthy();
+    expect(rightAside).toBeTruthy();
+    expect(leftAside?.querySelector('[data-testid="d4-collapsible-trigger"]')).toBeNull();
+    expect(rightAside?.querySelector('[data-testid="d4-collapsible-trigger"]')).toBeTruthy();
+
+    // D4 section starts collapsed by default; expanding shows #zsx-d4-mode inside right compiler
     expect(document.querySelector("#zsx-d4-mode")).toBeNull();
     fireEvent.click(screen.getByTestId("d4-collapsible-trigger"));
-    expect(document.querySelector("#zsx-d4-mode")).toBeTruthy();
+    expect(rightAside?.querySelector("#zsx-d4-mode")).toBeTruthy();
     fireEvent.click(screen.getByTestId("d4-collapsible-trigger"));
 
     // Select D1 -> D1.ROLE -> 动物 -> 猫 (L3 pill)
@@ -1266,5 +1275,34 @@ describe("@zsx/web Stage 3 cardinality, /settings, interactive AssetDetailDialog
     const blockedOn = document.querySelector(`[data-blocked-rule="${ruleId}"]`);
     expect(blockedOn).toBeTruthy();
     expect(blockedOn?.textContent).toContain(`${ruleId}:`);
+  });
+
+  it("synchronizes model button labels and compiled params via inline compiler-model-version-bar", () => {
+    render(
+      <Workbench
+        skipAutoFetch
+        initialSelectedElementIds={["D1.ROLE.ANIMAL.cat_orange"]}
+      />,
+    );
+
+    expect(screen.queryByTestId("compiler-model-version-select")).toBeNull();
+
+    const seedanceBtn = document.querySelector('button[data-model-id="seedance"]') as HTMLButtonElement;
+    expect(seedanceBtn).toBeTruthy();
+    expect(seedanceBtn.textContent?.trim()).toBe("即梦 2.5");
+    fireEvent.click(seedanceBtn);
+
+    const versionBar = screen.getByTestId("compiler-model-version-bar");
+    expect(versionBar).toBeTruthy();
+
+    const v20Btn = within(versionBar).getByTestId("compiler-version-opt-2.0");
+    fireEvent.click(v20Btn);
+
+    expect(seedanceBtn.textContent?.trim()).toBe("即梦 2.0");
+    expect(v20Btn.getAttribute("aria-pressed")).toBe("true");
+    const parsedParams = JSON.parse(screen.getByTestId("compiled-params").textContent ?? "{}") as {
+      model?: string;
+    };
+    expect(parsedParams.model).toBe("seedance-2.0");
   });
 });
