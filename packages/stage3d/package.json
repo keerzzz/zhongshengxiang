@@ -2,7 +2,7 @@
   "name": "@zsx/stage3d",
   "version": "0.1.0",
   "private": true,
-  "description": "zsx-stage3d three.js + R3F + VRM avatar stage & control pack export (skeleton)",
+  "description": "zsx-stage3d Three.js + R3F + VRM avatar stage and control pack exporter",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -19,9 +19,28 @@
     "lint": "oxlint src"
   },
   "dependencies": {
-    "@zsx/spec": "workspace:*",
+    "@pixiv/three-vrm": "^3.3.3",
+    "@react-three/drei": "^10.0.4",
+    "@react-three/fiber": "^9.1.0",
     "@zsx/camera": "workspace:*",
-    "@zsx/ui": "workspace:*"
+    "@zsx/spec": "workspace:*",
+    "@zsx/ui": "workspace:*",
+    "lucide-react": "^0.475.0",
+    "three": "^0.174.0",
+    "zustand": "^5.0.3"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@testing-library/react": "^16.2.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@types/three": "^0.174.0",
+    "jsdom": "^26.0.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
   },
   "license": "AGPL-3.0-only"
 }

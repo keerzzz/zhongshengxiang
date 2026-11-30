@@ -1,0 +1,239 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { analyzeCameraPath, REGISTERED_CAMERA_D3_IDS, type CameraAnalysisResult } from "@zsx/camera";
+import { VrmBodyParamsSchema } from "@zsx/spec";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  AGE_STAGE_PRESETS,
+  CAMERA_PATH_PRESETS,
+  Stage3DViewport,
+  clampVrmBodyParams,
+  computeActorOpenPoseJoints,
+  computeActorSubjectBounds,
+  computeVrmBoneScales,
+  createStage3DStore,
+  decodeDataUrlDimensions,
+  exportControlPack,
+  loadVrmFromUrl,
+  projectPointToScreen,
+  type StageActor,
+} from "./index.js";
+
+afterEach(() => {
+  cleanup();
+});
+
+describe("@zsx/stage3d VRM parametric body & bounds", () => {
+  it("clamps VrmBodyParams bounds, handles NaN/Infinity via stage presets, and passes VrmBodyParamsSchema", () => {
+    const high = clampVrmBodyParams({ ageStage: "adult", heightMeters: 10 });
+    expect(high.heightMeters).toBe(2.6);
+    expect(() => VrmBodyParamsSchema.parse(high)).not.toThrow();
+
+    const low = clampVrmBodyParams({ ageStage: "child", heightMeters: 0.1 });
+    expect(low.heightMeters).toBe(0.4);
+    expect(() => VrmBodyParamsSchema.parse(low)).not.toThrow();
+
+    const nanFallback = clampVrmBodyParams({
+      ageStage: "teen",
+      heightMeters: Number.NaN,
+      shoulderRatio: Number.POSITIVE_INFINITY,
+      bodyMassRatio: Number.NEGATIVE_INFINITY,
+    });
+    expect(nanFallback.heightMeters).toBe(AGE_STAGE_PRESETS.teen.heightMeters);
+    expect(nanFallback.shoulderRatio).toBe(AGE_STAGE_PRESETS.teen.shoulderRatio);
+    expect(nanFallback.bodyMassRatio).toBe(AGE_STAGE_PRESETS.teen.bodyMassRatio);
+    expect(() => VrmBodyParamsSchema.parse(nanFallback)).not.toThrow();
+
+    const extremeRatios = clampVrmBodyParams({
+      ageStage: "elder",
+      shoulderRatio: 99,
+      bodyMassRatio: -5,
+      vrmUrl: " https://example.com/avatar.vrm ",
+    });
+    expect(extremeRatios.shoulderRatio).toBe(2.0);
+    expect(extremeRatios.bodyMassRatio).toBe(0.5);
+    expect(extremeRatios.vrmUrl).toBe("https://example.com/avatar.vrm");
+
+    const parsed = VrmBodyParamsSchema.parse(JSON.parse(JSON.stringify(extremeRatios)));
+    expect(parsed).toEqual(extremeRatios);
+  });
+
+  it("scales head-to-body ratio by ageStage and builds 18 OpenPose joints + SubjectBounds", () => {
+    const childScales = computeVrmBoneScales(AGE_STAGE_PRESETS.child);
+    const adultScales = computeVrmBoneScales(AGE_STAGE_PRESETS.adult);
+    expect(childScales.headToBodyRatio).toBe(5.0);
+    expect(adultScales.headToBodyRatio).toBe(7.5);
+    expect(childScales.headScale).toBeGreaterThan(adultScales.headScale);
+
+    const actorIdle: StageActor = {
+      id: "actor-1",
+      vrmUrl: "",
+      bodyParams: AGE_STAGE_PRESETS.adult,
+      position: [1, 0, -1],
+      rotationYDeg: 0,
+      poseId: "idle",
+    };
+    const bounds = computeActorSubjectBounds(actorIdle);
+    expect(bounds.heightMeters).toBe(1.72);
+    expect(bounds.center[0]).toBeCloseTo(1, 4);
+    expect(bounds.center[1]).toBeCloseTo(0.86, 4);
+    expect(bounds.headPosition?.[1]).toBeGreaterThan(1.5);
+
+    const idleJoints = computeActorOpenPoseJoints(actorIdle);
+    expect(idleJoints).toHaveLength(18);
+
+    const reachJoints = computeActorOpenPoseJoints({ ...actorIdle, poseId: "reach" });
+    expect(reachJoints[4]!.position[1]).toBeGreaterThan(idleJoints[4]!.position[1]);
+  });
+
+  it("rejects empty or unsafe VRM URLs cleanly without throwing", async () => {
+    const emptyRes = await loadVrmFromUrl("   ");
+    expect(emptyRes.ok).toBe(false);
+
+    const jsRes = await loadVrmFromUrl("javascript:alert(1)");
+    expect(jsRes.ok).toBe(false);
+
+    const fileRes = await loadVrmFromUrl("file:///etc/passwd");
+    expect(fileRes.ok).toBe(false);
+  });
+});
+
+describe("@zsx/stage3d control pack & camera projection", () => {
+  const store = createStage3DStore();
+  const actors = store.getState().actors;
+  const pushInPath = CAMERA_PATH_PRESETS.find((p) => p.id === "push_in")!.keyframes;
+
+  it("projects world points via @zsx/camera computeCameraBasis", () => {
+    const proj = projectPointToScreen([0, 1.35, 0], pushInPath[0]!, 1280, 720);
+    expect(proj.visible).toBe(true);
+    expect(proj.x).toBeCloseTo(640, 0);
+    expect(proj.depth).toBeGreaterThan(3);
+  });
+
+  it("exports all 4 channels with exact 1280x720 (16:9) and 720x1280 (9:16) dimensions", async () => {
+    const res16x9 = await exportControlPack(actors, pushInPath, {
+      includeFirstFrame: true,
+      includeLastFrame: true,
+      includeOpenPose: true,
+      includeDepthMap: true,
+      width: 1280,
+      height: 720,
+    });
+
+    expect(res16x9.manifest.width).toBe(1280);
+    expect(res16x9.manifest.height).toBe(720);
+    expect(res16x9.manifest.aspectRatio).toBe("16:9");
+
+    for (const url of [
+      res16x9.firstFrameDataUrl,
+      res16x9.lastFrameDataUrl,
+      res16x9.openPoseDataUrl,
+      res16x9.depthMapDataUrl,
+    ]) {
+      expect(url).toBeDefined();
+      const dims = decodeDataUrlDimensions(url!);
+      expect(dims).toEqual({ width: 1280, height: 720 });
+      expect(dims!.width / dims!.height).toBeCloseTo(16 / 9, 4);
+    }
+
+    const res9x16 = await exportControlPack(actors, pushInPath, {
+      includeFirstFrame: true,
+      includeLastFrame: true,
+      includeOpenPose: true,
+      includeDepthMap: true,
+      width: 720,
+      height: 1280,
+    });
+
+    expect(res9x16.manifest.width).toBe(720);
+    expect(res9x16.manifest.height).toBe(1280);
+    expect(res9x16.manifest.aspectRatio).toBe("9:16");
+
+    for (const url of [
+      res9x16.firstFrameDataUrl,
+      res9x16.lastFrameDataUrl,
+      res9x16.openPoseDataUrl,
+      res9x16.depthMapDataUrl,
+    ]) {
+      expect(url).toBeDefined();
+      const dims = decodeDataUrlDimensions(url!);
+      expect(dims).toEqual({ width: 720, height: 1280 });
+      expect(dims!.width / dims!.height).toBeCloseTo(9 / 16, 4);
+    }
+  });
+
+  it("aligns built-in camera presets with @zsx/camera registered D3 IDs", () => {
+    const subject = computeActorSubjectBounds(actors[0]!);
+    const expectedMoveByPreset: Record<string, string> = {
+      push_in: "D3.MOVE.DOLLY.push_in",
+      pull_out: "D3.MOVE.DOLLY.pull_out",
+      orbit_left: "D3.MOVE.ORBIT.arc_left",
+      crane_up: "D3.MOVE.VERT.crane_up",
+      dolly_zoom_in: "D3.MOVE.ZOOM.dolly_zoom_in",
+      low_angle_static: "D3.MOVE.STATIC.locked",
+    };
+
+    for (const preset of CAMERA_PATH_PRESETS) {
+      const analysis = analyzeCameraPath(preset.keyframes, subject);
+      expect(analysis.moveElementIds).toContain(expectedMoveByPreset[preset.id]);
+      for (const id of analysis.moveElementIds) {
+        expect(REGISTERED_CAMERA_D3_IDS.has(id)).toBe(true);
+      }
+    }
+  });
+});
+
+describe("@zsx/stage3d Stage3DViewport UI & jsdom fallback", () => {
+  it("mounts in jsdom SVG fallback, switches camera presets, applies D3.MOVE.* elements, and exports control pack", async () => {
+    const store = createStage3DStore();
+    const initialActors = [...store.getState().actors];
+    const initialPath = [...store.getState().cameraPath];
+    const onApplyCameraElements = vi.fn<(analysis: CameraAnalysisResult) => void>();
+    const onCameraPathChange = vi.fn();
+
+    render(
+      <Stage3DViewport
+        actors={initialActors}
+        cameraPath={initialPath}
+        previewTimeSec={0}
+        locale="zh"
+        onCameraPathChange={onCameraPathChange}
+        onApplyCameraElements={onApplyCameraElements}
+      />,
+    );
+
+    // Renders SVG dual-view fallback cleanly in jsdom without WebGL
+    expect(screen.getByTestId("stage3d-svg-fallback")).toBeTruthy();
+
+    // Initial HUD shows push_in
+    const hud = screen.getByTestId("camera-analysis-hud");
+    expect(hud.textContent).toContain("D3.MOVE.DOLLY.push_in");
+
+    // Switch to dolly_zoom_in preset
+    const dollyZoomBtn = screen.getByRole("button", { name: "推拉变焦" });
+    fireEvent.click(dollyZoomBtn);
+    expect(onCameraPathChange).toHaveBeenCalled();
+    expect(hud.textContent).toContain("D3.MOVE.ZOOM.dolly_zoom_in");
+
+    // Apply recognized camera elements
+    const applyBtn = screen.getByRole("button", { name: "应用运镜到镜头" });
+    fireEvent.click(applyBtn);
+    expect(onApplyCameraElements).toHaveBeenCalledTimes(1);
+    const applied = onApplyCameraElements.mock.calls[0]![0];
+    expect(applied.moveElementIds).toContain("D3.MOVE.ZOOM.dolly_zoom_in");
+    expect(REGISTERED_CAMERA_D3_IDS.has(applied.moveElementIds[0]!)).toBe(true);
+
+    // Add a second actor and switch age stage to child
+    fireEvent.click(screen.getByRole("button", { name: "添加替身" }));
+    expect(screen.getByText("舞台替身 (2)")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "儿童" }));
+
+    // Export control pack and verify 4 preview thumbnails render
+    fireEvent.click(screen.getByRole("button", { name: "导出控制包" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("control-pack-preview")).toBeTruthy();
+    });
+    const preview = screen.getByTestId("control-pack-preview");
+    expect(preview.querySelectorAll("img").length).toBe(4);
+  });
+});
