@@ -105,9 +105,15 @@ export const veoAdapter: ModelAdapter = {
       msgLang,
     );
 
+    const rawVer = ctx.modelVersion.trim();
+    const matchedMajorMinor = /\b(\d+\.\d+)\b/.exec(rawVer)?.[1];
+    const veoModelId = /^veo-\d/i.test(rawVer)
+      ? rawVer
+      : `veo-${matchedMajorMinor ?? "3.1"}-generate-001`;
+
     const negativePrompt = slots.negativeItems[0];
     const params: Record<string, unknown> = {
-      model: "veo-3.1-generate-001",
+      model: veoModelId,
       aspectRatio: ratioClamp.ratio,
       durationSeconds,
       resolution: ctx.specs.resolution_and_quality?.resolution ?? "1080p",

@@ -176,7 +176,9 @@ export const klingAdapter: ModelAdapter = {
             : {}),
         }
       : {
-          model: ctx.modelVersion,
+          model: ctx.modelVersion.startsWith("kling-")
+            ? ctx.modelVersion
+            : `kling-${ctx.modelVersion}`,
           duration,
           aspect_ratio: ratioClamp.ratio,
           mode: ctx.specs.duration_and_fps?.speed_mode === "pro" ? "pro" : "std",

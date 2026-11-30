@@ -1342,4 +1342,55 @@ describe("@zsx/compiler localized warnings & blocked issues (zh vs en)", () => {
     expect(oppIssue?.suggestedFix).toMatch(/[\u4e00-\u9fff]/);
     expect(oppIssue?.suggestedFix).toContain("segments");
   });
+
+  it("formats multi-version params.model consistently for Kling 3.0 and Veo 3.0", () => {
+    const rawFixture = JSON.parse(readFileSync(GOLDEN_FIXTURE_PATH, "utf8")) as {
+      elements: Element[];
+      specs: SpecItem[];
+      recipes: Recipe[];
+      models: ModelProfile[];
+    };
+    const panLeftKling = makeTestElement({
+      id: "D3.MOVE.ROTATE.pan_left_mv",
+      dimension: "D3",
+      field: "3.5_camera",
+      name: { zh: "左摇", en: "pan left" },
+      prompt: { zh: "镜头向左摇镜", en: "the camera pans left" },
+      api_param_bindings: { kling: "pan_left" },
+    });
+    const mvRegistry = createLexiconRegistry({
+      elements: [...rawFixture.elements, panLeftKling],
+      specs: rawFixture.specs,
+      recipes: rawFixture.recipes,
+      models: rawFixture.models,
+    });
+    const mvCompiler = createCompiler(mvRegistry);
+
+    const kling3 = mvCompiler.compile({
+      elementIds: ["D1.ROLE.HUMAN.AGE.young_adult", panLeftKling.id],
+      specs: makeBaseSpec(),
+      targetModel: "kling",
+      modelVersion: "3.0",
+      language: "zh",
+    });
+    expect(kling3.params["model"]).toBe("kling-3.0");
+    expect(kling3.params["camera_control"]).toEqual({ type: "pan_left" });
+
+    const veo30 = mvCompiler.compile({
+      elementIds: ["D1.ROLE.HUMAN.AGE.young_adult"],
+      specs: makeBaseSpec(),
+      targetModel: "veo",
+      modelVersion: "3.0",
+      language: "zh",
+    });
+    expect(veo30.params["model"]).toBe("veo-3.0-generate-001");
+
+    const veo31 = mvCompiler.compile({
+      elementIds: ["D1.ROLE.HUMAN.AGE.young_adult"],
+      specs: makeBaseSpec(),
+      targetModel: "veo",
+      language: "zh",
+    });
+    expect(veo31.params["model"]).toBe("veo-3.1-generate-001");
+  });
 });
