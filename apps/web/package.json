@@ -21,6 +21,7 @@
     "lint": "oxlint src"
   },
   "dependencies": {
+    "@xyflow/react": "^12.4.4",
     "@zsx/camera": "workspace:*",
     "@zsx/canvas": "workspace:*",
     "@zsx/compiler": "workspace:*",

@@ -10,6 +10,10 @@
 - 升级 `AGENTS.md` 协作根协议：纳入第一性原理、十二荣十二耻、四大拒绝、五步闭环、四条核心执行约束（验证反馈/根因收敛/按需防御/按需抽象）、元规则、极致减法/方案对冲及表达规范，并同步已定项目基线（三元协议、6 家图片模型、VRM 策略、方案 5A 与四层双语）。
 
 ### Added
+- 完成 Sprint 5 `@zsx/canvas`、`@zsx/timeline` 与 `apps/web` v0.2 分镜工作室落地：
+  - `@zsx/canvas`：实现基于 `@xyflow/react` + `zustand` 的轻量分镜画布（仅跨镜头共享角色包/参考图/全局风格/配方拉线）、8 端口连线校验矩阵、`validateDropElementOnShot` 配方 `FORBID` / `SPC.*` 拖放前置拦截及 6 项 jsdom 单测；
+  - `@zsx/timeline`：复用 `@zsx/compiler` 实现全 16 模型时长规则与自动钳制引擎（离散吸附与 Veo 参考图锁 8s）、自研 `<canvas>` 刻度标尺、默认 `44px` 紧凑条可展开多轨关键帧的 `TimelinePlayer`（支持 `readOnly` 只读态）及 7 项 jsdom 单测；
+  - `apps/web` v0.2：集成「词库编译台 / 分镜工作室」顶栏视图切换与 Hash 路由同步、`LocalProjectStore`（IndexedDB + `localStorage` 降级与 `ProjectSchema` 校验）、「古镇雪夜橘猫」三镜示范项目、`StudioView` 画布/时间轴/右侧实时编译器联动，及 7 项 v0.1+v0.2 集成单测。
 - 完成 Sprint 4 `@zsx/ui`、`apps/web` v0.1 与 `@zsx/mcp` 核心落地：
   - `@zsx/ui`：建立「墨韵片场 / 素纸分镜」Tailwind CSS v4 `light-dark()` 语义令牌、无硬编码色值 `AppShell` / `DimensionBadge` / `SupportMatrixBadge` / `GuardrailBadge` / `ElementCard` / 原生 `<dialog>` `NativeDialog` / `ThemeToggle` 组件及 6 项 jsdom 单测；
   - `apps/web` v0.1：实现 React 19 + Vite 三列实时编译工作台（左栏筛选与 D4 隔离参数区、中栏防呆分页网格与配方 `FORBID` 45% 置灰禁用、右栏 16 模型切换与 `@zsx/compiler` 实时输出、`⌘K` 快速命令与详情弹窗）及 4 项 jsdom 集成测试；

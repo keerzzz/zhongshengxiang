@@ -15,7 +15,17 @@ export interface LocalProjectStore {
   deleteProject(id: string): Promise<void>;
 }
 
-export { App, Workbench, type WorkbenchProps } from "./components/Workbench.js";
+export {
+  App,
+  Workbench,
+  type WorkbenchProps,
+  type WorkbenchViewMode,
+} from "./components/Workbench.js";
+export { StudioView, type StudioViewProps } from "./components/StudioView.js";
+export {
+  createDefaultStudioProject,
+  createLocalProjectStore,
+} from "./store/local-project-store.js";
 export {
   CAT_SNOW_NIGHT_PRESET_ELEMENTS,
   MODEL_CATALOG,

@@ -70,6 +70,27 @@ export interface WebMessages {
   readonly importSuccess: (count: number) => string;
   readonly importFailed: (reason: string) => string;
   readonly closeLabel: string;
+  // Studio v0.2 messages
+  readonly viewLibrary: string;
+  readonly viewStudio: string;
+  readonly sendToNewShot: string;
+  readonly studioNewDefaultProject: string;
+  readonly studioSaveProject: string;
+  readonly studioSavedToast: string;
+  readonly studioSaving: string;
+  readonly studioElementsTitle: string;
+  readonly studioElementsSearchPlaceholder: string;
+  readonly studioAddToShot: string;
+  readonly studioSelectShotFirst: string;
+  readonly studioCollapsePanel: string;
+  readonly studioExpandPanel: string;
+  readonly studioInspectorTitle: string;
+  readonly studioNoShotSelectedTitle: string;
+  readonly studioNoShotSelectedHint: string;
+  readonly studioRecipeLabel: string;
+  readonly studioNoRecipe: string;
+  readonly studioDurationClampedNotice: (model: string, sec: number) => string;
+  readonly studioShotsSummary: (count: number, totalSec: number) => string;
 }
 
 export const WEB_MESSAGES: Record<Locale, WebMessages> = {
@@ -144,6 +165,27 @@ export const WEB_MESSAGES: Record<Locale, WebMessages> = {
     importSuccess: (count) => `已加载本地词库（${count} 条要素）`,
     importFailed: (reason) => `词库校验失败：${reason}`,
     closeLabel: "关闭",
+    viewLibrary: "词库编译台",
+    viewStudio: "分镜工作室",
+    sendToNewShot: "发送到工作室新镜头",
+    studioNewDefaultProject: "新建默认项目",
+    studioSaveProject: "保存项目",
+    studioSavedToast: "已保存至本地项目库",
+    studioSaving: "保存中…",
+    studioElementsTitle: "要素库（拖入或点选）",
+    studioElementsSearchPlaceholder: "搜索要素卡…",
+    studioAddToShot: "添加到当前镜头",
+    studioSelectShotFirst: "先选镜头",
+    studioCollapsePanel: "收起要素栏",
+    studioExpandPanel: "展开要素栏",
+    studioInspectorTitle: "镜头检查器",
+    studioNoShotSelectedTitle: "未选中镜头",
+    studioNoShotSelectedHint:
+      "在画布或底部时间轴点击任意镜头卡，即可在此切换配方、调整 D4 规格并查看实时编译输出。",
+    studioRecipeLabel: "镜头配方",
+    studioNoRecipe: "无配方（自由组合）",
+    studioDurationClampedNotice: (model, sec) => `模型 ${model} 已将镜头时长钳制为 ${sec}s`,
+    studioShotsSummary: (count, totalSec) => `${count} 镜 · ${totalSec}s`,
   },
   "en-US": {
     brandTitle: "ZhongShengXiang",
@@ -216,5 +258,26 @@ export const WEB_MESSAGES: Record<Locale, WebMessages> = {
     importSuccess: (count) => `Loaded lexicon (${count} elements)`,
     importFailed: (reason) => `Lexicon validation failed: ${reason}`,
     closeLabel: "Close",
+    viewLibrary: "Lexicon Workbench",
+    viewStudio: "Storyboard Studio",
+    sendToNewShot: "Send to Studio Shot",
+    studioNewDefaultProject: "New Default Project",
+    studioSaveProject: "Save Project",
+    studioSavedToast: "Saved to local store",
+    studioSaving: "Saving…",
+    studioElementsTitle: "Elements (Drag / Add)",
+    studioElementsSearchPlaceholder: "Search elements…",
+    studioAddToShot: "Add to Shot",
+    studioSelectShotFirst: "Select a shot",
+    studioCollapsePanel: "Collapse panel",
+    studioExpandPanel: "Expand elements",
+    studioInspectorTitle: "Shot Inspector",
+    studioNoShotSelectedTitle: "No Shot Selected",
+    studioNoShotSelectedHint:
+      "Click a shot card on the canvas or a clip in the timeline to adjust its recipe, D4 specs, and live compiled output.",
+    studioRecipeLabel: "Shot Recipe",
+    studioNoRecipe: "No Recipe (Freeform)",
+    studioDurationClampedNotice: (model, sec) => `Model ${model} clamped duration to ${sec}s`,
+    studioShotsSummary: (count, totalSec) => `${count} shots · ${totalSec}s`,
   },
 };

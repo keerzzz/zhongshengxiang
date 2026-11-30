@@ -1,3 +1,49 @@
 @import "tailwindcss";
+@import "@xyflow/react/dist/style.css";
 @import "@zsx/ui/styles.css";
 @source "../../../packages/ui/src";
+@source "../../../packages/canvas/src";
+@source "../../../packages/timeline/src";
+
+.react-flow,
+.react-flow.dark {
+  --xy-background-color: var(--zsx-bg-canvas);
+  --xy-background-pattern-dots-color: var(--zsx-border-strong);
+  --xy-edge-stroke: var(--zsx-border-strong);
+  --xy-edge-stroke-selected: var(--zsx-accent);
+  --xy-connectionline-stroke: var(--zsx-accent);
+  --xy-edge-label-background-color: var(--zsx-bg-panel);
+  --xy-edge-label-color: var(--zsx-text-secondary);
+  --xy-controls-button-background-color: var(--zsx-bg-panel);
+  --xy-controls-button-background-color-hover: var(--zsx-bg-muted);
+  --xy-controls-button-color: var(--zsx-text-primary);
+  --xy-controls-button-color-hover: var(--zsx-text-primary);
+  --xy-controls-button-border-color: var(--zsx-border-subtle);
+  --xy-minimap-background-color: var(--zsx-bg-panel);
+  --xy-minimap-mask-background-color: color-mix(in srgb, var(--zsx-bg-canvas) 72%, transparent);
+  --xy-minimap-mask-stroke-color: var(--zsx-border-strong);
+  --xy-minimap-node-background-color: var(--zsx-bg-elevated);
+  --xy-minimap-node-stroke-color: var(--zsx-border-subtle);
+  --xy-attribution-background-color: color-mix(in srgb, var(--zsx-bg-panel) 80%, transparent);
+}
+
+.react-flow__controls {
+  border: 1px solid var(--zsx-border-subtle);
+  border-radius: 0.5rem;
+  overflow: hidden;
+  box-shadow: none;
+}
+
+.react-flow__controls-button svg {
+  fill: currentColor;
+}
+
+.react-flow__minimap {
+  border: 1px solid var(--zsx-border-subtle);
+  border-radius: 0.5rem;
+  overflow: hidden;
+}
+
+.react-flow__edge-path {
+  stroke: var(--zsx-accent);
+}
