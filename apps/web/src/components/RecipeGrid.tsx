@@ -244,7 +244,11 @@ export function RecipeGrid({
                               </span>
                             )}
                             {rules.lockText && (
-                              <Badge variant="warning" className="zsx-mono hidden text-[10px] lg:inline-flex">
+                              <Badge
+                                variant="warning"
+                                title={`${t("recipeRuleLock")}: ${rules.lockText}`}
+                                className="zsx-mono hidden max-w-[220px] min-w-0 truncate text-[10px] lg:inline-flex"
+                              >
                                 {rules.lockText}
                               </Badge>
                             )}
@@ -301,17 +305,17 @@ export function RecipeGrid({
                             key={recipe.id}
                             data-recipe-id={recipe.id}
                             data-selected={active ? "true" : "false"}
-                            className={`flex flex-col justify-between gap-2.5 rounded-lg border p-3 transition-colors shadow-[inset_0_1px_0_0_var(--zsx-highlight-top)] ${
+                            className={`flex min-w-0 flex-col justify-between gap-2.5 overflow-hidden rounded-lg border p-3 transition-colors shadow-[inset_0_1px_0_0_var(--zsx-highlight-top)] ${
                               active
                                 ? "border-[var(--zsx-dim-rcp)] bg-[var(--zsx-accent-soft)]"
                                 : "border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] hover:border-[var(--zsx-border-strong)]"
                             }`}
                           >
-                            <div className="flex flex-col gap-2">
+                            <div className="flex min-w-0 flex-col gap-2">
                               <div className="flex items-center justify-between gap-2">
                                 <div className="flex min-w-0 items-center gap-1.5">
                                   <DimensionBadge dimension="RCP" />
-                                  <Badge variant="muted" className="truncate text-[10px]">
+                                  <Badge variant="muted" className="max-w-full min-w-0 truncate text-[10px]">
                                     {groupLabel}
                                   </Badge>
                                 </div>
@@ -336,24 +340,32 @@ export function RecipeGrid({
                                 )}
                               </div>
 
-                              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                              <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[11px]">
                                 {rules.elementCount > 0 && (
                                   <Badge variant="outline" className="zsx-mono text-[10px]">
                                     {t("recipeRuleElements", { count: rules.elementCount })}
                                   </Badge>
                                 )}
                                 {rules.lockText && (
-                                  <Badge variant="warning" className="zsx-mono gap-1 text-[10px]">
-                                    <Lock className="h-2.5 w-2.5" aria-hidden="true" />
-                                    <span>
+                                  <Badge
+                                    variant="warning"
+                                    title={`${t("recipeRuleLock")}: ${rules.lockText}`}
+                                    className="zsx-mono max-w-full min-w-0 gap-1 text-[10px]"
+                                  >
+                                    <Lock className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                                    <span className="min-w-0 truncate">
                                       {t("recipeRuleLock")}: {rules.lockText}
                                     </span>
                                   </Badge>
                                 )}
                                 {rules.forbidText && (
-                                  <Badge variant="danger" className="zsx-mono gap-1 text-[10px]">
-                                    <Ban className="h-2.5 w-2.5" aria-hidden="true" />
-                                    <span>
+                                  <Badge
+                                    variant="danger"
+                                    title={`${t("recipeRuleForbid")}: ${rules.forbidText}`}
+                                    className="zsx-mono max-w-full min-w-0 gap-1 text-[10px]"
+                                  >
+                                    <Ban className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                                    <span className="min-w-0 truncate">
                                       {t("recipeRuleForbid")}: {rules.forbidText}
                                     </span>
                                   </Badge>
