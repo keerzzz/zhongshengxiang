@@ -27,12 +27,11 @@ import type {
 import {
   AGE_STAGE_PRESETS,
   CAMERA_PATH_PRESETS,
-  Stage3DViewport,
   clampVrmBodyParams,
   exportControlPack,
   type StageActor,
   type StageExportResult,
-} from "@zsx/stage3d";
+} from "@zsx/stage3d/headless";
 import {
   TimelinePlayer,
   clampClipDuration,
@@ -55,6 +54,10 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
 } from "@zsx/ui";
 import {
   Box,
@@ -73,10 +76,21 @@ import {
   Save,
   Search,
   Sparkles,
+  Trash2,
   Unlink,
+  Upload,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { MODEL_CATALOG, STARTER_LEXICON_BUNDLE } from "../data/starter-lexicon.js";
 import { webI18n, type Locale } from "../i18n.js";
@@ -86,7 +100,13 @@ import {
   createLocalProjectStore,
 } from "../store/local-project-store.js";
 import { resolveShotCompileBindings } from "../utils/resolve-shot-assets.js";
+import { MODEL_VERSIONS_BY_MODEL } from "../utils/user-settings.js";
 import { CompilerPanel } from "./CompilerPanel.js";
+
+const LazyStage3DViewport = lazy(async () => {
+  const mod = await import("@zsx/stage3d/viewport");
+  return { default: mod.Stage3DViewport };
+});
 
 export type StudioStageMode = "canvas2d" | "stage3d" | "split";
 
@@ -103,12 +123,17 @@ export interface StudioViewProps {
   readonly stageMode?: StudioStageMode | undefined;
   readonly onStageModeChange?: ((mode: StudioStageMode) => void) | undefined;
   readonly hideToolbar?: boolean | undefined;
+  readonly showSemanticIds?: boolean | undefined;
+  readonly modelVersions?: Partial<Record<TargetModelId, string>> | undefined;
+  readonly onModelVersionChange?:
+    | ((model: TargetModelId, version: string) => void)
+    | undefined;
 }
 
 const NO_RECIPE_VALUE = "__none__";
 
 const ASPECT_RATIO_OPTIONS = ["16:9", "9:16", "1:1", "21:9", "4:3", "3:4", "adaptive"] as const;
-const STUDIO_ELEMENTS_PAGE_SIZE = 40;
+const CAMERA_POOL_PREFIXES = ["D3.MOVE.", "D3.SHOT.", "D3.ANGLE.", "D3.LIGHT.", "SND."] as const;
 const INPUT_MODE_OPTIONS: readonly InputMode[] = [
   "t2v",
   "i2v",
@@ -341,6 +366,9 @@ export function StudioView({
   stageMode: controlledStageMode,
   onStageModeChange,
   hideToolbar = false,
+  showSemanticIds = false,
+  modelVersions: controlledModelVersions,
+  onModelVersionChange,
 }: StudioViewProps) {
   const { t } = useTranslation();
   const fallbackRegistry = useMemo(
@@ -383,12 +411,34 @@ export function StudioView({
       ? controlledSelectedShotId
       : internalSelectedShotId;
 
+  const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
+  const [localModelVersions, setLocalModelVersions] = useState<
+    Partial<Record<TargetModelId, string>>
+  >({});
+  const activeModelVersions = controlledModelVersions ?? localModelVersions;
+
   const handleSelectShot = useCallback(
     (shotId: string | null) => {
+      if (shotId !== null) {
+        setSelectedAssetId(null);
+      }
       if (controlledSelectedShotId === undefined) {
         setInternalSelectedShotId(shotId);
       }
       onSelectShot?.(shotId);
+    },
+    [controlledSelectedShotId, onSelectShot],
+  );
+
+  const handleSelectAsset = useCallback(
+    (assetId: string | null) => {
+      setSelectedAssetId(assetId);
+      if (assetId !== null) {
+        if (controlledSelectedShotId === undefined) {
+          setInternalSelectedShotId(null);
+        }
+        onSelectShot?.(null);
+      }
     },
     [controlledSelectedShotId, onSelectShot],
   );
@@ -450,13 +500,15 @@ export function StudioView({
   );
   const [stageActorsByShot, setStageActorsByShot] = useState<Record<string, StageActor[]>>({});
   const [leftCollapsed, setLeftCollapsed] = useState(false);
+  const [paletteTab, setPaletteTab] = useState<"project" | "camera" | "search">("project");
   const [elementSearch, setElementSearch] = useState("");
-  const [visibleElementCount, setVisibleElementCount] = useState(STUDIO_ELEMENTS_PAGE_SIZE);
+  const [assetElSearch, setAssetElSearch] = useState("");
   const [dropAlert, setDropAlert] = useState<CanvasGuardrailAlert | null>(null);
   const [durationWarnings, setDurationWarnings] = useState<CompileWarning[]>([]);
   const [saveToast, setSaveToast] = useState<string | null>(null);
   const [cameraSyncToast, setCameraSyncToast] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const imageUploadInputRef = useRef<HTMLInputElement | null>(null);
 
   const [currentTimeSec, setCurrentTimeSec] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -551,32 +603,76 @@ export function StudioView({
     });
   }, [currentTimeSec, totalDurationSec]);
 
-  const filteredElements = useMemo(() => {
-    const query = elementSearch.trim();
-    return registry.searchElements(query ? { text: query } : {});
-  }, [elementSearch, registry]);
+  const paletteElements = useMemo(() => {
+    const query = elementSearch.trim().toLowerCase();
+    const matchesSearch = (el: NonNullable<ReturnType<typeof registry.getElement>>) => {
+      if (!query) {
+        return true;
+      }
+      const haystack = [
+        el.id,
+        el.name.zh,
+        el.name.en,
+        ...(el.alias_ids ?? []),
+        ...el.path,
+      ]
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(query);
+    };
 
-  useEffect(() => {
-    setVisibleElementCount(STUDIO_ELEMENTS_PAGE_SIZE);
-  }, [elementSearch, registry]);
+    if (paletteTab === "project") {
+      const seen = new Set<string>();
+      const out: NonNullable<ReturnType<typeof registry.getElement>>[] = [];
+      const pushId = (id: string) => {
+        if (seen.has(id)) {
+          return;
+        }
+        seen.add(id);
+        const found = registry.getElement(id);
+        if (found && matchesSearch(found)) {
+          out.push(found);
+        }
+      };
+      for (const ch of project.characters) {
+        for (const id of ch.elements) pushId(id);
+      }
+      for (const sc of project.scenes) {
+        for (const id of sc.elements) pushId(id);
+      }
+      for (const sh of project.shots) {
+        for (const id of sh.elements) pushId(id);
+      }
+      return out;
+    }
 
-  const visibleElements = useMemo(
-    () => filteredElements.slice(0, visibleElementCount),
-    [filteredElements, visibleElementCount],
-  );
+    if (paletteTab === "camera") {
+      const pool = registry.searchElements(query ? { text: query } : {});
+      return pool
+        .filter((el) => CAMERA_POOL_PREFIXES.some((prefix) => el.id.startsWith(prefix)))
+        .slice(0, 36);
+    }
+
+    if (!query) {
+      return [];
+    }
+    return registry.searchElements({ text: elementSearch.trim() }).slice(0, 40);
+  }, [elementSearch, paletteTab, project.characters, project.scenes, project.shots, registry]);
 
   const dropVerdictByElement = useMemo(() => {
     const map = new Map<string, DropElementValidationResult>();
     if (!selectedShot) {
       return map;
     }
-    for (const el of visibleElements) {
+    for (const el of paletteElements) {
       map.set(el.id, validateDropElementOnShot(el.id, selectedShot, registry));
     }
     return map;
-  }, [registry, selectedShot, visibleElements]);
+  }, [paletteElements, registry, selectedShot]);
 
   const selectedShotModel = selectedShot ? resolveTargetModel(selectedShot) : "kling";
+  const selectedShotVersion =
+    activeModelVersions[selectedShotModel] ?? MODEL_VERSIONS_BY_MODEL[selectedShotModel]?.[0];
   const resolvedBindings = useMemo(
     () =>
       selectedShot
@@ -606,13 +702,14 @@ export function StudioView({
         },
       },
       targetModel: selectedShotModel,
+      ...(selectedShotVersion ? { modelVersion: selectedShotVersion } : {}),
       ...(resolvedBindings.references.length > 0
         ? { canonicalOverrides: { references: resolvedBindings.references } }
         : {}),
       hasReferenceAssets: resolvedBindings.hasReferenceAssets,
       language: locale === "zh-CN" ? "zh" : "en",
     });
-  }, [compiler, locale, resolvedBindings, selectedShot, selectedShotModel]);
+  }, [compiler, locale, resolvedBindings, selectedShot, selectedShotModel, selectedShotVersion]);
 
   const effectiveCompileResult = useMemo<CompileResult | null>(() => {
     if (!rawCompileResult) {
@@ -1265,6 +1362,290 @@ export function StudioView({
     }
   }, [project, projectStore, t]);
 
+  const handleCopyShotPrompt = useCallback(
+    async (shotId: string) => {
+      const shot = project.shots.find((s) => s.id === shotId);
+      if (!shot) {
+        return;
+      }
+      const bindings = resolveShotCompileBindings(shot, sharedAssets, canvasEdges);
+      const model = resolveTargetModel(shot);
+      const version =
+        activeModelVersions[model] ?? MODEL_VERSIONS_BY_MODEL[model]?.[0];
+      const sanitizedShotId = shot.id.replace(/[^A-Za-z0-9_]/g, "_") || "ACTIVE";
+      const result = compiler.compile({
+        elementIds: bindings.mergedElementIds,
+        ...(bindings.mergedRecipeIds.length > 0
+          ? { recipeIds: bindings.mergedRecipeIds }
+          : {}),
+        specs: {
+          ...shot.specs,
+          id: shot.specs.id ?? `SPC.SHOT.${sanitizedShotId}`,
+          layer: "spec",
+          prompt_injection_allowed: false,
+          duration_and_fps: {
+            ...shot.specs.duration_and_fps,
+            duration_sec: shot.durationSec,
+          },
+        },
+        targetModel: model,
+        ...(version ? { modelVersion: version } : {}),
+        ...(bindings.references.length > 0
+          ? { canonicalOverrides: { references: bindings.references } }
+          : {}),
+        hasReferenceAssets: bindings.hasReferenceAssets,
+        language: locale === "zh-CN" ? "zh" : "en",
+      });
+      if (!result.prompt) {
+        return;
+      }
+      try {
+        if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(result.prompt);
+        }
+      } catch {
+        // Ignore clipboard errors in restricted environments
+      }
+      setCameraSyncToast(t("studioShotCopiedToast", { title: getShotTitle(shot, locale) }));
+    },
+    [activeModelVersions, canvasEdges, compiler, locale, project.shots, sharedAssets, t],
+  );
+
+  const handleDuplicateShot = useCallback(
+    (shotId: string) => {
+      const source = project.shots.find((s) => s.id === shotId);
+      if (!source) {
+        return;
+      }
+      const existingIds = new Set(project.shots.map((s) => s.id));
+      let idx = project.shots.length + 1;
+      while (existingIds.has(`shot-${idx}`)) {
+        idx += 1;
+      }
+      const newId = `shot-${idx}`;
+      const suffix = t("studioCopySuffix");
+      const baseName =
+        typeof source.name === "string"
+          ? { zh: `${source.name} (${suffix})`, en: `${source.name} (Copy)` }
+          : source.name
+            ? {
+                zh: `${source.name.zh} (${suffix})`,
+                en: `${source.name.en} (Copy)`,
+              }
+            : { zh: `镜 ${idx}`, en: `Shot ${idx}` };
+      const cloned: Shot = {
+        ...source,
+        id: newId,
+        name: baseName,
+        elements: [...source.elements],
+        keyframes: source.keyframes.map((kf) => ({ ...kf })),
+      };
+      updateProject((prev) => {
+        const at = prev.shots.findIndex((s) => s.id === shotId);
+        const nextShots = [...prev.shots];
+        nextShots.splice(at >= 0 ? at + 1 : nextShots.length, 0, cloned);
+        return { ...prev, shots: nextShots };
+      });
+      handleSelectShot(newId);
+    },
+    [handleSelectShot, project.shots, t, updateProject],
+  );
+
+  const handleDeleteShot = useCallback(
+    (shotId: string) => {
+      const remaining = project.shots.filter((s) => s.id !== shotId);
+      const nextEdges = canvasEdges.filter((e) => e.target !== shotId);
+      setCanvasEdges(nextEdges);
+      updateProject((prev) => ({
+        ...prev,
+        shots: prev.shots.filter((s) => s.id !== shotId),
+      }));
+      if (selectedShotId === shotId) {
+        handleSelectShot(remaining[0]?.id ?? null);
+      }
+    },
+    [canvasEdges, handleSelectShot, project.shots, selectedShotId, updateProject],
+  );
+
+  const handleOpenShotStage3D = useCallback(
+    (shotId: string) => {
+      handleSelectShot(shotId);
+      setStageMode("stage3d");
+    },
+    [handleSelectShot, setStageMode],
+  );
+
+  const updateSelectedAsset = useCallback(
+    (assetId: string, updater: (asset: SharedCanvasAsset) => SharedCanvasAsset) => {
+      let updatedAsset: SharedCanvasAsset | undefined;
+      setSharedAssets((prev) =>
+        prev.map((asset) => {
+          if (asset.id !== assetId) {
+            return asset;
+          }
+          updatedAsset = updater(asset);
+          return updatedAsset;
+        }),
+      );
+      if (updatedAsset) {
+        const nextAsset = updatedAsset;
+        const isCharacter = project.characters.some((c) => c.id === assetId);
+        const isScene = project.scenes.some((s) => s.id === assetId);
+        if (isCharacter || isScene) {
+          updateProject((prev) => ({
+            ...prev,
+            ...(isCharacter
+              ? {
+                  characters: prev.characters.map((c) =>
+                    c.id === assetId
+                      ? {
+                          ...c,
+                          name:
+                            locale === "en-US"
+                              ? { ...c.name, en: nextAsset.label }
+                              : { ...c.name, zh: nextAsset.label },
+                          ...(nextAsset.elementIds !== undefined
+                            ? {
+                                elements: nextAsset.elementIds.filter((id): id is ElementId =>
+                                  /^(D1|D2|D3|SND)\./.test(id),
+                                ),
+                              }
+                            : {}),
+                        }
+                      : c,
+                  ),
+                }
+              : {}),
+            ...(isScene
+              ? {
+                  scenes: prev.scenes.map((s) =>
+                    s.id === assetId
+                      ? {
+                          ...s,
+                          name:
+                            typeof s.name === "string"
+                              ? nextAsset.label
+                              : locale === "en-US"
+                                ? { ...s.name, en: nextAsset.label }
+                                : { ...s.name, zh: nextAsset.label },
+                          ...(nextAsset.elementIds !== undefined
+                            ? {
+                                elements: nextAsset.elementIds.filter((id): id is ElementId =>
+                                  /^(D1|D2|D3|SND)\./.test(id),
+                                ),
+                              }
+                            : {}),
+                        }
+                      : s,
+                  ),
+                }
+              : {}),
+          }));
+        }
+      }
+    },
+    [locale, project.characters, project.scenes, updateProject],
+  );
+
+  const handleDeleteAsset = useCallback(
+    (assetId: string) => {
+      const nextAssets = sharedAssets.filter((a) => a.id !== assetId);
+      const nextEdges = canvasEdges.filter((e) => e.source !== assetId);
+      setSharedAssets(nextAssets);
+      setCanvasEdges(nextEdges);
+      if (
+        project.characters.some((c) => c.id === assetId) ||
+        project.scenes.some((s) => s.id === assetId)
+      ) {
+        updateProject((prev) => ({
+          ...prev,
+          characters: prev.characters.filter((c) => c.id !== assetId),
+          scenes: prev.scenes.filter((s) => s.id !== assetId),
+          shots: prev.shots.map((s) =>
+            s.characterPackIds?.includes(assetId)
+              ? {
+                  ...s,
+                  characterPackIds: s.characterPackIds.filter((cid) => cid !== assetId),
+                }
+              : s,
+          ),
+        }));
+      }
+      syncShotDurationsForBindings(nextAssets, nextEdges);
+      if (selectedAssetId === assetId) {
+        setSelectedAssetId(null);
+      }
+    },
+    [
+      canvasEdges,
+      project.characters,
+      project.scenes,
+      selectedAssetId,
+      sharedAssets,
+      syncShotDurationsForBindings,
+      updateProject,
+    ],
+  );
+
+  const handleImageFileChange = useCallback(
+    (assetId: string, event: ChangeEvent<HTMLInputElement>) => {
+      const file = event.target.files?.[0];
+      event.target.value = "";
+      if (!file || typeof FileReader === "undefined") {
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === "string") {
+          const dataUrl = reader.result;
+          updateSelectedAsset(assetId, (asset) => ({
+            ...asset,
+            imageUri: dataUrl,
+          }));
+        }
+      };
+      reader.readAsDataURL(file);
+    },
+    [updateSelectedAsset],
+  );
+
+  const handleImageEdgePortChange = useCallback(
+    (edgeId: string, nextPort: "first_frame" | "last_frame" | "ref_image") => {
+      const nextEdges = canvasEdges.map((edge) =>
+        edge.id === edgeId
+          ? {
+              ...edge,
+              portType: nextPort,
+              targetHandle: nextPort,
+            }
+          : edge,
+      );
+      handleCanvasEdgesChange(nextEdges);
+    },
+    [canvasEdges, handleCanvasEdgesChange],
+  );
+
+  const selectedAsset = useMemo(
+    () => (selectedAssetId ? sharedAssets.find((a) => a.id === selectedAssetId) ?? null : null),
+    [selectedAssetId, sharedAssets],
+  );
+
+  const assetPickerElements = useMemo(() => {
+    const q = assetElSearch.trim();
+    return registry.searchElements(q ? { text: q } : {}).slice(0, 12);
+  }, [assetElSearch, registry]);
+
+  const handleStudioModelVersionChange = useCallback(
+    (nextVersion: string) => {
+      if (onModelVersionChange) {
+        onModelVersionChange(selectedShotModel, nextVersion);
+      } else {
+        setLocalModelVersions((prev) => ({ ...prev, [selectedShotModel]: nextVersion }));
+      }
+    },
+    [onModelVersionChange, selectedShotModel],
+  );
+
   const lockedSlots = effectiveCompileResult?.lockedSlots ?? {};
   const lockedAspect =
     typeof lockedSlots["aspect_ratio"] === "string" ? lockedSlots["aspect_ratio"] : undefined;
@@ -1279,6 +1660,16 @@ export function StudioView({
   ]
     .filter(Boolean)
     .join(locale === "en-US" ? ", " : "、");
+
+  const stage3dSuspenseFallback = (
+    <div
+      data-testid="stage3d-loading-fallback"
+      className="flex h-full min-h-[240px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-6 text-center text-xs text-[var(--zsx-text-secondary)]"
+    >
+      <Box className="h-5 w-5 animate-pulse text-[var(--zsx-accent)]" aria-hidden="true" />
+      <span>{t("stage3dLoading")}</span>
+    </div>
+  );
 
   return (
     <div
@@ -1440,119 +1831,158 @@ export function StudioView({
               </Button>
             </div>
 
-            <div className="border-b border-[var(--zsx-border-subtle)] p-2">
-              <div className="relative flex items-center">
-                <Search
-                  className="pointer-events-none absolute left-2 h-3.5 w-3.5 text-[var(--zsx-text-muted)]"
-                  aria-hidden="true"
-                />
-                <Input
-                  type="search"
-                  value={elementSearch}
-                  onChange={(e) => setElementSearch(e.target.value)}
-                  placeholder={t("studioElementsSearchPlaceholder")}
-                  className="h-7 bg-[var(--zsx-bg-muted)] pl-7"
-                />
+            <Tabs
+              value={paletteTab}
+              onValueChange={(v) => setPaletteTab(v as "project" | "camera" | "search")}
+              className="flex min-h-0 flex-1 flex-col"
+            >
+              <div className="border-b border-[var(--zsx-border-subtle)] px-2 pt-2">
+                <TabsList className="grid w-full grid-cols-3">
+                  <TabsTrigger
+                    value="project"
+                    data-testid="studio-palette-tab-project"
+                    className="px-1.5 text-[11px]"
+                  >
+                    {t("studioTabProject")}
+                  </TabsTrigger>
+                  <TabsTrigger
+                    value="camera"
+                    data-testid="studio-palette-tab-camera"
+                    className="px-1.5 text-[11px]"
+                  >
+                    {t("studioTabCamera")}
+                  </TabsTrigger>
+                  <TabsTrigger
+                    value="search"
+                    data-testid="studio-palette-tab-search"
+                    className="px-1.5 text-[11px]"
+                  >
+                    {t("studioTabSearch")}
+                  </TabsTrigger>
+                </TabsList>
               </div>
-            </div>
 
-            {dropAlert && (
-              <div
-                data-testid="studio-drop-guardrail-alert"
-                className="flex items-start gap-1.5 border-b border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-2"
-              >
-                <div className="min-w-0 flex-1">
-                  <GuardrailBadge
-                    mode="blocked"
-                    locale={locale}
-                    reason={`${dropAlert.ruleId}: ${dropAlert.message}`}
+              <div className="border-b border-[var(--zsx-border-subtle)] p-2">
+                <div className="relative flex items-center">
+                  <Search
+                    className="pointer-events-none absolute left-2 h-3.5 w-3.5 text-[var(--zsx-text-muted)]"
+                    aria-hidden="true"
+                  />
+                  <Input
+                    type="search"
+                    data-testid="studio-palette-search-input"
+                    value={elementSearch}
+                    onChange={(e) => setElementSearch(e.target.value)}
+                    placeholder={t("studioElementsSearchPlaceholder")}
+                    className="h-7 bg-[var(--zsx-bg-muted)] pl-7"
                   />
                 </div>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => setDropAlert(null)}
-                  aria-label={t("closeLabel")}
-                  className="h-5 w-5"
-                >
-                  <X className="h-3 w-3" aria-hidden="true" />
-                </Button>
               </div>
-            )}
 
-            <div className="zsx-scroll flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto p-2">
-              {visibleElements.map((el) => {
-                const verdict = dropVerdictByElement.get(el.id);
-                const isForbidden =
-                  verdict !== undefined &&
-                  !verdict.allowed &&
-                  verdict.ruleId === "RECIPE_FORBID_VIOLATION";
-                const alreadyInShot = Boolean(selectedShot?.elements.includes(el.id));
-
-                return (
-                  <div
-                    key={el.id}
-                    draggable
-                    data-studio-element-id={el.id}
-                    onDragStart={(e) => {
-                      e.dataTransfer.setData(ZSX_ELEMENT_DRAG_MIME, el.id);
-                      e.dataTransfer.effectAllowed = "copy";
-                    }}
-                    className="flex flex-col gap-1.5 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-2 text-xs transition-colors hover:border-[var(--zsx-border-strong)]"
-                  >
-                    <div className="flex items-start justify-between gap-1.5">
-                      <div className="flex min-w-0 items-center gap-1">
-                        <GripVertical
-                          className="h-3.5 w-3.5 shrink-0 cursor-grab text-[var(--zsx-text-muted)]"
-                          aria-hidden="true"
-                        />
-                        <DimensionBadge dimension={el.dimension} />
-                        <span className="truncate font-medium text-[var(--zsx-text-primary)]">
-                          {locale === "en-US" ? el.name.en : el.name.zh}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="zsx-mono truncate text-[10px] text-[var(--zsx-text-muted)]">
-                      {el.id}
-                    </div>
-
-                    {isForbidden && verdict && (
-                      <GuardrailBadge
-                        mode="forbid"
-                        locale={locale}
-                        reason={verdict.reason ?? verdict.ruleId ?? t("forbiddenByRecipe")}
-                      />
-                    )}
-
-                    <Button
-                      variant="outline"
-                      size="xs"
-                      data-testid={`studio-add-el-${el.id}`}
-                      disabled={!selectedShot || alreadyInShot}
-                      onClick={() => handleAddElementToSelectedShot(el.id)}
-                    >
-                      <Plus className="h-3 w-3" aria-hidden="true" />
-                      <span>
-                        {selectedShot
-                          ? t("studioAddToShot")
-                          : t("studioSelectShotFirst")}
-                      </span>
-                    </Button>
-                  </div>
-                );
-              })}
-              {visibleElements.length < filteredElements.length && (
-                <Button
-                  variant="outline"
-                  size="xs"
-                  onClick={() => setVisibleElementCount((c) => c + STUDIO_ELEMENTS_PAGE_SIZE)}
-                  className="mt-1"
+              {dropAlert && (
+                <div
+                  data-testid="studio-drop-guardrail-alert"
+                  className="flex items-start gap-1.5 border-b border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-2"
                 >
-                  {t("loadMore")} ({filteredElements.length - visibleElements.length})
-                </Button>
+                  <div className="min-w-0 flex-1">
+                    <GuardrailBadge
+                      mode="blocked"
+                      locale={locale}
+                      reason={`${dropAlert.ruleId}: ${dropAlert.message}`}
+                    />
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => setDropAlert(null)}
+                    aria-label={t("closeLabel")}
+                    className="h-5 w-5"
+                  >
+                    <X className="h-3 w-3" aria-hidden="true" />
+                  </Button>
+                </div>
               )}
-            </div>
+
+              <TabsContent
+                value={paletteTab}
+                data-testid={`studio-palette-${paletteTab}`}
+                className="zsx-scroll flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto p-2"
+              >
+                {paletteTab === "search" && elementSearch.trim().length === 0 ? (
+                  <p className="rounded-lg border border-dashed border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-3 text-center text-xs leading-relaxed text-[var(--zsx-text-muted)]">
+                    {t("studioSearchPromptHint")}
+                  </p>
+                ) : paletteElements.length === 0 ? (
+                  <p className="rounded-lg border border-dashed border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-3 text-center text-xs leading-relaxed text-[var(--zsx-text-muted)]">
+                    {paletteTab === "project" ? t("studioProjectEmpty") : t("studioSearchEmpty")}
+                  </p>
+                ) : (
+                  paletteElements.map((el) => {
+                    const verdict = dropVerdictByElement.get(el.id);
+                    const isForbidden =
+                      verdict !== undefined &&
+                      !verdict.allowed &&
+                      verdict.ruleId === "RECIPE_FORBID_VIOLATION";
+                    const alreadyInShot = Boolean(selectedShot?.elements.includes(el.id));
+
+                    return (
+                      <div
+                        key={el.id}
+                        draggable
+                        data-studio-element-id={el.id}
+                        onDragStart={(e) => {
+                          e.dataTransfer.setData(ZSX_ELEMENT_DRAG_MIME, el.id);
+                          e.dataTransfer.effectAllowed = "copy";
+                        }}
+                        className="flex flex-col gap-1.5 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-2 text-xs transition-colors hover:border-[var(--zsx-border-strong)]"
+                      >
+                        <div className="flex items-start justify-between gap-1.5">
+                          <div className="flex min-w-0 items-center gap-1">
+                            <GripVertical
+                              className="h-3.5 w-3.5 shrink-0 cursor-grab text-[var(--zsx-text-muted)]"
+                              aria-hidden="true"
+                            />
+                            <DimensionBadge dimension={el.dimension} />
+                            <span className="truncate font-medium text-[var(--zsx-text-primary)]">
+                              {locale === "en-US" ? el.name.en : el.name.zh}
+                            </span>
+                          </div>
+                        </div>
+
+                        {showSemanticIds && (
+                          <div className="zsx-mono truncate text-[10px] text-[var(--zsx-text-muted)]">
+                            {el.id}
+                          </div>
+                        )}
+
+                        {isForbidden && verdict && (
+                          <GuardrailBadge
+                            mode="forbid"
+                            locale={locale}
+                            reason={verdict.reason ?? verdict.ruleId ?? t("forbiddenByRecipe")}
+                          />
+                        )}
+
+                        <Button
+                          variant="outline"
+                          size="xs"
+                          data-testid={`studio-add-el-${el.id}`}
+                          disabled={!selectedShot || alreadyInShot}
+                          onClick={() => handleAddElementToSelectedShot(el.id)}
+                        >
+                          <Plus className="h-3 w-3" aria-hidden="true" />
+                          <span>
+                            {selectedShot
+                              ? t("studioAddToShot")
+                              : t("studioSelectShotFirst")}
+                          </span>
+                        </Button>
+                      </div>
+                    );
+                  })
+                )}
+              </TabsContent>
+            </Tabs>
           </aside>
         )}
 
@@ -1577,10 +2007,13 @@ export function StudioView({
                 sharedAssets={sharedAssets}
                 edges={canvasEdges}
                 selectedShotId={selectedShotId}
+                selectedAssetId={selectedAssetId}
                 registry={registry}
                 locale={locale}
+                showSemanticIds={showSemanticIds}
                 colorMode={colorMode}
                 onSelectShot={handleSelectShot}
+                onSelectAsset={handleSelectAsset}
                 onShotsChange={(nextShots) => {
                   updateProject((prev) => ({
                     ...prev,
@@ -1595,6 +2028,10 @@ export function StudioView({
                 onGuardrailBlocked={(issue) => {
                   setDropAlert(issue);
                 }}
+                onCopyShotPrompt={(shotId) => void handleCopyShotPrompt(shotId)}
+                onDuplicateShot={handleDuplicateShot}
+                onDeleteShot={handleDeleteShot}
+                onOpenShotStage3D={handleOpenShotStage3D}
               />
             </div>
           )}
@@ -1605,19 +2042,21 @@ export function StudioView({
               className="zsx-scroll min-h-0 flex-1 overflow-y-auto p-3"
             >
               {selectedShot ? (
-                <Stage3DViewport
-                  key={selectedShot.id}
-                  actors={stageActors}
-                  cameraPath={activeCameraPath}
-                  previewTimeSec={stagePreviewTimeSec}
-                  aspectRatio={selectedShot.specs.aspect_ratio}
-                  locale={locale === "zh-CN" ? "zh" : "en"}
-                  selectedPresetId={matchedPresetId}
-                  onActorsChange={handleStageActorsChange}
-                  onCameraPathChange={handleCameraPathChange}
-                  onApplyCameraElements={handleApplyCameraElements}
-                  onExportControlPack={handleExportControlPack}
-                />
+                <Suspense fallback={stage3dSuspenseFallback}>
+                  <LazyStage3DViewport
+                    key={selectedShot.id}
+                    actors={stageActors}
+                    cameraPath={activeCameraPath}
+                    previewTimeSec={stagePreviewTimeSec}
+                    aspectRatio={selectedShot.specs.aspect_ratio}
+                    locale={locale === "zh-CN" ? "zh" : "en"}
+                    selectedPresetId={matchedPresetId}
+                    onActorsChange={handleStageActorsChange}
+                    onCameraPathChange={handleCameraPathChange}
+                    onApplyCameraElements={handleApplyCameraElements}
+                    onExportControlPack={handleExportControlPack}
+                  />
+                </Suspense>
               ) : (
                 <div className="flex h-full min-h-[240px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-6 text-center">
                   <Box className="h-6 w-6 text-[var(--zsx-text-muted)]" aria-hidden="true" />
@@ -1641,10 +2080,13 @@ export function StudioView({
                   sharedAssets={sharedAssets}
                   edges={canvasEdges}
                   selectedShotId={selectedShotId}
+                  selectedAssetId={selectedAssetId}
                   registry={registry}
                   locale={locale}
+                  showSemanticIds={showSemanticIds}
                   colorMode={colorMode}
                   onSelectShot={handleSelectShot}
+                  onSelectAsset={handleSelectAsset}
                   onShotsChange={(nextShots) => {
                     updateProject((prev) => ({
                       ...prev,
@@ -1659,24 +2101,30 @@ export function StudioView({
                   onGuardrailBlocked={(issue) => {
                     setDropAlert(issue);
                   }}
+                  onCopyShotPrompt={(shotId) => void handleCopyShotPrompt(shotId)}
+                  onDuplicateShot={handleDuplicateShot}
+                  onDeleteShot={handleDeleteShot}
+                  onOpenShotStage3D={handleOpenShotStage3D}
                 />
               </div>
 
               <div className="zsx-scroll min-h-0 overflow-y-auto">
                 {selectedShot ? (
-                  <Stage3DViewport
-                    key={selectedShot.id}
-                    actors={stageActors}
-                    cameraPath={activeCameraPath}
-                    previewTimeSec={stagePreviewTimeSec}
-                    aspectRatio={selectedShot.specs.aspect_ratio}
-                    locale={locale === "zh-CN" ? "zh" : "en"}
-                    selectedPresetId={matchedPresetId}
-                    onActorsChange={handleStageActorsChange}
-                    onCameraPathChange={handleCameraPathChange}
-                    onApplyCameraElements={handleApplyCameraElements}
-                    onExportControlPack={handleExportControlPack}
-                  />
+                  <Suspense fallback={stage3dSuspenseFallback}>
+                    <LazyStage3DViewport
+                      key={selectedShot.id}
+                      actors={stageActors}
+                      cameraPath={activeCameraPath}
+                      previewTimeSec={stagePreviewTimeSec}
+                      aspectRatio={selectedShot.specs.aspect_ratio}
+                      locale={locale === "zh-CN" ? "zh" : "en"}
+                      selectedPresetId={matchedPresetId}
+                      onActorsChange={handleStageActorsChange}
+                      onCameraPathChange={handleCameraPathChange}
+                      onApplyCameraElements={handleApplyCameraElements}
+                      onExportControlPack={handleExportControlPack}
+                    />
+                  </Suspense>
                 ) : (
                   <div className="flex h-full min-h-[180px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-4 text-center">
                     <Box className="h-5 w-5 text-[var(--zsx-text-muted)]" aria-hidden="true" />
@@ -1690,13 +2138,311 @@ export function StudioView({
           )}
         </div>
 
-        {/* Right Shot Inspector (360px) */}
+        {/* Right Differentiated Inspector (360px) */}
         <aside
           aria-label={t("studioInspectorTitle")}
           data-testid="studio-inspector"
           className="zsx-scroll flex w-[360px] shrink-0 flex-col overflow-y-auto border-l border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)]"
         >
-          {!selectedShot || !effectiveCompileResult ? (
+          {selectedAsset && !selectedShot ? (
+            selectedAsset.kind === "image" ? (
+              <div
+                data-testid="studio-image-inspector"
+                className="flex flex-col gap-3.5 p-3"
+              >
+                <div className="flex items-center justify-between gap-2 border-b border-[var(--zsx-border-subtle)] pb-2.5">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--zsx-text-secondary)]">
+                      {t("studioImageInspectorTitle")}
+                    </div>
+                    <div className="truncate text-sm font-semibold text-[var(--zsx-text-primary)]">
+                      {selectedAsset.label}
+                    </div>
+                  </div>
+                  {showSemanticIds && (
+                    <Badge variant="muted" className="zsx-mono text-[10px]">
+                      {selectedAsset.id}
+                    </Badge>
+                  )}
+                </div>
+
+                <div className="flex flex-col gap-1">
+                  <label
+                    htmlFor="zsx-studio-image-label"
+                    className="text-[11px] font-medium text-[var(--zsx-text-secondary)]"
+                  >
+                    {t("studioAssetLabelField")}
+                  </label>
+                  <Input
+                    id="zsx-studio-image-label"
+                    data-testid="studio-image-label-input"
+                    value={selectedAsset.label}
+                    onChange={(e) =>
+                      updateSelectedAsset(selectedAsset.id, (asset) => ({
+                        ...asset,
+                        label: e.target.value,
+                      }))
+                    }
+                    className="h-8 bg-[var(--zsx-bg-elevated)] text-xs"
+                  />
+                </div>
+
+                {selectedAsset.imageUri &&
+                  (selectedAsset.imageUri.startsWith("data:image/") ||
+                    selectedAsset.imageUri.startsWith("http")) && (
+                    <div className="aspect-video overflow-hidden rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-muted)]">
+                      <img
+                        src={selectedAsset.imageUri}
+                        alt={selectedAsset.label}
+                        className="h-full w-full object-cover"
+                      />
+                    </div>
+                  )}
+
+                <div className="flex flex-col gap-1.5">
+                  <input
+                    ref={imageUploadInputRef}
+                    type="file"
+                    accept="image/*"
+                    data-testid="studio-image-file-input"
+                    className="hidden"
+                    onChange={(e) => handleImageFileChange(selectedAsset.id, e)}
+                  />
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => imageUploadInputRef.current?.click()}
+                  >
+                    <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{t("studioImageUploadBtn")}</span>
+                  </Button>
+                </div>
+
+                <div className="flex flex-col gap-1">
+                  <label
+                    htmlFor="zsx-studio-image-uri"
+                    className="text-[11px] font-medium text-[var(--zsx-text-secondary)]"
+                  >
+                    {t("studioImageUriField")}
+                  </label>
+                  <Input
+                    id="zsx-studio-image-uri"
+                    data-testid="studio-image-uri-input"
+                    value={selectedAsset.imageUri ?? ""}
+                    onChange={(e) =>
+                      updateSelectedAsset(selectedAsset.id, (asset) => ({
+                        ...asset,
+                        imageUri: e.target.value,
+                      }))
+                    }
+                    className="zsx-mono h-8 bg-[var(--zsx-bg-elevated)] text-xs"
+                  />
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[11px] font-medium text-[var(--zsx-text-secondary)]">
+                    {t("studioImagePortRoleField")}
+                  </span>
+                  {(() => {
+                    const outgoing = canvasEdges.filter((e) => e.source === selectedAsset.id);
+                    if (outgoing.length === 0) {
+                      return (
+                        <p className="rounded-md border border-dashed border-[var(--zsx-border-subtle)] p-2 text-[11px] text-[var(--zsx-text-muted)]">
+                          {t("studioImageNoConnections")}
+                        </p>
+                      );
+                    }
+                    return outgoing.map((edge) => {
+                      const targetShot = project.shots.find((s) => s.id === edge.target);
+                      const roleValue =
+                        edge.portType === "first_frame" || edge.portType === "last_frame"
+                          ? edge.portType
+                          : "ref_image";
+                      return (
+                        <div
+                          key={edge.id}
+                          className="flex items-center justify-between gap-2 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-2"
+                        >
+                          <span className="truncate text-xs text-[var(--zsx-text-primary)]">
+                            {targetShot ? getShotTitle(targetShot, locale) : edge.target}
+                          </span>
+                          <Select
+                            value={roleValue}
+                            onValueChange={(val) =>
+                              handleImageEdgePortChange(
+                                edge.id,
+                                val as "first_frame" | "last_frame" | "ref_image",
+                              )
+                            }
+                          >
+                            <SelectTrigger className="h-7 w-28 text-xs">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="first_frame">{t("portType.first_frame")}</SelectItem>
+                              <SelectItem value="last_frame">{t("portType.last_frame")}</SelectItem>
+                              <SelectItem value="ref_image">{t("portType.ref_image")}</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      );
+                    });
+                  })()}
+                </div>
+
+                <Button
+                  variant="danger"
+                  size="sm"
+                  data-testid="studio-delete-asset-btn"
+                  onClick={() => handleDeleteAsset(selectedAsset.id)}
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{t("studioDeleteAssetBtn")}</span>
+                </Button>
+              </div>
+            ) : (
+              <div
+                data-testid="studio-asset-inspector"
+                className="flex flex-col gap-3.5 p-3"
+              >
+                <div className="flex items-center justify-between gap-2 border-b border-[var(--zsx-border-subtle)] pb-2.5">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--zsx-text-secondary)]">
+                      {t("studioAssetInspectorTitle")}
+                    </div>
+                    <div className="truncate text-sm font-semibold text-[var(--zsx-text-primary)]">
+                      {selectedAsset.label}
+                    </div>
+                  </div>
+                  <Badge variant="accent" className="zsx-mono shrink-0 text-[10px]">
+                    {t("studioConnectedShotsCount", {
+                      count: canvasEdges.filter((e) => e.source === selectedAsset.id).length,
+                    })}
+                  </Badge>
+                </div>
+
+                <div className="flex flex-col gap-1">
+                  <label
+                    htmlFor="zsx-studio-asset-label"
+                    className="text-[11px] font-medium text-[var(--zsx-text-secondary)]"
+                  >
+                    {t("studioAssetLabelField")}
+                  </label>
+                  <Input
+                    id="zsx-studio-asset-label"
+                    data-testid="studio-asset-label-input"
+                    value={selectedAsset.label}
+                    onChange={(e) =>
+                      updateSelectedAsset(selectedAsset.id, (asset) => ({
+                        ...asset,
+                        label: e.target.value,
+                      }))
+                    }
+                    className="h-8 bg-[var(--zsx-bg-elevated)] text-xs"
+                  />
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[11px] font-medium text-[var(--zsx-text-secondary)]">
+                    {t("studioAssetElementsLabel")} ({selectedAsset.elementIds?.length ?? 0})
+                  </span>
+                  {selectedAsset.elementIds && selectedAsset.elementIds.length > 0 ? (
+                    <div className="flex flex-wrap gap-1">
+                      {selectedAsset.elementIds.map((elId) => {
+                        const el = registry.getElement(elId);
+                        return (
+                          <span
+                            key={elId}
+                            className="inline-flex items-center gap-1 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-1.5 py-0.5 text-[11px] text-[var(--zsx-text-primary)]"
+                          >
+                            {el && <DimensionBadge dimension={el.dimension} />}
+                            <span className="max-w-[160px] truncate">
+                              {el ? (locale === "en-US" ? el.name.en : el.name.zh) : elId}
+                            </span>
+                            <button
+                              type="button"
+                              data-testid={`studio-asset-remove-el-${elId}`}
+                              aria-label={t("removeElementAria", { id: elId })}
+                              onClick={() =>
+                                updateSelectedAsset(selectedAsset.id, (asset) => ({
+                                  ...asset,
+                                  elementIds: (asset.elementIds ?? []).filter(
+                                    (item) => item !== elId,
+                                  ),
+                                }))
+                              }
+                              className="rounded p-0.5 text-[var(--zsx-text-muted)] hover:bg-[var(--zsx-bg-muted)] hover:text-[var(--zsx-text-primary)]"
+                            >
+                              <X className="h-3 w-3" aria-hidden="true" />
+                            </button>
+                          </span>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="rounded-md border border-dashed border-[var(--zsx-border-subtle)] p-2 text-[11px] text-[var(--zsx-text-muted)]">
+                      {t("studioAssetNoElements")}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <div className="relative flex items-center">
+                    <Search
+                      className="pointer-events-none absolute left-2 h-3.5 w-3.5 text-[var(--zsx-text-muted)]"
+                      aria-hidden="true"
+                    />
+                    <Input
+                      type="search"
+                      data-testid="studio-asset-el-search"
+                      value={assetElSearch}
+                      onChange={(e) => setAssetElSearch(e.target.value)}
+                      placeholder={t("studioAssetSearchPlaceholder")}
+                      className="h-7 bg-[var(--zsx-bg-muted)] pl-7 text-xs"
+                    />
+                  </div>
+                  <div className="zsx-scroll flex max-h-48 flex-col gap-1 overflow-y-auto rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-1.5">
+                    {assetPickerElements.map((el) => {
+                      const alreadyAdded = Boolean(selectedAsset.elementIds?.includes(el.id));
+                      return (
+                        <button
+                          key={el.id}
+                          type="button"
+                          data-testid={`studio-asset-add-el-${el.id}`}
+                          disabled={alreadyAdded}
+                          onClick={() =>
+                            updateSelectedAsset(selectedAsset.id, (asset) => ({
+                              ...asset,
+                              elementIds: [...(asset.elementIds ?? []), el.id],
+                            }))
+                          }
+                          className="flex items-center justify-between gap-2 rounded px-2 py-1 text-left text-xs transition-colors hover:bg-[var(--zsx-bg-muted)] disabled:opacity-45"
+                        >
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            <DimensionBadge dimension={el.dimension} />
+                            <span className="truncate text-[var(--zsx-text-primary)]">
+                              {locale === "en-US" ? el.name.en : el.name.zh}
+                            </span>
+                          </span>
+                          <Plus className="h-3 w-3 shrink-0 text-[var(--zsx-accent)]" aria-hidden="true" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <Button
+                  variant="danger"
+                  size="sm"
+                  data-testid="studio-delete-asset-btn"
+                  onClick={() => handleDeleteAsset(selectedAsset.id)}
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{t("studioDeleteAssetBtn")}</span>
+                </Button>
+              </div>
+            )
+          ) : !selectedShot || !effectiveCompileResult ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
               <Sparkles className="h-6 w-6 text-[var(--zsx-text-muted)]" aria-hidden="true" />
               <h2 className="text-xs font-semibold text-[var(--zsx-text-primary)]">
@@ -1720,9 +2466,11 @@ export function StudioView({
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
-                    <Badge variant="muted" className="zsx-mono text-[11px]">
-                      {selectedShot.id}
-                    </Badge>
+                    {showSemanticIds && (
+                      <Badge variant="muted" className="zsx-mono text-[11px]">
+                        {selectedShot.id}
+                      </Badge>
+                    )}
                     <Badge
                       variant="accent"
                       data-testid="studio-shot-duration-badge"
@@ -1930,6 +2678,8 @@ export function StudioView({
                 registry={registry}
                 targetModel={selectedShotModel}
                 onTargetModelChange={handleShotModelChange}
+                modelVersion={selectedShotVersion}
+                onModelVersionChange={handleStudioModelVersionChange}
                 selectedElementIds={selectedShot.elements}
                 onRemoveElement={(id) => {
                   updateSelectedShot((shot) => ({

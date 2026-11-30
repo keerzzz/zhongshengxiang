@@ -1,6 +1,29 @@
-import type { Element, Recipe, TargetModelId } from "@zsx/spec";
-import { Badge, DimensionBadge, NativeDialog, SupportMatrixBadge } from "@zsx/ui";
+import type { PromptCompiler } from "@zsx/compiler";
+import type { LexiconRegistry } from "@zsx/lexicon";
+import type { Element, Recipe, Spec, SupportLevel, TargetModelId } from "@zsx/spec";
+import {
+  Badge,
+  Button,
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+  DimensionBadge,
+  GuardrailBadge,
+  NativeDialog,
+  SupportLevelDot,
+  SupportMatrixBadge,
+} from "@zsx/ui";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  ChevronDown,
+  Copy,
+  Sparkles,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { MODEL_CATALOG } from "../data/starter-lexicon.js";
 import type { Locale } from "../i18n.js";
 
 export type InspectableAsset =
@@ -11,29 +34,327 @@ export interface AssetDetailDialogProps {
   readonly open: boolean;
   readonly target: InspectableAsset | null;
   readonly locale: Locale;
+  readonly compiler: PromptCompiler;
+  readonly registry?: LexiconRegistry | undefined;
+  readonly specs: Spec;
   readonly selectedModel: TargetModelId;
+  readonly modelVersion?: string | undefined;
+  readonly selectedElementIds: readonly string[];
+  readonly activeRecipeIds: readonly string[];
+  readonly forbiddenReason?: string | undefined;
+  readonly items?: readonly InspectableAsset[] | undefined;
+  readonly showSemanticIds?: boolean | undefined;
   readonly onClose: () => void;
+  readonly onNavigate?: ((target: InspectableAsset) => void) | undefined;
+  readonly onToggleSelect?: ((target: InspectableAsset) => void) | undefined;
+  readonly onSyncTargetModel?: ((model: TargetModelId) => void) | undefined;
+  readonly onInspectElementById?: ((id: string) => void) | undefined;
+}
+
+function extractRecipeElementIds(recipe: Recipe): string[] {
+  if (Array.isArray(recipe.elements)) {
+    return recipe.elements;
+  }
+  const collected: string[] = [];
+  for (const val of Object.values(recipe.elements)) {
+    if (Array.isArray(val)) {
+      for (const item of val) {
+        if (!collected.includes(item)) {
+          collected.push(item);
+        }
+      }
+    } else if (typeof val === "string" && !collected.includes(val)) {
+      collected.push(val);
+    }
+  }
+  return collected;
 }
 
 /**
- * Native `<dialog>` inspector displaying full 16-model support matrix,
- * prompt templates, model overrides, and `api_param_bindings`.
+ * Interactive native `<dialog>` asset inspector with 16-model live compilation comparator,
+ * bilingual prompt copy controls, recipe constituent navigation, `← / →` pagination,
+ * collapsible developer metadata, and selection footer.
  */
 export function AssetDetailDialog({
   open,
   target,
   locale,
+  compiler,
+  registry,
+  specs,
   selectedModel,
+  modelVersion,
+  selectedElementIds,
+  activeRecipeIds,
+  forbiddenReason,
+  items,
+  showSemanticIds = false,
   onClose,
+  onNavigate,
+  onToggleSelect,
+  onSyncTargetModel,
+  onInspectElementById,
 }: AssetDetailDialogProps) {
   const { t } = useTranslation();
+  const [previewModel, setPreviewModel] = useState<TargetModelId>(selectedModel);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [devRawOpen, setDevRawOpen] = useState(false);
+  const [backRecipe, setBackRecipe] = useState<Recipe | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setPreviewModel(selectedModel);
+    } else {
+      setBackRecipe(null);
+      setDevRawOpen(false);
+    }
+  }, [open, selectedModel, target?.asset.id]);
+
+  useEffect(() => {
+    if (!copiedKey) {
+      return;
+    }
+    const timer = window.setTimeout(() => setCopiedKey(null), 1800);
+    return () => window.clearTimeout(timer);
+  }, [copiedKey]);
+
   const asset = target?.asset;
   const title = asset
     ? locale === "en-US"
       ? asset.name.en
       : asset.name.zh
     : t("detailTitleFallback");
-  const subtitle = asset ? `${asset.id} · ${asset.path.join(" / ")}` : undefined;
+  const subtitle = asset
+    ? showSemanticIds
+      ? `${asset.id} · ${asset.path.join(" / ")}`
+      : asset.path.join(" / ")
+    : undefined;
+
+  const currentIndex = useMemo(() => {
+    if (!target || !items || items.length === 0) {
+      return -1;
+    }
+    return items.findIndex(
+      (item) => item.kind === target.kind && item.asset.id === target.asset.id,
+    );
+  }, [items, target]);
+
+  const canGoPrev = Boolean(onNavigate && items && currentIndex > 0);
+  const canGoNext = Boolean(
+    onNavigate && items && currentIndex >= 0 && currentIndex < items.length - 1,
+  );
+
+  const handlePrev = useCallback(() => {
+    if (!canGoPrev || !items || !onNavigate) {
+      return;
+    }
+    const prevItem = items[currentIndex - 1];
+    if (prevItem) {
+      setBackRecipe(null);
+      onNavigate(prevItem);
+    }
+  }, [canGoPrev, currentIndex, items, onNavigate]);
+
+  const handleNext = useCallback(() => {
+    if (!canGoNext || !items || !onNavigate) {
+      return;
+    }
+    const nextItem = items[currentIndex + 1];
+    if (nextItem) {
+      setBackRecipe(null);
+      onNavigate(nextItem);
+    }
+  }, [canGoNext, currentIndex, items, onNavigate]);
+
+  useEffect(() => {
+    if (!open || !onNavigate || !items || items.length <= 1) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const tag = (event.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+        return;
+      }
+      if (event.key === "ArrowLeft" && canGoPrev) {
+        event.preventDefault();
+        handlePrev();
+      } else if (event.key === "ArrowRight" && canGoNext) {
+        event.preventDefault();
+        handleNext();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [canGoNext, canGoPrev, handleNext, handlePrev, items, onNavigate, open]);
+
+  const copyText = async (key: string, value: string) => {
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(value);
+      }
+    } catch {
+      // Clipboard API may be unavailable in restricted contexts
+    }
+    setCopiedKey(key);
+  };
+
+  const localizedModelLabels = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const model of MODEL_CATALOG) {
+      map[model.id] = locale === "en-US" ? model.labelEn : model.labelZh;
+    }
+    return map;
+  }, [locale]);
+
+  const matrixSupport = useMemo<Record<string, SupportLevel>>(() => {
+    const map: Record<string, SupportLevel> = {};
+    for (const model of MODEL_CATALOG) {
+      map[model.id] = asset?.support?.[model.id] ?? "prompt";
+    }
+    if (asset?.support) {
+      for (const [k, v] of Object.entries(asset.support)) {
+        if (!(k in map)) {
+          map[k] = v;
+        }
+      }
+    }
+    return map;
+  }, [asset?.support]);
+
+  const previewCompile = useMemo(() => {
+    if (!target) {
+      return null;
+    }
+    return compiler.compile({
+      elementIds: target.kind === "element" ? [target.asset.id] : [],
+      ...(target.kind === "recipe" ? { recipeIds: [target.asset.id] } : {}),
+      specs,
+      targetModel: previewModel,
+      ...(previewModel === selectedModel && modelVersion ? { modelVersion } : {}),
+      language: locale === "zh-CN" ? "zh" : "en",
+    });
+  }, [compiler, locale, modelVersion, previewModel, selectedModel, specs, target]);
+
+  const previewOverride = asset?.overrides?.[previewModel];
+  const previewModelLabel = localizedModelLabels[previewModel] ?? previewModel;
+  const previewSupportLevel: SupportLevel = matrixSupport[previewModel] ?? "prompt";
+
+  const isSelected = Boolean(
+    target &&
+      (target.kind === "element"
+        ? selectedElementIds.includes(target.asset.id)
+        : activeRecipeIds.includes(target.asset.id)),
+  );
+  const isForbidden = Boolean(target?.kind === "element" && forbiddenReason);
+
+  const previewImageUrl =
+    target?.kind === "element"
+      ? (target.asset as { readonly preview_image?: string }).preview_image
+      : undefined;
+
+  const recipeElementIds = useMemo(
+    () => (target?.kind === "recipe" ? extractRecipeElementIds(target.asset) : []),
+    [target],
+  );
+
+  const hasAliasIds = Boolean(asset?.alias_ids && asset.alias_ids.length > 0);
+  const hasOverrides = Boolean(asset?.overrides && Object.keys(asset.overrides).length > 0);
+  const hasApiBindings = Boolean(
+    asset?.api_param_bindings && Object.keys(asset.api_param_bindings).length > 0,
+  );
+  const hasConflictRules = Boolean(asset?.conflict_rules);
+  const hasDevRawData = hasAliasIds || hasOverrides || hasApiBindings || hasConflictRules;
+
+  const headerActions = asset ? (
+    <div className="flex items-center gap-1.5">
+      {backRecipe && target?.kind === "element" && (
+        <Button
+          variant="outline"
+          size="xs"
+          data-testid="detail-back-recipe-btn"
+          onClick={() => {
+            const recipeToRestore = backRecipe;
+            setBackRecipe(null);
+            onNavigate?.({ kind: "recipe", asset: recipeToRestore });
+          }}
+        >
+          <span>{t("detailBackToRecipe")}</span>
+        </Button>
+      )}
+      <Button
+        variant="outline"
+        size="xs"
+        data-testid="detail-copy-id-btn"
+        onClick={() => void copyText("id", asset.id)}
+      >
+        {copiedKey === "id" ? (
+          <Check className="h-3 w-3 text-[var(--zsx-support-native)]" aria-hidden="true" />
+        ) : (
+          <Copy className="h-3 w-3" aria-hidden="true" />
+        )}
+        <span>{copiedKey === "id" ? t("detailCopied") : t("detailCopyId")}</span>
+      </Button>
+      {items && items.length > 1 && onNavigate && (
+        <div className="flex items-center gap-1">
+          <Button
+            variant="outline"
+            size="icon"
+            data-testid="detail-prev-btn"
+            aria-label={t("detailPrevAsset")}
+            disabled={!canGoPrev}
+            onClick={handlePrev}
+            className="h-7 w-7"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+          </Button>
+          <Button
+            variant="outline"
+            size="icon"
+            data-testid="detail-next-btn"
+            aria-label={t("detailNextAsset")}
+            disabled={!canGoNext}
+            onClick={handleNext}
+            className="h-7 w-7"
+          >
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </Button>
+        </div>
+      )}
+    </div>
+  ) : undefined;
+
+  const footer =
+    target && asset ? (
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          {isForbidden && forbiddenReason && (
+            <GuardrailBadge mode="forbid" reason={forbiddenReason} locale={locale} />
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          {onToggleSelect && (
+            <Button
+              variant={isSelected ? "secondary" : "default"}
+              size="sm"
+              data-testid="detail-toggle-select-btn"
+              disabled={isForbidden}
+              aria-pressed={isSelected}
+              onClick={() => onToggleSelect(target)}
+            >
+              {isSelected ? t("detailSelectedRemove") : t("detailSelectToCompiler")}
+            </Button>
+          )}
+          <Button
+            variant="outline"
+            size="sm"
+            data-testid="detail-close-footer-btn"
+            onClick={onClose}
+          >
+            {t("closeLabel")}
+          </Button>
+        </div>
+      </div>
+    ) : undefined;
 
   return (
     <NativeDialog
@@ -41,17 +362,20 @@ export function AssetDetailDialog({
       onClose={onClose}
       title={title}
       subtitle={subtitle}
+      headerActions={headerActions}
+      footer={footer}
       closeLabel={t("closeLabel")}
     >
-      {!target || !asset ? (
-        <p className="text-sm text-[var(--zsx-text-secondary)]">{t("detailNoData")}</p>
-      ) : (
+      {target && asset && (
         <div className="flex flex-col gap-5">
+          {/* Meta Badges */}
           <div className="flex flex-wrap items-center gap-2">
             <DimensionBadge dimension={asset.dimension} />
-            <Badge variant="muted" className="zsx-mono text-xs">
-              {asset.id}
-            </Badge>
+            {showSemanticIds && (
+              <Badge variant="muted" className="zsx-mono text-xs">
+                {asset.id}
+              </Badge>
+            )}
             {asset.tier && (
               <Badge variant="outline" className="text-[11px]">
                 {asset.tier === "core" ? t("tierCore") : t("tierExtended")}
@@ -59,97 +383,354 @@ export function AssetDetailDialog({
             )}
           </div>
 
+          {/* Optional 16:9 Preview Image */}
+          {previewImageUrl && previewImageUrl.trim().length > 0 && (
+            <div className="aspect-video overflow-hidden rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-muted)]">
+              <img
+                src={previewImageUrl}
+                alt={title}
+                className="h-full w-full object-cover"
+              />
+            </div>
+          )}
+
+          {/* Bilingual Standard Prompts (Element) */}
           {target.kind === "element" && (
             <section className="flex flex-col gap-2">
               <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--zsx-text-secondary)]">
                 {t("detailBilingualPrompt")}
               </h2>
               <div className="grid gap-2 sm:grid-cols-2">
-                <div className="rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-3">
-                  <div className="mb-1 text-[11px] font-semibold text-[var(--zsx-text-muted)]">
-                    {t("detailPromptZh")}
+                <div className="flex flex-col justify-between gap-2 rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-3">
+                  <div>
+                    <div className="mb-1 flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-[var(--zsx-text-muted)]">
+                        {t("detailPromptZh")}
+                      </span>
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        data-testid="detail-copy-zh-btn"
+                        aria-label={`${t("detailCopyPromptBtn")} ${t("detailPromptZh")}`}
+                        onClick={() => void copyText("zh", target.asset.prompt.zh)}
+                        className="h-6 px-1.5 text-[11px]"
+                      >
+                        {copiedKey === "zh" ? (
+                          <Check
+                            className="h-3 w-3 text-[var(--zsx-support-native)]"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <Copy className="h-3 w-3" aria-hidden="true" />
+                        )}
+                        <span>
+                          {copiedKey === "zh" ? t("detailCopied") : t("detailCopyPromptBtn")}
+                        </span>
+                      </Button>
+                    </div>
+                    <p className="text-xs leading-relaxed text-[var(--zsx-text-primary)]">
+                      {target.asset.prompt.zh}
+                    </p>
                   </div>
-                  <p className="text-xs leading-relaxed text-[var(--zsx-text-primary)]">
-                    {target.asset.prompt.zh}
-                  </p>
                 </div>
-                <div className="rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-3">
-                  <div className="mb-1 text-[11px] font-semibold text-[var(--zsx-text-muted)]">
-                    {t("detailPromptEn")}
+
+                <div className="flex flex-col justify-between gap-2 rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-3">
+                  <div>
+                    <div className="mb-1 flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-[var(--zsx-text-muted)]">
+                        {t("detailPromptEn")}
+                      </span>
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        data-testid="detail-copy-en-btn"
+                        aria-label={`${t("detailCopyPromptBtn")} ${t("detailPromptEn")}`}
+                        onClick={() => void copyText("en", target.asset.prompt.en)}
+                        className="h-6 px-1.5 text-[11px]"
+                      >
+                        {copiedKey === "en" ? (
+                          <Check
+                            className="h-3 w-3 text-[var(--zsx-support-native)]"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <Copy className="h-3 w-3" aria-hidden="true" />
+                        )}
+                        <span>
+                          {copiedKey === "en" ? t("detailCopied") : t("detailCopyPromptBtn")}
+                        </span>
+                      </Button>
+                    </div>
+                    <p className="text-xs leading-relaxed text-[var(--zsx-text-primary)]">
+                      {target.asset.prompt.en}
+                    </p>
                   </div>
-                  <p className="text-xs leading-relaxed text-[var(--zsx-text-primary)]">
-                    {target.asset.prompt.en}
-                  </p>
                 </div>
               </div>
             </section>
           )}
 
-          <section className="flex flex-col gap-2">
+          {/* Recipe Constituent Elements + Guardrail Summary */}
+          {target.kind === "recipe" && (
+            <div className="flex flex-col gap-4">
+              {recipeElementIds.length > 0 && (
+                <section className="flex flex-col gap-2">
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--zsx-text-secondary)]">
+                    {t("detailRecipeElementsTitle")} ({recipeElementIds.length})
+                  </h2>
+                  <div className="flex flex-wrap gap-1.5">
+                    {recipeElementIds.map((elId) => {
+                      const el = registry?.getElement(elId);
+                      const elName = el
+                        ? locale === "en-US"
+                          ? el.name.en
+                          : el.name.zh
+                        : elId;
+                      return (
+                        <Button
+                          key={elId}
+                          variant="outline"
+                          size="xs"
+                          data-testid={`detail-recipe-el-${elId}`}
+                          disabled={!el && !onInspectElementById}
+                          onClick={() => {
+                            if (el && onNavigate) {
+                              setBackRecipe(target.asset);
+                              onNavigate({ kind: "element", asset: el });
+                            } else if (onInspectElementById) {
+                              setBackRecipe(target.asset);
+                              onInspectElementById(elId);
+                            }
+                          }}
+                          className="h-auto gap-1.5 px-2 py-1"
+                        >
+                          {el && <DimensionBadge dimension={el.dimension} />}
+                          <span>{elName}</span>
+                          {showSemanticIds && el && (
+                            <span className="zsx-mono text-[10px] text-[var(--zsx-text-muted)]">
+                              {elId}
+                            </span>
+                          )}
+                        </Button>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
+              {target.asset.conflict_rules && (
+                <section className="flex flex-col gap-2">
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--zsx-text-secondary)]">
+                    {t("detailRecipeGuardrailsTitle")}
+                  </h2>
+                  <div className="flex flex-col gap-2">
+                    {target.asset.conflict_rules.FORCE_LOCK &&
+                      Object.keys(target.asset.conflict_rules.FORCE_LOCK).length > 0 && (
+                        <GuardrailBadge
+                          mode="force_lock"
+                          locale={locale}
+                          reason={`${t("detailForceLockLabel")}: ${Object.entries(
+                            target.asset.conflict_rules.FORCE_LOCK,
+                          )
+                            .map(([k, v]) => `${k}=${String(v)}`)
+                            .join(", ")}`}
+                        />
+                      )}
+                    {target.asset.conflict_rules.FORBID &&
+                      target.asset.conflict_rules.FORBID.length > 0 && (
+                        <GuardrailBadge
+                          mode="forbid"
+                          locale={locale}
+                          reason={`${t("detailForbidLabel")}: ${target.asset.conflict_rules.FORBID.join(
+                            ", ",
+                          )}`}
+                        />
+                      )}
+                  </div>
+                </section>
+              )}
+            </div>
+          )}
+
+          {/* Interactive 16-Model Comparator */}
+          <section className="flex flex-col gap-2.5">
             <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--zsx-text-secondary)]">
               {t("detailSupportMatrix")}
             </h2>
             <SupportMatrixBadge
-              support={asset.support ?? {}}
-              selectedModel={selectedModel}
+              support={matrixSupport}
+              selectedModel={previewModel}
+              modelLabels={localizedModelLabels}
               locale={locale}
               showAll
+              onSelectModel={(modelId) => setPreviewModel(modelId as TargetModelId)}
             />
-          </section>
 
-          <section className="flex flex-col gap-2">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--zsx-text-secondary)]">
-              {t("detailOverrides")}
-            </h2>
-            {asset.overrides && Object.keys(asset.overrides).length > 0 ? (
-              <div className="grid gap-2 sm:grid-cols-2">
-                {Object.entries(asset.overrides).map(([modelId, ov]) => (
-                  <div
-                    key={modelId}
-                    className="rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-2.5 text-xs"
-                  >
-                    <div className="mb-1 flex items-center gap-1.5">
-                      <span className="text-[10px] font-medium text-[var(--zsx-text-muted)]">
-                        {t("detailModelLabel")}
-                      </span>
-                      <span className="zsx-mono font-semibold text-[var(--zsx-accent)]">
-                        {modelId}
-                      </span>
-                    </div>
-                    <p className="text-[var(--zsx-text-primary)]">{ov.prompt}</p>
-                    {ov.notes && (
-                      <p className="mt-1 text-[11px] text-[var(--zsx-text-muted)]">{ov.notes}</p>
+            {/* Live Model Compilation Preview Box */}
+            {previewCompile && (
+              <div
+                data-testid="detail-model-preview"
+                className="flex flex-col gap-2 rounded-lg border border-[var(--zsx-border-strong)] bg-[var(--zsx-bg-panel)] p-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="h-3.5 w-3.5 text-[var(--zsx-accent)]" aria-hidden="true" />
+                    <span className="text-xs font-semibold text-[var(--zsx-text-primary)]">
+                      {previewModelLabel}
+                    </span>
+                    <SupportLevelDot
+                      level={previewSupportLevel}
+                      modelName={previewModelLabel}
+                      locale={locale}
+                      showLabel
+                    />
+                    {previewOverride && (
+                      <Badge variant="accent" className="text-[10px]">
+                        {t("detailOverrideBadge")}
+                      </Badge>
                     )}
                   </div>
-                ))}
+
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      data-testid="detail-copy-compiled-btn"
+                      disabled={!previewCompile.prompt}
+                      onClick={() => void copyText("compiled", previewCompile.prompt)}
+                    >
+                      {copiedKey === "compiled" ? (
+                        <Check
+                          className="h-3 w-3 text-[var(--zsx-support-native)]"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Copy className="h-3 w-3" aria-hidden="true" />
+                      )}
+                      <span>
+                        {copiedKey === "compiled"
+                          ? t("detailCopied")
+                          : t("detailCopySnippet")}
+                      </span>
+                    </Button>
+
+                    {onSyncTargetModel &&
+                      (previewModel !== selectedModel ? (
+                        <Button
+                          variant="default"
+                          size="xs"
+                          data-testid="detail-sync-model-btn"
+                          onClick={() => onSyncTargetModel(previewModel)}
+                        >
+                          {t("detailSyncModel")}
+                        </Button>
+                      ) : (
+                        <Badge variant="success" className="text-[10px]">
+                          {t("detailSyncedModel")}
+                        </Badge>
+                      ))}
+                  </div>
+                </div>
+
+                <div className="text-[11px] font-medium text-[var(--zsx-text-muted)]">
+                  {t("detailModelPreviewTitle")}
+                </div>
+                <pre className="zsx-scroll max-h-32 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-canvas)] p-2.5 text-xs leading-relaxed text-[var(--zsx-text-primary)]">
+                  {previewCompile.prompt || "—"}
+                </pre>
+
+                {previewOverride?.notes && (
+                  <p className="text-[11px] text-[var(--zsx-text-secondary)]">
+                    {previewOverride.notes}
+                  </p>
+                )}
               </div>
-            ) : (
-              <p className="text-xs text-[var(--zsx-text-muted)]">{t("detailNoData")}</p>
             )}
           </section>
 
-          <section className="flex flex-col gap-2">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--zsx-text-secondary)]">
-              {t("detailApiBindings")}
-            </h2>
-            {asset.api_param_bindings && Object.keys(asset.api_param_bindings).length > 0 ? (
-              <pre className="zsx-mono overflow-x-auto rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-canvas)] p-3 text-xs text-[var(--zsx-text-secondary)]">
-                {JSON.stringify(asset.api_param_bindings, null, 2)}
-              </pre>
-            ) : (
-              <p className="text-xs text-[var(--zsx-text-muted)]">{t("detailNoData")}</p>
-            )}
-          </section>
+          {/* Collapsible Developer Raw Metadata (Rendered ONLY when non-empty) */}
+          {hasDevRawData && (
+            <Collapsible
+              open={devRawOpen}
+              onOpenChange={setDevRawOpen}
+              data-testid="detail-dev-raw-collapsible"
+              className="rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)]"
+            >
+              <CollapsibleTrigger asChild>
+                <button
+                  type="button"
+                  data-testid="detail-dev-raw-trigger"
+                  className="flex w-full items-center justify-between px-3 py-2 text-left text-xs font-semibold text-[var(--zsx-text-secondary)] hover:text-[var(--zsx-text-primary)]"
+                >
+                  <span>{t("detailDevRawData")}</span>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 transition-transform ${
+                      devRawOpen ? "rotate-180" : ""
+                    }`}
+                    aria-hidden="true"
+                  />
+                </button>
+              </CollapsibleTrigger>
+              <CollapsibleContent className="flex flex-col gap-3 border-t border-[var(--zsx-border-subtle)] p-3">
+                {hasAliasIds && asset.alias_ids && (
+                  <div className="flex flex-col gap-1">
+                    <span className="text-[11px] font-medium text-[var(--zsx-text-muted)]">
+                      {t("detailAliasIds")}
+                    </span>
+                    <div className="flex flex-wrap gap-1">
+                      {asset.alias_ids.map((alias) => (
+                        <Badge key={alias} variant="muted" className="zsx-mono text-[10px]">
+                          {alias}
+                        </Badge>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
-          {asset.conflict_rules && (
-            <section className="flex flex-col gap-2">
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--zsx-text-secondary)]">
-                {t("detailConflictRules")}
-              </h2>
-              <pre className="zsx-mono overflow-x-auto rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-canvas)] p-3 text-xs text-[var(--zsx-text-secondary)]">
-                {JSON.stringify(asset.conflict_rules, null, 2)}
-              </pre>
-            </section>
+                {hasOverrides && asset.overrides && (
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-[11px] font-medium text-[var(--zsx-text-muted)]">
+                      {t("detailOverrides")}
+                    </span>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {Object.entries(asset.overrides).map(([modelId, ov]) => (
+                        <div
+                          key={modelId}
+                          className="rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-2 text-xs"
+                        >
+                          <div className="zsx-mono mb-1 font-semibold text-[var(--zsx-accent)]">
+                            {modelId}
+                          </div>
+                          <p className="text-[var(--zsx-text-primary)]">{ov.prompt}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {hasApiBindings && asset.api_param_bindings && (
+                  <div className="flex flex-col gap-1">
+                    <span className="text-[11px] font-medium text-[var(--zsx-text-muted)]">
+                      {t("detailApiBindings")}
+                    </span>
+                    <pre className="zsx-mono overflow-x-auto rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-canvas)] p-2.5 text-[11px] text-[var(--zsx-text-secondary)]">
+                      {JSON.stringify(asset.api_param_bindings, null, 2)}
+                    </pre>
+                  </div>
+                )}
+
+                {hasConflictRules && asset.conflict_rules && (
+                  <div className="flex flex-col gap-1">
+                    <span className="text-[11px] font-medium text-[var(--zsx-text-muted)]">
+                      {t("detailConflictRules")}
+                    </span>
+                    <pre className="zsx-mono overflow-x-auto rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-canvas)] p-2.5 text-[11px] text-[var(--zsx-text-secondary)]">
+                      {JSON.stringify(asset.conflict_rules, null, 2)}
+                    </pre>
+                  </div>
+                )}
+              </CollapsibleContent>
+            </Collapsible>
           )}
         </div>
       )}

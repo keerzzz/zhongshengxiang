@@ -13,6 +13,9 @@ import {
   SelectTrigger,
   SelectValue,
   Switch,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
 } from "@zsx/ui";
 import { ChevronDown, ChevronRight, Lock, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -148,14 +151,15 @@ export function FilterSidebar({
   const scopePills: readonly {
     readonly key: LibraryScope;
     readonly label: string;
+    readonly tooltip: string;
     readonly isRecipe?: boolean;
   }[] = [
-    { key: "ALL", label: t("scopeAll") },
-    { key: "RCP", label: t("scopeRecipes"), isRecipe: true },
-    { key: "D1", label: "D1" },
-    { key: "D2", label: "D2" },
-    { key: "D3", label: "D3" },
-    { key: "SND", label: "SND" },
+    { key: "ALL", label: t("scopeAll"), tooltip: t("dimTooltipAll") },
+    { key: "RCP", label: t("scopeRecipes"), tooltip: t("dimTooltipRCP"), isRecipe: true },
+    { key: "D1", label: t("scopeD1"), tooltip: t("dimTooltipD1") },
+    { key: "D2", label: t("scopeD2"), tooltip: t("dimTooltipD2") },
+    { key: "D3", label: t("scopeD3"), tooltip: t("dimTooltipD3") },
+    { key: "SND", label: t("scopeSND"), tooltip: t("dimTooltipSND") },
   ];
 
   return (
@@ -172,41 +176,45 @@ export function FilterSidebar({
               const dimColor = SCOPE_DIM_ACCENT[pill.key];
               const count = dimensionCounts[pill.key];
               return (
-                <button
-                  key={pill.key}
-                  type="button"
-                  data-testid={`dim-tab-${pill.key}`}
-                  aria-pressed={active}
-                  onClick={() => onSelectScope(pill.key)}
-                  className={`flex items-center justify-between gap-1 rounded-md border px-2 py-1.5 text-left text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--zsx-accent)] ${
-                    active
-                      ? "border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)] text-[var(--zsx-text-primary)]"
-                      : "border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] text-[var(--zsx-text-secondary)] hover:border-[var(--zsx-border-strong)] hover:text-[var(--zsx-text-primary)]"
-                  }`}
-                >
-                  <span className="flex min-w-0 items-center gap-1.5 truncate">
-                    {dimColor && (
-                      <span
-                        className="h-1.5 w-1.5 shrink-0 rounded-full"
-                        style={{ backgroundColor: dimColor }}
-                        aria-hidden="true"
-                      />
-                    )}
-                    <span className="truncate">{pill.label}</span>
-                  </span>
-                  {pill.isRecipe ? (
-                    <Badge
-                      variant="muted"
-                      className="zsx-mono px-1 py-0 text-[10px] tabular-nums"
+                <Tooltip key={pill.key}>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      data-testid={`dim-tab-${pill.key}`}
+                      aria-pressed={active}
+                      onClick={() => onSelectScope(pill.key)}
+                      className={`flex items-center justify-between gap-1 rounded-md border px-2 py-1.5 text-left text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--zsx-accent)] ${
+                        active
+                          ? "border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)] text-[var(--zsx-text-primary)]"
+                          : "border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] text-[var(--zsx-text-secondary)] hover:border-[var(--zsx-border-strong)] hover:text-[var(--zsx-text-primary)]"
+                      }`}
                     >
-                      {count}
-                    </Badge>
-                  ) : (
-                    <span className="zsx-mono text-[10px] tabular-nums text-[var(--zsx-text-muted)]">
-                      {count}
-                    </span>
-                  )}
-                </button>
+                      <span className="flex min-w-0 items-center gap-1.5 truncate">
+                        {dimColor && (
+                          <span
+                            className="h-1.5 w-1.5 shrink-0 rounded-full"
+                            style={{ backgroundColor: dimColor }}
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span className="truncate">{pill.label}</span>
+                      </span>
+                      {pill.isRecipe ? (
+                        <Badge
+                          variant="muted"
+                          className="zsx-mono px-1 py-0 text-[10px] tabular-nums"
+                        >
+                          {count}
+                        </Badge>
+                      ) : (
+                        <span className="zsx-mono text-[10px] tabular-nums text-[var(--zsx-text-muted)]">
+                          {count}
+                        </span>
+                      )}
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent side="right">{pill.tooltip}</TooltipContent>
+                </Tooltip>
               );
             })}
           </div>
@@ -354,32 +362,37 @@ export function FilterSidebar({
         onOpenChange={(open) => setD4Open(open)}
         className="sticky bottom-0 z-10 border-t border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-2.5"
       >
-        <CollapsibleTrigger asChild>
-          <button
-            type="button"
-            data-testid="d4-collapsible-trigger"
-            aria-label={isD4Open ? t("d4SectionTitle") : `${t("d4SectionTitle")} · ${currentAspect} · ${currentMode.toUpperCase()} · ${currentDuration}s`}
-            className="flex w-full items-center justify-between gap-1.5 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-2 py-1.5 text-left transition-colors hover:border-[var(--zsx-border-strong)]"
-          >
-            <div className="flex min-w-0 items-center gap-1.5">
-              <DimensionBadge dimension="D4" />
-              <span className="zsx-mono truncate text-[11px] text-[var(--zsx-dim-d4)]">
-                {currentAspect} · {currentMode.toUpperCase()} · {currentDuration}s
-              </span>
-            </div>
-            <div className="flex shrink-0 items-center gap-1">
-              {(lockedAspect || lockedInputMode) && (
-                <Lock className="h-3 w-3 text-[var(--zsx-lock)]" strokeWidth={2} aria-hidden="true" />
-              )}
-              <ChevronDown
-                className={`h-3.5 w-3.5 text-[var(--zsx-text-muted)] transition-transform ${
-                  isD4Open ? "rotate-180" : ""
-                }`}
-                aria-hidden="true"
-              />
-            </div>
-          </button>
-        </CollapsibleTrigger>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <CollapsibleTrigger asChild>
+              <button
+                type="button"
+                data-testid="d4-collapsible-trigger"
+                aria-label={isD4Open ? t("d4SectionTitle") : `${t("d4SectionTitle")} · ${currentAspect} · ${currentMode.toUpperCase()} · ${currentDuration}s`}
+                className="flex w-full items-center justify-between gap-1.5 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-2 py-1.5 text-left transition-colors hover:border-[var(--zsx-border-strong)]"
+              >
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <DimensionBadge dimension="D4" />
+                  <span className="zsx-mono truncate text-[11px] text-[var(--zsx-dim-d4)]">
+                    {currentAspect} · {currentMode.toUpperCase()} · {currentDuration}s
+                  </span>
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  {(lockedAspect || lockedInputMode) && (
+                    <Lock className="h-3 w-3 text-[var(--zsx-lock)]" strokeWidth={2} aria-hidden="true" />
+                  )}
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 text-[var(--zsx-text-muted)] transition-transform ${
+                      isD4Open ? "rotate-180" : ""
+                    }`}
+                    aria-hidden="true"
+                  />
+                </div>
+              </button>
+            </CollapsibleTrigger>
+          </TooltipTrigger>
+          <TooltipContent side="right">{t("d4Tooltip")}</TooltipContent>
+        </Tooltip>
 
         <CollapsibleContent className="pt-2.5">
           <section

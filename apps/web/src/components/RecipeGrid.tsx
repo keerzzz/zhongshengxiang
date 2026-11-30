@@ -14,6 +14,7 @@ export interface RecipeGridProps {
   readonly activeRecipeIds: readonly string[];
   readonly targetModel: TargetModelId;
   readonly density: LibraryViewDensity;
+  readonly showSemanticIds?: boolean | undefined;
   readonly onToggleRecipe: (id: string) => void;
   readonly onInspectRecipe: (id: string) => void;
   readonly onResetFilters: () => void;
@@ -74,6 +75,7 @@ export function RecipeGrid({
   activeRecipeIds,
   targetModel,
   density,
+  showSemanticIds = false,
   onToggleRecipe,
   onInspectRecipe,
   onResetFilters,
@@ -236,9 +238,11 @@ export function RecipeGrid({
                             <span className="truncate text-xs font-semibold text-[var(--zsx-text-primary)]">
                               {title}
                             </span>
-                            <span className="zsx-mono hidden truncate text-[11px] text-[var(--zsx-text-muted)] sm:inline">
-                              {recipe.id}
-                            </span>
+                            {showSemanticIds && (
+                              <span className="zsx-mono hidden truncate text-[11px] text-[var(--zsx-text-muted)] sm:inline">
+                                {recipe.id}
+                              </span>
+                            )}
                             {rules.lockText && (
                               <Badge variant="warning" className="zsx-mono hidden text-[10px] lg:inline-flex">
                                 {rules.lockText}
@@ -325,9 +329,11 @@ export function RecipeGrid({
                                 <div className="truncate text-sm font-semibold leading-snug text-[var(--zsx-text-primary)]">
                                   {title}
                                 </div>
-                                <div className="zsx-mono mt-1 truncate text-[11px] text-[var(--zsx-text-muted)]">
-                                  {recipe.id}
-                                </div>
+                                {showSemanticIds && (
+                                  <div className="zsx-mono mt-1 truncate text-[11px] text-[var(--zsx-text-muted)]">
+                                    {recipe.id}
+                                  </div>
+                                )}
                               </div>
 
                               <div className="flex flex-wrap items-center gap-1.5 text-[11px]">

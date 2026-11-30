@@ -1,0 +1,122 @@
+import { DEFAULT_MODEL_VERSIONS } from "@zsx/compiler";
+import type { TargetModelId } from "@zsx/spec";
+import { MODEL_CATALOG } from "../data/starter-lexicon.js";
+
+export const USER_SETTINGS_STORAGE_KEY = "zsx-user-settings";
+
+export const MODEL_VERSIONS_BY_MODEL: Partial<Record<TargetModelId, readonly string[]>> = {
+  kling: ["4.0", "3.0"],
+  veo: ["3.1", "3.0"],
+  seedance: ["2.5", "2.0"],
+  hailuo: ["H3", "2.3"],
+};
+
+export const MULTI_VERSION_MODELS: readonly TargetModelId[] = [
+  "kling",
+  "veo",
+  "seedance",
+  "hailuo",
+];
+
+export interface UserSettings {
+  readonly showSemanticIds: boolean;
+  readonly defaultModel: TargetModelId;
+  readonly modelVersions: Partial<Record<TargetModelId, string>>;
+}
+
+export const DEFAULT_USER_SETTINGS: UserSettings = {
+  showSemanticIds: false,
+  defaultModel: "kling",
+  modelVersions: {},
+};
+
+const VALID_MODEL_IDS = new Set<string>(MODEL_CATALOG.map((m) => m.id));
+
+/**
+ * Returns supported version choices for a target model (`MODEL_VERSIONS_BY_MODEL` override
+ * or single canonical default version from `@zsx/compiler`).
+ */
+export function getSupportedVersions(modelId: TargetModelId): readonly string[] {
+  const versions = MODEL_VERSIONS_BY_MODEL[modelId];
+  if (versions && versions.length > 0) {
+    return versions;
+  }
+  return [DEFAULT_MODEL_VERSIONS[modelId]];
+}
+
+/**
+ * Resolves the effective version string for `modelId` given `userSettings.modelVersions`.
+ */
+export function resolveModelVersion(
+  modelId: TargetModelId,
+  settings: UserSettings,
+): string {
+  const supported = getSupportedVersions(modelId);
+  const configured = settings.modelVersions[modelId];
+  if (configured && supported.includes(configured)) {
+    return configured;
+  }
+  return supported[0] ?? DEFAULT_MODEL_VERSIONS[modelId];
+}
+
+/**
+ * Reads persisted user preferences from `localStorage`, returning safe defaults in SSR/Node.
+ */
+export function readUserSettings(): UserSettings {
+  if (typeof window === "undefined") {
+    return DEFAULT_USER_SETTINGS;
+  }
+  try {
+    const raw = window.localStorage.getItem(USER_SETTINGS_STORAGE_KEY);
+    if (!raw) {
+      return DEFAULT_USER_SETTINGS;
+    }
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      return DEFAULT_USER_SETTINGS;
+    }
+    const obj = parsed as Record<string, unknown>;
+    const showSemanticIds = obj["showSemanticIds"] === true;
+    const rawDefaultModel = obj["defaultModel"];
+    const defaultModel: TargetModelId =
+      typeof rawDefaultModel === "string" && VALID_MODEL_IDS.has(rawDefaultModel)
+        ? (rawDefaultModel as TargetModelId)
+        : "kling";
+
+    const modelVersions: Partial<Record<TargetModelId, string>> = {};
+    const rawVersions = obj["modelVersions"];
+    if (typeof rawVersions === "object" && rawVersions !== null && !Array.isArray(rawVersions)) {
+      for (const [k, v] of Object.entries(rawVersions as Record<string, unknown>)) {
+        if (!VALID_MODEL_IDS.has(k) || typeof v !== "string") {
+          continue;
+        }
+        const modelId = k as TargetModelId;
+        if (getSupportedVersions(modelId).includes(v)) {
+          modelVersions[modelId] = v;
+        }
+      }
+    }
+
+    return {
+      showSemanticIds,
+      defaultModel,
+      modelVersions,
+    };
+  } catch {
+    return DEFAULT_USER_SETTINGS;
+  }
+}
+
+/**
+ * Persists user preferences cleanly to `localStorage`.
+ */
+export function saveUserSettings(next: UserSettings): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    window.localStorage.setItem(USER_SETTINGS_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage write errors in restricted browsing contexts
+  }
+}

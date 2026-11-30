@@ -61,6 +61,28 @@ export {
   type ModelCatalogEntry,
 } from "./data/starter-lexicon.js";
 export {
+  SettingsView,
+  type SettingsViewProps,
+} from "./components/SettingsView.js";
+export {
+  DEFAULT_USER_SETTINGS,
+  MODEL_VERSIONS_BY_MODEL,
+  MULTI_VERSION_MODELS,
+  USER_SETTINGS_STORAGE_KEY,
+  getSupportedVersions,
+  readUserSettings,
+  resolveModelVersion,
+  saveUserSettings,
+  type UserSettings,
+} from "./utils/user-settings.js";
+export {
+  EXCLUSIVE_SINGLE_SELECT_PREFIXES,
+  getExclusiveSlotPrefix,
+  mergeElementsWithCardinality,
+  toggleElementWithCardinality,
+  type ToggleCardinalityResult,
+} from "./utils/selection-cardinality.js";
+export {
   LOCALE_STORAGE_KEY,
   readStoredLocale,
   setAppLocale,

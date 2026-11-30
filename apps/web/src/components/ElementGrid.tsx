@@ -23,6 +23,7 @@ export interface ElementGridProps {
   readonly lockedSlots: Record<string, unknown>;
   readonly activeRecipes: readonly Recipe[];
   readonly density: LibraryViewDensity;
+  readonly showSemanticIds?: boolean | undefined;
   readonly groupByL3?: boolean | undefined;
   readonly onToggleElement: (id: string) => void;
   readonly onInspectElement: (id: string) => void;
@@ -66,9 +67,9 @@ function normalizeFragment(text: string): string {
 }
 
 /**
- * Projects `@zsx/compiler`'s `forbiddenIds` onto grid cards for proactive visual/ARIA disabling.
+ * Projects `@zsx/compiler`'s `forbiddenIds` onto grid cards and detail dialogs for proactive visual/ARIA disabling.
  */
-function resolveForbiddenReason(
+export function resolveElementForbiddenReason(
   el: Element,
   forbiddenIds: readonly string[],
   activeRecipes: readonly Recipe[],
@@ -132,6 +133,7 @@ export function ElementGrid({
   lockedSlots,
   activeRecipes,
   density,
+  showSemanticIds = false,
   groupByL3 = false,
   onToggleElement,
   onInspectElement,
@@ -359,7 +361,7 @@ export function ElementGrid({
                 >
                   {density === "list" ? (
                     row.items.map((el) => {
-                      const forbiddenReason = resolveForbiddenReason(
+                      const forbiddenReason = resolveElementForbiddenReason(
                         el,
                         forbiddenIds,
                         activeRecipes,
@@ -387,9 +389,11 @@ export function ElementGrid({
                             <span className="truncate text-xs font-semibold text-[var(--zsx-text-primary)]">
                               {title}
                             </span>
-                            <span className="zsx-mono hidden truncate text-[11px] text-[var(--zsx-text-muted)] sm:inline">
-                              {el.id}
-                            </span>
+                            {showSemanticIds && (
+                              <span className="zsx-mono hidden truncate text-[11px] text-[var(--zsx-text-muted)] sm:inline">
+                                {el.id}
+                              </span>
+                            )}
                             {locked && (
                               <Lock
                                 className="h-3 w-3 shrink-0 text-[var(--zsx-lock)]"
@@ -451,13 +455,15 @@ export function ElementGrid({
                   ) : (
                     <div className={`grid gap-3 ${gridColsClass}`}>
                       {row.items.map((el) => {
-                        const forbiddenReason = resolveForbiddenReason(
+                        const forbiddenReason = resolveElementForbiddenReason(
                           el,
                           forbiddenIds,
                           activeRecipes,
                           locale,
                         );
                         const locked = isElementLocked(el, lockedSlots);
+                        const previewImage = (el as { readonly preview_image?: string })
+                          .preview_image;
                         return (
                           <ElementCard
                             key={el.id}
@@ -472,6 +478,8 @@ export function ElementGrid({
                             locked={locked}
                             forbiddenReason={forbiddenReason}
                             promptPreview={locale === "en-US" ? el.prompt.en : el.prompt.zh}
+                            previewImage={previewImage}
+                            showSemanticId={showSemanticIds}
                             locale={locale}
                             onToggle={onToggleElement}
                             onInspect={onInspectElement}

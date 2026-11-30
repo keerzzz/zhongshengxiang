@@ -3,19 +3,23 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { validateDropElementOnShot, ZSX_ELEMENT_DRAG_MIME } from "@zsx/canvas";
 import { createLexiconRegistry, validateLexiconIntegrity, type LexiconBundleInput } from "@zsx/lexicon";
 import { ProjectSchema } from "@zsx/spec";
-import { decodeDataUrlDimensions } from "@zsx/stage3d";
+import { decodeDataUrlDimensions } from "@zsx/stage3d/headless";
 import type { Element, Recipe } from "@zsx/spec";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   LOCALE_STORAGE_KEY,
   STARTER_LEXICON_BUNDLE,
+  USER_SETTINGS_STORAGE_KEY,
   Workbench,
   buildRecipeTaxonomy,
   computeLibraryFacets,
   createDefaultStudioProject,
   createLocalProjectStore,
   getElementTaxonomy,
+  getExclusiveSlotPrefix,
+  mergeElementsWithCardinality,
   resolveShotCompileBindings,
+  toggleElementWithCardinality,
 } from "./index.js";
 
 class MockResizeObserver implements ResizeObserver {
@@ -156,7 +160,8 @@ describe("@zsx/web v0.1 workbench", () => {
 
     expect(document.querySelector('[data-compiler-blocked="true"]')).toBeTruthy();
     const copyPromptBtn = screen.getByRole("button", { name: /复制 Prompt/ }) as HTMLButtonElement;
-    const copyParamsBtn = screen.getByRole("button", { name: /复制 Params/ }) as HTMLButtonElement;
+    const copyParamsBtn = screen.getByTestId("copy-params-btn") as HTMLButtonElement;
+    expect(copyParamsBtn.textContent).toContain("复制参数 JSON");
     const copyFullBtn = screen.getByRole("button", { name: /复制完整 JSON/ }) as HTMLButtonElement;
     expect(copyPromptBtn.disabled).toBe(true);
     expect(copyParamsBtn.disabled).toBe(true);
@@ -171,7 +176,7 @@ describe("@zsx/web v0.1 workbench", () => {
   it("enforces strict single-language i18next localization and persists zsx-locale", () => {
     render(<Workbench skipAutoFetch />);
 
-    // Default zh-CN: Chinese title ONLY (no English subtitle), Chinese document.title & <html lang>
+    // Default zh-CN: Chinese title ONLY (no English subtitle), Chinese document.title & <html lang>, semantic IDs hidden by default
     expect(document.documentElement.lang).toBe("zh-CN");
     expect(document.title).toBe("众生相 — AI 短剧「人物 + 镜头」编译工作台");
 
@@ -179,14 +184,19 @@ describe("@zsx/web v0.1 workbench", () => {
     expect(catCardZh).toBeTruthy();
     expect(within(catCardZh as HTMLElement).getByText("橘猫（红围巾）")).toBeTruthy();
     expect(within(catCardZh as HTMLElement).queryByText("Orange tabby cat (red scarf)")).toBeNull();
+    expect(within(catCardZh as HTMLElement).queryByText("D1.ROLE.ANIMAL.cat_orange")).toBeNull();
 
-    // Toggle to en-US
+    // Open /settings via left rail and toggle to en-US
+    fireEvent.click(screen.getByTestId("view-tab-settings"));
+    expect(screen.getByTestId("settings-view")).toBeTruthy();
     fireEvent.click(screen.getByTestId("language-toggle-btn"));
 
     expect(document.documentElement.lang).toBe("en-US");
     expect(document.title).toBe("ZhongShengXiang — Character + Camera Compiler");
     expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe("en-US");
 
+    // Return to library and confirm English card copy
+    fireEvent.click(screen.getByTestId("view-tab-library"));
     const catCardEn = document.querySelector('[data-element-id="D1.ROLE.ANIMAL.cat_orange"]');
     expect(catCardEn).toBeTruthy();
     expect(within(catCardEn as HTMLElement).getByText("Orange tabby cat (red scarf)")).toBeTruthy();
@@ -394,7 +404,7 @@ describe("@zsx/web v0.3 2D/3D director stage & camera-to-D3 sync", () => {
     vi.restoreAllMocks();
   });
 
-  it("switches to 3D director stage, applies camera preset to D3 elements with live compile & zero D4 leakage, and supports 2D+3D split", () => {
+  it("switches to 3D director stage, applies camera preset to D3 elements with live compile & zero D4 leakage, and supports 2D+3D split", async () => {
     render(<Workbench skipAutoFetch initialView="studio" />);
 
     // Switch from default 2D canvas to 3D director stage via unified left activity rail
@@ -402,7 +412,7 @@ describe("@zsx/web v0.3 2D/3D director stage & camera-to-D3 sync", () => {
     expect(window.location.pathname).toBe("/stage3d");
     expect(window.location.hash).toBe("");
     expect(screen.getByTestId("studio-stage3d-pane")).toBeTruthy();
-    expect(screen.getByTestId("stage3d-svg-fallback")).toBeTruthy();
+    expect(await screen.findByTestId("stage3d-svg-fallback")).toBeTruthy();
 
     const hud = screen.getByTestId("camera-analysis-hud");
     expect(hud.textContent).toContain("D3.MOVE.DOLLY.push_in");
@@ -438,7 +448,7 @@ describe("@zsx/web v0.3 2D/3D director stage & camera-to-D3 sync", () => {
     fireEvent.click(screen.getByTestId("studio-mode-split"));
     expect(screen.getByTestId("studio-split-pane")).toBeTruthy();
     expect(screen.getByTestId("storyboard-canvas")).toBeTruthy();
-    expect(screen.getByTestId("stage3d-svg-fallback")).toBeTruthy();
+    expect(await screen.findByTestId("stage3d-svg-fallback")).toBeTruthy();
     expect(
       screen.getByTestId("shot-node-shot-1").querySelector('[data-element-tag="D3.MOVE.ORBIT.arc_left"]'),
     ).toBeTruthy();
@@ -449,7 +459,8 @@ describe("@zsx/web v0.3 2D/3D director stage & camera-to-D3 sync", () => {
     fireEvent.click(screen.getByTestId("view-tab-stage3d"));
 
     // Shot 1 defaults to D4 aspect_ratio = "9:16" -> 720x1280
-    fireEvent.click(screen.getByRole("button", { name: "导出控制包" }));
+    const exportBtn = await screen.findByRole("button", { name: "导出控制包" });
+    fireEvent.click(exportBtn);
 
     await waitFor(() => {
       expect(screen.getByTestId("control-pack-preview")).toBeTruthy();
@@ -620,7 +631,7 @@ describe("@zsx/web Studio shared asset bindings to @zsx/compiler (P0)", () => {
     });
   });
 
-  it("navigates cleanly across /, /studio, /stage3d via left rail and normalizes legacy #/studio URLs", () => {
+  it("navigates cleanly across /, /studio, /stage3d via left rail and normalizes legacy #/studio URLs", async () => {
     window.history.replaceState(null, "", "/#/studio");
     render(<Workbench skipAutoFetch />);
 
@@ -634,6 +645,7 @@ describe("@zsx/web Studio shared asset bindings to @zsx/compiler (P0)", () => {
     expect(window.location.pathname).toBe("/stage3d");
     expect(window.location.hash).toBe("");
     expect(screen.getByTestId("studio-stage3d-pane")).toBeTruthy();
+    expect(await screen.findByTestId("stage3d-svg-fallback")).toBeTruthy();
 
     fireEvent.click(screen.getByTestId("view-tab-library"));
     expect(window.location.pathname).toBe("/");
@@ -848,5 +860,278 @@ describe("@zsx/web Stage 3 Plan A + Plan B taxonomy, exclude-own-facet & recipe 
     expect(modeSelect).toBeTruthy();
     expect(modeSelect?.disabled).toBe(true);
     expect(modeSelect?.getAttribute("data-value")).toBe("i2v");
+  });
+
+  it("wraps taxonomy-l3-bar with flex-wrap and expands via taxonomy-l3-expand-btn when > 12 items", () => {
+    const baseEl = STARTER_LEXICON_BUNDLE.elements[0]!;
+    const manyL3Elements: Element[] = Array.from({ length: 15 }, (_, index) => ({
+      ...baseEl,
+      id: `D1.ROLE.HUMAN.CAT_${index}.item_${index}`,
+      path: ["人物和表演", "角色", "人类", `细分分类 ${index + 1}`],
+      name: { zh: `角色 ${index + 1}`, en: `Role ${index + 1}` },
+      prompt: { zh: `角色 ${index + 1}`, en: `role ${index + 1}` },
+      tier: "core",
+    }));
+    const customBundle: LexiconBundleInput = {
+      ...STARTER_LEXICON_BUNDLE,
+      elements: manyL3Elements,
+    };
+
+    render(<Workbench skipAutoFetch initialBundle={customBundle} />);
+
+    fireEvent.click(screen.getByTestId("dim-tab-D1"));
+    fireEvent.click(screen.getByTestId("taxonomy-l1-D1.ROLE"));
+    fireEvent.click(screen.getByTestId("taxonomy-l2-人类"));
+
+    const l3Bar = screen.getByTestId("taxonomy-l3-bar");
+    expect(l3Bar.className).toContain("flex-wrap");
+    expect(screen.queryByTestId("taxonomy-l3-细分分类 15")).toBeNull();
+
+    const expandBtn = screen.getByTestId("taxonomy-l3-expand-btn");
+    expect(expandBtn.textContent).toContain("+3");
+    fireEvent.click(expandBtn);
+
+    expect(screen.getByTestId("taxonomy-l3-细分分类 15")).toBeTruthy();
+  });
+});
+
+describe("@zsx/web Stage 3 cardinality, /settings, interactive AssetDetailDialog & Studio inspectors", () => {
+  beforeEach(() => {
+    document.head.innerHTML = '<meta name="color-scheme" content="light dark" />';
+    window.localStorage.clear();
+    window.history.replaceState(null, "", "/");
+    HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
+      this.setAttribute("open", "");
+    });
+    HTMLDialogElement.prototype.close = vi.fn(function (this: HTMLDialogElement) {
+      this.removeAttribute("open");
+      this.dispatchEvent(new Event("close"));
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("selection-cardinality enforces exclusive replacement on single-select slots and additive multi-select on open slots", () => {
+    const exclusivePairs: ReadonlyArray<readonly [string, string, string]> = [
+      ["D3.SHOT", "D3.SHOT.STD.close_up", "D3.SHOT.STD.medium"],
+      ["D3.ANGLE.VERT", "D3.ANGLE.VERT.low", "D3.ANGLE.VERT.high"],
+      ["D2.TIME", "D2.TIME.NIGHT.light_snow", "D2.TIME.DAY.sunny"],
+      ["D2.ERA", "D2.ERA.ANCIENT.tang", "D2.ERA.MODERN.cyberpunk"],
+      ["D3.ART", "D3.ART.REAL.cinematic", "D3.ART.ANIME.cel"],
+      ["D3.COLOR", "D3.COLOR.TONE.warm", "D3.COLOR.TONE.cool"],
+      ["D3.SPEED", "D3.SPEED.SLOW.two_x", "D3.SPEED.FAST.timelapse"],
+    ];
+
+    for (const [prefix, firstId, secondId] of exclusivePairs) {
+      expect(getExclusiveSlotPrefix(firstId)).toBe(prefix);
+      const step1 = toggleElementWithCardinality([], firstId);
+      expect(step1.nextIds).toEqual([firstId]);
+      expect(step1.replacedId).toBeUndefined();
+
+      const step2 = toggleElementWithCardinality(step1.nextIds, secondId);
+      expect(step2.nextIds).toEqual([secondId]);
+      expect(step2.replacedId).toBe(firstId);
+
+      // Toggling already-selected item removes it
+      const step3 = toggleElementWithCardinality(step2.nextIds, secondId);
+      expect(step3.nextIds).toEqual([]);
+      expect(step3.replacedId).toBeUndefined();
+    }
+
+    const additiveIds = [
+      "D1.ROLE.ANIMAL.cat_orange",
+      "D1.LOOK.WEAR.red_scarf",
+      "D1.ACT.LOCOMOTION.trot_and_look_back",
+      "D2.SCENE.CN_OLD_TOWN.stone_alley_lanterns",
+      "D2.FX.WEATHER.snowflakes",
+      "D3.LIGHT.PRACTICAL.lantern_warm",
+      "D3.MOVE.DOLLY.push_in",
+      "SND.AMB.SNOW_CHIME",
+    ];
+
+    let acc: string[] = [];
+    for (const id of additiveIds) {
+      expect(getExclusiveSlotPrefix(id)).toBeNull();
+      const res = toggleElementWithCardinality(acc, id);
+      expect(res.replacedId).toBeUndefined();
+      acc = res.nextIds;
+    }
+    expect(acc).toEqual(additiveIds);
+
+    const merged = mergeElementsWithCardinality(
+      ["D1.ROLE.ANIMAL.cat_orange", "D3.SHOT.STD.close_up"],
+      ["D1.ROLE.ANIMAL.cat_orange", "D3.SHOT.STD.medium", "D3.LIGHT.PRACTICAL.lantern_warm"],
+    );
+    expect(merged).toEqual([
+      "D1.ROLE.ANIMAL.cat_orange",
+      "D3.SHOT.STD.medium",
+      "D3.LIGHT.PRACTICAL.lantern_warm",
+    ]);
+  });
+
+  it("renders /settings view: toggles Developer Mode semantic IDs, language/theme, and bundle check-update card", () => {
+    render(<Workbench skipAutoFetch />);
+
+    // Semantic ID is hidden by default on library ElementCard
+    const catCardBefore = document.querySelector('[data-element-id="D1.ROLE.ANIMAL.cat_orange"]');
+    expect(catCardBefore).toBeTruthy();
+    expect(within(catCardBefore as HTMLElement).queryByText("D1.ROLE.ANIMAL.cat_orange")).toBeNull();
+
+    // Navigate to /settings via left rail
+    fireEvent.click(screen.getByTestId("view-tab-settings"));
+    expect(window.location.pathname).toBe("/settings");
+    expect(screen.getByTestId("settings-view")).toBeTruthy();
+
+    // Toggle Developer Mode on -> persists to localStorage
+    fireEvent.click(screen.getByTestId("settings-dev-mode-switch"));
+    const savedSettings = JSON.parse(
+      window.localStorage.getItem(USER_SETTINGS_STORAGE_KEY) ?? "{}",
+    ) as { showSemanticIds?: boolean };
+    expect(savedSettings.showSemanticIds).toBe(true);
+
+    // Switch theme and language inside /settings
+    const metaScheme = document.querySelector('meta[name="color-scheme"]');
+    const beforeScheme = metaScheme?.getAttribute("content");
+    fireEvent.click(screen.getByRole("button", { name: /切换至|Switch to/ }));
+    expect(metaScheme?.getAttribute("content")).not.toBe(beforeScheme);
+
+    fireEvent.click(screen.getByTestId("settings-lang-en"));
+    expect(document.documentElement.lang).toBe("en-US");
+
+    // Bundle metadata & check-update card
+    const bundleCard = screen.getByTestId("settings-bundle-card");
+    expect(bundleCard.textContent).toContain("v0.1.0");
+    fireEvent.click(screen.getByTestId("settings-check-update-btn"));
+    expect(screen.getByTestId("settings-update-status").textContent).toContain("v0.1.0");
+
+    // Switch language back to zh-CN and return to library -> semantic ID is now visible on card
+    fireEvent.click(screen.getByTestId("settings-lang-zh"));
+    fireEvent.click(screen.getByTestId("view-tab-library"));
+    const catCardAfter = document.querySelector('[data-element-id="D1.ROLE.ANIMAL.cat_orange"]');
+    expect(within(catCardAfter as HTMLElement).getByText("D1.ROLE.ANIMAL.cat_orange")).toBeTruthy();
+  });
+
+  it("supports interactive AssetDetailDialog model comparator, sync button, bilingual copy, pagination, and FORBID guardrails", async () => {
+    render(<Workbench skipAutoFetch />);
+
+    // Open detail dialog for Orange Cat
+    const catCard = document.querySelector('[data-element-id="D1.ROLE.ANIMAL.cat_orange"]');
+    expect(catCard).toBeTruthy();
+    fireEvent.click(
+      within(catCard as HTMLElement).getByRole("button", {
+        name: /查看 D1\.ROLE\.ANIMAL\.cat_orange 详情/,
+      }),
+    );
+
+    const dialog = document.querySelector("dialog[open]") as HTMLDialogElement;
+    expect(dialog).toBeTruthy();
+    expect(within(dialog).getByText("橘猫（红围巾）")).toBeTruthy();
+
+    // Bilingual Chinese + English prompt blocks with copy buttons
+    expect(within(dialog).getByText("一只戴着红色针织围巾的橘猫")).toBeTruthy();
+    expect(
+      within(dialog).getByText("exactly one orange tabby cat wearing a red knitted scarf"),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByTestId("detail-copy-zh-btn"));
+    await waitFor(() => {
+      expect(screen.getByTestId("detail-copy-zh-btn").textContent).toContain("已复制");
+    });
+    fireEvent.click(screen.getByTestId("detail-copy-en-btn"));
+    await waitFor(() => {
+      expect(screen.getByTestId("detail-copy-en-btn").textContent).toContain("已复制");
+    });
+
+    // Click Midjourney in 16-model matrix -> preview updates live without changing main compiler targetModel
+    const mjMatrixBtn = within(dialog).getByRole("button", { name: /Midjourney v7/ });
+    fireEvent.click(mjMatrixBtn);
+    expect(screen.getByTestId("detail-model-preview").textContent).toContain(
+      "an orange tabby cat wearing a cozy red knitted scarf",
+    );
+    const mainParamsBefore = JSON.parse(
+      screen.getByTestId("compiled-params").textContent ?? "{}",
+    ) as { model?: string };
+    expect(mainParamsBefore.model).toBe("kling-4.0");
+
+    // Clicking detail-sync-model-btn syncs main compiler targetModel
+    fireEvent.click(screen.getByTestId("detail-sync-model-btn"));
+    const mainParamsAfter = JSON.parse(
+      screen.getByTestId("compiled-params").textContent ?? "{}",
+    ) as { model?: string };
+    expect(mainParamsAfter.model).toBe("midjourney-v7");
+
+    // Pagination buttons navigate next and previous
+    fireEvent.click(screen.getByTestId("detail-next-btn"));
+    expect(within(dialog).getByRole("heading", { level: 1 }).textContent).not.toContain("橘猫");
+    fireEvent.click(screen.getByTestId("detail-prev-btn"));
+    expect(within(dialog).getByRole("heading", { level: 1 }).textContent).toContain("橘猫");
+
+    // Close dialog, activate RCP.001 (FORBIDs "orbit"), inspect D3.MOVE.ORBIT.360 -> footer "+ 选用" is disabled
+    fireEvent.click(screen.getByTestId("detail-close-footer-btn"));
+    fireEvent.click(screen.getByTestId("dim-tab-RCP"));
+    const rcpToggle = document.querySelector(
+      '[data-recipe-id="RCP.001"] button[aria-pressed]',
+    ) as HTMLButtonElement;
+    fireEvent.click(rcpToggle);
+
+    fireEvent.click(screen.getByTestId("dim-tab-ALL"));
+    const orbitCard = document.querySelector('[data-element-id="D3.MOVE.ORBIT.360"]');
+    expect(orbitCard).toBeTruthy();
+    fireEvent.click(
+      within(orbitCard as HTMLElement).getByRole("button", {
+        name: /查看 D3\.MOVE\.ORBIT\.360 详情/,
+      }),
+    );
+
+    const toggleSelectBtn = screen.getByTestId("detail-toggle-select-btn") as HTMLButtonElement;
+    expect(toggleSelectBtn.disabled).toBe(true);
+  });
+
+  it("supports Studio 3-tab palette, Shared Asset node inspector editing synced to shots, and Reference Image inspector", async () => {
+    render(<Workbench skipAutoFetch initialView="studio" />);
+
+    // 3-tab palette switching
+    expect(screen.getByTestId("studio-palette-project")).toBeTruthy();
+    fireEvent.mouseDown(screen.getByTestId("studio-palette-tab-camera"), {
+      button: 0,
+      ctrlKey: false,
+    });
+    expect(screen.getByTestId("studio-palette-camera")).toBeTruthy();
+    fireEvent.mouseDown(screen.getByTestId("studio-palette-tab-search"), {
+      button: 0,
+      ctrlKey: false,
+    });
+    expect(screen.getByTestId("studio-palette-search")).toBeTruthy();
+    fireEvent.change(screen.getByTestId("studio-palette-search-input"), {
+      target: { value: "橘猫" },
+    });
+    expect(
+      screen.getByTestId("studio-palette-search").querySelector('[data-studio-element-id="D1.ROLE.ANIMAL.cat_orange"]'),
+    ).toBeTruthy();
+
+    // Click Shared Asset node char-orange-cat -> edits sync to downstream shot-1 compiled prompt
+    fireEvent.click(screen.getByTestId("asset-node-char-orange-cat"));
+    expect(screen.getByTestId("studio-asset-inspector")).toBeTruthy();
+    fireEvent.change(screen.getByTestId("studio-asset-el-search"), {
+      target: { value: "D1.ACT.LOCOMOTION.trot_and_look_back" },
+    });
+    fireEvent.click(screen.getByTestId("studio-asset-add-el-D1.ACT.LOCOMOTION.trot_and_look_back"));
+
+    fireEvent.click(screen.getByTestId("shot-node-shot-1"));
+    await waitFor(() => {
+      expect(screen.getByTestId("compiled-prompt").textContent ?? "").toContain("小跑");
+    });
+
+    // Quick-link Reference Image -> select created ref-img asset node -> opens Reference Image inspector
+    fireEvent.click(screen.getByTestId("studio-quick-link-ref-btn"));
+    const refAssetNode = document.querySelector('[data-testid^="asset-node-ref-img-"]') as HTMLElement;
+    expect(refAssetNode).toBeTruthy();
+    fireEvent.click(refAssetNode);
+
+    expect(screen.getByTestId("studio-image-inspector")).toBeTruthy();
+    expect(screen.getByTestId("studio-image-label-input")).toBeTruthy();
+    expect(screen.getByTestId("studio-image-uri-input")).toBeTruthy();
   });
 });

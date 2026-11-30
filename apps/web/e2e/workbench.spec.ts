@@ -105,9 +105,11 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     expect(paramsJson.model).toBe("midjourney-v7");
     expect(paramsJson.cli_flags_string ?? "").toContain("--ar 16:9");
 
-    // Theme toggle updates <meta name="color-scheme"> and computed body background
+    // Theme toggle now lives inside /settings: updates <meta name="color-scheme"> and computed body background
     const metaColorScheme = page.locator('meta[name="color-scheme"]');
     const beforeBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    await page.getByTestId("view-tab-settings").click();
+    await expect(page.getByTestId("settings-view")).toBeVisible();
     await page.getByRole("button", { name: /切换至|Switch to/ }).click();
     const afterContent = await metaColorScheme.getAttribute("content");
     expect(["light", "dark"]).toContain(afterContent);
@@ -153,13 +155,13 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
 
     await expect(page.locator('[data-compiler-blocked="true"]')).toBeVisible();
     await expect(page.getByRole("button", { name: /复制 Prompt/ })).toBeDisabled();
-    await expect(page.getByRole("button", { name: /复制 Params/ })).toBeDisabled();
+    await expect(page.getByTestId("copy-params-btn")).toBeDisabled();
     await expect(page.getByRole("button", { name: /复制完整 JSON/ })).toBeDisabled();
 
     // One-click resolve conflict restores copy buttons
     await page.getByRole("button", { name: /一键解除冲突/ }).click();
     await expect(page.locator('[data-compiler-blocked="true"]')).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /复制 Params/ })).toBeEnabled();
+    await expect(page.getByTestId("copy-params-btn")).toBeEnabled();
 
     expect(pageErrors).toEqual([]);
   });
@@ -394,10 +396,13 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     await expect(catCard).toContainText("橘猫（红围巾）");
     await expect(catCard).not.toContainText("Orange tabby cat (red scarf)");
 
-    // Switch to en-US -> English title ONLY, persists across page.reload()
+    // Switch to en-US inside /settings -> English title ONLY, persists across page.reload()
+    await page.getByTestId("view-tab-settings").click();
+    await expect(page.getByTestId("settings-view")).toBeVisible();
     await page.getByTestId("language-toggle-btn").click();
     await expect(page.locator("html")).toHaveAttribute("lang", "en-US");
     await expect(page).toHaveTitle("ZhongShengXiang — Character + Camera Compiler");
+    await page.getByTestId("view-tab-library").click();
     await expect(catCard).toContainText("Orange tabby cat (red scarf)");
     await expect(catCard).not.toContainText("橘猫（红围巾）");
 
@@ -409,8 +414,10 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     await expect(catCardAfterReload).toContainText("Orange tabby cat (red scarf)");
     await expect(catCardAfterReload).not.toContainText("橘猫（红围巾）");
 
-    // Switch back to zh-CN
+    // Switch back to zh-CN inside /settings
+    await page.getByTestId("view-tab-settings").click();
     await page.getByTestId("language-toggle-btn").click();
+    await page.getByTestId("view-tab-library").click();
     await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
     await expect(page).toHaveTitle("众生相 — AI 短剧「人物 + 镜头」编译工作台");
     await expect(catCardAfterReload).toContainText("橘猫（红围巾）");
@@ -446,14 +453,18 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     await page.getByTestId("taxonomy-rcp-双人互动").click();
     await expect(recipeGrid).toContainText("共 8 条配方");
 
-    // 2. Unified D1 -> Characters -> Humans -> L3 grandchild pills
+    // 2. Unified D1 -> Characters -> Humans -> L3 grandchild pills (wrapped + expandable beyond 12)
     await page.getByTestId("dim-tab-D1").click();
     await page.getByTestId("taxonomy-l1-D1.ROLE").click();
     await page.getByTestId("taxonomy-l2-人类").click();
     const l3Bar = page.getByTestId("taxonomy-l3-bar");
     await expect(l3Bar).toBeVisible();
     await expect(l3Bar).toContainText("年龄段");
-    await expect(l3Bar).toContainText("现代与当代职业身份");
+    await expect(l3Bar).toContainText("职业·公共安全与军警");
+    const expandL3Btn = page.getByTestId("taxonomy-l3-expand-btn");
+    await expect(expandL3Btn).toBeVisible();
+    await expandL3Btn.click();
+    await expect(l3Bar).toContainText("收起");
     await page.getByTestId("taxonomy-l3-年龄段").click();
 
     // 3. Active filter bar & faceted Popovers (Support + Tier)
@@ -475,8 +486,10 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     await page.getByTestId("view-density-grid").click();
     await expect(page.getByTestId("element-list-view")).toHaveCount(0);
 
-    // 5. Switch to en-US and verify pure English taxonomy & header copy (zero raw Chinese)
+    // 5. Switch to en-US inside /settings and verify pure English taxonomy & header copy (zero raw Chinese)
+    await page.getByTestId("view-tab-settings").click();
     await page.getByTestId("language-toggle-btn").click();
+    await page.getByTestId("view-tab-library").click();
     await expect(page.getByTestId("dim-tab-RCP")).toContainText("Recipes");
     await expect(page.getByTestId("taxonomy-l1-D1.ROLE")).toContainText("Characters");
     await expect(page.getByTestId("taxonomy-l2-人类")).toContainText("Humans");
@@ -489,8 +502,99 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     // 6. Clear all filters & switch back to zh-CN
     await page.getByTestId("clear-all-filters-btn").click();
     await expect(page.getByTestId("active-filter-bar")).toHaveCount(0);
+    await page.getByTestId("view-tab-settings").click();
     await page.getByTestId("language-toggle-btn").click();
+    await page.getByTestId("view-tab-library").click();
     await expect(page.getByText(`共 ${allCount} 条要素`)).toBeVisible();
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("Stage 3: interactive AssetDetailDialog, D3.SHOT cardinality replacement, /settings Developer Mode & Studio Shared Asset editing", async ({
+    page,
+  }) => {
+    const pageErrors = attachErrorCollector(page);
+    await page.goto("/");
+
+    // 1. Open interactive AssetDetailDialog for D1.ROLE.ANIMAL.cat_orange
+    const searchInput = page.locator("#zsx-element-search");
+    await searchInput.fill("D1.ROLE.ANIMAL.cat_orange");
+    const catCard = page.locator('[data-element-id="D1.ROLE.ANIMAL.cat_orange"]');
+    await expect(catCard).toBeVisible();
+    // Semantic ID hidden by default
+    await expect(catCard.locator(".zsx-mono", { hasText: "D1.ROLE.ANIMAL.cat_orange" })).toHaveCount(0);
+
+    await catCard.getByRole("button", { name: /查看 D1\.ROLE\.ANIMAL\.cat_orange 详情/ }).click();
+    const dialog = page.locator("dialog[open]");
+    await expect(dialog).toBeVisible();
+
+    // Bilingual copy buttons
+    await page.getByTestId("detail-copy-zh-btn").click();
+    await expect(page.getByTestId("detail-copy-zh-btn")).toContainText("已复制");
+    await page.getByTestId("detail-copy-en-btn").click();
+    await expect(page.getByTestId("detail-copy-en-btn")).toContainText("已复制");
+
+    // Model comparator click updates preview live without mutating main compiler targetModel until sync
+    await dialog.locator('button[data-matrix-model-id="midjourney"]').click();
+    await expect(page.getByTestId("detail-model-preview")).toContainText("orange tabby cat");
+    const paramsBeforeSync = JSON.parse(
+      (await page.getByTestId("compiled-params").textContent()) ?? "{}",
+    ) as { model?: string };
+    expect(paramsBeforeSync.model).toBe("kling-4.0");
+
+    await page.getByTestId("detail-sync-model-btn").click();
+    const paramsAfterSync = JSON.parse(
+      (await page.getByTestId("compiled-params").textContent()) ?? "{}",
+    ) as { model?: string };
+    expect(paramsAfterSync.model).toBe("midjourney-v7");
+
+    // Pagination in unfiltered list (starting from first visible card at scroll top)
+    await page.getByTestId("detail-close-footer-btn").click();
+    await searchInput.fill("");
+    const firstVisibleCardBtn = page.locator('[data-element-id] button[aria-label*="详情"]').first();
+    await expect(firstVisibleCardBtn).toBeVisible();
+    await firstVisibleCardBtn.click();
+    const initialTitle = ((await dialog.locator("h1").textContent()) ?? "").trim();
+    expect(initialTitle.length).toBeGreaterThan(0);
+    await page.getByTestId("detail-next-btn").click();
+    await expect(dialog.locator("h1")).not.toHaveText(initialTitle);
+    await page.getByTestId("detail-prev-btn").click();
+    await expect(dialog.locator("h1")).toHaveText(initialTitle);
+    await page.getByTestId("detail-close-footer-btn").click();
+
+    // 2. Single-select slot replacement (D3.SHOT)
+    await searchInput.fill("D3.SHOT.STD");
+    const closeUpBtn = page.locator('[data-element-id="D3.SHOT.STD.close_up"] button[aria-pressed]');
+    const mediumBtn = page.locator('[data-element-id="D3.SHOT.STD.medium"] button[aria-pressed]');
+    await closeUpBtn.click();
+    await expect(closeUpBtn).toHaveAttribute("aria-pressed", "true");
+    await mediumBtn.click();
+    await expect(mediumBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(closeUpBtn).toHaveAttribute("aria-pressed", "false");
+    await expect(page.getByTestId("cardinality-notice")).toBeVisible();
+
+    // 3. Toggle Developer Mode in /settings and confirm semantic ID appears on library card
+    await page.getByTestId("view-tab-settings").click();
+    await expect(page.getByTestId("settings-view")).toBeVisible();
+    await page.getByTestId("settings-dev-mode-switch").click();
+    await page.getByTestId("view-tab-library").click();
+    await page.locator("#zsx-element-search").fill("D1.ROLE.ANIMAL.cat_orange");
+    await expect(
+      page.locator('[data-element-id="D1.ROLE.ANIMAL.cat_orange"] .zsx-mono', {
+        hasText: "D1.ROLE.ANIMAL.cat_orange",
+      }),
+    ).toBeVisible();
+
+    // 4. Edit Shared Asset node in /studio and verify downstream shot prompt updates
+    await page.getByTestId("view-tab-studio").click();
+    await expect(page.getByTestId("studio-view")).toBeVisible();
+    await page.getByTestId("asset-node-char-orange-cat").click();
+    await expect(page.getByTestId("studio-asset-inspector")).toBeVisible();
+    await page.getByTestId("studio-asset-el-search").fill("D1.ACT.LOCOMOTION.trot_and_look_back");
+    await page.getByTestId("studio-asset-add-el-D1.ACT.LOCOMOTION.trot_and_look_back").click();
+
+    await page.getByTestId("shot-node-shot-1").click();
+    await expect(page.getByTestId("compiled-prompt")).toContainText("小跑");
 
     expect(pageErrors).toEqual([]);
   });

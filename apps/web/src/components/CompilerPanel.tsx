@@ -6,21 +6,32 @@ import {
   Button,
   DimensionBadge,
   GuardrailBadge,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   Tabs,
   TabsList,
   TabsTrigger,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
 } from "@zsx/ui";
 import { Check, Copy, Lock, ShieldCheck, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { MODEL_CATALOG } from "../data/starter-lexicon.js";
 import type { Locale } from "../i18n.js";
+import { MODEL_VERSIONS_BY_MODEL } from "../utils/user-settings.js";
 
 export interface CompilerPanelProps {
   readonly locale: Locale;
   readonly registry: LexiconRegistry;
   readonly targetModel: TargetModelId;
   readonly onTargetModelChange: (model: TargetModelId) => void;
+  readonly modelVersion?: string | undefined;
+  readonly onModelVersionChange?: ((version: string) => void) | undefined;
   readonly selectedElementIds: readonly string[];
   readonly onRemoveElement: (id: string) => void;
   readonly activeRecipes: readonly Recipe[];
@@ -38,6 +49,8 @@ export function CompilerPanel({
   registry,
   targetModel,
   onTargetModelChange,
+  modelVersion,
+  onModelVersionChange,
   selectedElementIds,
   onRemoveElement,
   activeRecipes,
@@ -70,6 +83,11 @@ export function CompilerPanel({
 
   const isBlocked = compileResult.blocked.length > 0;
   const visibleModels = MODEL_CATALOG.filter((m) => m.group === modelTab);
+  const supportedVersions = MODEL_VERSIONS_BY_MODEL[targetModel];
+  const effectiveVersion =
+    modelVersion && supportedVersions?.includes(modelVersion)
+      ? modelVersion
+      : supportedVersions?.[0];
   const paramsJson = JSON.stringify(compileResult.params, null, 2);
 
   const handleCopy = async (label: string, text: string) => {
@@ -98,11 +116,31 @@ export function CompilerPanel({
 
   return (
     <div className="flex flex-col gap-3.5 p-3">
-      {/* Header + clear */}
-      <div className="flex items-center justify-between">
-        <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--zsx-text-secondary)]">
-          {t("compilerTitle")}
-        </h2>
+      {/* Header + version + clear */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--zsx-text-secondary)]">
+            {t("compilerTitle")}
+          </h2>
+          {supportedVersions && supportedVersions.length > 1 && effectiveVersion && onModelVersionChange && (
+            <Select value={effectiveVersion} onValueChange={onModelVersionChange}>
+              <SelectTrigger
+                data-testid="compiler-model-version-select"
+                aria-label={t("modelVersionLabel")}
+                className="zsx-mono h-6 w-20 bg-[var(--zsx-bg-elevated)] px-2 text-[11px]"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {supportedVersions.map((ver) => (
+                  <SelectItem key={ver} value={ver}>
+                    v{ver}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+        </div>
         {(selectedElementIds.length > 0 || activeRecipes.length > 0) && (
           <Button variant="ghost" size="xs" onClick={onClearAll} className="px-1.5">
             <Trash2 className="h-3 w-3" aria-hidden="true" />
@@ -313,6 +351,7 @@ export function CompilerPanel({
           <Button
             variant="default"
             size="sm"
+            data-testid="copy-prompt-btn"
             disabled={isBlocked || !compileResult.prompt}
             onClick={() => void handleCopy(t("copyTargetPrompt"), compileResult.prompt)}
             className="font-semibold"
@@ -320,21 +359,30 @@ export function CompilerPanel({
             <Copy className="h-3.5 w-3.5" aria-hidden="true" />
             <span>{t("copyPrompt")}</span>
           </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={isBlocked}
-            onClick={() => void handleCopy(t("copyTargetParams"), paramsJson)}
-            className="font-semibold"
-          >
-            <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{t("copyParams")}</span>
-          </Button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span className="inline-flex">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  data-testid="copy-params-btn"
+                  disabled={isBlocked}
+                  onClick={() => void handleCopy(t("copyTargetParams"), paramsJson)}
+                  className="w-full font-semibold"
+                >
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{t("copyParams")}</span>
+                </Button>
+              </span>
+            </TooltipTrigger>
+            <TooltipContent>{t("copyParamsTooltip")}</TooltipContent>
+          </Tooltip>
         </div>
 
         <Button
           variant="outline"
           size="sm"
+          data-testid="copy-full-btn"
           disabled={isBlocked}
           onClick={() =>
             void handleCopy(t("copyTargetJson"), JSON.stringify(compileResult, null, 2))

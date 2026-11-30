@@ -6,6 +6,16 @@
 
 ## [Unreleased]
 
+### Fixed
+- 修复 `@zsx/compiler` 可灵适配器（`packages/compiler/src/adapters/kling.ts`）多主体拼接与空段头缺陷：中文/英文主体槽分别以 `、` / `, ` 连接、外观槽以 `，` / `, ` 连接，并在 `[Overall Settings]` / `[Audio]` 无实际内容时自动省略空段头（补充回归单测，27/27 通过）。
+
+### Added
+- 完成面向可用性与闭环体验的四阶段工作台升级（`@zsx/ui` + `@zsx/canvas` + `apps/web`）：
+  - `@zsx/ui`：`ElementCard` 新增 `showSemanticId`（默认隐藏）与可选 `16:9` `previewImage` 预览槽位及垂直居中对齐修复；`SupportMatrixBadge` 支持点击交互与模型本地化标签映射；`NativeDialog` 新增 `headerActions` 与固定 `footer` 槽位（16/16 单测通过）；
+  - `@zsx/canvas`：导出中文端口映射 `CANVAS_PORT_LABELS`，支持共享资产与参考图节点选中回调（`selectedAssetId` / `onSelectAsset`）、`showSemanticIds` 控制、移除 `ShotNodeCard` 底部无效纯文本端口行，并补充镜卡复制/复制镜头/3D 预演/删除快捷操作条（7/7 单测通过）；
+  - `@zsx/stage3d`：落地 4 项 Three.js 工程护栏——精确锁死 `three@0.174.0` / `@react-three/fiber@9.8.2` / `@react-three/drei@10.7.9` / `@pixiv/three-vrm@3.6.0` 版本；拆出纯 TS 子出口 `@zsx/stage3d/headless` 与独立视口 `@zsx/stage3d/viewport`；新增 `disposeObject3D` 递归显存回收与 `webglcontextlost` / `webglcontextrestored` SVG 降级恢复护栏，保持与 `@zsx/camera` 的渲染后端可替换边界（10/10 单测通过）；
+  - `apps/web`：收口左侧导航轨底部入口至 `/settings` 全页设置台（语言/主题/开发者语义 ID 开关/默认模型与多版本偏好/词库 JSON 导入与版本检查）；L3 孙分类改为 `flex-wrap` 自动换行（默认 12 项 + 展开全部）并为维度与分面按钮补齐悬浮提示；新增槽位单选替换与多选叠加互斥校验（`selection-cardinality.ts`）；重构全交互式 `AssetDetailDialog`（16 模型本地实时对比与一键同步、双语标准提示词分栏复制、`← / →` 翻页、配方要素下钻、折叠元数据与吸底 `+ 选用`）；升级 `/studio` 为 3 标签精准要素库与「镜头 / 共享资产 / 参考图」分化节点检查器，并在编译栏增加「追加到当前镜头」；基于 `@zsx/stage3d/viewport` + `React.lazy` 实现 3D 视口按需懒加载（实测首屏 `index` 主包由 `2,338.7 kB` 降至 `1,210.16 kB`，`Stage3DViewport` 拆为 `1,125.92 kB` 独立分包；22/22 Vitest 单测与 10/10 Playwright 端到端通过）。
+
 ### Changed
 - 对齐 `DESIGN.md` 与 `AGENTS.md` §5 协议落地的组件库与多语言全量重构：
   - `@zsx/ui`：基于 `@radix-ui/react-{slot,select,tabs,switch,tooltip}` 与 `cva` 补全 7 个标准 shadcn/ui 原语（`Button` / `Input` / `Badge` / `Select` / `Tabs` / `Switch` / `Tooltip`），移除未使用占位类型 `UiComponentToken`，并全面修复 `ElementCard`（去除中英双行堆叠改为严格单语展示）、`GuardrailBadge`、`SupportLevelDot`、`SupportMatrixBadge` 英文写死问题（10/10 单测通过）；

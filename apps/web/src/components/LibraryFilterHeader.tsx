@@ -13,9 +13,12 @@ import {
   PopoverContent,
   PopoverTrigger,
   SupportLevelDot,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
 } from "@zsx/ui";
 import { Check, LayoutGrid, List, Search, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Locale } from "../i18n.js";
 import type {
@@ -65,9 +68,11 @@ const SUPPORT_OPTIONS: readonly SupportLevel[] = [
   "unsupported",
 ];
 
+const L3_COLLAPSE_LIMIT = 12;
+
 /**
  * Plan A + Plan B center library header: Breadcrumb, search, dashed Popover facets,
- * L3 horizontal grandchild pills, density toggle, and removable active filter chips.
+ * wrapped L3 grandchild pills, density toggle, and removable active filter chips.
  */
 export function LibraryFilterHeader({
   locale,
@@ -102,6 +107,18 @@ export function LibraryFilterHeader({
   const { t } = useTranslation();
   const [supportOpen, setSupportOpen] = useState(false);
   const [tierOpen, setTierOpen] = useState(false);
+  const [l3Expanded, setL3Expanded] = useState(false);
+
+  useEffect(() => {
+    if (!l3Key) {
+      setL3Expanded(false);
+      return;
+    }
+    const idx = l3Options.findIndex((opt) => opt.key === l3Key);
+    if (idx >= L3_COLLAPSE_LIMIT) {
+      setL3Expanded(true);
+    }
+  }, [l3Key, l3Options]);
 
   const activeL1 = l1Key ? l1Tree.find((node) => node.key === l1Key) : undefined;
   const activeL2 =
@@ -114,12 +131,15 @@ export function LibraryFilterHeader({
   const effectiveScope: LibraryScope =
     scope !== "ALL" ? scope : activeL1 ? activeL1.dimension : "ALL";
 
-  const scopeLabel =
-    effectiveScope === "RCP"
-      ? t("scopeRecipes")
-      : effectiveScope === "ALL"
-        ? t("breadcrumbAll")
-        : effectiveScope;
+  const scopeLabelMap: Record<LibraryScope, string> = {
+    ALL: t("breadcrumbAll"),
+    RCP: t("scopeRecipes"),
+    D1: t("scopeD1"),
+    D2: t("scopeD2"),
+    D3: t("scopeD3"),
+    SND: t("scopeSND"),
+  };
+  const scopeLabel = scopeLabelMap[effectiveScope];
 
   const l1Label = activeL1 ? (locale === "en-US" ? activeL1.labelEn : activeL1.labelZh) : null;
   const l2Label = activeL2 ? (locale === "en-US" ? activeL2.labelEn : activeL2.labelZh) : null;
@@ -174,13 +194,18 @@ export function LibraryFilterHeader({
         ? `${t("scopeRecipes")} · ${recipeGroupLabel}`
         : t("scopeRecipes")
       : [
-          effectiveScope !== "ALL" ? effectiveScope : null,
+          effectiveScope !== "ALL" ? scopeLabel : null,
           l1Label,
           l2Label,
           l3Label,
         ]
           .filter(Boolean)
           .join(" · ");
+
+  const hasOverflowL3 = l3Options.length > L3_COLLAPSE_LIMIT;
+  const hiddenL3Count = Math.max(0, l3Options.length - L3_COLLAPSE_LIMIT);
+  const visibleL3Options =
+    hasOverflowL3 && !l3Expanded ? l3Options.slice(0, L3_COLLAPSE_LIMIT) : l3Options;
 
   return (
     <div className="flex shrink-0 flex-col gap-2">
@@ -297,24 +322,29 @@ export function LibraryFilterHeader({
           {scope !== "RCP" && (
             <>
               <Popover open={supportOpen} onOpenChange={setSupportOpen}>
-                <PopoverTrigger asChild>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    data-testid="facet-support-btn"
-                    className={`border-dashed ${
-                      supportFilter !== "ALL"
-                        ? "border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)] text-[var(--zsx-text-primary)]"
-                        : "text-[var(--zsx-text-secondary)]"
-                    }`}
-                  >
-                    <span>
-                      {supportFilter === "ALL"
-                        ? t("facetSupportBtn")
-                        : supportLabelMap[supportFilter]}
-                    </span>
-                  </Button>
-                </PopoverTrigger>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <PopoverTrigger asChild>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        data-testid="facet-support-btn"
+                        className={`border-dashed ${
+                          supportFilter !== "ALL"
+                            ? "border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)] text-[var(--zsx-text-primary)]"
+                            : "text-[var(--zsx-text-secondary)]"
+                        }`}
+                      >
+                        <span>
+                          {supportFilter === "ALL"
+                            ? t("facetSupportBtn")
+                            : supportLabelMap[supportFilter]}
+                        </span>
+                      </Button>
+                    </PopoverTrigger>
+                  </TooltipTrigger>
+                  <TooltipContent>{t("facetSupportTooltip")}</TooltipContent>
+                </Tooltip>
                 <PopoverContent align="end" className="w-52 p-1.5">
                   <div className="flex flex-col gap-0.5">
                     <button
@@ -365,26 +395,31 @@ export function LibraryFilterHeader({
               </Popover>
 
               <Popover open={tierOpen} onOpenChange={setTierOpen}>
-                <PopoverTrigger asChild>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    data-testid="facet-tier-btn"
-                    className={`border-dashed ${
-                      tierFilter !== "ALL"
-                        ? "border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)] text-[var(--zsx-text-primary)]"
-                        : "text-[var(--zsx-text-secondary)]"
-                    }`}
-                  >
-                    <span>
-                      {tierFilter === "ALL"
-                        ? t("facetTierBtn")
-                        : tierFilter === "core"
-                          ? t("tierCore")
-                          : t("tierExtended")}
-                    </span>
-                  </Button>
-                </PopoverTrigger>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <PopoverTrigger asChild>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        data-testid="facet-tier-btn"
+                        className={`border-dashed ${
+                          tierFilter !== "ALL"
+                            ? "border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)] text-[var(--zsx-text-primary)]"
+                            : "text-[var(--zsx-text-secondary)]"
+                        }`}
+                      >
+                        <span>
+                          {tierFilter === "ALL"
+                            ? t("facetTierBtn")
+                            : tierFilter === "core"
+                              ? t("tierCore")
+                              : t("tierExtended")}
+                        </span>
+                      </Button>
+                    </PopoverTrigger>
+                  </TooltipTrigger>
+                  <TooltipContent>{t("facetTierTooltip")}</TooltipContent>
+                </Tooltip>
                 <PopoverContent align="end" className="w-44 p-1.5">
                   <div className="flex flex-col gap-0.5">
                     <button
@@ -461,11 +496,11 @@ export function LibraryFilterHeader({
         </div>
       </div>
 
-      {/* Row 2: L3 Horizontal Grandchild Pills */}
+      {/* Row 2: L3 Wrapped Grandchild Pills */}
       {scope !== "RCP" && l2Key !== null && l3Options.length > 0 && (
         <div
           data-testid="taxonomy-l3-bar"
-          className="zsx-scroll flex items-center gap-1.5 overflow-x-auto pb-0.5"
+          className="flex flex-wrap items-center gap-1.5 pb-0.5"
         >
           <button
             type="button"
@@ -484,7 +519,7 @@ export function LibraryFilterHeader({
             </span>
           </button>
 
-          {l3Options.map((opt) => {
+          {visibleL3Options.map((opt) => {
             const active = l3Key === opt.key;
             const label = locale === "en-US" ? opt.labelEn : opt.labelZh;
             return (
@@ -507,6 +542,19 @@ export function LibraryFilterHeader({
               </button>
             );
           })}
+
+          {hasOverflowL3 && (
+            <button
+              type="button"
+              data-testid="taxonomy-l3-expand-btn"
+              onClick={() => setL3Expanded((prev) => !prev)}
+              className="inline-flex shrink-0 items-center rounded-full border border-dashed border-[var(--zsx-border-strong)] bg-[var(--zsx-bg-panel)] px-2.5 py-1 text-[11px] font-medium text-[var(--zsx-accent)] transition-colors hover:bg-[var(--zsx-accent-soft)]"
+            >
+              {l3Expanded
+                ? t("l3Collapse")
+                : t("l3ExpandMore", { count: hiddenL3Count })}
+            </button>
+          )}
         </div>
       )}
 

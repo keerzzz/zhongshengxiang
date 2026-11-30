@@ -15,7 +15,6 @@ import {
   AppShell,
   Badge,
   Button,
-  ThemeToggle,
   Tooltip,
   TooltipContent,
   TooltipProvider,
@@ -27,18 +26,18 @@ import {
   Clapperboard,
   Columns2,
   Command,
-  FileUp,
   FolderPlus,
-  Languages,
   Layers,
   PanelLeft,
   PanelRight,
+  Plus,
   Save,
   Send,
+  Settings,
   Sparkles,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { I18nextProvider, useTranslation } from "react-i18next";
 import {
   CAT_SNOW_NIGHT_PRESET_ELEMENTS,
@@ -57,17 +56,28 @@ import {
   createDefaultStudioProject,
   createLocalProjectStore,
 } from "../store/local-project-store.js";
+import {
+  mergeElementsWithCardinality,
+  toggleElementWithCardinality,
+} from "../utils/selection-cardinality.js";
 import { computeLibraryFacets, type LibraryScope } from "../utils/taxonomy.js";
+import {
+  readUserSettings,
+  resolveModelVersion,
+  saveUserSettings,
+  type UserSettings,
+} from "../utils/user-settings.js";
 import { AssetDetailDialog, type InspectableAsset } from "./AssetDetailDialog.js";
 import { CommandDialog } from "./CommandDialog.js";
 import { CompilerPanel } from "./CompilerPanel.js";
-import { ElementGrid } from "./ElementGrid.js";
+import { ElementGrid, resolveElementForbiddenReason } from "./ElementGrid.js";
 import { FilterSidebar } from "./FilterSidebar.js";
 import { LibraryFilterHeader, type LibraryViewDensity } from "./LibraryFilterHeader.js";
 import { RecipeGrid } from "./RecipeGrid.js";
+import { SettingsView } from "./SettingsView.js";
 import { alignProjectTimeline, StudioView, type StudioStageMode } from "./StudioView.js";
 
-export type WorkbenchViewMode = "library" | "studio";
+export type WorkbenchViewMode = "library" | "studio" | "settings";
 
 export interface WorkbenchProps {
   readonly defaultLocale?: Locale | undefined;
@@ -104,6 +114,9 @@ function getTargetPathForRoute(route: WorkbenchRouteState): string {
   if (route.view === "library") {
     return "/";
   }
+  if (route.view === "settings") {
+    return "/settings";
+  }
   return route.stageMode === "stage3d" ? "/stage3d" : "/studio";
 }
 
@@ -112,9 +125,20 @@ function readRouteFromLocation(): WorkbenchRouteState {
     return { view: "library", stageMode: "canvas2d" };
   }
   const hash = window.location.hash;
-  if (hash === "#/studio" || hash === "#/stage3d" || hash === "#/library") {
+  if (
+    hash === "#/studio" ||
+    hash === "#/stage3d" ||
+    hash === "#/library" ||
+    hash === "#/settings"
+  ) {
     const migratedPath =
-      hash === "#/stage3d" ? "/stage3d" : hash === "#/studio" ? "/studio" : "/";
+      hash === "#/stage3d"
+        ? "/stage3d"
+        : hash === "#/studio"
+          ? "/studio"
+          : hash === "#/settings"
+            ? "/settings"
+            : "/";
     try {
       window.history.replaceState(null, "", migratedPath);
     } catch {
@@ -122,6 +146,9 @@ function readRouteFromLocation(): WorkbenchRouteState {
     }
   }
   const pathname = window.location.pathname;
+  if (pathname.startsWith("/settings")) {
+    return { view: "settings", stageMode: "canvas2d" };
+  }
   if (pathname.startsWith("/stage3d")) {
     return { view: "studio", stageMode: "stage3d" };
   }
@@ -169,7 +196,7 @@ function readEffectiveColorMode(): "light" | "dark" {
 function WorkbenchInner({
   defaultLocale,
   initialBundle,
-  initialTargetModel = "kling",
+  initialTargetModel,
   initialSelectedElementIds,
   initialRecipeIds,
   skipAutoFetch = false,
@@ -178,6 +205,11 @@ function WorkbenchInner({
 }: WorkbenchProps) {
   const { t } = useTranslation();
   const [locale, setLocale] = useState<Locale>(() => defaultLocale ?? readStoredLocale());
+  const [userSettings, setUserSettings] = useState<UserSettings>(() => readUserSettings());
+  const updateUserSettings = useCallback((next: UserSettings) => {
+    setUserSettings(next);
+    saveUserSettings(next);
+  }, []);
   const [viewMode, setViewMode] = useState<WorkbenchViewMode>(
     () => initialView ?? readRouteFromLocation().view,
   );
@@ -187,6 +219,7 @@ function WorkbenchInner({
   const [studioResetNonce, setStudioResetNonce] = useState(0);
   const [isSavingStudio, setIsSavingStudio] = useState(false);
   const [studioSaveToast, setStudioSaveToast] = useState<string | null>(null);
+  const [cardinalityNotice, setCardinalityNotice] = useState<string | null>(null);
   const [colorMode, setColorMode] = useState<"light" | "dark">(() =>
     readEffectiveColorMode(),
   );
@@ -208,7 +241,9 @@ function WorkbenchInner({
   const [density, setDensity] = useState<LibraryViewDensity>("grid");
   const [specs, setSpecs] = useState<Spec>(DEFAULT_SPECS);
 
-  const [targetModel, setTargetModel] = useState<TargetModelId>(initialTargetModel);
+  const [targetModel, setTargetModel] = useState<TargetModelId>(
+    () => initialTargetModel ?? readUserSettings().defaultModel,
+  );
   const [selectedElementIds, setSelectedElementIds] = useState<string[]>(() =>
     initialSelectedElementIds ? [...initialSelectedElementIds] : [],
   );
@@ -281,6 +316,14 @@ function WorkbenchInner({
     const timer = window.setTimeout(() => setStudioSaveToast(null), 2400);
     return () => window.clearTimeout(timer);
   }, [studioSaveToast]);
+
+  useEffect(() => {
+    if (!cardinalityNotice) {
+      return;
+    }
+    const timer = window.setTimeout(() => setCardinalityNotice(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [cardinalityNotice]);
 
   // Track <meta name="color-scheme"> mutations from ThemeToggle
   useEffect(() => {
@@ -400,6 +443,41 @@ function WorkbenchInner({
     [activeRecipeIds, registry],
   );
 
+  const activeModelVersion = resolveModelVersion(targetModel, userSettings);
+
+  const handleModelVersionChange = useCallback(
+    (nextVersion: string) => {
+      updateUserSettings({
+        ...userSettings,
+        modelVersions: {
+          ...userSettings.modelVersions,
+          [targetModel]: nextVersion,
+        },
+      });
+    },
+    [targetModel, updateUserSettings, userSettings],
+  );
+
+  const handleStudioModelVersionChange = useCallback(
+    (model: TargetModelId, nextVersion: string) => {
+      updateUserSettings({
+        ...userSettings,
+        modelVersions: {
+          ...userSettings.modelVersions,
+          [model]: nextVersion,
+        },
+      });
+    },
+    [updateUserSettings, userSettings],
+  );
+
+  const inspectableItems = useMemo<InspectableAsset[]>(() => {
+    if (scope === "RCP") {
+      return facets.filteredRecipes.map((asset) => ({ kind: "recipe", asset }));
+    }
+    return facets.filteredElements.map((asset) => ({ kind: "element", asset }));
+  }, [facets.filteredElements, facets.filteredRecipes, scope]);
+
   // Authoritative compilation solely through @zsx/compiler
   const compileResult = useMemo(
     () =>
@@ -408,9 +486,18 @@ function WorkbenchInner({
         recipeIds: activeRecipeIds,
         specs,
         targetModel,
+        ...(activeModelVersion ? { modelVersion: activeModelVersion } : {}),
         language: locale === "zh-CN" ? "zh" : "en",
       }),
-    [activeRecipeIds, compiler, locale, selectedElementIds, specs, targetModel],
+    [
+      activeModelVersion,
+      activeRecipeIds,
+      compiler,
+      locale,
+      selectedElementIds,
+      specs,
+      targetModel,
+    ],
   );
 
   const lockedSlots = compileResult.lockedSlots ?? {};
@@ -460,9 +547,27 @@ function WorkbenchInner({
   };
 
   const toggleElement = (id: string) => {
-    setSelectedElementIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
-    );
+    setSelectedElementIds((prev) => {
+      const result = toggleElementWithCardinality(prev, id);
+      if (result.replacedId) {
+        const prevEl = registry.getElement(result.replacedId);
+        const nextEl = registry.getElement(id);
+        const prevName = prevEl
+          ? locale === "en-US"
+            ? prevEl.name.en
+            : prevEl.name.zh
+          : result.replacedId;
+        const nextName = nextEl
+          ? locale === "en-US"
+            ? nextEl.name.en
+            : nextEl.name.zh
+          : id;
+        setCardinalityNotice(
+          t("cardinalityReplacedToast", { previous: prevName, next: nextName }),
+        );
+      }
+      return result.nextIds;
+    });
   };
 
   const toggleRecipe = (id: string) => {
@@ -559,6 +664,44 @@ function WorkbenchInner({
     switchRoute({ view: "studio", stageMode: "canvas2d" });
   };
 
+  const handleAppendToCurrentShot = () => {
+    projectModifiedRef.current = true;
+    const validElements = selectedElementIds.filter((id): id is ElementId =>
+      /^(D1|D2|D3|SND)\./.test(id),
+    );
+    const primaryRecipeId = activeRecipeIds.find((id): id is RecipeId =>
+      id.startsWith("RCP."),
+    );
+    const targetShotId = studioSelectedShotId ?? studioProject.shots[0]?.id ?? null;
+
+    if (!targetShotId) {
+      handleSendToNewShot();
+      return;
+    }
+
+    setStudioProject((prev) =>
+      alignProjectTimeline({
+        ...prev,
+        shots: prev.shots.map((shot) => {
+          if (shot.id !== targetShotId) {
+            return shot;
+          }
+          const mergedElements = mergeElementsWithCardinality(
+            shot.elements,
+            validElements,
+          ).filter((id): id is ElementId => /^(D1|D2|D3|SND)\./.test(id));
+          return {
+            ...shot,
+            elements: mergedElements,
+            ...(!shot.recipeId && primaryRecipeId ? { recipeId: primaryRecipeId } : {}),
+          };
+        }),
+      }),
+    );
+    setStudioSelectedShotId(targetShotId);
+    switchRoute({ view: "studio", stageMode: "canvas2d" });
+  };
+
   const handleImportFile = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
@@ -612,14 +755,7 @@ function WorkbenchInner({
         : "text-[var(--zsx-text-secondary)] hover:bg-[var(--zsx-bg-muted)] hover:text-[var(--zsx-text-primary)]"
     }`;
 
-  const themeTooltipText =
-    locale === "en-US"
-      ? colorMode === "dark"
-        ? "Switch to Paper theme (Light)"
-        : "Switch to Ink Cinema theme (Dark)"
-      : colorMode === "dark"
-        ? "切换至素纸分镜（亮色）"
-        : "切换至墨韵片场（暗色）";
+  const isSettingsRoute = viewMode === "settings";
 
   const activityRail = (
     <>
@@ -680,45 +816,17 @@ function WorkbenchInner({
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => fileInputRef.current?.click()}
-              aria-label={t("importLexicon")}
-              className="flex h-auto w-full flex-col items-center gap-0.5 rounded-lg px-1 py-1.5 text-[10px] font-medium"
+              data-testid="view-tab-settings"
+              aria-pressed={isSettingsRoute}
+              aria-current={isSettingsRoute ? "page" : undefined}
+              onClick={() => switchRoute({ view: "settings", stageMode: "canvas2d" })}
+              className={railItemClass(isSettingsRoute)}
             >
-              <FileUp className="h-4 w-4" aria-hidden="true" />
+              <Settings className="h-4 w-4" aria-hidden="true" />
+              <span className="truncate">{t("railSettings")}</span>
             </Button>
           </TooltipTrigger>
-          <TooltipContent side="right">
-            {t("importLexiconWithMeta", {
-              source: sourceBadgeLabel,
-              count: bundle.elements.length,
-            })}
-          </TooltipContent>
-        </Tooltip>
-
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="ghost"
-              size="sm"
-              data-testid="language-toggle-btn"
-              onClick={() => setLocale((l) => (l === "zh-CN" ? "en-US" : "zh-CN"))}
-              aria-label={t("toggleLanguage")}
-              className="flex h-auto w-full flex-col items-center gap-0.5 rounded-lg px-1 py-1 text-[10px] font-medium"
-            >
-              <Languages className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="zsx-mono text-[9px]">{t("languageShort")}</span>
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent side="right">{t("toggleLanguage")}</TooltipContent>
-        </Tooltip>
-
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span className="inline-flex w-full justify-center">
-              <ThemeToggle locale={locale} className="px-2 py-1.5" />
-            </span>
-          </TooltipTrigger>
-          <TooltipContent side="right">{themeTooltipText}</TooltipContent>
+          <TooltipContent side="right">{t("viewSettings")}</TooltipContent>
         </Tooltip>
       </div>
     </>
@@ -758,6 +866,12 @@ function WorkbenchInner({
             >
               {sourceBadgeLabel} · {bundle.elements.length}
             </Badge>
+          </div>
+        ) : viewMode === "settings" ? (
+          <div className="flex min-w-0 items-center gap-2">
+            <h1 className="truncate text-xs font-semibold text-[var(--zsx-text-primary)]">
+              {t("viewSettings")}
+            </h1>
           </div>
         ) : (
           <div className="flex min-w-0 items-center gap-2">
@@ -907,6 +1021,8 @@ function WorkbenchInner({
                 registry={registry}
                 targetModel={targetModel}
                 onTargetModelChange={setTargetModel}
+                modelVersion={activeModelVersion}
+                onModelVersionChange={handleModelVersionChange}
                 selectedElementIds={selectedElementIds}
                 onRemoveElement={(id) =>
                   setSelectedElementIds((prev) => prev.filter((item) => item !== id))
@@ -922,7 +1038,7 @@ function WorkbenchInner({
                 compileResult={compileResult}
                 onResolveConflicts={handleResolveConflicts}
               />
-              <div className="border-t border-[var(--zsx-border-subtle)] px-3 py-2.5">
+              <div className="flex flex-col gap-1.5 border-t border-[var(--zsx-border-subtle)] px-3 py-2.5">
                 <Button
                   variant="secondary"
                   size="md"
@@ -932,6 +1048,16 @@ function WorkbenchInner({
                 >
                   <Send className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{t("sendToNewShot")}</span>
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  data-testid="append-to-studio-btn"
+                  onClick={handleAppendToCurrentShot}
+                  className="w-full"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{t("appendToCurrentShot")}</span>
                 </Button>
               </div>
             </div>
@@ -955,6 +1081,22 @@ function WorkbenchInner({
             onSelectShot={setStudioSelectedShotId}
             projectStore={projectStore}
             colorMode={colorMode}
+            showSemanticIds={userSettings.showSemanticIds}
+            modelVersions={userSettings.modelVersions}
+            onModelVersionChange={handleStudioModelVersionChange}
+          />
+        ) : viewMode === "settings" ? (
+          <SettingsView
+            locale={locale}
+            onLocaleChange={setLocale}
+            userSettings={userSettings}
+            onUserSettingsChange={updateUserSettings}
+            onDefaultModelSelected={setTargetModel}
+            bundle={bundle}
+            lexiconSource={lexiconSource}
+            importNotice={importNotice}
+            onDismissImportNotice={() => setImportNotice(null)}
+            onTriggerImportFile={() => fileInputRef.current?.click()}
           />
         ) : (
           <div className="flex min-h-0 flex-1 flex-col gap-3 p-4">
@@ -972,6 +1114,25 @@ function WorkbenchInner({
                   className="h-6 w-6"
                 >
                   <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </Button>
+              </div>
+            )}
+
+            {cardinalityNotice && (
+              <div
+                role="status"
+                data-testid="cardinality-notice"
+                className="flex shrink-0 items-center justify-between gap-2 rounded-lg border border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)] px-3 py-1.5 text-xs text-[var(--zsx-text-primary)]"
+              >
+                <span>{cardinalityNotice}</span>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => setCardinalityNotice(null)}
+                  aria-label={t("closeLabel")}
+                  className="h-5 w-5"
+                >
+                  <X className="h-3 w-3" aria-hidden="true" />
                 </Button>
               </div>
             )}
@@ -1046,6 +1207,7 @@ function WorkbenchInner({
                 activeRecipeIds={activeRecipeIds}
                 targetModel={targetModel}
                 density={density}
+                showSemanticIds={userSettings.showSemanticIds}
                 onToggleRecipe={toggleRecipe}
                 onInspectRecipe={(id) => {
                   const found = registry.getRecipe(id);
@@ -1065,6 +1227,7 @@ function WorkbenchInner({
                 lockedSlots={lockedSlots}
                 activeRecipes={activeRecipes}
                 density={density}
+                showSemanticIds={userSettings.showSemanticIds}
                 groupByL3={l2Key !== null && l3Key === null}
                 onToggleElement={toggleElement}
                 onInspectElement={(id) => {
@@ -1084,8 +1247,41 @@ function WorkbenchInner({
         open={inspectTarget !== null}
         target={inspectTarget}
         locale={locale}
+        compiler={compiler}
+        registry={registry}
+        specs={specs}
         selectedModel={targetModel}
+        modelVersion={activeModelVersion}
+        selectedElementIds={selectedElementIds}
+        activeRecipeIds={activeRecipeIds}
+        forbiddenReason={
+          inspectTarget?.kind === "element"
+            ? resolveElementForbiddenReason(
+                inspectTarget.asset,
+                forbiddenIds,
+                activeRecipes,
+                locale,
+              )
+            : undefined
+        }
+        items={inspectableItems}
+        showSemanticIds={userSettings.showSemanticIds}
         onClose={() => setInspectTarget(null)}
+        onNavigate={(next) => setInspectTarget(next)}
+        onToggleSelect={(item) => {
+          if (item.kind === "recipe") {
+            toggleRecipe(item.asset.id);
+          } else {
+            toggleElement(item.asset.id);
+          }
+        }}
+        onSyncTargetModel={(model) => setTargetModel(model)}
+        onInspectElementById={(id) => {
+          const found = registry.getElement(id);
+          if (found) {
+            setInspectTarget({ kind: "element", asset: found });
+          }
+        }}
       />
 
       <CommandDialog
