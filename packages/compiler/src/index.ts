@@ -43,6 +43,7 @@ export {
   formatSegments,
   normalizeNegatives,
   resolvePromptLanguage,
+  resolveRecipeFallbackPrompt,
   sanitizeStrictlyPositive,
   selectElementPhrase,
 } from "./pipeline/rules.js";

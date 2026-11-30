@@ -1557,4 +1557,137 @@ describe("@zsx/compiler cardinality & modality applicability", () => {
     expect(isElementApplicableToModality("D2.SCENE.NATURE.forest", "image")).toBe(true);
     expect(isElementApplicableToModality({ id: "D1.ACT.EXPR.smile", dimension: "D1" }, "image")).toBe(true);
   });
+
+  it("renders active recipe fallback_prompt with {subject} substitution, zero D4 leakage, and default fallback for image models (RCP.027)", () => {
+    const rawFixture = JSON.parse(readFileSync(GOLDEN_FIXTURE_PATH, "utf8")) as {
+      elements: Element[];
+      specs: SpecItem[];
+      recipes: Recipe[];
+      models: ModelProfile[];
+    };
+
+    const venomRecipe: Recipe = {
+      id: "RCP.027",
+      layer: "recipe",
+      dimension: "RCP",
+      field: "R.04",
+      path: ["配方层", "04 变身变装", "毒液变身"],
+      name: { zh: "毒液变身", en: "Venom Transformation" },
+      prompt_injection_allowed: false,
+      tier: "extended",
+      lifecycle: "active",
+      version: "0.1.0",
+      elements: {
+        framing: ["D3.SHOT.STD.medium"],
+      },
+      native_templates: {
+        kling: {
+          mode: "native_template+prompt",
+          template_name: "黑蜘蛛 / venomous_spider（近似）",
+          params: { duration: 5, aspect_ratio: "9:16" },
+          fallback_prompt: {
+            zh: "{subject}身上突然涌出黑色油亮的黏液，迅速包裹全身变成毒液式的共生体怪物，露出白色大眼和满口尖牙并吐出长舌，暗调冷光，好莱坞特效质感，镜头缓慢推近",
+            en: "Glossy black ooze erupts from {subject} and rapidly engulfs the body, transforming it into a Venom-like symbiote monster with large white eyes, jagged teeth and a long tongue; dark cool lighting, Hollywood VFX, slow push-in",
+          },
+        },
+        veo: {
+          mode: "prompt",
+          params: { duration: 6, aspect_ratio: "9:16" },
+          fallback_prompt: {
+            zh: "{subject}身上突然涌出黑色油亮的黏液，迅速包裹全身变成毒液式的共生体怪物，露出白色大眼和满口尖牙并吐出长舌，暗调冷光，好莱坞特效质感，镜头缓慢推近",
+            en: "Glossy black ooze erupts from {subject} and rapidly engulfs the body, transforming it into a Venom-like symbiote monster with large white eyes, jagged teeth and a long tongue; dark cool lighting, Hollywood VFX, slow push-in",
+          },
+        },
+        default: {
+          mode: "prompt",
+          fallback_prompt: {
+            zh: "{subject}身上突然涌出黑色油亮的黏液，迅速包裹全身变成毒液式的共生体怪物，露出白色大眼和满口尖牙并吐出长舌，暗调冷光，好莱坞特效质感，镜头缓慢推近",
+            en: "Glossy black ooze erupts from {subject} and rapidly engulfs the body, transforming it into a Venom-like symbiote monster with large white eyes, jagged teeth and a long tongue; dark cool lighting, Hollywood VFX, slow push-in",
+          },
+        },
+      },
+    };
+
+    const venomRegistry = createLexiconRegistry({
+      elements: [
+        ...rawFixture.elements,
+        makeTestElement({
+          id: "D1.ROLE.ANIMAL.cat_orange",
+          dimension: "D1",
+          field: "1.1_role",
+          name: { zh: "橘猫", en: "orange tabby cat" },
+          prompt: {
+            zh: "一只橘猫",
+            en: "an orange tabby cat",
+          },
+        }),
+        makeTestElement({
+          id: "D3.SHOT.STD.medium",
+          dimension: "D3",
+          field: "3.5_camera",
+          name: { zh: "中景", en: "medium shot" },
+          prompt: { zh: "中景", en: "medium shot" },
+        }),
+      ],
+      specs: rawFixture.specs,
+      recipes: [...rawFixture.recipes, venomRecipe],
+      models: rawFixture.models,
+    });
+    const venomCompiler = createCompiler(venomRegistry);
+
+    // 1. Recipe alone on Kling (zh) -> uses "画面中的主体", zero {subject} / 5秒 / 9:16
+    const klingAlone = venomCompiler.compile({
+      elementIds: [],
+      recipeIds: ["RCP.027"],
+      specs: makeBaseSpec({ aspect_ratio: "9:16", duration_and_fps: { duration_sec: 5 } }),
+      targetModel: "kling",
+      language: "zh",
+    });
+    expect(klingAlone.blocked).toEqual([]);
+    expect(klingAlone.prompt).toContain("画面中的主体身上突然涌出黑色油亮的黏液");
+    expect(klingAlone.prompt).not.toContain("{subject}");
+    expect(klingAlone.prompt).not.toContain("5秒");
+    expect(klingAlone.prompt).not.toContain("9:16");
+
+    // 2. Recipe + subject on Kling (zh) -> substitutes subject once without duplication
+    const klingWithCat = venomCompiler.compile({
+      elementIds: ["D1.ROLE.ANIMAL.cat_orange"],
+      recipeIds: ["RCP.027"],
+      specs: makeBaseSpec({ aspect_ratio: "9:16", duration_and_fps: { duration_sec: 5 } }),
+      targetModel: "kling",
+      language: "zh",
+    });
+    expect(klingWithCat.blocked).toEqual([]);
+    expect(klingWithCat.prompt).toContain("一只橘猫身上突然涌出黑色油亮的黏液");
+    expect(klingWithCat.prompt.match(/一只橘猫/g)).toHaveLength(1);
+    expect(klingWithCat.prompt).not.toContain("{subject}");
+    expect(klingWithCat.prompt).not.toContain("9:16");
+
+    // 3. Recipe + subject on Veo (en)
+    const veoWithCat = venomCompiler.compile({
+      elementIds: ["D1.ROLE.ANIMAL.cat_orange"],
+      recipeIds: ["RCP.027"],
+      specs: makeBaseSpec({ aspect_ratio: "9:16", duration_and_fps: { duration_sec: 6 } }),
+      targetModel: "veo",
+      language: "en",
+    });
+    expect(veoWithCat.blocked).toEqual([]);
+    expect(veoWithCat.prompt).toContain("Glossy black ooze erupts from an orange tabby cat");
+    expect(veoWithCat.prompt.match(/an orange tabby cat/g)).toHaveLength(1);
+    expect(veoWithCat.prompt).not.toContain("{subject}");
+    expect(veoWithCat.prompt).not.toContain("9:16");
+
+    // 4. Recipe + subject on image model Midjourney (falls back to "default" entry)
+    const mjWithCat = venomCompiler.compile({
+      elementIds: ["D1.ROLE.ANIMAL.cat_orange"],
+      recipeIds: ["RCP.027"],
+      specs: makeBaseSpec({ aspect_ratio: "9:16" }),
+      targetModel: "midjourney",
+    });
+    expect(mjWithCat.blocked).toEqual([]);
+    expect(mjWithCat.prompt).toContain("Glossy black ooze erupts from an orange tabby cat");
+    expect(mjWithCat.prompt.match(/an orange tabby cat/g)).toHaveLength(1);
+    expect(mjWithCat.prompt).not.toContain("{subject}");
+    expect(mjWithCat.prompt).not.toContain("9:16");
+  });
 });

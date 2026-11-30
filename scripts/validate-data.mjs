@@ -126,6 +126,10 @@ for (const item of bundle.specs ?? []) {
 }
 
 // 3. Validate every Recipe
+const RECIPE_META_NOTE_RE = /见声音列|按英文补写/;
+const RECIPE_D4_LEAK_RE =
+  /9:16竖屏|\b[56]s,\s*9:16|5秒[，,]\s*9:16|\[整体设定\]|\[Overall Settings\]|\[画面\]|\[音频\]|overall_soundscape:|non_diegetic_music:|integrated_multimodal_description:/i;
+
 for (const item of bundle.recipes ?? []) {
   const id = item?.id ?? "<unknown-recipe>";
   const iso = validateLayerIsolation(item);
@@ -138,6 +142,25 @@ for (const item of bundle.recipes ?? []) {
     errors.push(
       `[SCHEMA_RECIPE] "${id}" (${issue?.path?.join(".") ?? ""}): ${issue?.message ?? "invalid"}`,
     );
+  }
+  for (const [model, binding] of Object.entries(item?.native_templates ?? {})) {
+    if (!binding || typeof binding !== "object" || !binding.fallback_prompt) {
+      continue;
+    }
+    for (const lang of ["zh", "en"]) {
+      const text = binding.fallback_prompt?.[lang];
+      if (typeof text !== "string" || text.trim().length === 0) {
+        errors.push(
+          `[EMPTY_RECIPE_PROMPT] Recipe "${id}" native_templates["${model}"].fallback_prompt.${lang} is empty`,
+        );
+        continue;
+      }
+      if (RECIPE_META_NOTE_RE.test(text) || RECIPE_D4_LEAK_RE.test(text)) {
+        errors.push(
+          `[POLLUTED_RECIPE_PROMPT] Recipe "${id}" native_templates["${model}"].fallback_prompt.${lang} contains D4 spec tokens or meta-notes: ${JSON.stringify(text)}`,
+        );
+      }
+    }
   }
 }
 

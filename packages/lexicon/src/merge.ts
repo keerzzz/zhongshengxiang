@@ -681,6 +681,27 @@ function findMatchingSection62Rule(
   return undefined;
 }
 
+/**
+ * Strips D4 spec headers, aspect-ratio/duration prefixes, and CSV meta-notes
+ * from raw recipe prompt text so `fallback_prompt` stays strictly semantic.
+ */
+export function sanitizeRecipePromptText(raw: string): string {
+  if (!raw) {
+    return "";
+  }
+  let out = raw.replace(/\r\n/g, "\n");
+  out = out.replace(/^\[(?:整体设定|Overall Settings)\][^\n]*\n?/gm, "");
+  out = out.replace(/\[(?:画面|Visual|Sequence of Events)\]\s*/gi, "");
+  out = out.replace(/\n?\[(?:音频|Audio)\]\s*[^\n]*(?:无字幕|no subtitles)[^\n]*/gi, "");
+  out = out.replace(/\b\d+\s*(?:秒|s)[，,]\s*(?:\d+:\d+(?:竖屏|横屏)?|adaptive)[。.]?\s*/gi, "");
+  out = out.replace(/\n?overall_soundscape:\s*\(见声音列[^)]*\)\n?/gi, "");
+  out = out.replace(/\n?non_diegetic_music:\s*N\/A\n?/gi, "");
+  out = out.replace(/\n?integrated_multimodal_description:\s*/gi, "");
+  out = out.replace(/\(见声音列[^)]*\)/gi, "");
+  out = out.replace(/\n?No subtitles\.\s*(?:No other text\.?)?/gi, "");
+  return out.replace(/\n{2,}/g, "\n").trim();
+}
+
 function resolveElementLifecycle(
   id: string,
   baseLifecycle: Element["lifecycle"] = "active",
@@ -1178,6 +1199,8 @@ export function mergeLexiconSources(sources: LexiconRawSources): MergedLexiconBu
     const category = (row["category"] ?? "").trim() || "特效玩法";
     const inputTypeRaw = (row["input_type"] ?? "").trim();
     const trendNote = (row["trend_note"] ?? "").trim();
+    const basePromptZh = sanitizeRecipePromptText(row["prompt_zh"] ?? "");
+    const basePromptEn = sanitizeRecipePromptText(row["prompt_en"] ?? "");
     const sourcesList = (row["source"] ?? "")
       .split(/[|;]/)
       .map((s) => s.trim())
@@ -1198,7 +1221,11 @@ export function mergeLexiconSources(sources: LexiconRawSources): MergedLexiconBu
           ? modeRaw
           : "prompt";
       const tplName = (pm["native_template"] ?? "").trim();
-      const fallbackPrompt = (pm["prompt"] ?? "").trim();
+      const rawPmPrompt = sanitizeRecipePromptText(pm["prompt"] ?? "");
+      const hasCjk = /[\u4e00-\u9fff]/.test(rawPmPrompt);
+      const fallbackZh = basePromptZh || (hasCjk ? rawPmPrompt : "") || nameZh;
+      const fallbackEn = basePromptEn || (!hasCjk && rawPmPrompt ? rawPmPrompt : "") || nameEn;
+      const hasFallbackPrompt = Boolean(rawPmPrompt || basePromptZh || basePromptEn);
       const parsedParams = tryParseJsonValue(pm["params_json"] ?? "");
 
       support[model] = mode === "prompt" ? "prompt" : "native";
@@ -1208,7 +1235,17 @@ export function mergeLexiconSources(sources: LexiconRawSources): MergedLexiconBu
         ...(parsedParams && typeof parsedParams === "object" && !Array.isArray(parsedParams)
           ? { params: parsedParams as Record<string, unknown> }
           : {}),
-        ...(fallbackPrompt ? { fallback_prompt: { zh: fallbackPrompt, en: nameEn } } : {}),
+        ...(hasFallbackPrompt ? { fallback_prompt: { zh: fallbackZh, en: fallbackEn } } : {}),
+      };
+    }
+
+    if ((basePromptZh || basePromptEn) && !nativeTemplates["default"]) {
+      nativeTemplates["default"] = {
+        mode: "prompt",
+        fallback_prompt: {
+          zh: basePromptZh || nameZh,
+          en: basePromptEn || nameEn,
+        },
       };
     }
 

@@ -22,6 +22,7 @@ import {
   parseCoreResearchMarkdown,
   parseCsv,
   parseCsvObjects,
+  sanitizeRecipePromptText,
   serializeCsv,
   validateLexiconIntegrity,
 } from "./index.js";
@@ -480,5 +481,57 @@ describe("@zsx/lexicon Golden Fixture & Registry integrity", () => {
 
     expect(ambWind?.lifecycle).toBe("active");
     expect(youngAdult?.lifecycle).toBe("active");
+  });
+
+  it("generates clean bilingual fallback_prompt from recipes.csv and strips D4/meta tokens without nameEn truncation", () => {
+    expect(
+      sanitizeRecipePromptText(
+        "[整体设定] 5秒，9:16竖屏。\n[画面] {subject}身上突然涌出黑色油亮的黏液。\n[音频] 低吼。无字幕。",
+      ),
+    ).toBe("{subject}身上突然涌出黑色油亮的黏液。");
+    expect(
+      sanitizeRecipePromptText(
+        "5s, 9:16.\nintegrated_multimodal_description: Glossy black ooze erupts from {subject}.\noverall_soundscape: (见声音列，按英文补写)\nnon_diegetic_music: N/A",
+      ),
+    ).toBe("Glossy black ooze erupts from {subject}.");
+
+    const emptyElemCsv =
+      '"id","L1","L2","L3","L4","name_zh","name_en","prompt_zh","prompt_en","notes","source"\n';
+    const recipesCsv =
+      '"recipe_id","name_zh","name_en","category","input_type","shot_angle","prompt_zh","prompt_en","trend_note","source"\n' +
+      '"RCP.027","毒液变身","Venom Transformation","04 变身变装","单图","中景","{subject}身上突然涌出黑色油亮的黏液，迅速包裹全身变成毒液式的共生体怪物","Glossy black ooze erupts from {subject} and rapidly engulfs the body, transforming it into a Venom-like symbiote monster","test","test"\n';
+    const recipesPermodelCsv =
+      '"recipe_id","name_zh","model","mode","native_template","prompt","negative_prompt","params_json","notes"\n' +
+      '"RCP.027","毒液变身","kling","native_template+prompt","黑蜘蛛","[整体设定] 5秒，9:16竖屏。\n[画面] {subject}身上突然涌出黑色油亮的黏液。\n[音频] 低吼。无字幕。","","{""duration"":5,""aspect_ratio"":""9:16""}",""\n' +
+      '"RCP.027","毒液变身","hailuo","prompt","","5s, 9:16.\nintegrated_multimodal_description: Glossy black ooze erupts from {subject}.\noverall_soundscape: (见声音列，按英文补写)\nnon_diegetic_music: N/A","","{""duration"":6,""aspect_ratio"":""9:16""}",""\n' +
+      '"RCP.027","毒液变身","pika","prompt","","Glossy black ooze erupts from {subject}.\nNo subtitles. No other text.","","{""duration"":5,""aspect_ratio"":""9:16""}",""\n';
+
+    const bundle = mergeLexiconSources({
+      perRoleCsv: emptyElemCsv,
+      perActCsv: emptyElemCsv,
+      worldStyleCsv: emptyElemCsv,
+      avCameraCsv: emptyElemCsv,
+      recipesCsv,
+      recipesPermodelCsv,
+    });
+
+    const rcp27 = bundle.recipes.find((r) => r.id === "RCP.027");
+    expect(rcp27).toBeDefined();
+
+    for (const modelKey of ["kling", "hailuo", "pika", "default"] as const) {
+      const binding = rcp27?.native_templates?.[modelKey];
+      expect(binding && typeof binding === "object").toBe(true);
+      if (binding && typeof binding === "object") {
+        expect(binding.fallback_prompt?.zh).toBe(
+          "{subject}身上突然涌出黑色油亮的黏液，迅速包裹全身变成毒液式的共生体怪物",
+        );
+        expect(binding.fallback_prompt?.en).toBe(
+          "Glossy black ooze erupts from {subject} and rapidly engulfs the body, transforming it into a Venom-like symbiote monster",
+        );
+        expect(binding.fallback_prompt?.en).not.toBe("Venom Transformation");
+        expect(binding.fallback_prompt?.zh).not.toMatch(/9:16|5秒|5s|\[整体设定\]|见声音列/);
+        expect(binding.fallback_prompt?.en).not.toMatch(/9:16|5秒|5s|\[整体设定\]|见声音列/);
+      }
+    }
   });
 });

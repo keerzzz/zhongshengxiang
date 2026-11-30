@@ -1006,8 +1006,8 @@
             "aspect_ratio": "9:16"
           },
           "fallback_prompt": {
-            "zh": "[整体设定] 5秒，9:16竖屏。\n[画面] {subject}与{subject2}从原地相互走近，张开双臂紧紧拥抱，一人轻拍对方后背，两人闭眼微笑，镜头缓慢推近，暖色柔光，写实质感，人物外貌与服装保持不变。\n[音频] 温馨钢琴BGM。无字幕。",
-            "en": "AI Hug"
+            "zh": "{subject}与{subject2}从原地相互走近，张开双臂紧紧拥抱，一人轻拍对方后背，两人闭眼微笑，镜头缓慢推近，暖色柔光，写实质感，人物外貌与服装保持不变",
+            "en": "{subject} and {subject2} step toward each other and share a tight, warm embrace, one gently patting the other's back, both smiling with eyes closed; slow push-in, warm soft light, photorealistic, faces and outfits unchanged"
           }
         },
         "seedance": {
@@ -1017,8 +1017,8 @@
             "aspect_ratio": "9:16"
           },
           "fallback_prompt": {
-            "zh": "{subject}与{subject2}从原地相互走近，张开双臂紧紧拥抱，一人轻拍对方后背，两人闭眼微笑，镜头缓慢推近，暖色柔光，写实质感，人物外貌与服装保持不变。背景声音：温馨钢琴BGM。不要字幕。",
-            "en": "AI Hug"
+            "zh": "{subject}与{subject2}从原地相互走近，张开双臂紧紧拥抱，一人轻拍对方后背，两人闭眼微笑，镜头缓慢推近，暖色柔光，写实质感，人物外貌与服装保持不变",
+            "en": "{subject} and {subject2} step toward each other and share a tight, warm embrace, one gently patting the other's back, both smiling with eyes closed; slow push-in, warm soft light, photorealistic, faces and outfits unchanged"
           }
         },
         "hailuo": {
@@ -1028,8 +1028,8 @@
             "aspect_ratio": "9:16"
           },
           "fallback_prompt": {
-            "zh": "5s, 9:16.\nintegrated_multimodal_description: {subject} and {subject2} step toward each other and share a tight, warm embrace, one gently patting the other's back, both smiling with eyes closed; slow push-in, warm soft light, photorealistic, faces and outfits unchanged.\noverall_soundscape: (见声音列，按英文补写)\nnon_diegetic_music: N/A",
-            "en": "AI Hug"
+            "zh": "{subject}与{subject2}从原地相互走近，张开双臂紧紧拥抱，一人轻拍对方后背，两人闭眼微笑，镜头缓慢推近，暖色柔光，写实质感，人物外貌与服装保持不变",
+            "en": "{subject} and {subject2} step toward each other and share a tight, warm embrace, one gently patting the other's back, both smiling with eyes closed; slow push-in, warm soft light, photorealistic, faces and outfits unchanged"
           }
         },
         "vidu": {
@@ -1041,8 +1041,8 @@
             "audio": true
           },
           "fallback_prompt": {
-            "zh": "{subject}与{subject2}从原地相互走近，张开双臂紧紧拥抱，一人轻拍对方后背，两人闭眼微笑，镜头缓慢推近，暖色柔光，写实质感，人物外貌与服装保持不变。环境音：温馨钢琴BGM；无对白，无字幕。",
-            "en": "AI Hug"
+            "zh": "{subject}与{subject2}从原地相互走近，张开双臂紧紧拥抱，一人轻拍对方后背，两人闭眼微笑，镜头缓慢推近，暖色柔光，写实质感，人物外貌与服装保持不变",
+            "en": "{subject} and {subject2} step toward each other and share a tight, warm embrace, one gently patting the other's back, both smiling with eyes closed; slow push-in, warm soft light, photorealistic, faces and outfits unchanged"
           }
         },
         "wan": {
@@ -1053,8 +1053,8 @@
             "aspect_ratio": "9:16"
           },
           "fallback_prompt": {
-            "zh": "{subject}与{subject2}从原地相互走近，张开双臂紧紧拥抱，一人轻拍对方后背，两人闭眼微笑，镜头缓慢推近，暖色柔光，写实质感，人物外貌与服装保持不变。音效：温馨钢琴BGM。生成单镜头。",
-            "en": "AI Hug"
+            "zh": "{subject}与{subject2}从原地相互走近，张开双臂紧紧拥抱，一人轻拍对方后背，两人闭眼微笑，镜头缓慢推近，暖色柔光，写实质感，人物外貌与服装保持不变",
+            "en": "{subject} and {subject2} step toward each other and share a tight, warm embrace, one gently patting the other's back, both smiling with eyes closed; slow push-in, warm soft light, photorealistic, faces and outfits unchanged"
           }
         },
         "pixverse": {
@@ -1067,8 +1067,8 @@
             "template": "Hug；Hug Together"
           },
           "fallback_prompt": {
-            "zh": "{subject} and {subject2} step toward each other and share a tight, warm embrace, one gently patting the other's back, both smiling with eyes closed; slow push-in, warm soft light, photorealistic, faces and outfits unchanged.",
-            "en": "AI Hug"
+            "zh": "{subject}与{subject2}从原地相互走近，张开双臂紧紧拥抱，一人轻拍对方后背，两人闭眼微笑，镜头缓慢推近，暖色柔光，写实质感，人物外貌与服装保持不变",
+            "en": "{subject} and {subject2} step toward each other and share a tight, warm embrace, one gently patting the other's back, both smiling with eyes closed; slow push-in, warm soft light, photorealistic, faces and outfits unchanged"
           }
         },
         "veo": {
@@ -1078,8 +1078,8 @@
             "aspect_ratio": "9:16"
           },
           "fallback_prompt": {
-            "zh": "{subject} and {subject2} step toward each other and share a tight, warm embrace, one gently patting the other's back, both smiling with eyes closed; slow push-in, warm soft light, photorealistic, faces and outfits unchanged. No subtitles.",
-            "en": "AI Hug"
+            "zh": "{subject}与{subject2}从原地相互走近，张开双臂紧紧拥抱，一人轻拍对方后背，两人闭眼微笑，镜头缓慢推近，暖色柔光，写实质感，人物外貌与服装保持不变",
+            "en": "{subject} and {subject2} step toward each other and share a tight, warm embrace, one gently patting the other's back, both smiling with eyes closed; slow push-in, warm soft light, photorealistic, faces and outfits unchanged"
           }
         },
         "runway": {
@@ -1089,8 +1089,8 @@
             "ratio": "720:1280"
           },
           "fallback_prompt": {
-            "zh": "{subject} and {subject2} step toward each other and share a tight, warm embrace, one gently patting the other's back, both smiling with eyes closed; slow push-in, warm soft light, photorealistic, faces and outfits unchanged.",
-            "en": "AI Hug"
+            "zh": "{subject}与{subject2}从原地相互走近，张开双臂紧紧拥抱，一人轻拍对方后背，两人闭眼微笑，镜头缓慢推近，暖色柔光，写实质感，人物外貌与服装保持不变",
+            "en": "{subject} and {subject2} step toward each other and share a tight, warm embrace, one gently patting the other's back, both smiling with eyes closed; slow push-in, warm soft light, photorealistic, faces and outfits unchanged"
           }
         },
         "luma": {
@@ -1100,8 +1100,8 @@
             "aspect_ratio": "9:16"
           },
           "fallback_prompt": {
-            "zh": "{subject} and {subject2} step toward each other and share a tight, warm embrace, one gently patting the other's back, both smiling with eyes closed; slow push-in, warm soft light, photorealistic, faces and outfits unchanged.",
-            "en": "AI Hug"
+            "zh": "{subject}与{subject2}从原地相互走近，张开双臂紧紧拥抱，一人轻拍对方后背，两人闭眼微笑，镜头缓慢推近，暖色柔光，写实质感，人物外貌与服装保持不变",
+            "en": "{subject} and {subject2} step toward each other and share a tight, warm embrace, one gently patting the other's back, both smiling with eyes closed; slow push-in, warm soft light, photorealistic, faces and outfits unchanged"
           }
         },
         "pika": {
@@ -1111,8 +1111,15 @@
             "aspect_ratio": "9:16"
           },
           "fallback_prompt": {
-            "zh": "{subject} and {subject2} step toward each other and share a tight, warm embrace, one gently patting the other's back, both smiling with eyes closed; slow push-in, warm soft light, photorealistic, faces and outfits unchanged.\nNo subtitles. No other text.",
-            "en": "AI Hug"
+            "zh": "{subject}与{subject2}从原地相互走近，张开双臂紧紧拥抱，一人轻拍对方后背，两人闭眼微笑，镜头缓慢推近，暖色柔光，写实质感，人物外貌与服装保持不变",
+            "en": "{subject} and {subject2} step toward each other and share a tight, warm embrace, one gently patting the other's back, both smiling with eyes closed; slow push-in, warm soft light, photorealistic, faces and outfits unchanged"
+          }
+        },
+        "default": {
+          "mode": "prompt",
+          "fallback_prompt": {
+            "zh": "{subject}与{subject2}从原地相互走近，张开双臂紧紧拥抱，一人轻拍对方后背，两人闭眼微笑，镜头缓慢推近，暖色柔光，写实质感，人物外貌与服装保持不变",
+            "en": "{subject} and {subject2} step toward each other and share a tight, warm embrace, one gently patting the other's back, both smiling with eyes closed; slow push-in, warm soft light, photorealistic, faces and outfits unchanged"
           }
         }
       },
@@ -1208,8 +1215,8 @@
             "aspect_ratio": "9:16"
           },
           "fallback_prompt": {
-            "zh": "[整体设定] 5秒，9:16竖屏。\n[画面] 一双手从画面外伸入，轻轻按压揉捏{subject}，{subject}像软胶面团一样被压扁、变形，松手后Q弹回弹，主体外观保持不变，固定特写镜头，柔光，写实。\n[音频] Q弹按压音效。无字幕。",
-            "en": "Squish"
+            "zh": "一双手从画面外伸入，轻轻按压揉捏{subject}，{subject}像软胶面团一样被压扁、变形，松手后Q弹回弹，主体外观保持不变，固定特写镜头，柔光，写实",
+            "en": "A pair of hands enters the frame and squeezes {subject}, which squishes and deforms like soft dough, then bounces back when released; appearance preserved, static close-up, soft light, photorealistic"
           }
         },
         "seedance": {
@@ -1219,8 +1226,8 @@
             "aspect_ratio": "9:16"
           },
           "fallback_prompt": {
-            "zh": "一双手从画面外伸入，轻轻按压揉捏{subject}，{subject}像软胶面团一样被压扁、变形，松手后Q弹回弹，主体外观保持不变，固定特写镜头，柔光，写实。背景声音：Q弹按压音效。不要字幕。",
-            "en": "Squish"
+            "zh": "一双手从画面外伸入，轻轻按压揉捏{subject}，{subject}像软胶面团一样被压扁、变形，松手后Q弹回弹，主体外观保持不变，固定特写镜头，柔光，写实",
+            "en": "A pair of hands enters the frame and squeezes {subject}, which squishes and deforms like soft dough, then bounces back when released; appearance preserved, static close-up, soft light, photorealistic"
           }
         },
         "hailuo": {
@@ -1230,8 +1237,8 @@
             "aspect_ratio": "9:16"
           },
           "fallback_prompt": {
-            "zh": "5s, 9:16.\nintegrated_multimodal_description: A pair of hands enters the frame and squeezes {subject}, which squishes and deforms like soft dough, then bounces back when released; appearance preserved, static close-up, soft light, photorealistic.\noverall_soundscape: (见声音列，按英文补写)\nnon_diegetic_music: N/A",
-            "en": "Squish"
+            "zh": "一双手从画面外伸入，轻轻按压揉捏{subject}，{subject}像软胶面团一样被压扁、变形，松手后Q弹回弹，主体外观保持不变，固定特写镜头，柔光，写实",
+            "en": "A pair of hands enters the frame and squeezes {subject}, which squishes and deforms like soft dough, then bounces back when released; appearance preserved, static close-up, soft light, photorealistic"
           }
         },
         "vidu": {
@@ -1243,8 +1250,8 @@
             "audio": true
           },
           "fallback_prompt": {
-            "zh": "一双手从画面外伸入，轻轻按压揉捏{subject}，{subject}像软胶面团一样被压扁、变形，松手后Q弹回弹，主体外观保持不变，固定特写镜头，柔光，写实。环境音：Q弹按压音效；无对白，无字幕。",
-            "en": "Squish"
+            "zh": "一双手从画面外伸入，轻轻按压揉捏{subject}，{subject}像软胶面团一样被压扁、变形，松手后Q弹回弹，主体外观保持不变，固定特写镜头，柔光，写实",
+            "en": "A pair of hands enters the frame and squeezes {subject}, which squishes and deforms like soft dough, then bounces back when released; appearance preserved, static close-up, soft light, photorealistic"
           }
         },
         "wan": {
@@ -1255,8 +1262,8 @@
             "aspect_ratio": "9:16"
           },
           "fallback_prompt": {
-            "zh": "一双手从画面外伸入，轻轻按压揉捏{subject}，{subject}像软胶面团一样被压扁、变形，松手后Q弹回弹，主体外观保持不变，固定特写镜头，柔光，写实。音效：Q弹按压音效。生成单镜头。",
-            "en": "Squish"
+            "zh": "一双手从画面外伸入，轻轻按压揉捏{subject}，{subject}像软胶面团一样被压扁、变形，松手后Q弹回弹，主体外观保持不变，固定特写镜头，柔光，写实",
+            "en": "A pair of hands enters the frame and squeezes {subject}, which squishes and deforms like soft dough, then bounces back when released; appearance preserved, static close-up, soft light, photorealistic"
           }
         },
         "pixverse": {
@@ -1269,8 +1276,8 @@
             "template": "Squish It（拍我中文“捏捏”，V4枚举未见）；Mini Squeeze Toy"
           },
           "fallback_prompt": {
-            "zh": "A pair of hands enters the frame and squeezes {subject}, which squishes and deforms like soft dough, then bounces back when released; appearance preserved, static close-up, soft light, photorealistic.",
-            "en": "Squish"
+            "zh": "一双手从画面外伸入，轻轻按压揉捏{subject}，{subject}像软胶面团一样被压扁、变形，松手后Q弹回弹，主体外观保持不变，固定特写镜头，柔光，写实",
+            "en": "A pair of hands enters the frame and squeezes {subject}, which squishes and deforms like soft dough, then bounces back when released; appearance preserved, static close-up, soft light, photorealistic"
           }
         },
         "veo": {
@@ -1280,8 +1287,8 @@
             "aspect_ratio": "9:16"
           },
           "fallback_prompt": {
-            "zh": "A pair of hands enters the frame and squeezes {subject}, which squishes and deforms like soft dough, then bounces back when released; appearance preserved, static close-up, soft light, photorealistic. No subtitles.",
-            "en": "Squish"
+            "zh": "一双手从画面外伸入，轻轻按压揉捏{subject}，{subject}像软胶面团一样被压扁、变形，松手后Q弹回弹，主体外观保持不变，固定特写镜头，柔光，写实",
+            "en": "A pair of hands enters the frame and squeezes {subject}, which squishes and deforms like soft dough, then bounces back when released; appearance preserved, static close-up, soft light, photorealistic"
           }
         },
         "runway": {
@@ -1291,8 +1298,8 @@
             "ratio": "720:1280"
           },
           "fallback_prompt": {
-            "zh": "A pair of hands enters the frame and squeezes {subject}, which squishes and deforms like soft dough, then bounces back when released; appearance preserved, static close-up, soft light, photorealistic.",
-            "en": "Squish"
+            "zh": "一双手从画面外伸入，轻轻按压揉捏{subject}，{subject}像软胶面团一样被压扁、变形，松手后Q弹回弹，主体外观保持不变，固定特写镜头，柔光，写实",
+            "en": "A pair of hands enters the frame and squeezes {subject}, which squishes and deforms like soft dough, then bounces back when released; appearance preserved, static close-up, soft light, photorealistic"
           }
         },
         "luma": {
@@ -1302,8 +1309,8 @@
             "aspect_ratio": "9:16"
           },
           "fallback_prompt": {
-            "zh": "A pair of hands enters the frame and squeezes {subject}, which squishes and deforms like soft dough, then bounces back when released; appearance preserved, static close-up, soft light, photorealistic.",
-            "en": "Squish"
+            "zh": "一双手从画面外伸入，轻轻按压揉捏{subject}，{subject}像软胶面团一样被压扁、变形，松手后Q弹回弹，主体外观保持不变，固定特写镜头，柔光，写实",
+            "en": "A pair of hands enters the frame and squeezes {subject}, which squishes and deforms like soft dough, then bounces back when released; appearance preserved, static close-up, soft light, photorealistic"
           }
         },
         "pika": {
@@ -1314,8 +1321,15 @@
             "aspect_ratio": "9:16"
           },
           "fallback_prompt": {
-            "zh": "A pair of hands enters the frame and squeezes {subject}, which squishes and deforms like soft dough, then bounces back when released; appearance preserved, static close-up, soft light, photorealistic.\nNo subtitles. No other text.",
-            "en": "Squish"
+            "zh": "一双手从画面外伸入，轻轻按压揉捏{subject}，{subject}像软胶面团一样被压扁、变形，松手后Q弹回弹，主体外观保持不变，固定特写镜头，柔光，写实",
+            "en": "A pair of hands enters the frame and squeezes {subject}, which squishes and deforms like soft dough, then bounces back when released; appearance preserved, static close-up, soft light, photorealistic"
+          }
+        },
+        "default": {
+          "mode": "prompt",
+          "fallback_prompt": {
+            "zh": "一双手从画面外伸入，轻轻按压揉捏{subject}，{subject}像软胶面团一样被压扁、变形，松手后Q弹回弹，主体外观保持不变，固定特写镜头，柔光，写实",
+            "en": "A pair of hands enters the frame and squeezes {subject}, which squishes and deforms like soft dough, then bounces back when released; appearance preserved, static close-up, soft light, photorealistic"
           }
         }
       },

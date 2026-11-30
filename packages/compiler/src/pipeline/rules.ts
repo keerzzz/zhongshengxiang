@@ -1,5 +1,5 @@
 import { isMetaAnnotationText } from "@zsx/lexicon";
-import type { CanonicalReference, CanonicalSegment, DialogueLine, Element } from "@zsx/spec";
+import type { CanonicalReference, CanonicalSegment, DialogueLine, Element, Recipe } from "@zsx/spec";
 import type {
   CameraSpeedLevel,
   CompileWarning,
@@ -880,6 +880,54 @@ function classifyElementSlot(el: Element): ElementSlotKey {
   return "other";
 }
 
+/**
+ * Resolves a recipe's clean `fallback_prompt` for `(model, lang)` with R4/R11 rewrites.
+ */
+export function resolveRecipeFallbackPrompt(
+  recipe: Recipe,
+  model: TargetModelId,
+  lang: PromptLanguage,
+  warnings: CompileWarning[],
+  msgLang: PromptLanguage = lang,
+): string | null {
+  const templates = recipe.native_templates;
+  if (!templates) {
+    return null;
+  }
+
+  const orderedEntries = [
+    templates[model],
+    templates["default"],
+    ...Object.values(templates),
+  ];
+
+  const titleText = recipe.name[lang].trim();
+  const candidates: string[] = [];
+  for (const entry of orderedEntries) {
+    if (!entry || typeof entry !== "object" || !entry.fallback_prompt) {
+      continue;
+    }
+    const text = entry.fallback_prompt[lang]?.trim();
+    if (text) {
+      candidates.push(text);
+    }
+  }
+
+  if (candidates.length === 0) {
+    return null;
+  }
+
+  const richer = candidates.find((text) => text !== titleText);
+  let chosen = richer ?? candidates[0] ?? "";
+  if (!chosen) {
+    return null;
+  }
+
+  chosen = applyR4IpStyleRewrite(chosen, lang, warnings, msgLang);
+  chosen = applyR11AbstractReplacement(chosen, lang, warnings, msgLang);
+  return chosen.trim() || null;
+}
+
 export function collectNormalizedSlots(
   ctx: RoutedContext,
   lang: PromptLanguage,
@@ -962,6 +1010,66 @@ export function collectNormalizedSlots(
     if (phrase) {
       slots[slotKey].push(phrase);
     }
+  }
+
+  const initialSubjects = [...slots.subject];
+  let consumedSubject = false;
+  const recipeActionPrompts: string[] = [];
+  for (const recipe of ctx.recipes) {
+    const rawRecipePrompt = resolveRecipeFallbackPrompt(
+      recipe,
+      ctx.model,
+      lang,
+      warnings,
+      msgLang,
+    );
+    if (!rawRecipePrompt) {
+      continue;
+    }
+
+    let expanded = rawRecipePrompt;
+    const hasSubject2 = /\{subject2\}/i.test(expanded);
+    const hasSubject = /\{subject\}/i.test(expanded);
+
+    if (hasSubject || hasSubject2) {
+      if (hasSubject2) {
+        const primarySubject =
+          initialSubjects.length > 0
+            ? initialSubjects[0]!
+            : lang === "zh"
+              ? "画面中的主体"
+              : "the subject";
+        const secondarySubject =
+          initialSubjects.length > 1
+            ? initialSubjects.slice(1).join(lang === "zh" ? "、" : ", ")
+            : lang === "zh"
+              ? "另一位主体"
+              : "the second subject";
+        expanded = expanded
+          .replace(/\{subject\}/gi, primarySubject)
+          .replace(/\{subject2\}/gi, secondarySubject);
+      } else {
+        const subjectText =
+          initialSubjects.length > 0
+            ? initialSubjects.join(lang === "zh" ? "、" : ", ")
+            : lang === "zh"
+              ? "画面中的主体"
+              : "the subject";
+        expanded = expanded.replace(/\{subject\}/gi, subjectText);
+      }
+      if (initialSubjects.length > 0) {
+        consumedSubject = true;
+      }
+    }
+
+    recipeActionPrompts.push(expanded);
+  }
+
+  if (consumedSubject) {
+    slots.subject.length = 0;
+  }
+  if (recipeActionPrompts.length > 0) {
+    slots.action.unshift(...recipeActionPrompts);
   }
 
   const rawDialogue = ctx.input.canonicalOverrides?.dialogue ?? [];
