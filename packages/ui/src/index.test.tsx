@@ -3,13 +3,26 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   Badge,
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
   Button,
   COLOR_SCHEME_STORAGE_KEY,
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
   DimensionBadge,
   ElementCard,
   GuardrailBadge,
   Input,
   NativeDialog,
+  Popover,
+  PopoverAnchor,
+  PopoverContent,
+  PopoverTrigger,
   Select,
   SelectContent,
   SelectGroup,
@@ -445,5 +458,93 @@ describe("@zsx/ui components", () => {
     );
 
     expect(screen.getByRole("tooltip").textContent).toContain("Model constraint hint");
+  });
+
+  it("renders Collapsible and toggles content visibility on trigger click", () => {
+    const onOpenChange = vi.fn();
+
+    render(
+      <Collapsible defaultOpen={false} onOpenChange={onOpenChange}>
+        <CollapsibleTrigger data-testid="collapsible-trigger">Toggle Section</CollapsibleTrigger>
+        <CollapsibleContent>Advanced camera settings</CollapsibleContent>
+      </Collapsible>,
+    );
+
+    const trigger = screen.getByTestId("collapsible-trigger");
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("Advanced camera settings")).toBeNull();
+
+    fireEvent.click(trigger);
+    expect(onOpenChange).toHaveBeenCalledWith(true);
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("Advanced camera settings")).toBeTruthy();
+
+    fireEvent.click(trigger);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("Advanced camera settings")).toBeNull();
+  });
+
+  it("renders Popover with portal content and handles trigger toggle", () => {
+    const onOpenChange = vi.fn();
+
+    render(
+      <Popover onOpenChange={onOpenChange}>
+        <PopoverAnchor>
+          <span>Anchor target</span>
+        </PopoverAnchor>
+        <PopoverTrigger asChild>
+          <Button variant="outline" size="sm">
+            Open Filters
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent data-testid="popover-content">Filter options</PopoverContent>
+      </Popover>,
+    );
+
+    expect(screen.queryByTestId("popover-content")).toBeNull();
+
+    const trigger = screen.getByRole("button", { name: "Open Filters" });
+    fireEvent.click(trigger);
+
+    expect(onOpenChange).toHaveBeenCalledWith(true);
+    const content = screen.getByTestId("popover-content");
+    expect(content.textContent).toBe("Filter options");
+    expect(content.getAttribute("data-align")).toBe("start");
+    expect(content.className).toContain("--zsx-bg-elevated");
+    expect(content.className).toContain("--zsx-border-strong");
+  });
+
+  it("renders Breadcrumb navigation landmark, interactive links, separators, and current page", () => {
+    const onNavigate = vi.fn();
+
+    render(
+      <Breadcrumb>
+        <BreadcrumbList>
+          <BreadcrumbItem>
+            <BreadcrumbLink onClick={onNavigate}>All Dimensions</BreadcrumbLink>
+          </BreadcrumbItem>
+          <BreadcrumbSeparator />
+          <BreadcrumbItem>
+            <BreadcrumbPage>Camera Movement</BreadcrumbPage>
+          </BreadcrumbItem>
+        </BreadcrumbList>
+      </Breadcrumb>,
+    );
+
+    const nav = screen.getByRole("navigation", { name: "breadcrumb" });
+    expect(nav).toBeTruthy();
+
+    const link = screen.getByRole("button", { name: "All Dimensions" });
+    expect(link.getAttribute("type")).toBe("button");
+    fireEvent.click(link);
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+
+    const currentPage = screen.getByText("Camera Movement");
+    expect(currentPage.getAttribute("aria-current")).toBe("page");
+
+    const separators = nav.querySelectorAll('li[role="presentation"]');
+    expect(separators).toHaveLength(1);
+    expect(separators[0]?.getAttribute("aria-hidden")).toBe("true");
   });
 });

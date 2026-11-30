@@ -21,8 +21,37 @@ export {
 } from "./components/ThemeToggle.js";
 
 export { Badge, badgeVariants, type BadgeProps } from "./components/primitives/Badge.js";
+export {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+  type BreadcrumbItemProps,
+  type BreadcrumbLinkProps,
+  type BreadcrumbListProps,
+  type BreadcrumbPageProps,
+  type BreadcrumbProps,
+  type BreadcrumbSeparatorProps,
+} from "./components/primitives/Breadcrumb.js";
 export { Button, buttonVariants, type ButtonProps } from "./components/primitives/Button.js";
+export {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+  type CollapsibleContentProps,
+  type CollapsibleProps,
+  type CollapsibleTriggerProps,
+} from "./components/primitives/Collapsible.js";
 export { Input, type InputProps } from "./components/primitives/Input.js";
+export {
+  Popover,
+  PopoverAnchor,
+  PopoverContent,
+  PopoverTrigger,
+  type PopoverContentProps,
+} from "./components/primitives/Popover.js";
 export {
   Select,
   SelectContent,
