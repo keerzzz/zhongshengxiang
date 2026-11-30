@@ -88,6 +88,7 @@ export interface StudioViewProps {
 }
 
 const ASPECT_RATIO_OPTIONS = ["16:9", "9:16", "1:1", "21:9", "4:3", "3:4", "adaptive"] as const;
+const STUDIO_ELEMENTS_PAGE_SIZE = 40;
 const INPUT_MODE_OPTIONS: readonly InputMode[] = [
   "t2v",
   "i2v",
@@ -423,6 +424,7 @@ export function StudioView({
   const [stageActorsByShot, setStageActorsByShot] = useState<Record<string, StageActor[]>>({});
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [elementSearch, setElementSearch] = useState("");
+  const [visibleElementCount, setVisibleElementCount] = useState(STUDIO_ELEMENTS_PAGE_SIZE);
   const [dropAlert, setDropAlert] = useState<CanvasGuardrailAlert | null>(null);
   const [durationWarnings, setDurationWarnings] = useState<CompileWarning[]>([]);
   const [saveToast, setSaveToast] = useState<string | null>(null);
@@ -527,16 +529,25 @@ export function StudioView({
     return registry.searchElements(query ? { text: query } : {});
   }, [elementSearch, registry]);
 
+  useEffect(() => {
+    setVisibleElementCount(STUDIO_ELEMENTS_PAGE_SIZE);
+  }, [elementSearch, registry]);
+
+  const visibleElements = useMemo(
+    () => filteredElements.slice(0, visibleElementCount),
+    [filteredElements, visibleElementCount],
+  );
+
   const dropVerdictByElement = useMemo(() => {
     const map = new Map<string, DropElementValidationResult>();
     if (!selectedShot) {
       return map;
     }
-    for (const el of filteredElements) {
+    for (const el of visibleElements) {
       map.set(el.id, validateDropElementOnShot(el.id, selectedShot, registry));
     }
     return map;
-  }, [filteredElements, registry, selectedShot]);
+  }, [registry, selectedShot, visibleElements]);
 
   const selectedShotModel = selectedShot ? resolveTargetModel(selectedShot) : "kling";
   const selectedShotHasRef = selectedShot
@@ -1319,7 +1330,7 @@ export function StudioView({
             )}
 
             <div className="zsx-scroll flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto p-2">
-              {filteredElements.map((el) => {
+              {visibleElements.map((el) => {
                 const verdict = dropVerdictByElement.get(el.id);
                 const isForbidden =
                   verdict !== undefined &&
@@ -1379,6 +1390,15 @@ export function StudioView({
                   </div>
                 );
               })}
+              {visibleElements.length < filteredElements.length && (
+                <button
+                  type="button"
+                  onClick={() => setVisibleElementCount((c) => c + STUDIO_ELEMENTS_PAGE_SIZE)}
+                  className="mt-1 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-2 py-1.5 text-[11px] font-medium text-[var(--zsx-text-primary)] hover:border-[var(--zsx-border-strong)]"
+                >
+                  {messages.loadMore} ({filteredElements.length - visibleElements.length})
+                </button>
+              )}
             </div>
           </aside>
         )}
@@ -1422,7 +1442,7 @@ export function StudioView({
             >
               {selectedShot ? (
                 <Stage3DViewport
-                  key={`${selectedShot.id}:${selectedShot.specs.aspect_ratio ?? "16:9"}`}
+                  key={selectedShot.id}
                   actors={stageActors}
                   cameraPath={activeCameraPath}
                   previewTimeSec={stagePreviewTimeSec}
@@ -1481,7 +1501,7 @@ export function StudioView({
               <div className="zsx-scroll min-h-0 overflow-y-auto">
                 {selectedShot ? (
                   <Stage3DViewport
-                    key={`${selectedShot.id}:${selectedShot.specs.aspect_ratio ?? "16:9"}`}
+                    key={selectedShot.id}
                     actors={stageActors}
                     cameraPath={activeCameraPath}
                     previewTimeSec={stagePreviewTimeSec}

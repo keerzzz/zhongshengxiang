@@ -76,4 +76,10 @@ data/raw/
 data/backup/
 data/generated/
 
+# === Playwright E2E Artifacts ===
+playwright-report/
+test-results/
+apps/web/playwright-report/
+apps/web/test-results/
+
 

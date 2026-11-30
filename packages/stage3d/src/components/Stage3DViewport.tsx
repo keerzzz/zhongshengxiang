@@ -355,6 +355,12 @@ export function Stage3DViewport({
   const [exporting, setExporting] = useState<boolean>(false);
   const [exportError, setExportError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (ASPECT_RATIO_DIMENSIONS[propAspectRatio]) {
+      setExportAspect(propAspectRatio);
+    }
+  }, [propAspectRatio]);
+
   // Sync inbound prop changes cleanly without clobbering user interactions unnecessarily
   useEffect(() => {
     if (propActors.length > 0) {
@@ -487,6 +493,7 @@ export function Stage3DViewport({
 
   return (
     <section
+      data-testid="stage3d-viewport"
       aria-label={locale === "zh" ? "3D 导演预演台" : "3D Director Stage"}
       className={cn(
         "flex flex-col gap-3 rounded-xl border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-3 text-[var(--zsx-text-primary)]",

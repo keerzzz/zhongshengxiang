@@ -1,0 +1,301 @@
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+import { expect, test, type Page } from "@playwright/test";
+
+function attachErrorCollector(page: Page): string[] {
+  const errors: string[] = [];
+  page.on("pageerror", (err) => {
+    errors.push(`pageerror: ${err.message}`);
+  });
+  return errors;
+}
+
+async function maybeCaptureScreenshot(page: Page, fileName: string): Promise<void> {
+  const outDir = process.env["ZSX_E2E_SCREENSHOT_DIR"]?.trim();
+  if (!outDir) {
+    return;
+  }
+  mkdirSync(outDir, { recursive: true });
+  await page.screenshot({
+    path: path.join(outDir, fileName),
+    fullPage: false,
+  });
+}
+
+test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
+  test("v0.1 library workbench: loads lexicon, compiles cat preset with zero D4 leakage, and copies real clipboard text", async ({
+    page,
+  }) => {
+    const pageErrors = attachErrorCollector(page);
+    await page.goto("/#/library");
+
+    // Wait for Vite dev middleware local lexicon merge or starter fallback badge
+    await expect(page.getByText(/本地全量词库|公开 Starter 词库/)).toBeVisible();
+    await expect(page.locator("#zsx-element-search")).toBeVisible();
+
+    // Apply "古镇雪夜橘猫" one-click preset
+    await page.getByRole("button", { name: /一键试用「古镇雪夜橘猫」/ }).click();
+
+    const promptBox = page.getByTestId("compiled-prompt");
+    const paramsBox = page.getByTestId("compiled-params");
+
+    await expect(promptBox).toContainText("橘猫");
+    const promptText = (await promptBox.textContent()) ?? "";
+    expect(promptText.length).toBeGreaterThan(20);
+    // Red Line #1: D4 spec metadata must NEVER leak into prompt text
+    expect(promptText).not.toContain("9:16");
+    expect(promptText).not.toContain("16:9");
+    expect(promptText).not.toContain("t2v");
+    expect(promptText).not.toContain("commercial");
+
+    const paramsJson = JSON.parse((await paramsBox.textContent()) ?? "{}") as {
+      model?: string;
+      settings?: { aspect_ratio?: string; duration?: number };
+    };
+    expect(paramsJson.model).toBe("kling-4.0");
+    expect(paramsJson.settings?.aspect_ratio).toBe("9:16");
+
+    // Real clipboard copy + Toast feedback
+    await page.getByRole("button", { name: /复制 Prompt/ }).click();
+    await expect(page.getByText(/已复制 Prompt/)).toBeVisible();
+    const clipboardText = await page.evaluate(() => navigator.clipboard.readText());
+    expect(clipboardText).toContain("橘猫");
+    expect(clipboardText).not.toContain("9:16");
+
+    await maybeCaptureScreenshot(page, "e2e-v01-workbench.png");
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("v0.1 cross-model Midjourney cli_flags, native <dialog>, Cmd+K launcher, and Ink/Paper theme toggle", async ({
+    page,
+  }) => {
+    const pageErrors = attachErrorCollector(page);
+    await page.goto("/#/library");
+
+    // Select Orange Cat element via search
+    const searchInput = page.locator("#zsx-element-search");
+    await searchInput.fill("D1.ROLE.ANIMAL.cat_orange");
+    const catCard = page.locator('[data-element-id="D1.ROLE.ANIMAL.cat_orange"]');
+    await expect(catCard).toBeVisible();
+    await catCard.locator("button[aria-pressed]").click();
+
+    // Open native <dialog> inspector and verify native modal properties without aria-modal hack
+    await catCard.getByRole("button", { name: /查看 D1\.ROLE\.ANIMAL\.cat_orange 详情/ }).click();
+    const dialog = page.locator("dialog[open]");
+    await expect(dialog).toBeVisible();
+    await expect(dialog).not.toHaveAttribute("role", "dialog");
+    await expect(dialog).not.toHaveAttribute("aria-modal", "true");
+    await expect(dialog.locator("h1")).toContainText("橘猫");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+
+    // Use Cmd/Ctrl+K quick command launcher to switch to Midjourney
+    await page.keyboard.press("Control+k");
+    const commandDialog = page.locator("dialog[open]");
+    await expect(commandDialog).toBeVisible();
+    await commandDialog.locator('input[type="search"], input[type="text"]').first().fill("midjourney");
+    await page.keyboard.press("Enter");
+    await expect(commandDialog).toBeHidden();
+
+    const paramsJson = JSON.parse((await page.getByTestId("compiled-params").textContent()) ?? "{}") as {
+      model?: string;
+      cli_flags_string?: string;
+    };
+    expect(paramsJson.model).toBe("midjourney-v7");
+    expect(paramsJson.cli_flags_string ?? "").toContain("--ar 16:9");
+
+    // Theme toggle updates <meta name="color-scheme"> and computed body background
+    const metaColorScheme = page.locator('meta[name="color-scheme"]');
+    const beforeBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    await page.getByRole("button", { name: /切换至|Switch to/ }).click();
+    const afterContent = await metaColorScheme.getAttribute("content");
+    expect(["light", "dark"]).toContain(afterContent);
+    const afterBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    expect(afterBg).not.toBe(beforeBg);
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("v0.1 recipe FORBID aria-disabled and blocked guardrail copy lock + one-click conflict resolution", async ({
+    page,
+  }) => {
+    const pageErrors = attachErrorCollector(page);
+    await page.goto("/#/library");
+    await expect(page.getByText(/本地全量词库|公开 Starter 词库/)).toBeVisible();
+
+    // Activate RCP.009 ("捏捏", which FORBIDs "orbit" & FORCE_LOCKs i2v) via Cmd+K
+    await page.keyboard.press("Control+k");
+    const cmdDialog = page.locator("dialog[open]");
+    await expect(cmdDialog).toBeVisible();
+    await cmdDialog.locator('input[type="search"], input[type="text"]').first().fill("RCP.009");
+    await page.keyboard.press("Enter");
+
+    // D4 input_mode must reflect FORCE_LOCK
+    const modeSelect = page.locator("#zsx-d4-mode");
+    await expect(modeSelect).toBeDisabled();
+    await expect(modeSelect).toHaveValue("i2v");
+
+    // Search for an orbit element and assert FORBID dimming + aria-disabled="true"
+    const searchInput = page.locator("#zsx-element-search");
+    await searchInput.fill("360");
+    const orbitCard = page.locator('[data-element-id="D3.MOVE.ORBIT.orbit_360"], [data-element-id="D3.MOVE.ORBIT.360"]').first();
+    await expect(orbitCard).toBeVisible();
+    await expect(orbitCard).toHaveAttribute("data-forbidden", "true");
+    await expect(orbitCard.locator("button[aria-pressed]")).toHaveAttribute("aria-disabled", "true");
+
+    // Select noon_hard + cool_moonlight to trigger real compiler `blocked` guardrail
+    await searchInput.fill("D3.LIGHT.SUN.noon_hard");
+    await page.locator('[data-element-id="D3.LIGHT.SUN.noon_hard"] button[aria-pressed]').click();
+    await searchInput.fill("D3.LIGHT.NIGHT.cool_moonlight");
+    await page.locator('[data-element-id="D3.LIGHT.NIGHT.cool_moonlight"] button[aria-pressed]').click();
+
+    await expect(page.locator('[data-compiler-blocked="true"]')).toBeVisible();
+    await expect(page.getByRole("button", { name: /复制 Prompt/ })).toBeDisabled();
+    await expect(page.getByRole("button", { name: /复制 Params/ })).toBeDisabled();
+    await expect(page.getByRole("button", { name: /复制完整 JSON/ })).toBeDisabled();
+
+    // One-click resolve conflict restores copy buttons
+    await page.getByRole("button", { name: /一键解除冲突/ }).click();
+    await expect(page.locator('[data-compiler-blocked="true"]')).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /复制 Params/ })).toBeEnabled();
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("v0.2 storyboard studio: React Flow canvas, timeline 12s->Veo 8s clamping, and IndexedDB persistence across reload", async ({
+    page,
+  }) => {
+    const pageErrors = attachErrorCollector(page);
+    await page.goto("/#/library");
+
+    // Switch to Studio view via top bar capsule
+    await page.getByTestId("view-tab-studio").click();
+    await expect(page.getByTestId("studio-view")).toBeVisible();
+    await expect(page.getByTestId("storyboard-canvas")).toBeVisible();
+    await expect(page.getByTestId("shot-node-shot-1")).toBeVisible();
+
+    // Expand timeline and grow shot-1 from 5s -> 12s on kling
+    await page.getByTestId("timeline-expand-toggle").click();
+    await expect(page.getByTestId("timeline-expanded-panel")).toBeVisible();
+    const incBtn = page.getByTestId("resize-inc-shot-1");
+    for (let i = 0; i < 7; i += 1) {
+      await incBtn.click();
+    }
+    await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText("12s");
+
+    // Switch shot-1 model to veo -> automatically clamped to 8s + R8_DURATION_CLAMPED warning
+    await page.locator('#zsx-studio, [data-testid="studio-inspector"] button[data-model-id="veo"]').first().click();
+    await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText("8s");
+    await expect(page.getByTestId("timeline-clip-shot-1")).toContainText("8s");
+    await expect(page.getByTestId("studio-inspector")).toContainText("R8_DURATION_CLAMPED");
+
+    // Verify prompt contains zero duration / aspect ratio specs
+    const promptText = (await page.getByTestId("compiled-prompt").textContent()) ?? "";
+    expect(promptText.length).toBeGreaterThan(10);
+    expect(promptText).not.toContain("8s");
+    expect(promptText).not.toContain("9:16");
+
+    await maybeCaptureScreenshot(page, "e2e-v02-studio.png");
+
+    // Save project to real browser IndexedDB and verify persistence after reading IDB directly
+    await page.getByTestId("studio-save-project-btn").click();
+    await expect(page.getByTestId("studio-save-toast")).toBeVisible();
+
+    const savedInBrowser = await page.evaluate(async () => {
+      return new Promise<{ id?: string; shot1Model?: string; shot1Duration?: number }>((resolve) => {
+        const req = indexedDB.open("zsx-projects-v1", 1);
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction("projects", "readonly");
+          const getReq = tx.objectStore("projects").get("proj-cat-snow-night");
+          getReq.onsuccess = () => {
+            const proj = getReq.result as {
+              id?: string;
+              shots?: Array<{ targetModel?: string; durationSec?: number }>;
+            } | undefined;
+            db.close();
+            resolve({
+              id: proj?.id,
+              shot1Model: proj?.shots?.[0]?.targetModel,
+              shot1Duration: proj?.shots?.[0]?.durationSec,
+            });
+          };
+          getReq.onerror = () => {
+            db.close();
+            resolve({});
+          };
+        };
+        req.onerror = () => resolve({});
+      });
+    });
+
+    expect(savedInBrowser.id).toBe("proj-cat-snow-night");
+    expect(savedInBrowser.shot1Model).toBe("veo");
+    expect(savedInBrowser.shot1Duration).toBe(8);
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("v0.3 3D director stage: WebGL/Stage3D mount, orbit preset -> D3 element sync, real PNG control pack dimensions, and 2D+3D split", async ({
+    page,
+  }) => {
+    const pageErrors = attachErrorCollector(page);
+    await page.goto("/#/studio");
+    await expect(page.getByTestId("studio-view")).toBeVisible();
+
+    // Switch to 3D director stage
+    await page.getByTestId("studio-mode-stage3d").click();
+    await expect(page.getByTestId("studio-stage3d-pane")).toBeVisible();
+
+    // Verify camera analysis HUD recognizes initial push_in preset
+    const hud = page.getByTestId("camera-analysis-hud");
+    await expect(hud).toContainText("D3.MOVE.DOLLY.push_in");
+
+    // Switch to "orbit_left" preset and apply to shot
+    await page.locator('button[data-preset-id="orbit_left"]').click();
+    await expect(hud).toContainText("D3.MOVE.ORBIT.arc_left");
+    await page.getByRole("button", { name: "应用运镜到镜头" }).click();
+
+    await expect(page.getByTestId("studio-camera-sync-toast")).toContainText("D3.MOVE.ORBIT.arc_left");
+    await expect(page.getByTestId("compiled-prompt")).toContainText("左弧");
+
+    // Export control pack at 9:16 (720x1280) and inspect real rendered <img> natural dimensions
+    await page.getByRole("button", { name: "导出控制包" }).click();
+    const preview = page.getByTestId("control-pack-preview");
+    await expect(preview).toBeVisible();
+    await expect(preview).toContainText("720×1280");
+
+    const imgs9x16 = preview.locator("img");
+    await expect(imgs9x16).toHaveCount(4);
+    for (let i = 0; i < 4; i += 1) {
+      const dims = await imgs9x16.nth(i).evaluate((img) => {
+        const el = img as HTMLImageElement;
+        return { w: el.naturalWidth, h: el.naturalHeight, srcPrefix: el.src.slice(0, 22) };
+      });
+      expect(dims.w).toBe(720);
+      expect(dims.h).toBe(1280);
+      expect(dims.srcPrefix.startsWith("data:image/")).toBe(true);
+    }
+
+    // Switch shot-1 D4 aspect ratio to 16:9 -> control pack updates to 1280x720 with zero D4 leakage in prompt
+    await page.getByTestId("studio-d4-aspect").selectOption("16:9");
+    await page.getByRole("button", { name: "导出控制包" }).click();
+    await expect(preview).toContainText("1280×720");
+
+    const promptText = (await page.getByTestId("compiled-prompt").textContent()) ?? "";
+    expect(promptText).not.toContain("16:9");
+    expect(promptText).not.toContain("9:16");
+    expect(promptText).not.toContain("1280");
+    expect(promptText).not.toContain("720");
+
+    await maybeCaptureScreenshot(page, "e2e-v03-stage3d.png");
+
+    // Verify 2D+3D split mode renders both canvas and stage3d simultaneously
+    await page.getByTestId("studio-mode-split").click();
+    await expect(page.getByTestId("studio-split-pane")).toBeVisible();
+    await expect(page.getByTestId("storyboard-canvas")).toBeVisible();
+    await expect(page.getByTestId("stage3d-viewport")).toBeVisible();
+
+    expect(pageErrors).toEqual([]);
+  });
+});

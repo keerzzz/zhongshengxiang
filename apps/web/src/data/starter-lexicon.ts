@@ -966,6 +966,84 @@ function isRecord(val: unknown): val is Record<string, unknown> {
   return typeof val === "object" && val !== null && !Array.isArray(val);
 }
 
+function collectUsedKeys(
+  items: ReadonlyArray<{ readonly id: string; readonly alias_ids?: readonly string[] | undefined }>,
+): Set<string> {
+  const keys = new Set<string>();
+  for (const item of items) {
+    keys.add(item.id);
+    if (item.alias_ids) {
+      for (const alias of item.alias_ids) {
+        keys.add(alias);
+      }
+    }
+  }
+  return keys;
+}
+
+/**
+ * Merges a loaded local lexicon bundle with missing starter demo elements, specs,
+ * recipes, and image model profiles while preserving global ID and alias uniqueness.
+ */
+export function mergeLocalWithStarterBundle(local: LexiconBundleInput): LexiconBundleInput {
+  const usedIds = new Set<string>([
+    ...collectUsedKeys(local.elements),
+    ...collectUsedKeys(local.specs),
+    ...collectUsedKeys(local.recipes),
+  ]);
+
+  const filterAliases = <T extends { readonly id: string; readonly alias_ids?: readonly string[] | undefined }>(
+    item: T,
+  ): T => {
+    if (!item.alias_ids) {
+      return item;
+    }
+    const cleanAliases = item.alias_ids.filter((a) => !usedIds.has(a) && a !== item.id);
+    for (const a of cleanAliases) {
+      usedIds.add(a);
+    }
+    return {
+      ...item,
+      alias_ids: cleanAliases,
+    };
+  };
+
+  const mergedElements = [...local.elements];
+  for (const el of STARTER_ELEMENTS) {
+    if (!usedIds.has(el.id)) {
+      usedIds.add(el.id);
+      mergedElements.push(filterAliases(el));
+    }
+  }
+
+  const mergedSpecs = [...local.specs];
+  for (const sp of STARTER_SPECS) {
+    if (!usedIds.has(sp.id)) {
+      usedIds.add(sp.id);
+      mergedSpecs.push(filterAliases(sp));
+    }
+  }
+
+  const mergedRecipes = [...local.recipes];
+  const mergedElIds = new Set(mergedElements.map((e) => e.id));
+  for (const rcp of STARTER_RECIPES) {
+    if (!usedIds.has(rcp.id)) {
+      const refs = Array.isArray(rcp.elements) ? rcp.elements : [];
+      if (refs.every((refId) => mergedElIds.has(refId))) {
+        usedIds.add(rcp.id);
+        mergedRecipes.push(filterAliases(rcp));
+      }
+    }
+  }
+
+  return {
+    elements: mergedElements,
+    specs: mergedSpecs,
+    recipes: mergedRecipes,
+    models: mergeMissingImageModels(local.models),
+  };
+}
+
 /**
  * Validates an external JSON lexicon bundle (local dev middleware or user-uploaded file)
  * against `@zsx/spec` & `validateLexiconIntegrity`.
@@ -1039,7 +1117,12 @@ export async function loadWebLexicon(): Promise<LoadedWebLexicon> {
     if (!parsed.ok) {
       return { bundle: STARTER_LEXICON_BUNDLE, source: "starter" };
     }
-    return { bundle: parsed.bundle, source: "local" };
+    const merged = mergeLocalWithStarterBundle(parsed.bundle);
+    const recheck = validateLexiconIntegrity(merged);
+    return {
+      bundle: recheck.valid ? merged : parsed.bundle,
+      source: "local",
+    };
   } catch {
     return { bundle: STARTER_LEXICON_BUNDLE, source: "starter" };
   }
