@@ -2,10 +2,13 @@
   "name": "@zsx/mcp",
   "version": "0.1.0",
   "private": true,
-  "description": "ZhongShengXiang MCP Server (skeleton)",
+  "description": "ZhongShengXiang MCP Server exposing search, compile, recipe and model tools",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "bin": {
+    "zsx-mcp": "./dist/cli.js"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -13,15 +16,21 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node -e \"import('node:fs').then(fs => fs.chmodSync('dist/cli.js', 0o755))\"",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "lint": "oxlint src"
+    "lint": "oxlint src",
+    "start": "node ./dist/cli.js"
   },
   "dependencies": {
-    "@zsx/spec": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.27.1",
+    "@zsx/compiler": "workspace:*",
     "@zsx/lexicon": "workspace:*",
-    "@zsx/compiler": "workspace:*"
+    "@zsx/spec": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0"
   },
   "license": "Apache-2.0"
 }
