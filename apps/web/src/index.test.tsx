@@ -1447,4 +1447,77 @@ describe("@zsx/web Stage 3 cardinality, /settings, interactive AssetDetailDialog
     };
     expect(parsedParams.model).toBe("seedance-2.0");
   });
+
+  it("renders recipe native_templates.fallback_prompt in compiled-prompt with {subject} substituted and in AssetDetailDialog bilingual preview", () => {
+    const venomRecipe: Recipe = {
+      id: "RCP.027",
+      layer: "recipe",
+      dimension: "RCP",
+      field: "R.04",
+      path: ["配方层", "04 变身变装", "毒液变身"],
+      name: { zh: "毒液变身", en: "Venom Transformation" },
+      prompt_injection_allowed: false,
+      tier: "extended",
+      lifecycle: "active",
+      version: "0.1.0",
+      elements: { framing: ["D3.SHOT.STD.close_up"] },
+      native_templates: {
+        kling: {
+          mode: "native_template+prompt",
+          template_name: "黑蜘蛛 / venomous_spider",
+          params: { duration: 5, aspect_ratio: "9:16" },
+          fallback_prompt: {
+            zh: "{subject}身上突然涌出黑色油亮的黏液，迅速包裹全身变成毒液式的共生体怪物",
+            en: "Glossy black ooze erupts from {subject} and rapidly engulfs the body, transforming it into a Venom-like symbiote monster",
+          },
+        },
+        default: {
+          mode: "prompt",
+          fallback_prompt: {
+            zh: "{subject}身上突然涌出黑色油亮的黏液，迅速包裹全身变成毒液式的共生体怪物",
+            en: "Glossy black ooze erupts from {subject} and rapidly engulfs the body, transforming it into a Venom-like symbiote monster",
+          },
+        },
+      },
+    };
+
+    const customBundle: LexiconBundleInput = {
+      ...STARTER_LEXICON_BUNDLE,
+      recipes: [...STARTER_LEXICON_BUNDLE.recipes, venomRecipe],
+    };
+
+    render(
+      <Workbench
+        skipAutoFetch
+        initialBundle={customBundle}
+        initialSelectedElementIds={["D1.ROLE.ANIMAL.cat_orange"]}
+      />,
+    );
+
+    // Switch to RCP tab and select RCP.027
+    fireEvent.click(screen.getByTestId("dim-tab-RCP"));
+    const rcpCard = document.querySelector('[data-recipe-id="RCP.027"]') as HTMLElement;
+    expect(rcpCard).toBeTruthy();
+    fireEvent.click(rcpCard.querySelector("button[aria-pressed]") as HTMLButtonElement);
+
+    // Compiled prompt renders the actual recipe prompt with {subject} substituted cleanly
+    const compiled = screen.getByTestId("compiled-prompt").textContent ?? "";
+    expect(compiled).toContain("一只戴着红色针织围巾的橘猫，毛发蓬松清晰身上突然涌出黑色油亮的黏液");
+    expect(compiled).not.toContain("{subject}");
+    expect(compiled).not.toContain("9:16");
+
+    // Inspect RCP.027 in AssetDetailDialog -> bilingual standard prompt + live 16-model comparator render clean fallback_prompt
+    fireEvent.click(
+      within(rcpCard).getByRole("button", { name: /查看 RCP\.027 详情/ }),
+    );
+    expect(screen.getByTestId("detail-prompt-zh-text").textContent).toBe(
+      "{subject}身上突然涌出黑色油亮的黏液，迅速包裹全身变成毒液式的共生体怪物",
+    );
+    expect(screen.getByTestId("detail-prompt-en-text").textContent).toBe(
+      "Glossy black ooze erupts from {subject} and rapidly engulfs the body, transforming it into a Venom-like symbiote monster",
+    );
+    const previewBox = screen.getByTestId("detail-model-preview");
+    expect(previewBox.textContent).toContain("画面中的主体身上突然涌出黑色油亮的黏液");
+    expect(previewBox.textContent).not.toContain("{subject}");
+  });
 });

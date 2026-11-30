@@ -7,6 +7,10 @@
 ## [Unreleased]
 
 ### Fixed
+- 修复配方核心双语提示词构建与编译展开（`@zsx/lexicon` + `@zsx/compiler` + `scripts/validate-data.mjs` + `apps/web`）：
+  - `@zsx/lexicon` + `scripts/validate-data.mjs`：新增 `sanitizeRecipePromptText` 清洗 `recipes.csv` / `recipes_permodel_long.csv` 中的 `[整体设定]` / `5秒，9:16竖屏` / `overall_soundscape: (见声音列...)` 等 D4 与备注文本，写入纯净双语 `fallback_prompt.{zh,en}` 与 `"default"` 后备条目并在 `validate-data.mjs` 加入配方 D4 泄漏及备注校验（12/12 单测通过）；
+  - `@zsx/compiler`：新增 `resolveRecipeFallbackPrompt` 并在 `collectNormalizedSlots` 展开激活配方的核心提示词、将 `{subject}` 自动替换为已选主体（或默认「画面中的主体」/`the subject`）且执行 R4/R11 净化（如 `RCP.027`「毒液变身」跨 16 模型稳定输出共生体变身文案；34/34 单测通过）；
+  - `apps/web`：`AssetDetailDialog.tsx` 为配方补充双语标准提示词展示并同步 16 模型实时对比预览（27/27 单测与 10/10 Playwright 端到端通过）。
 - 修复 `@zsx/compiler` 多版本 `params.model` 拼接遗漏：`kling.ts` 非 4.0 分支补充 `kling-` 前缀输出 `kling-3.0`，`veo.ts` 改为按 `ctx.modelVersion` 输出 `veo-3.0-generate-001` / `veo-3.1-generate-001`（补充多版本回归单测，30/30 通过）。
 - 修复 `@zsx/lexicon` 与 `@zsx/compiler` 词库覆写污染及英文告警直出问题：
   - `@zsx/lexicon` + `scripts/validate-data.mjs`：在 `merge.ts` 新增 `isMetaAnnotationText` 清洗规则（移除调研备注、`camera_control ... or prompt`、`…` 占位符等元文本污染，使全库 4,351 条词条 37,959 条模型覆写 0 污染并重建本地 `data/generated/`，同时清洗公开 `sample-lexicon.json` 对应样例并在 `validate-data.mjs` 增加 `[POLLUTED_OVERRIDE]` 确定性拦截）；

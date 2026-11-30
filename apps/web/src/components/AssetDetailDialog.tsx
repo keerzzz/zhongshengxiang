@@ -74,6 +74,55 @@ function extractRecipeElementIds(recipe: Recipe): string[] {
   return collected;
 }
 
+function resolveRecipeBilingualPrompt(
+  recipe: Recipe,
+  model: TargetModelId,
+): { readonly zh: string; readonly en: string } | null {
+  const templates = recipe.native_templates;
+  if (!templates) {
+    return null;
+  }
+  const candidates = [templates[model], templates["default"], ...Object.values(templates)];
+  let bestZh = "";
+  let bestEn = "";
+  for (const entry of candidates) {
+    if (!entry || typeof entry !== "object" || !entry.fallback_prompt) {
+      continue;
+    }
+    const zh = entry.fallback_prompt.zh.trim();
+    const en = entry.fallback_prompt.en.trim();
+    if (!bestZh && zh && zh !== recipe.name.zh.trim()) {
+      bestZh = zh;
+    }
+    if (!bestEn && en && en !== recipe.name.en.trim()) {
+      bestEn = en;
+    }
+    if (bestZh && bestEn) {
+      break;
+    }
+  }
+  if (!bestZh || !bestEn) {
+    for (const entry of candidates) {
+      if (!entry || typeof entry !== "object" || !entry.fallback_prompt) {
+        continue;
+      }
+      if (!bestZh && entry.fallback_prompt.zh.trim()) {
+        bestZh = entry.fallback_prompt.zh.trim();
+      }
+      if (!bestEn && entry.fallback_prompt.en.trim()) {
+        bestEn = entry.fallback_prompt.en.trim();
+      }
+    }
+  }
+  if (!bestZh && !bestEn) {
+    return null;
+  }
+  return {
+    zh: bestZh || recipe.name.zh,
+    en: bestEn || recipe.name.en,
+  };
+}
+
 /**
  * Interactive native `<dialog>` asset inspector with 16-model live compilation comparator,
  * bilingual prompt copy controls, recipe constituent navigation,
@@ -235,6 +284,16 @@ export function AssetDetailDialog({
     [target],
   );
 
+  const bilingualPrompt = useMemo(() => {
+    if (!target) {
+      return null;
+    }
+    if (target.kind === "element") {
+      return target.asset.prompt;
+    }
+    return resolveRecipeBilingualPrompt(target.asset, previewModel);
+  }, [previewModel, target]);
+
   const hasAliasIds = Boolean(asset?.alias_ids && asset.alias_ids.length > 0);
   const hasOverrides = Boolean(asset?.overrides && Object.keys(asset.overrides).length > 0);
   const hasApiBindings = Boolean(
@@ -358,9 +417,9 @@ export function AssetDetailDialog({
             </div>
           )}
 
-          {/* Bilingual Standard Prompts (Element) */}
-          {target.kind === "element" && (
-            <section className="flex flex-col gap-2">
+          {/* Bilingual Standard Prompts (Element & Recipe fallback_prompt) */}
+          {bilingualPrompt && (
+            <section data-testid="detail-bilingual-prompt" className="flex flex-col gap-2">
               <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--zsx-text-secondary)]">
                 {t("detailBilingualPrompt")}
               </h2>
@@ -376,7 +435,7 @@ export function AssetDetailDialog({
                         size="xs"
                         data-testid="detail-copy-zh-btn"
                         aria-label={`${t("detailCopyPromptBtn")} ${t("detailPromptZh")}`}
-                        onClick={() => void copyText("zh", target.asset.prompt.zh)}
+                        onClick={() => void copyText("zh", bilingualPrompt.zh)}
                         className="h-6 px-1.5 text-[11px]"
                       >
                         {copiedKey === "zh" ? (
@@ -392,8 +451,11 @@ export function AssetDetailDialog({
                         </span>
                       </Button>
                     </div>
-                    <p className="text-xs leading-relaxed text-[var(--zsx-text-primary)]">
-                      {target.asset.prompt.zh}
+                    <p
+                      data-testid="detail-prompt-zh-text"
+                      className="text-xs leading-relaxed text-[var(--zsx-text-primary)]"
+                    >
+                      {bilingualPrompt.zh}
                     </p>
                   </div>
                 </div>
@@ -409,7 +471,7 @@ export function AssetDetailDialog({
                         size="xs"
                         data-testid="detail-copy-en-btn"
                         aria-label={`${t("detailCopyPromptBtn")} ${t("detailPromptEn")}`}
-                        onClick={() => void copyText("en", target.asset.prompt.en)}
+                        onClick={() => void copyText("en", bilingualPrompt.en)}
                         className="h-6 px-1.5 text-[11px]"
                       >
                         {copiedKey === "en" ? (
@@ -425,8 +487,11 @@ export function AssetDetailDialog({
                         </span>
                       </Button>
                     </div>
-                    <p className="text-xs leading-relaxed text-[var(--zsx-text-primary)]">
-                      {target.asset.prompt.en}
+                    <p
+                      data-testid="detail-prompt-en-text"
+                      className="text-xs leading-relaxed text-[var(--zsx-text-primary)]"
+                    >
+                      {bilingualPrompt.en}
                     </p>
                   </div>
                 </div>

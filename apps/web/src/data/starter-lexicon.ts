@@ -711,6 +711,15 @@ const STARTER_RECIPES: Recipe[] = [
       input_mode: "i2v",
       aspect_ratio: "9:16",
     },
+    native_templates: {
+      default: {
+        mode: "prompt",
+        fallback_prompt: {
+          zh: "{subject}与{subject2}从原地相互走近，张开双臂紧紧拥抱，一人轻拍对方后背，两人闭眼微笑，镜头缓慢推近，暖色柔光，写实质感，人物外貌与服装保持不变",
+          en: "{subject} and {subject2} step toward each other and share a tight, warm embrace, one gently patting the other's back, both smiling with eyes closed; slow push-in, warm soft light, photorealistic, faces and outfits unchanged",
+        },
+      },
+    },
   },
   {
     id: "RCP.009",
@@ -738,6 +747,15 @@ const STARTER_RECIPES: Recipe[] = [
     },
     specs: {
       input_mode: "i2v",
+    },
+    native_templates: {
+      default: {
+        mode: "prompt",
+        fallback_prompt: {
+          zh: "一双手从画面外伸入，轻轻按压揉捏{subject}，{subject}像软胶面团一样被压扁、变形，松手后Q弹回弹，主体外观保持不变，固定特写镜头，柔光，写实",
+          en: "A pair of hands enters the frame and squeezes {subject}, which squishes and deforms like soft dough, then bounces back when released; appearance preserved, static close-up, soft light, photorealistic",
+        },
+      },
     },
   },
   {
