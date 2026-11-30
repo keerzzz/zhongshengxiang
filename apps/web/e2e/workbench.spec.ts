@@ -27,7 +27,7 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     page,
   }) => {
     const pageErrors = attachErrorCollector(page);
-    await page.goto("/#/library");
+    await page.goto("/");
 
     // Wait for Vite dev middleware local lexicon merge or starter fallback badge
     await expect(page.getByText(/本地全量词库|公开 Starter 词库/)).toBeVisible();
@@ -70,7 +70,7 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     page,
   }) => {
     const pageErrors = attachErrorCollector(page);
-    await page.goto("/#/library");
+    await page.goto("/");
 
     // Select Orange Cat element via search
     const searchInput = page.locator("#zsx-element-search");
@@ -120,7 +120,7 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     page,
   }) => {
     const pageErrors = attachErrorCollector(page);
-    await page.goto("/#/library");
+    await page.goto("/");
     await expect(page.getByText(/本地全量词库|公开 Starter 词库/)).toBeVisible();
 
     // Activate RCP.009 ("捏捏", which FORBIDs "orbit" & FORCE_LOCKs i2v) via Cmd+K
@@ -166,7 +166,7 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     page,
   }) => {
     const pageErrors = attachErrorCollector(page);
-    await page.goto("/#/library");
+    await page.goto("/");
 
     // Switch to Studio view via top bar capsule
     await page.getByTestId("view-tab-studio").click();
@@ -240,11 +240,13 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     page,
   }) => {
     const pageErrors = attachErrorCollector(page);
-    await page.goto("/#/studio");
+    await page.goto("/studio");
     await expect(page.getByTestId("studio-view")).toBeVisible();
 
-    // Switch to 3D director stage
-    await page.getByTestId("studio-mode-stage3d").click();
+    // Switch to 3D director stage via unified left activity rail -> clean /stage3d path
+    await page.getByTestId("view-tab-stage3d").click();
+    expect(new URL(page.url()).pathname).toBe("/stage3d");
+    expect(new URL(page.url()).hash).toBe("");
     await expect(page.getByTestId("studio-stage3d-pane")).toBeVisible();
 
     // Verify camera analysis HUD recognizes initial push_in preset
@@ -303,7 +305,7 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     page,
   }) => {
     const pageErrors = attachErrorCollector(page);
-    await page.goto("/#/studio");
+    await page.goto("/studio");
 
     const linkedPanel = page.getByTestId("studio-linked-assets");
     await expect(linkedPanel).toBeVisible();
@@ -328,6 +330,46 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     await page.locator('[data-testid^="unlink-edge-edge:ref-img-"]').click();
     await page.locator('[data-testid="studio-inspector"] button[data-model-id="kling"]').click();
     await expect(page.getByTestId("compiled-prompt")).not.toContainText("@Image1");
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("unified left rail + clean History routing (/, /studio, /stage3d) and legacy #/studio cleanup", async ({
+    page,
+  }) => {
+    const pageErrors = attachErrorCollector(page);
+    await page.goto("/");
+
+    const rail = page.getByTestId("app-activity-rail");
+    await expect(rail).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe("/");
+    expect(new URL(page.url()).hash).toBe("");
+
+    // Navigate via left rail: / -> /studio -> /stage3d
+    await page.getByTestId("view-tab-studio").click();
+    expect(new URL(page.url()).pathname).toBe("/studio");
+    expect(new URL(page.url()).hash).toBe("");
+    await expect(page.getByTestId("storyboard-canvas")).toBeVisible();
+
+    await page.getByTestId("view-tab-stage3d").click();
+    expect(new URL(page.url()).pathname).toBe("/stage3d");
+    expect(new URL(page.url()).hash).toBe("");
+    await expect(page.getByTestId("studio-stage3d-pane")).toBeVisible();
+
+    // Browser Back/Forward works cleanly without #
+    await page.goBack();
+    expect(new URL(page.url()).pathname).toBe("/studio");
+    await expect(page.getByTestId("storyboard-canvas")).toBeVisible();
+
+    await page.goForward();
+    expect(new URL(page.url()).pathname).toBe("/stage3d");
+    await expect(page.getByTestId("studio-stage3d-pane")).toBeVisible();
+
+    // Legacy hash link /#/studio auto-cleans to /studio
+    await page.goto("/#/studio");
+    await expect(page.getByTestId("studio-view")).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe("/studio");
+    expect(new URL(page.url()).hash).toBe("");
 
     expect(pageErrors).toEqual([]);
   });

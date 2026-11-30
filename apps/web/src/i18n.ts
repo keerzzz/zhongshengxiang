@@ -105,6 +105,9 @@ export interface WebMessages {
   readonly studioLinkedAssetsEmpty: string;
   readonly studioQuickLinkRefBtn: string;
   readonly studioUnlinkAsset: string;
+  readonly railLibrary: string;
+  readonly railStudio: string;
+  readonly railStage3D: string;
 }
 
 export const WEB_MESSAGES: Record<Locale, WebMessages> = {
@@ -214,6 +217,9 @@ export const WEB_MESSAGES: Record<Locale, WebMessages> = {
     studioLinkedAssetsEmpty: "暂无连入此镜头的共享资产，可在画布拉线或右侧快捷连入参考图。",
     studioQuickLinkRefBtn: "+ 连入参考图卡",
     studioUnlinkAsset: "断开连线",
+    railLibrary: "词库",
+    railStudio: "分镜",
+    railStage3D: "3D",
   },
   "en-US": {
     brandTitle: "ZhongShengXiang",
@@ -322,5 +328,8 @@ export const WEB_MESSAGES: Record<Locale, WebMessages> = {
     studioLinkedAssetsEmpty: "No shared canvas assets or reference images linked to this shot yet.",
     studioQuickLinkRefBtn: "Link Ref Image",
     studioUnlinkAsset: "Unlink",
+    railLibrary: "Library",
+    railStudio: "Studio",
+    railStage3D: "3D",
   },
 };

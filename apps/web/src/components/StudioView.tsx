@@ -89,6 +89,9 @@ export interface StudioViewProps {
   readonly projectStore?: LocalProjectStore | undefined;
   readonly colorMode?: "light" | "dark" | undefined;
   readonly initialStageMode?: StudioStageMode | undefined;
+  readonly stageMode?: StudioStageMode | undefined;
+  readonly onStageModeChange?: ((mode: StudioStageMode) => void) | undefined;
+  readonly hideToolbar?: boolean | undefined;
 }
 
 const ASPECT_RATIO_OPTIONS = ["16:9", "9:16", "1:1", "21:9", "4:3", "3:4", "adaptive"] as const;
@@ -323,6 +326,9 @@ export function StudioView({
   projectStore: providedStore,
   colorMode = "dark",
   initialStageMode = "canvas2d",
+  stageMode: controlledStageMode,
+  onStageModeChange,
+  hideToolbar = false,
 }: StudioViewProps) {
   const messages = providedMessages ?? WEB_MESSAGES[locale];
   const fallbackRegistry = useMemo(
@@ -417,7 +423,19 @@ export function StudioView({
     });
   }, [project.shots, sharedAssets]);
 
-  const [stageMode, setStageMode] = useState<StudioStageMode>(initialStageMode);
+  const [internalStageMode, setInternalStageMode] = useState<StudioStageMode>(
+    controlledStageMode ?? initialStageMode,
+  );
+  const stageMode = controlledStageMode ?? internalStageMode;
+  const setStageMode = useCallback(
+    (next: StudioStageMode) => {
+      if (controlledStageMode === undefined) {
+        setInternalStageMode(next);
+      }
+      onStageModeChange?.(next);
+    },
+    [controlledStageMode, onStageModeChange],
+  );
   const [stageActorsByShot, setStageActorsByShot] = useState<Record<string, StageActor[]>>({});
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [elementSearch, setElementSearch] = useState("");
@@ -1243,7 +1261,8 @@ export function StudioView({
       data-testid="studio-view"
       className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[var(--zsx-bg-canvas)] text-[var(--zsx-text-primary)]"
     >
-      {/* Top Studio Action Bar */}
+      {/* Top Studio Action Bar (omitted when embedded inside unified AppShell) */}
+      {!hideToolbar && (
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-3 py-2">
         <div className="flex min-w-0 items-center gap-2">
           <Film className="h-4 w-4 shrink-0 text-[var(--zsx-accent)]" aria-hidden="true" />
@@ -1353,6 +1372,7 @@ export function StudioView({
           </button>
         </div>
       </div>
+      )}
 
       {/* Main 3-Column Studio Workspace */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -1505,6 +1525,17 @@ export function StudioView({
 
         {/* Center Storyboard Canvas / 3D Director Stage / Split View */}
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          {hideToolbar && cameraSyncToast && (
+            <div
+              role="status"
+              data-testid="studio-camera-sync-toast"
+              className="pointer-events-none absolute right-3 top-3 z-20 inline-flex max-w-[320px] items-center gap-1 truncate rounded-md border border-[var(--zsx-dim-d3)] bg-[var(--zsx-bg-panel)] px-2.5 py-1 text-xs font-medium text-[var(--zsx-dim-d3)] shadow-sm"
+              title={cameraSyncToast}
+            >
+              <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">{cameraSyncToast}</span>
+            </div>
+          )}
           {stageMode === "canvas2d" && (
             <div className="relative min-h-0 flex-1 overflow-hidden">
               <StoryboardCanvas

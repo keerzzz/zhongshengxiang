@@ -13,13 +13,18 @@ import type {
 import { clampClipDuration } from "@zsx/timeline";
 import { AppShell, DimensionBadge, ThemeToggle } from "@zsx/ui";
 import {
+  Box,
+  Check,
   Clapperboard,
+  Columns2,
   Command,
   FileUp,
+  FolderPlus,
   Languages,
   Layers,
   PanelLeft,
   PanelRight,
+  Save,
   Send,
   Sparkles,
   X,
@@ -42,7 +47,7 @@ import { CommandDialog } from "./CommandDialog.js";
 import { CompilerPanel } from "./CompilerPanel.js";
 import { ElementGrid } from "./ElementGrid.js";
 import { FilterSidebar } from "./FilterSidebar.js";
-import { alignProjectTimeline, StudioView } from "./StudioView.js";
+import { alignProjectTimeline, StudioView, type StudioStageMode } from "./StudioView.js";
 
 export type WorkbenchViewMode = "library" | "studio";
 
@@ -54,6 +59,12 @@ export interface WorkbenchProps {
   readonly initialRecipeIds?: readonly string[] | undefined;
   readonly skipAutoFetch?: boolean | undefined;
   readonly initialView?: WorkbenchViewMode | undefined;
+  readonly initialStageMode?: StudioStageMode | undefined;
+}
+
+interface WorkbenchRouteState {
+  readonly view: WorkbenchViewMode;
+  readonly stageMode: StudioStageMode;
 }
 
 const DEFAULT_SPECS: Spec = {
@@ -71,23 +82,51 @@ const DEFAULT_SPECS: Spec = {
   },
 };
 
-function readViewFromHash(): WorkbenchViewMode {
-  if (typeof window === "undefined") {
-    return "library";
+function getTargetPathForRoute(route: WorkbenchRouteState): string {
+  if (route.view === "library") {
+    return "/";
   }
-  return window.location.hash === "#/studio" ? "studio" : "library";
+  return route.stageMode === "stage3d" ? "/stage3d" : "/studio";
 }
 
-function writeHashForView(view: WorkbenchViewMode): void {
+function readRouteFromLocation(): WorkbenchRouteState {
+  if (typeof window === "undefined") {
+    return { view: "library", stageMode: "canvas2d" };
+  }
+  const hash = window.location.hash;
+  if (hash === "#/studio" || hash === "#/stage3d" || hash === "#/library") {
+    const migratedPath =
+      hash === "#/stage3d" ? "/stage3d" : hash === "#/studio" ? "/studio" : "/";
+    try {
+      window.history.replaceState(null, "", migratedPath);
+    } catch {
+      // Ignore history write restrictions
+    }
+  }
+  const pathname = window.location.pathname;
+  if (pathname.startsWith("/stage3d")) {
+    return { view: "studio", stageMode: "stage3d" };
+  }
+  if (pathname.startsWith("/studio")) {
+    return { view: "studio", stageMode: "canvas2d" };
+  }
+  return { view: "library", stageMode: "canvas2d" };
+}
+
+function writePathForRoute(route: WorkbenchRouteState, replace = false): void {
   if (typeof window === "undefined") {
     return;
   }
-  const targetHash = view === "studio" ? "#/studio" : "#/library";
-  if (window.location.hash !== targetHash) {
+  const targetPath = getTargetPathForRoute(route);
+  if (window.location.pathname !== targetPath || window.location.hash !== "") {
     try {
-      window.location.hash = targetHash;
+      if (replace) {
+        window.history.replaceState(null, "", targetPath);
+      } else {
+        window.history.pushState(null, "", targetPath);
+      }
     } catch {
-      // Ignore hash write restrictions
+      // Ignore history write restrictions
     }
   }
 }
@@ -121,11 +160,18 @@ export function Workbench({
   initialRecipeIds,
   skipAutoFetch = false,
   initialView,
+  initialStageMode,
 }: WorkbenchProps) {
   const [locale, setLocale] = useState<Locale>(defaultLocale);
   const [viewMode, setViewMode] = useState<WorkbenchViewMode>(
-    () => initialView ?? readViewFromHash(),
+    () => initialView ?? readRouteFromLocation().view,
   );
+  const [studioStageMode, setStudioStageMode] = useState<StudioStageMode>(
+    () => initialStageMode ?? readRouteFromLocation().stageMode,
+  );
+  const [studioResetNonce, setStudioResetNonce] = useState(0);
+  const [isSavingStudio, setIsSavingStudio] = useState(false);
+  const [studioSaveToast, setStudioSaveToast] = useState<string | null>(null);
   const [colorMode, setColorMode] = useState<"light" | "dark">(() =>
     readEffectiveColorMode(),
   );
@@ -184,23 +230,30 @@ export function Workbench({
     };
   }, [projectStore, skipAutoFetch]);
 
-  // Bidirectional sync with window.location.hash
-  useEffect(() => {
-    if (initialView === undefined) {
-      writeHashForView(viewMode);
-    }
-  }, [initialView, viewMode]);
-
+  // Clean History API routing + browser Back/Forward synchronization
   useEffect(() => {
     if (typeof window === "undefined") {
       return;
     }
-    const handleHashChange = () => {
-      setViewMode(readViewFromHash());
+    if (initialView === undefined && initialStageMode === undefined) {
+      writePathForRoute({ view: viewMode, stageMode: studioStageMode }, true);
+    }
+    const handlePopState = () => {
+      const next = readRouteFromLocation();
+      setViewMode(next.view);
+      setStudioStageMode(next.stageMode);
     };
-    window.addEventListener("hashchange", handleHashChange);
-    return () => window.removeEventListener("hashchange", handleHashChange);
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
   }, []);
+
+  useEffect(() => {
+    if (!studioSaveToast) {
+      return;
+    }
+    const timer = window.setTimeout(() => setStudioSaveToast(null), 2400);
+    return () => window.clearTimeout(timer);
+  }, [studioSaveToast]);
 
   // Track <meta name="color-scheme"> mutations from ThemeToggle
   useEffect(() => {
@@ -247,9 +300,33 @@ export function Workbench({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
-  const switchView = (next: WorkbenchViewMode) => {
-    setViewMode(next);
-    writeHashForView(next);
+  const switchRoute = (next: WorkbenchRouteState) => {
+    setViewMode(next.view);
+    setStudioStageMode(next.stageMode);
+    writePathForRoute(next);
+  };
+
+  const handleStudioStageModeChange = (nextMode: StudioStageMode) => {
+    setStudioStageMode(nextMode);
+    writePathForRoute({ view: "studio", stageMode: nextMode });
+  };
+
+  const handleSaveStudioProject = async () => {
+    setIsSavingStudio(true);
+    try {
+      await projectStore.saveProject(studioProject);
+      setStudioSaveToast(messages.studioSavedToast);
+    } finally {
+      setIsSavingStudio(false);
+    }
+  };
+
+  const handleNewStudioProject = () => {
+    projectModifiedRef.current = true;
+    const fresh = createDefaultStudioProject();
+    setStudioProject(fresh);
+    setStudioSelectedShotId(fresh.shots[0]?.id ?? null);
+    setStudioResetNonce((n) => n + 1);
   };
 
   const registry = useMemo(() => createLexiconRegistry(bundle), [bundle]);
@@ -393,7 +470,7 @@ export function Workbench({
       });
     });
 
-    switchView("studio");
+    switchRoute({ view: "studio", stageMode: "canvas2d" });
   };
 
   const handleImportFile = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -427,9 +504,106 @@ export function Workbench({
         ? messages.lexiconImportedBadge
         : messages.lexiconStarterBadge;
 
+  const studioProjectTitle =
+    typeof studioProject.name === "string"
+      ? studioProject.name
+      : locale === "en-US"
+        ? studioProject.name.en
+        : studioProject.name.zh;
+  const studioTotalDurationSec =
+    Math.round(studioProject.shots.reduce((sum, s) => sum + s.durationSec, 0) * 100) / 100;
+
+  const isLibraryRoute = viewMode === "library";
+  const isStudio2DRoute = viewMode === "studio" && studioStageMode !== "stage3d";
+  const isStage3DRoute = viewMode === "studio" && studioStageMode === "stage3d";
+
+  const railItemClass = (active: boolean) =>
+    `flex w-full flex-col items-center gap-0.5 rounded-lg px-1 py-1.5 text-[10px] font-medium transition-colors ${
+      active
+        ? "bg-[var(--zsx-accent-soft)] text-[var(--zsx-accent)]"
+        : "text-[var(--zsx-text-secondary)] hover:bg-[var(--zsx-bg-muted)] hover:text-[var(--zsx-text-primary)]"
+    }`;
+
+  const activityRail = (
+    <>
+      <div className="flex w-full flex-col items-center gap-1.5 px-1.5">
+        <button
+          type="button"
+          data-testid="view-tab-library"
+          aria-pressed={isLibraryRoute}
+          aria-current={isLibraryRoute ? "page" : undefined}
+          title={messages.viewLibrary}
+          onClick={() => switchRoute({ view: "library", stageMode: "canvas2d" })}
+          className={railItemClass(isLibraryRoute)}
+        >
+          <Layers className="h-4 w-4" aria-hidden="true" />
+          <span className="truncate">{messages.railLibrary}</span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="view-tab-studio"
+          aria-pressed={isStudio2DRoute}
+          aria-current={isStudio2DRoute ? "page" : undefined}
+          title={messages.viewStudio}
+          onClick={() => switchRoute({ view: "studio", stageMode: "canvas2d" })}
+          className={railItemClass(isStudio2DRoute)}
+        >
+          <Clapperboard className="h-4 w-4" aria-hidden="true" />
+          <span className="truncate">{messages.railStudio}</span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="view-tab-stage3d"
+          aria-pressed={isStage3DRoute}
+          aria-current={isStage3DRoute ? "page" : undefined}
+          title={messages.studioStageMode3D}
+          onClick={() => switchRoute({ view: "studio", stageMode: "stage3d" })}
+          className={railItemClass(isStage3DRoute)}
+        >
+          <Box className="h-4 w-4" aria-hidden="true" />
+          <span className="truncate">{messages.railStage3D}</span>
+        </button>
+      </div>
+
+      <div className="flex w-full flex-col items-center gap-1.5 border-t border-[var(--zsx-border-subtle)] px-1.5 pt-2">
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".json,application/json"
+          className="hidden"
+          onChange={(e) => void handleImportFile(e)}
+        />
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          aria-label={messages.importLexicon}
+          title={`${messages.importLexicon} (${sourceBadgeLabel} · ${bundle.elements.length})`}
+          className="flex w-full flex-col items-center gap-0.5 rounded-lg px-1 py-1.5 text-[10px] font-medium text-[var(--zsx-text-secondary)] transition-colors hover:bg-[var(--zsx-bg-muted)] hover:text-[var(--zsx-text-primary)]"
+        >
+          <FileUp className="h-4 w-4" aria-hidden="true" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setLocale((l) => (l === "zh-CN" ? "en-US" : "zh-CN"))}
+          aria-label="Toggle language"
+          title="Toggle language"
+          className="flex w-full flex-col items-center gap-0.5 rounded-lg px-1 py-1 text-[10px] font-medium text-[var(--zsx-text-secondary)] transition-colors hover:bg-[var(--zsx-bg-muted)] hover:text-[var(--zsx-text-primary)]"
+        >
+          <Languages className="h-3.5 w-3.5" aria-hidden="true" />
+          <span className="zsx-mono text-[9px]">{locale === "zh-CN" ? "中" : "EN"}</span>
+        </button>
+
+        <ThemeToggle locale={locale} className="px-2 py-1.5" />
+      </div>
+    </>
+  );
+
   const topBar = (
     <div className="flex w-full items-center justify-between gap-2">
-      <div className="flex min-w-0 items-center gap-2.5">
+      <div className="flex min-w-0 items-center gap-2">
         {viewMode === "library" && (
           <button
             type="button"
@@ -442,71 +616,92 @@ export function Workbench({
           </button>
         )}
 
-        <div className="flex min-w-0 items-baseline gap-2">
-          <span className="truncate text-sm font-bold tracking-tight text-[var(--zsx-text-primary)]">
-            {messages.brandTitle}
-          </span>
-          <span className="hidden truncate text-xs text-[var(--zsx-text-secondary)] md:inline">
-            {messages.brandSub}
-          </span>
-        </div>
-
-        {/* Two-View Switcher Capsule: 词库编译台 <-> 分镜工作室 */}
-        <nav
-          aria-label="Workspace view"
-          className="inline-flex items-center rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-muted)] p-0.5"
-        >
-          <button
-            type="button"
-            data-testid="view-tab-library"
-            aria-pressed={viewMode === "library"}
-            onClick={() => switchView("library")}
-            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-              viewMode === "library"
-                ? "bg-[var(--zsx-bg-panel)] text-[var(--zsx-text-primary)] shadow-xs"
-                : "text-[var(--zsx-text-secondary)] hover:text-[var(--zsx-text-primary)]"
-            }`}
-          >
-            <Layers className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{messages.viewLibrary}</span>
-          </button>
-          <button
-            type="button"
-            data-testid="view-tab-studio"
-            aria-pressed={viewMode === "studio"}
-            onClick={() => switchView("studio")}
-            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-              viewMode === "studio"
-                ? "bg-[var(--zsx-bg-panel)] text-[var(--zsx-text-primary)] shadow-xs"
-                : "text-[var(--zsx-text-secondary)] hover:text-[var(--zsx-text-primary)]"
-            }`}
-          >
-            <Clapperboard className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{messages.viewStudio}</span>
-          </button>
-        </nav>
-
-        <span className="zsx-mono hidden rounded-full border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-muted)] px-2 py-0.5 text-[11px] text-[var(--zsx-text-secondary)] lg:inline-flex">
-          {sourceBadgeLabel} · {bundle.elements.length}
+        <span className="shrink-0 text-sm font-bold tracking-tight text-[var(--zsx-text-primary)]">
+          {messages.brandTitle}
         </span>
+        <span className="text-xs text-[var(--zsx-text-muted)]" aria-hidden="true">
+          /
+        </span>
+
+        {viewMode === "library" ? (
+          <div className="flex min-w-0 items-center gap-2">
+            <h1 className="truncate text-xs font-semibold text-[var(--zsx-text-primary)]">
+              {messages.viewLibrary}
+            </h1>
+            <span className="zsx-mono hidden rounded-full border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-muted)] px-2 py-0.5 text-[11px] text-[var(--zsx-text-secondary)] sm:inline-flex">
+              {sourceBadgeLabel} · {bundle.elements.length}
+            </span>
+          </div>
+        ) : (
+          <div className="flex min-w-0 items-center gap-2">
+            <h1
+              data-testid="studio-project-title"
+              className="truncate text-xs font-semibold text-[var(--zsx-text-primary)]"
+            >
+              {studioProjectTitle}
+            </h1>
+            <span className="zsx-mono hidden rounded-full border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-muted)] px-2 py-0.5 text-[11px] text-[var(--zsx-text-secondary)] sm:inline-flex">
+              {messages.studioShotsSummary(studioProject.shots.length, studioTotalDurationSec)}
+            </span>
+          </div>
+        )}
       </div>
 
       <div className="flex items-center gap-1.5">
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept=".json,application/json"
-          className="hidden"
-          onChange={(e) => void handleImportFile(e)}
-        />
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
-          className="hidden items-center gap-1 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-2 py-1 text-xs font-medium text-[var(--zsx-text-secondary)] hover:border-[var(--zsx-border-strong)] hover:text-[var(--zsx-text-primary)] sm:inline-flex"
-        >
-          <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>{messages.importLexicon}</span>
-        </button>
+        {viewMode === "studio" && (
+          <>
+            {studioSaveToast && (
+              <div
+                role="status"
+                data-testid="studio-save-toast"
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--zsx-support-native)] bg-[var(--zsx-bg-elevated)] px-2 py-1 text-xs font-medium text-[var(--zsx-support-native)]"
+              >
+                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{studioSaveToast}</span>
+              </div>
+            )}
+
+            <button
+              type="button"
+              data-testid="studio-mode-split"
+              aria-pressed={studioStageMode === "split"}
+              onClick={() =>
+                handleStudioStageModeChange(
+                  studioStageMode === "split" ? "canvas2d" : "split",
+                )
+              }
+              className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors ${
+                studioStageMode === "split"
+                  ? "border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)] text-[var(--zsx-text-primary)]"
+                  : "border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] text-[var(--zsx-text-secondary)] hover:border-[var(--zsx-border-strong)] hover:text-[var(--zsx-text-primary)]"
+              }`}
+            >
+              <Columns2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">{messages.studioStageModeSplit}</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="studio-new-project-btn"
+              onClick={handleNewStudioProject}
+              className="inline-flex items-center gap-1 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-2 py-1 text-xs font-medium text-[var(--zsx-text-primary)] transition-colors hover:border-[var(--zsx-border-strong)] hover:bg-[var(--zsx-bg-muted)]"
+            >
+              <FolderPlus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden md:inline">{messages.studioNewDefaultProject}</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="studio-save-project-btn"
+              disabled={isSavingStudio}
+              onClick={() => void handleSaveStudioProject()}
+              className="inline-flex items-center gap-1 rounded-md bg-[var(--zsx-accent)] px-2.5 py-1 text-xs font-semibold text-[var(--zsx-accent-fg)] transition-colors hover:bg-[var(--zsx-accent-hover)] disabled:opacity-60"
+            >
+              <Save className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{isSavingStudio ? messages.studioSaving : messages.studioSaveProject}</span>
+            </button>
+          </>
+        )}
 
         <button
           type="button"
@@ -519,18 +714,6 @@ export function Workbench({
             ⌘K
           </kbd>
         </button>
-
-        <button
-          type="button"
-          onClick={() => setLocale((l) => (l === "zh-CN" ? "en-US" : "zh-CN"))}
-          aria-label="Toggle language"
-          className="inline-flex items-center gap-1 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-2 py-1 text-xs font-medium text-[var(--zsx-text-primary)] hover:border-[var(--zsx-border-strong)]"
-        >
-          <Languages className="h-3.5 w-3.5" aria-hidden="true" />
-          <span className="zsx-mono">{locale === "zh-CN" ? "中/EN" : "EN/中"}</span>
-        </button>
-
-        <ThemeToggle locale={locale} />
 
         {viewMode === "library" && (
           <button
@@ -549,38 +732,18 @@ export function Workbench({
 
   return (
     <>
-      {viewMode === "studio" ? (
-        <div className="flex h-dvh w-full flex-col overflow-hidden bg-[var(--zsx-bg-canvas)] text-[var(--zsx-text-primary)]">
-          <header className="sticky top-0 z-20 flex h-12 shrink-0 items-center border-b border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-3">
-            {topBar}
-          </header>
-          <div className="min-h-0 flex-1">
-            <StudioView
-              locale={locale}
-              messages={messages}
-              registry={registry}
-              project={studioProject}
-              onProjectChange={(next) => {
-                projectModifiedRef.current = true;
-                setStudioProject(next);
-              }}
-              selectedShotId={studioSelectedShotId}
-              onSelectShot={setStudioSelectedShotId}
-              projectStore={projectStore}
-              colorMode={colorMode}
-            />
-          </div>
-        </div>
-      ) : (
-        <AppShell
-          topBar={topBar}
-          leftDrawerOpen={leftDrawerOpen}
-          onLeftDrawerClose={() => setLeftDrawerOpen(false)}
-          rightDrawerOpen={rightDrawerOpen}
-          onRightDrawerClose={() => setRightDrawerOpen(false)}
-          leftDrawerLabel={messages.filtersToggle}
-          rightDrawerLabel={messages.compilerToggle}
-          leftFilter={
+      <AppShell
+        fullHeight={viewMode === "studio"}
+        topBar={topBar}
+        activityRail={activityRail}
+        leftDrawerOpen={leftDrawerOpen}
+        onLeftDrawerClose={() => setLeftDrawerOpen(false)}
+        rightDrawerOpen={rightDrawerOpen}
+        onRightDrawerClose={() => setRightDrawerOpen(false)}
+        leftDrawerLabel={messages.filtersToggle}
+        rightDrawerLabel={messages.compilerToggle}
+        leftFilter={
+          viewMode === "library" ? (
             <FilterSidebar
               locale={locale}
               messages={messages}
@@ -594,8 +757,10 @@ export function Workbench({
               onSpecsChange={setSpecs}
               lockedSlots={lockedSlots}
             />
-          }
-          rightInspector={
+          ) : undefined
+        }
+        rightInspector={
+          viewMode === "library" ? (
             <div className="flex flex-col">
               <CompilerPanel
                 locale={locale}
@@ -630,8 +795,29 @@ export function Workbench({
                 </button>
               </div>
             </div>
-          }
-        >
+          ) : undefined
+        }
+      >
+        {viewMode === "studio" ? (
+          <StudioView
+            key={studioResetNonce}
+            hideToolbar
+            stageMode={studioStageMode}
+            onStageModeChange={handleStudioStageModeChange}
+            locale={locale}
+            messages={messages}
+            registry={registry}
+            project={studioProject}
+            onProjectChange={(next) => {
+              projectModifiedRef.current = true;
+              setStudioProject(next);
+            }}
+            selectedShotId={studioSelectedShotId}
+            onSelectShot={setStudioSelectedShotId}
+            projectStore={projectStore}
+            colorMode={colorMode}
+          />
+        ) : (
           <div className="flex flex-col gap-4 p-4">
             {importNotice && (
               <div
@@ -740,8 +926,8 @@ export function Workbench({
               }}
             />
           </div>
-        </AppShell>
-      )}
+        )}
+      </AppShell>
 
       <AssetDetailDialog
         open={inspectTarget !== null}

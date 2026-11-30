@@ -15,6 +15,7 @@ export interface AppShellProps {
   readonly onRightDrawerClose?: (() => void) | undefined;
   readonly leftDrawerLabel?: string | undefined;
   readonly rightDrawerLabel?: string | undefined;
+  readonly fullHeight?: boolean | undefined;
   readonly className?: string | undefined;
 }
 
@@ -35,12 +36,14 @@ export function AppShell({
   onRightDrawerClose,
   leftDrawerLabel = "Filters",
   rightDrawerLabel = "Inspector",
+  fullHeight = false,
   className,
 }: AppShellProps) {
   return (
     <div
       className={cn(
-        "flex min-h-dvh w-full flex-col bg-[var(--zsx-bg-canvas)] text-[var(--zsx-text-primary)]",
+        "flex w-full flex-col bg-[var(--zsx-bg-canvas)] text-[var(--zsx-text-primary)]",
+        fullHeight ? "h-dvh overflow-hidden" : "min-h-dvh",
         className,
       )}
     >
@@ -54,7 +57,8 @@ export function AppShell({
         {activityRail && (
           <nav
             aria-label="Workspace activity"
-            className="hidden w-12 shrink-0 flex-col items-center border-r border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] py-2 sm:flex"
+            data-testid="app-activity-rail"
+            className="flex w-14 shrink-0 flex-col items-center justify-between border-r border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] py-2"
           >
             {activityRail}
           </nav>
@@ -69,7 +73,12 @@ export function AppShell({
           </aside>
         )}
 
-        <main className="zsx-scroll min-w-0 flex-1 overflow-y-auto bg-[var(--zsx-bg-canvas)]">
+        <main
+          className={cn(
+            "min-w-0 flex-1 bg-[var(--zsx-bg-canvas)]",
+            fullHeight ? "flex flex-col overflow-hidden" : "zsx-scroll overflow-y-auto",
+          )}
+        >
           {children}
         </main>
 

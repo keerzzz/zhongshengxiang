@@ -37,7 +37,7 @@ describe("@zsx/web v0.1 workbench", () => {
   beforeEach(() => {
     document.head.innerHTML = '<meta name="color-scheme" content="light dark" />';
     window.localStorage.clear();
-    window.location.hash = "#/library";
+    window.history.replaceState(null, "", "/");
     HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
       this.setAttribute("open", "");
     });
@@ -148,7 +148,7 @@ describe("@zsx/web v0.2 storyboard studio & local project persistence", () => {
   beforeEach(() => {
     document.head.innerHTML = '<meta name="color-scheme" content="light dark" />';
     window.localStorage.clear();
-    window.location.hash = "#/library";
+    window.history.replaceState(null, "", "/");
   });
 
   afterEach(() => {
@@ -278,7 +278,7 @@ describe("@zsx/web v0.3 2D/3D director stage & camera-to-D3 sync", () => {
   beforeEach(() => {
     document.head.innerHTML = '<meta name="color-scheme" content="light dark" />';
     window.localStorage.clear();
-    window.location.hash = "#/studio";
+    window.history.replaceState(null, "", "/studio");
   });
 
   afterEach(() => {
@@ -289,8 +289,10 @@ describe("@zsx/web v0.3 2D/3D director stage & camera-to-D3 sync", () => {
   it("switches to 3D director stage, applies camera preset to D3 elements with live compile & zero D4 leakage, and supports 2D+3D split", () => {
     render(<Workbench skipAutoFetch initialView="studio" />);
 
-    // Switch from default 2D canvas to 3D director stage
-    fireEvent.click(screen.getByTestId("studio-mode-stage3d"));
+    // Switch from default 2D canvas to 3D director stage via unified left activity rail
+    fireEvent.click(screen.getByTestId("view-tab-stage3d"));
+    expect(window.location.pathname).toBe("/stage3d");
+    expect(window.location.hash).toBe("");
     expect(screen.getByTestId("studio-stage3d-pane")).toBeTruthy();
     expect(screen.getByTestId("stage3d-svg-fallback")).toBeTruthy();
 
@@ -336,7 +338,7 @@ describe("@zsx/web v0.3 2D/3D director stage & camera-to-D3 sync", () => {
 
   it("exports control pack matching current shot D4 aspect ratio (9:16 -> 720x1280, 16:9 -> 1280x720) with zero prompt leakage", async () => {
     render(<Workbench skipAutoFetch initialView="studio" />);
-    fireEvent.click(screen.getByTestId("studio-mode-stage3d"));
+    fireEvent.click(screen.getByTestId("view-tab-stage3d"));
 
     // Shot 1 defaults to D4 aspect_ratio = "9:16" -> 720x1280
     fireEvent.click(screen.getByRole("button", { name: "导出控制包" }));
@@ -508,5 +510,26 @@ describe("@zsx/web Studio shared asset bindings to @zsx/compiler (P0)", () => {
     await waitFor(() => {
       expect(screen.getByTestId("compiled-prompt").textContent ?? "").not.toContain("@Image1");
     });
+  });
+
+  it("navigates cleanly across /, /studio, /stage3d via left rail and normalizes legacy #/studio URLs", () => {
+    window.history.replaceState(null, "", "/#/studio");
+    render(<Workbench skipAutoFetch />);
+
+    // Legacy hash URL auto-normalizes cleanly to /studio with zero #
+    expect(window.location.pathname).toBe("/studio");
+    expect(window.location.hash).toBe("");
+    expect(screen.getByTestId("app-activity-rail")).toBeTruthy();
+    expect(screen.getByTestId("studio-view")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("view-tab-stage3d"));
+    expect(window.location.pathname).toBe("/stage3d");
+    expect(window.location.hash).toBe("");
+    expect(screen.getByTestId("studio-stage3d-pane")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("view-tab-library"));
+    expect(window.location.pathname).toBe("/");
+    expect(window.location.hash).toBe("");
+    expect(screen.getByRole("button", { name: /一键试用「古镇雪夜橘猫」/ })).toBeTruthy();
   });
 });
