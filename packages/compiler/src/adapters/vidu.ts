@@ -4,7 +4,7 @@ import {
   collectNormalizedSlots,
   resolvePromptLanguage,
 } from "../pipeline/rules.js";
-import { pushUniqueWarning } from "../pipeline/helpers.js";
+import { pickMsg, pushUniqueWarning, resolveMessageLanguage } from "../pipeline/helpers.js";
 import type { CompileWarning, ModelAdapter, RoutedContext } from "../types.js";
 import {
   buildAudioParts,
@@ -34,6 +34,7 @@ export const viduAdapter: ModelAdapter = {
 
   render(ctx: RoutedContext) {
     const warnings: CompileWarning[] = [...ctx.warnings];
+    const msgLang = resolveMessageLanguage(ctx.input);
     const lang = resolvePromptLanguage("zh", ctx);
     const maxLen = ctx.modelVersion.toLowerCase().includes("q2") ? 5000 : 20000;
     const isSilentDeprecated =
@@ -62,8 +63,11 @@ export const viduAdapter: ModelAdapter = {
     ) {
       pushUniqueWarning(warnings, {
         code: "VIDU_SILENT_DEPRECATED_PARAMS",
-        message:
+        message: pickMsg(
+          msgLang,
+          "Vidu Q2/Q3 会静默忽略 style、movement_amplitude 与 bgm 参数，已自动改写为中文自然语言提示词。",
           "Vidu Q2/Q3 silently ignores style, movement_amplitude, and bgm parameters; injected as Chinese prose instead.",
+        ),
         field: "modelVersion",
       });
     }
@@ -75,6 +79,7 @@ export const viduAdapter: ModelAdapter = {
       5,
       warnings,
       "vidu",
+      msgLang,
     );
     const ratioClamp = clampAspectRatio(
       ctx.specs.aspect_ratio,
@@ -82,6 +87,7 @@ export const viduAdapter: ModelAdapter = {
       "9:16",
       warnings,
       "vidu",
+      msgLang,
     );
 
     const sceneParagraph = joinNonEmpty(
@@ -138,6 +144,8 @@ export const viduAdapter: ModelAdapter = {
       maxLen,
       warnings,
       "vidu",
+      false,
+      msgLang,
     );
 
     const resRaw = ctx.specs.resolution_and_quality?.resolution ?? "1080p";

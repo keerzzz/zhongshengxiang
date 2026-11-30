@@ -4,7 +4,7 @@ import {
   collectNormalizedSlots,
   resolvePromptLanguage,
 } from "../pipeline/rules.js";
-import { pushUniqueWarning } from "../pipeline/helpers.js";
+import { pickMsg, pushUniqueWarning, resolveMessageLanguage } from "../pipeline/helpers.js";
 import type { CompileWarning, ModelAdapter, RoutedContext } from "../types.js";
 import {
   buildAudioParts,
@@ -27,6 +27,7 @@ export const seedanceAdapter: ModelAdapter = {
 
   render(ctx: RoutedContext) {
     const warnings: CompileWarning[] = [...ctx.warnings];
+    const msgLang = resolveMessageLanguage(ctx.input);
     const lang = resolvePromptLanguage("zh", ctx);
     const slots = collectNormalizedSlots(
       ctx,
@@ -45,6 +46,7 @@ export const seedanceAdapter: ModelAdapter = {
       5,
       warnings,
       "seedance",
+      msgLang,
     );
 
     const ratioClamp = clampAspectRatio(
@@ -53,6 +55,7 @@ export const seedanceAdapter: ModelAdapter = {
       "9:16",
       warnings,
       "seedance",
+      msgLang,
     );
 
     const ignoresCameraFixed = ctx.ignoredParams.includes("camera_fixed");
@@ -60,8 +63,11 @@ export const seedanceAdapter: ModelAdapter = {
     if (ignoresCameraFixed && isStatic) {
       pushUniqueWarning(warnings, {
         code: "SEEDANCE_CAMERA_FIXED_IGNORED",
-        message:
+        message: pickMsg(
+          msgLang,
+          "即梦 Seedance 2.0/2.5 会忽略 camera_fixed API 参数，已在中文提示词中强化固定机位描述。",
           "Seedance 2.0/2.5 ignores camera_fixed API parameter; reinforced in Chinese prose.",
+        ),
         field: "camera_fixed",
       });
     }
@@ -133,6 +139,8 @@ export const seedanceAdapter: ModelAdapter = {
       3500,
       warnings,
       "seedance",
+      false,
+      msgLang,
     );
 
     const params: Record<string, unknown> = {

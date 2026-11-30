@@ -4,7 +4,7 @@ import {
   collectNormalizedSlots,
   resolvePromptLanguage,
 } from "../pipeline/rules.js";
-import { pushUniqueWarning } from "../pipeline/helpers.js";
+import { pickMsg, pushUniqueWarning, resolveMessageLanguage } from "../pipeline/helpers.js";
 import type { CompileWarning, ModelAdapter, RoutedContext } from "../types.js";
 import {
   buildAudioParts,
@@ -27,6 +27,7 @@ export const klingAdapter: ModelAdapter = {
 
   render(ctx: RoutedContext) {
     const warnings: CompileWarning[] = [...ctx.warnings];
+    const msgLang = resolveMessageLanguage(ctx.input);
     const lang = resolvePromptLanguage("bilingual", ctx);
     const isV4 = ctx.ignoredParams.includes("negative_prompt");
     const maxLen = isV4 ? (lang === "en" ? 26000 : 11000) : 2500;
@@ -49,8 +50,11 @@ export const klingAdapter: ModelAdapter = {
     ) {
       pushUniqueWarning(warnings, {
         code: "KLING_V4_LEGACY_PARAMS_IGNORED",
-        message:
+        message: pickMsg(
+          msgLang,
+          "可灵 4.0 已忽略旧版 camera_control / cfg_scale / negative_prompt 参数，运镜与约束已自动改写为结构化自然语言。",
           "Kling 4.0 ignores legacy camera_control, cfg_scale, and negative_prompt fields; normalized into structured prose.",
+        ),
         field: "modelVersion",
       });
     }
@@ -62,6 +66,7 @@ export const klingAdapter: ModelAdapter = {
       5,
       warnings,
       "kling",
+      msgLang,
     );
     const ratioClamp = clampAspectRatio(
       ctx.specs.aspect_ratio,
@@ -69,6 +74,7 @@ export const klingAdapter: ModelAdapter = {
       "16:9",
       warnings,
       "kling",
+      msgLang,
     );
 
     const sep = lang === "zh" ? "，" : ", ";
@@ -140,6 +146,8 @@ export const klingAdapter: ModelAdapter = {
       maxLen,
       warnings,
       "kling",
+      false,
+      msgLang,
     );
 
     const resolution = ctx.specs.resolution_and_quality?.resolution ?? "1080p";

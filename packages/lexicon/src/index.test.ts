@@ -16,6 +16,7 @@ import {
 import {
   createLexiconRegistry,
   inheritDefaultConflictRules,
+  isMetaAnnotationText,
   mapLegacyId,
   mergeLexiconSources,
   parseCoreResearchMarkdown,
@@ -388,5 +389,59 @@ describe("@zsx/lexicon Golden Fixture & Registry integrity", () => {
     expect(result.valid).toBe(false);
     expect(result.errors.some((e) => e.includes("Spec leakage"))).toBe(true);
     expect(result.errors.some((e) => e.includes("D1.MISSING.element"))).toBe(true);
+  });
+
+  it("filters polluted meta-annotation overrides while preserving clean overrides, support, and bindings", () => {
+    expect(
+      isMetaAnnotationText(
+        "camera_control type=forward_up (push+rise preset) or prompt; 4.0 prompt: ...",
+      ),
+    ).toBe(true);
+    expect(isMetaAnnotationText("缓慢推近")).toBe(false);
+    expect(isMetaAnnotationText("远景，人物只占画面很小位置，环境为主")).toBe(false);
+    expect(isMetaAnnotationText("an extreme close-up")).toBe(false);
+
+    const perRoleCsv =
+      '"id","L1","L2","L3","L4","name_zh","name_en","prompt_zh","prompt_en","notes","source"\n';
+    const perActCsv =
+      '"id","L1","L2","L3","L4","name_zh","name_en","prompt_zh","prompt_en","notes","source"\n';
+    const worldStyleCsv =
+      '"id","L1","L2","L3","L4","name_zh","name_en","prompt_zh","prompt_en","notes","source"\n';
+    const avCameraCsv =
+      '"id","L1","L2","L3","L4","name_zh","name_en","prompt_zh","prompt_en","notes","source"\n' +
+      '"AV.MOVE.DOLLY.push_in","视听","运镜","推拉","","推镜头","push in / dolly in","镜头推进","the camera pushes in","","test"\n';
+    const elemPermodelLongCsv =
+      '"original_id","model","support","prompt","native_param","diff_type","notes"\n' +
+      '"AV.MOVE.DOLLY.push_in","kling","native","camera_control type=forward_up (push+rise preset) or prompt; 4.0 prompt: ...","forward_up","param","手调映射"\n' +
+      '"AV.MOVE.DOLLY.push_in","seedance","prompt","缓慢推近","","prompt",""\n' +
+      '"AV.MOVE.DOLLY.push_in","runway","unsupported","","","drop","该模型不生成音频"\n';
+    const cameraMappingCsv =
+      '"id","name_zh","kling","hailuo","luma"\n' +
+      '"AV.MOVE.DOLLY.push_in","推镜头","","native: [Push in]","native: key=push_in"\n';
+
+    const bundle = mergeLexiconSources({
+      perRoleCsv,
+      perActCsv,
+      worldStyleCsv,
+      avCameraCsv,
+      elemPermodelLongCsv,
+      cameraMappingCsv,
+    });
+
+    const pushIn = bundle.elements.find((e) => e.id === "D3.MOVE.DOLLY.push_in");
+    expect(pushIn).toBeDefined();
+    expect(pushIn?.support?.["kling"]).toBe("native");
+    expect(pushIn?.support?.["hailuo"]).toBe("native");
+    expect(pushIn?.support?.["luma"]).toBe("native");
+    expect(pushIn?.support?.["runway"]).toBe("unsupported");
+    expect(pushIn?.api_param_bindings?.["kling"]).toBe("forward_up");
+    expect(pushIn?.api_param_bindings?.["hailuo"]).toBe("[Push in]");
+    expect(pushIn?.api_param_bindings?.["luma"]).toBe("key=push_in");
+
+    expect(pushIn?.overrides?.["kling"]).toBeUndefined();
+    expect(pushIn?.overrides?.["hailuo"]).toBeUndefined();
+    expect(pushIn?.overrides?.["luma"]).toBeUndefined();
+    expect(pushIn?.overrides?.["runway"]).toBeUndefined();
+    expect(pushIn?.overrides?.["seedance"]?.prompt).toBe("缓慢推近");
   });
 });

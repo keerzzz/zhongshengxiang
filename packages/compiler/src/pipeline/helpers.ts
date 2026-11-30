@@ -1,5 +1,15 @@
 import type { Element, Spec } from "@zsx/spec";
-import type { CompileBlockedIssue, CompileWarning } from "../types.js";
+import type { CompileBlockedIssue, CompileWarning, PromptLanguage } from "../types.js";
+
+export function resolveMessageLanguage(input: {
+  readonly language?: string | undefined;
+}): PromptLanguage {
+  return input.language === "zh" ? "zh" : "en";
+}
+
+export function pickMsg(lang: PromptLanguage, zh: string, en: string): string {
+  return lang === "zh" ? zh : en;
+}
 
 function deepCloneValue<T>(value: T): T {
   if (Array.isArray(value)) {

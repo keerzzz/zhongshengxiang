@@ -291,6 +291,17 @@ function computeSimilarity(
   return { similarity: bestEn, basis: "en_token_bigram" };
 }
 
+export const META_ANNOTATION_PATTERN =
+  /camera_control|or prompt|4\.0 prompt:|h3 prompt:|legacy:|template '|verify via|config\.|type=|手调映射|…|\.\.\.|=|prompt:|^-camera\b|\bverify\b|\(combined|\(note:|\[[^\]]+\]/i;
+
+export function isMetaAnnotationText(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return false;
+  }
+  return META_ANNOTATION_PATTERN.test(trimmed);
+}
+
 function parseMappingCell(cell: string): {
   support?: SupportLevel;
   binding?: unknown;
@@ -361,7 +372,7 @@ function buildSupportAndOverrides(
     }
     const prompt = (r["prompt"] ?? "").trim();
     const notes = (r["notes"] ?? "").trim();
-    if (prompt || notes) {
+    if (prompt.length > 0 && !isMetaAnnotationText(prompt)) {
       overrides[model] = {
         prompt,
         ...(notes ? { notes } : {}),
@@ -384,7 +395,10 @@ function buildSupportAndOverrides(
         apiParamBindings[model] = parsed.binding;
       }
       if (parsed.prompt && !overrides[model]) {
-        overrides[model] = { prompt: parsed.prompt };
+        const cleanPrompt = parsed.prompt.trim();
+        if (cleanPrompt.length > 0 && !isMetaAnnotationText(cleanPrompt)) {
+          overrides[model] = { prompt: cleanPrompt };
+        }
       }
     }
   }

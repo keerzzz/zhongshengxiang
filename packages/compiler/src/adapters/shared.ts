@@ -7,7 +7,7 @@ import {
   resolvePromptLanguage,
   sanitizeStrictlyPositive,
 } from "../pipeline/rules.js";
-import { elementMatchesToken } from "../pipeline/helpers.js";
+import { elementMatchesToken, resolveMessageLanguage } from "../pipeline/helpers.js";
 import type {
   AdapterRenderOutput,
   CompileWarning,
@@ -171,6 +171,7 @@ export function finalizePromptSections(
   warnings: CompileWarning[],
   model: TargetModelId,
   strictPositive = false,
+  msgLang: PromptLanguage = "en",
 ): string {
   const assembled = enforceLengthBudget(
     sections,
@@ -178,6 +179,7 @@ export function finalizePromptSections(
     maxLengthChars,
     warnings,
     model,
+    msgLang,
   );
   return strictPositive ? sanitizeStrictlyPositive(assembled) : assembled;
 }
@@ -220,6 +222,7 @@ export function renderImageAdapter(
   config: ImageAdapterConfig,
 ): AdapterRenderOutput {
   const warnings: CompileWarning[] = [...ctx.warnings];
+  const msgLang = resolveMessageLanguage(ctx.input);
   const lang = resolvePromptLanguage(config.preferredLanguage, ctx);
   const slots = collectNormalizedSlots(
     ctx,
@@ -235,6 +238,7 @@ export function renderImageAdapter(
     config.defaultRatio,
     warnings,
     config.id,
+    msgLang,
   );
 
   const sep = config.styleSeparator ?? (lang === "zh" ? "，" : ", ");
@@ -274,6 +278,7 @@ export function renderImageAdapter(
     warnings,
     config.id,
     config.negativeMode === "positive_rewrite",
+    msgLang,
   );
 
   const negative =

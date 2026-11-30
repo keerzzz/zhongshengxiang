@@ -31,7 +31,9 @@ const {
   validateLayerIsolation,
 } = await import(pathToFileURL(SPEC_DIST_ENTRY).href);
 
-const { createLexiconRegistry } = await import(pathToFileURL(LEXICON_DIST_ENTRY).href);
+const { createLexiconRegistry, isMetaAnnotationText } = await import(
+  pathToFileURL(LEXICON_DIST_ENTRY).href
+);
 
 const args = new Set(process.argv.slice(2));
 const fixturesOnly = args.has("--fixtures-only");
@@ -93,6 +95,17 @@ for (const item of bundle.elements ?? []) {
     errors.push(
       `[SCHEMA_ELEMENT] "${id}" (${issue?.path?.join(".") ?? ""}): ${issue?.message ?? "invalid"}`,
     );
+  }
+  for (const [model, ov] of Object.entries(item?.overrides ?? {})) {
+    if (
+      typeof ov?.prompt !== "string" ||
+      ov.prompt.trim().length === 0 ||
+      isMetaAnnotationText(ov.prompt)
+    ) {
+      errors.push(
+        `[POLLUTED_OVERRIDE] Element "${id}" overrides["${model}"].prompt contains empty or meta-annotation text: ${JSON.stringify(ov?.prompt ?? "")}`,
+      );
+    }
   }
 }
 

@@ -1,3 +1,4 @@
+import { isMetaAnnotationText } from "@zsx/lexicon";
 import type { CanonicalReference, CanonicalSegment, DialogueLine, Element } from "@zsx/spec";
 import type {
   CameraSpeedLevel,
@@ -8,7 +9,7 @@ import type {
   RoutedContext,
   TargetModelId,
 } from "../types.js";
-import { buildElementTextBag, pushUniqueWarning } from "./helpers.js";
+import { buildElementTextBag, pickMsg, pushUniqueWarning, resolveMessageLanguage } from "./helpers.js";
 
 // --- R2: 5-tier Speed Vocabulary ---
 export const CAMERA_SPEED_VOCAB: Record<CameraSpeedLevel, { readonly zh: string; readonly en: string }> = {
@@ -132,21 +133,6 @@ export function resolvePromptLanguage(
   return "en";
 }
 
-function isMetaAnnotationPrompt(text: string): boolean {
-  const lower = text.toLowerCase();
-  return (
-    lower.includes("camera_control") ||
-    lower.includes("or prompt") ||
-    lower.includes("h3 prompt:") ||
-    lower.includes("legacy:") ||
-    lower.includes("template '") ||
-    lower.includes("verify via") ||
-    lower.includes("手调映射") ||
-    text.includes("=") ||
-    text.includes("…")
-  );
-}
-
 function matchesTargetScript(text: string, lang: PromptLanguage): boolean {
   const hasCjk = /[\u4e00-\u9fff]/.test(text);
   const hasLatin = /[a-zA-Z]{3,}/.test(text);
@@ -165,13 +151,14 @@ export function selectElementPhrase(
   model: TargetModelId,
   lang: PromptLanguage,
   warnings: CompileWarning[],
+  msgLang: PromptLanguage = lang,
 ): string {
   const overridePrompt = el.overrides?.[model]?.prompt?.trim();
   let chosen: string;
   if (
     overridePrompt &&
     overridePrompt.length > 0 &&
-    !isMetaAnnotationPrompt(overridePrompt) &&
+    !isMetaAnnotationText(overridePrompt) &&
     matchesTargetScript(overridePrompt, lang)
   ) {
     chosen = overridePrompt;
@@ -180,10 +167,10 @@ export function selectElementPhrase(
   }
 
   // R4: Descriptive style rewrite for IP / studio / living artist names
-  chosen = applyR4IpStyleRewrite(chosen, lang, warnings);
+  chosen = applyR4IpStyleRewrite(chosen, lang, warnings, msgLang);
 
   // R11: Replace banned abstract terms with concrete visual descriptors
-  chosen = applyR11AbstractReplacement(chosen, lang, warnings);
+  chosen = applyR11AbstractReplacement(chosen, lang, warnings, msgLang);
 
   return chosen.trim();
 }
@@ -192,6 +179,7 @@ export function applyR4IpStyleRewrite(
   text: string,
   lang: PromptLanguage,
   warnings: CompileWarning[],
+  msgLang: PromptLanguage = lang,
 ): string {
   let out = text;
   for (const rule of IP_STYLE_REWRITE_RULES) {
@@ -199,7 +187,11 @@ export function applyR4IpStyleRewrite(
     if (rule.pattern.test(out)) {
       pushUniqueWarning(warnings, {
         code: "R4_IP_STYLE_REWRITTEN",
-        message: `IP/studio reference "${rule.label}" was rewritten to descriptive visual style per R4.`,
+        message: pickMsg(
+          msgLang,
+          `已按 R4 规范将 IP/工作室参考「${rule.label}」改写为纯视觉风格描述。`,
+          `IP/studio reference "${rule.label}" was rewritten to descriptive visual style per R4.`,
+        ),
         field: "style",
       });
       out = lang === "zh" ? rule.zh : rule.en;
@@ -213,6 +205,7 @@ export function applyR11AbstractReplacement(
   text: string,
   lang: PromptLanguage,
   warnings: CompileWarning[],
+  msgLang: PromptLanguage = lang,
 ): string {
   let out = text;
   for (const rule of ABSTRACT_TERM_RULES) {
@@ -222,7 +215,11 @@ export function applyR11AbstractReplacement(
       out = out.replace(rule.pattern, lang === "zh" ? rule.zh : rule.en);
       pushUniqueWarning(warnings, {
         code: "R11_ABSTRACT_TERM_REPLACED",
-        message: "Abstract quality/mood term was replaced with concrete visual description per R11.",
+        message: pickMsg(
+          msgLang,
+          "已按 R11 规范将抽象质感/氛围词汇替换为具体可视的画面描述。",
+          "Abstract quality/mood term was replaced with concrete visual description per R11.",
+        ),
         field: "prompt",
       });
     }
@@ -332,7 +329,11 @@ export function normalizeNegatives(
   mode: NegativeHandlingMode,
   lang: PromptLanguage,
   warnings: CompileWarning[],
-  options?: { readonly model: TargetModelId; readonly ignoreNegativeField?: boolean },
+  options?: {
+    readonly model: TargetModelId;
+    readonly ignoreNegativeField?: boolean;
+    readonly msgLang?: PromptLanguage;
+  },
 ): NormalizedNegatives {
   const hints = Array.from(new Set(rawHints.map((h) => h.trim()).filter(Boolean)));
   if (hints.length === 0) {
@@ -404,9 +405,14 @@ export function normalizeNegatives(
   }
 
   if (effectiveMode === "positive_rewrite" && hints.length > 0) {
+    const msgLang = options?.msgLang ?? lang;
     pushUniqueWarning(warnings, {
       code: "R5_NEGATIVE_REWRITTEN_POSITIVE",
-      message: `Model "${options?.model ?? "target"}" does not support negative phrasing; negative hints were rewritten into positive anchors.`,
+      message: pickMsg(
+        msgLang,
+        `模型「${options?.model ?? "target"}」不支持负面词语法，已将负面约束改写为正向锚点描述。`,
+        `Model "${options?.model ?? "target"}" does not support negative phrasing; negative hints were rewritten into positive anchors.`,
+      ),
       field: "negativeHints",
     });
   }
@@ -459,6 +465,7 @@ export function formatSegments(
   model: TargetModelId,
   lang: PromptLanguage,
   warnings: CompileWarning[],
+  msgLang: PromptLanguage = lang,
 ): string[] {
   if (segments.length === 0) {
     return [];
@@ -479,7 +486,11 @@ export function formatSegments(
   if (segments.length > 1 && singleShotModels.has(model)) {
     pushUniqueWarning(warnings, {
       code: "R7_MULTISHOT_SPLIT_RECOMMENDED",
-      message: `Model "${model}" works best with a single continuous shot; split multi-shot segments into separate tasks sharing character description and seed.`,
+      message: pickMsg(
+        msgLang,
+        `模型「${model}」更适合单镜头连续生成；建议将多镜头分段拆分为多个独立任务，并通过统一主角描述与 seed 保持一致性。`,
+        `Model "${model}" works best with a single continuous shot; split multi-shot segments into separate tasks sharing character description and seed.`,
+      ),
       field: "canonicalOverrides.segments",
     });
   }
@@ -490,7 +501,7 @@ export function formatSegments(
     const body =
       (lang === "zh" ? seg.prompt?.zh ?? seg.prompt?.en : seg.prompt?.en ?? seg.prompt?.zh) ??
       "";
-    const cleanBody = applyR11AbstractReplacement(body.trim(), lang, warnings);
+    const cleanBody = applyR11AbstractReplacement(body.trim(), lang, warnings, msgLang);
 
     switch (model) {
       case "kling":
@@ -577,6 +588,7 @@ export function clampDurationRange(
   defaultSec: number,
   warnings: CompileWarning[],
   model: TargetModelId,
+  msgLang: PromptLanguage = "en",
 ): number {
   if (requested === undefined) {
     return defaultSec;
@@ -585,7 +597,11 @@ export function clampDurationRange(
   if (rounded < min) {
     pushUniqueWarning(warnings, {
       code: "R8_DURATION_CLAMPED",
-      message: `${model} clamped duration from ${requested}s to minimum ${min}s.`,
+      message: pickMsg(
+        msgLang,
+        `${model} 已将时长从 ${requested} 秒限制为最短支持时长 ${min} 秒。`,
+        `${model} clamped duration from ${requested}s to minimum ${min}s.`,
+      ),
       field: "specs.duration_and_fps.duration_sec",
     });
     return min;
@@ -593,7 +609,11 @@ export function clampDurationRange(
   if (rounded > max) {
     pushUniqueWarning(warnings, {
       code: "R8_DURATION_CLAMPED",
-      message: `${model} clamped duration from ${requested}s to maximum ${max}s.`,
+      message: pickMsg(
+        msgLang,
+        `${model} 已将时长从 ${requested} 秒限制为最长支持时长 ${max} 秒。`,
+        `${model} clamped duration from ${requested}s to maximum ${max}s.`,
+      ),
       field: "specs.duration_and_fps.duration_sec",
     });
     return max;
@@ -607,6 +627,7 @@ export function clampDurationDiscrete(
   defaultSec: number,
   warnings: CompileWarning[],
   model: TargetModelId,
+  msgLang: PromptLanguage = "en",
 ): number {
   if (requested === undefined) {
     return defaultSec;
@@ -626,7 +647,11 @@ export function clampDurationDiscrete(
   }
   pushUniqueWarning(warnings, {
     code: "R8_DURATION_CLAMPED",
-    message: `${model} clamped duration from ${requested}s to nearest supported value ${best}s.`,
+    message: pickMsg(
+      msgLang,
+      `${model} 已将时长从 ${requested} 秒匹配为最接近的支持档位 ${best} 秒。`,
+      `${model} clamped duration from ${requested}s to nearest supported value ${best}s.`,
+    ),
     field: "specs.duration_and_fps.duration_sec",
   });
   return best;
@@ -644,6 +669,7 @@ export function clampAspectRatio(
   fallback: string,
   warnings: CompileWarning[],
   model: TargetModelId,
+  msgLang: PromptLanguage = "en",
 ): AspectClampResult {
   if (!requested) {
     return { ratio: fallback, clamped: false };
@@ -664,7 +690,11 @@ export function clampAspectRatio(
 
   pushUniqueWarning(warnings, {
     code: "R8_ASPECT_RATIO_CLAMPED",
-    message: `${model} does not support aspect_ratio "${requested}"; clamped to "${chosen}" in params.`,
+    message: pickMsg(
+      msgLang,
+      `${model} 不支持画幅比例「${requested}」，已在生成参数中自动调整为「${chosen}」。`,
+      `${model} does not support aspect_ratio "${requested}"; clamped to "${chosen}" in params.`,
+    ),
     field: "specs.aspect_ratio",
   });
 
@@ -690,6 +720,7 @@ export function enforceLengthBudget(
   maxLengthChars: number,
   warnings: CompileWarning[],
   model: TargetModelId,
+  msgLang: PromptLanguage = "en",
 ): string {
   const assemble = (items: Array<{ readonly priority: number; readonly text: string }>): string =>
     items
@@ -715,7 +746,11 @@ export function enforceLengthBudget(
     if (compiled.length <= maxLengthChars) {
       pushUniqueWarning(warnings, {
         code: "R12_PROMPT_TRUNCATED",
-        message: `${model} prompt exceeded ${maxLengthChars} chars and was trimmed by R12 slot priority.`,
+        message: pickMsg(
+          msgLang,
+          `${model} 提示词超出 ${maxLengthChars} 字符上限，已按 R12 槽位优先级自动裁剪低优片段。`,
+          `${model} prompt exceeded ${maxLengthChars} chars and was trimmed by R12 slot priority.`,
+        ),
         field: "prompt",
       });
       return compiled;
@@ -725,7 +760,11 @@ export function enforceLengthBudget(
   // Hard fallback slice on word/sentence boundary if still over budget
   pushUniqueWarning(warnings, {
     code: "R12_PROMPT_TRUNCATED",
-    message: `${model} prompt exceeded ${maxLengthChars} chars and was hard-truncated.`,
+    message: pickMsg(
+      msgLang,
+      `${model} 提示词超出 ${maxLengthChars} 字符上限，已执行截断处理。`,
+      `${model} prompt exceeded ${maxLengthChars} chars and was hard-truncated.`,
+    ),
     field: "prompt",
   });
   return compiled.slice(0, maxLengthChars).trimEnd();
@@ -900,6 +939,7 @@ export function collectNormalizedSlots(
     other: [],
   };
 
+  const msgLang = resolveMessageLanguage(ctx.input);
   let droppedAudio = false;
   let droppedCameraMove = false;
 
@@ -918,7 +958,7 @@ export function collectNormalizedSlots(
       continue;
     }
 
-    const phrase = selectElementPhrase(el, ctx.model, lang, warnings);
+    const phrase = selectElementPhrase(el, ctx.model, lang, warnings, msgLang);
     if (phrase) {
       slots[slotKey].push(phrase);
     }
@@ -937,7 +977,11 @@ export function collectNormalizedSlots(
   if (!options.supportsAudio && (droppedAudio || rawDialogue.length > 0)) {
     pushUniqueWarning(warnings, {
       code: "AUDIO_UNSUPPORTED_DROPPED",
-      message: `Model "${ctx.model}" (${ctx.modelVersion}) does not support native audio; SND slots and dialogue were dropped.`,
+      message: pickMsg(
+        msgLang,
+        `模型「${ctx.model}」（${ctx.modelVersion}）不支持原生音频，已丢弃声音槽位（SND）与对白。`,
+        `Model "${ctx.model}" (${ctx.modelVersion}) does not support native audio; SND slots and dialogue were dropped.`,
+      ),
       field: "sound",
     });
   }
@@ -945,7 +989,11 @@ export function collectNormalizedSlots(
   if (droppedCameraMove) {
     pushUniqueWarning(warnings, {
       code: "CAMERA_MOVE_IGNORED_FOR_IMAGE",
-      message: `Image model "${ctx.model}" ignores temporal camera movement/speed slots.`,
+      message: pickMsg(
+        msgLang,
+        `图片模型「${ctx.model}」不支持时序运镜与速度槽位，相关运镜控制已自动忽略。`,
+        `Image model "${ctx.model}" ignores temporal camera movement/speed slots.`,
+      ),
       field: "camera_move",
     });
   }
@@ -955,8 +1003,8 @@ export function collectNormalizedSlots(
       ? ctx.input.canonicalOverrides?.freeText?.zh ?? ctx.input.canonicalOverrides?.freeText?.en
       : ctx.input.canonicalOverrides?.freeText?.en ?? ctx.input.canonicalOverrides?.freeText?.zh) ??
     "";
-  let freeText = applyR4IpStyleRewrite(rawFreeText.trim(), lang, warnings);
-  freeText = applyR11AbstractReplacement(freeText, lang, warnings);
+  let freeText = applyR4IpStyleRewrite(rawFreeText.trim(), lang, warnings, msgLang);
+  freeText = applyR11AbstractReplacement(freeText, lang, warnings, msgLang);
   if (negativeMode === "positive_rewrite" && freeText) {
     freeText = sanitizeStrictlyPositive(freeText);
   }
@@ -968,6 +1016,7 @@ export function collectNormalizedSlots(
     warnings,
     {
       model: ctx.model,
+      msgLang,
       ...(options.ignoreNegativeField !== undefined
         ? { ignoreNegativeField: options.ignoreNegativeField }
         : {}),
@@ -984,6 +1033,7 @@ export function collectNormalizedSlots(
     ctx.model,
     lang,
     warnings,
+    msgLang,
   );
 
   return {

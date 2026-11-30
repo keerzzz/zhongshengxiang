@@ -5,13 +5,16 @@ import type {
   CompileInput,
   CompileWarning,
   ExpandedContext,
+  PromptLanguage,
 } from "../types.js";
 import {
   cloneSpec,
   elementMatchesToken,
   normalizeToken,
+  pickMsg,
   pushUniqueBlocked,
   pushUniqueWarning,
+  resolveMessageLanguage,
 } from "./helpers.js";
 
 const VALID_INPUT_MODES = new Set<string>([
@@ -64,6 +67,7 @@ function applyForceLockEntry(
   lockedSlots: Record<string, unknown>,
   warnings: CompileWarning[],
   sourceRecipeId: string,
+  msgLang: PromptLanguage,
 ): Element | undefined {
   const mutableSpecs = specs as Record<string, unknown>;
   const parenMatch = /^([A-Za-z0-9_.-]+)\(([^)]+)\)$/.exec(rawKey.trim());
@@ -92,7 +96,11 @@ function applyForceLockEntry(
       if (prev !== undefined && prev !== specValue) {
         pushUniqueWarning(warnings, {
           code: "RECIPE_FORCE_LOCK_APPLIED",
-          message: `Recipe "${sourceRecipeId}" locked input_mode to "${specValue}" (overriding "${prev}").`,
+          message: pickMsg(
+            msgLang,
+            `配方「${sourceRecipeId}」已将输入方式（input_mode）锁定为「${specValue}」（覆盖原值「${prev}」）。`,
+            `Recipe "${sourceRecipeId}" locked input_mode to "${specValue}" (overriding "${prev}").`,
+          ),
           field: "specs.input_mode",
         });
       }
@@ -109,7 +117,11 @@ function applyForceLockEntry(
       if (prev !== undefined && prev !== specValue) {
         pushUniqueWarning(warnings, {
           code: "RECIPE_FORCE_LOCK_APPLIED",
-          message: `Recipe "${sourceRecipeId}" locked aspect_ratio to "${specValue}" (overriding "${prev}").`,
+          message: pickMsg(
+            msgLang,
+            `配方「${sourceRecipeId}」已将画幅比例（aspect_ratio）锁定为「${specValue}」（覆盖原值「${prev}」）。`,
+            `Recipe "${sourceRecipeId}" locked aspect_ratio to "${specValue}" (overriding "${prev}").`,
+          ),
           field: "specs.aspect_ratio",
         });
       }
@@ -174,6 +186,7 @@ export function expandRecipes(
   input: CompileInput,
   registry: LexiconRegistry,
 ): ExpandedContext {
+  const msgLang = resolveMessageLanguage(input);
   const specs = cloneSpec(input.specs);
   const warnings: CompileWarning[] = [];
   const blocked: CompileBlockedIssue[] = [];
@@ -202,9 +215,17 @@ export function expandRecipes(
     ) {
       pushUniqueBlocked(blocked, {
         ruleId: "SPEC_IN_ELEMENTS_FORBIDDEN",
-        message: `Spec item "${rawId}" (layer="spec") must not be passed in elementIds; D4 specs cannot enter prompt text.`,
+        message: pickMsg(
+          msgLang,
+          `规格条目「${rawId}」（layer="spec"）严禁传入 elementIds；D4 规格字段不得进入提示词正文。`,
+          `Spec item "${rawId}" (layer="spec") must not be passed in elementIds; D4 specs cannot enter prompt text.`,
+        ),
         conflictingIds: [rawId],
-        suggestedFix: `Remove "${rawId}" from elementIds and pass its metadata in CompileInput.specs.`,
+        suggestedFix: pickMsg(
+          msgLang,
+          `请从 elementIds 中移除「${rawId}」，改为通过 CompileInput.specs 传递其元数据。`,
+          `Remove "${rawId}" from elementIds and pass its metadata in CompileInput.specs.`,
+        ),
       });
       return;
     }
@@ -212,9 +233,17 @@ export function expandRecipes(
     if (rawId.startsWith("RCP.") || registry.getRecipe(rawId) !== undefined) {
       pushUniqueBlocked(blocked, {
         ruleId: "SPEC_IN_ELEMENTS_FORBIDDEN",
-        message: `Recipe item "${rawId}" (layer="recipe") must not be passed in elementIds.`,
+        message: pickMsg(
+          msgLang,
+          `配方条目「${rawId}」（layer="recipe"）不得传入 elementIds。`,
+          `Recipe item "${rawId}" (layer="recipe") must not be passed in elementIds.`,
+        ),
         conflictingIds: [rawId],
-        suggestedFix: `Move "${rawId}" to CompileInput.recipeIds.`,
+        suggestedFix: pickMsg(
+          msgLang,
+          `请将「${rawId}」移至 CompileInput.recipeIds。`,
+          `Move "${rawId}" to CompileInput.recipeIds.`,
+        ),
       });
       return;
     }
@@ -223,7 +252,11 @@ export function expandRecipes(
     if (!el) {
       pushUniqueWarning(warnings, {
         code: "UNKNOWN_ELEMENT_ID",
-        message: `Element "${rawId}" was not found in LexiconRegistry and was ignored.`,
+        message: pickMsg(
+          msgLang,
+          `词库（LexiconRegistry）中未找到元素「${rawId}」，已自动忽略。`,
+          `Element "${rawId}" was not found in LexiconRegistry and was ignored.`,
+        ),
         field: "elementIds",
       });
       return;
@@ -232,7 +265,11 @@ export function expandRecipes(
     if (el.layer !== "element" || el.prompt_injection_allowed !== true) {
       pushUniqueBlocked(blocked, {
         ruleId: "SPEC_IN_ELEMENTS_FORBIDDEN",
-        message: `Asset "${rawId}" is not an injectable element.`,
+        message: pickMsg(
+          msgLang,
+          `资产「${rawId}」不是允许注入提示词的元素（element）。`,
+          `Asset "${rawId}" is not an injectable element.`,
+        ),
         conflictingIds: [rawId],
       });
       return;
@@ -241,13 +278,21 @@ export function expandRecipes(
     if (el.lifecycle === "deprecated") {
       pushUniqueWarning(warnings, {
         code: "DEPRECATED_ELEMENT",
-        message: `Element "${el.id}" is deprecated.`,
+        message: pickMsg(
+          msgLang,
+          `元素「${el.id}」已标记为废弃（deprecated）。`,
+          `Element "${el.id}" is deprecated.`,
+        ),
         field: "elementIds",
       });
     } else if (el.lifecycle === "retired") {
       pushUniqueWarning(warnings, {
         code: "RETIRED_ELEMENT",
-        message: `Element "${el.id}" is retired.`,
+        message: pickMsg(
+          msgLang,
+          `元素「${el.id}」已标记为下线（retired）。`,
+          `Element "${el.id}" is retired.`,
+        ),
         field: "elementIds",
       });
     }
@@ -274,7 +319,11 @@ export function expandRecipes(
     if (!recipe) {
       pushUniqueWarning(warnings, {
         code: "UNKNOWN_RECIPE_ID",
-        message: `Recipe "${rawRecipeId}" was not found in LexiconRegistry.`,
+        message: pickMsg(
+          msgLang,
+          `词库（LexiconRegistry）中未找到配方「${rawRecipeId}」。`,
+          `Recipe "${rawRecipeId}" was not found in LexiconRegistry.`,
+        ),
         field: "recipeIds",
       });
       continue;
@@ -289,7 +338,11 @@ export function expandRecipes(
     if (recipe.lifecycle === "deprecated") {
       pushUniqueWarning(warnings, {
         code: "DEPRECATED_RECIPE",
-        message: `Recipe "${recipe.id}" is deprecated.`,
+        message: pickMsg(
+          msgLang,
+          `配方「${recipe.id}」已标记为废弃（deprecated）。`,
+          `Recipe "${recipe.id}" is deprecated.`,
+        ),
         field: "recipeIds",
       });
     }
@@ -310,7 +363,11 @@ export function expandRecipes(
       if (boundId.startsWith("SPC.") || registry.getSpecItem(boundId) !== undefined) {
         pushUniqueBlocked(blocked, {
           ruleId: "SPEC_IN_ELEMENTS_FORBIDDEN",
-          message: `Recipe "${recipe.id}" binds spec "${boundId}" as an element.`,
+          message: pickMsg(
+            msgLang,
+            `配方「${recipe.id}」错误绑定了规格条目「${boundId}」作为元素。`,
+            `Recipe "${recipe.id}" binds spec "${boundId}" as an element.`,
+          ),
           conflictingIds: [recipe.id, boundId],
         });
         continue;
@@ -321,7 +378,11 @@ export function expandRecipes(
       } else {
         pushUniqueWarning(warnings, {
           code: "UNKNOWN_RECIPE_ELEMENT",
-          message: `Recipe "${recipe.id}" references missing element "${boundId}".`,
+          message: pickMsg(
+            msgLang,
+            `配方「${recipe.id}」引用的元素「${boundId}」在词库中不存在。`,
+            `Recipe "${recipe.id}" references missing element "${boundId}".`,
+          ),
           field: "recipeIds",
         });
       }
@@ -340,6 +401,7 @@ export function expandRecipes(
             lockedSlots,
             warnings,
             recipe.id,
+            msgLang,
           );
           if (lockedEl) {
             addElementUnique(lockedEl);
@@ -435,9 +497,17 @@ export function expandRecipes(
       if (elementMatchesToken(el, entry.token)) {
         pushUniqueBlocked(blocked, {
           ruleId: entry.fromRecipe ? "RECIPE_FORBID_VIOLATION" : "CONFLICT_FORBID_RULE",
-          message: `"${entry.sourceId}" forbids "${entry.token}", which conflicts with selected element "${el.id}".`,
+          message: pickMsg(
+            msgLang,
+            `「${entry.sourceId}」禁用「${entry.token}」，与已选元素「${el.id}」冲突。`,
+            `"${entry.sourceId}" forbids "${entry.token}", which conflicts with selected element "${el.id}".`,
+          ),
           conflictingIds: [entry.sourceId, el.id],
-          suggestedFix: `Remove conflicting element "${el.id}" or adjust selection.`,
+          suggestedFix: pickMsg(
+            msgLang,
+            `请移除冲突元素「${el.id}」或调整元素选择。`,
+            `Remove conflicting element "${el.id}" or adjust selection.`,
+          ),
         });
       }
     }
@@ -451,9 +521,17 @@ export function expandRecipes(
     ) {
       pushUniqueBlocked(blocked, {
         ruleId: entry.fromRecipe ? "RECIPE_FORBID_VIOLATION" : "CONFLICT_FORBID_RULE",
-        message: `"${entry.sourceId}" forbids high motion amplitude ("${entry.token}"), conflicting with specs.ai_reusability.motion_amplitude_level="${String(motionLevel)}".`,
+        message: pickMsg(
+          msgLang,
+          `「${entry.sourceId}」禁止高动态幅度（「${entry.token}」），与 specs.ai_reusability.motion_amplitude_level="${String(motionLevel)}" 冲突。`,
+          `"${entry.sourceId}" forbids high motion amplitude ("${entry.token}"), conflicting with specs.ai_reusability.motion_amplitude_level="${String(motionLevel)}".`,
+        ),
         conflictingIds: [entry.sourceId],
-        suggestedFix: "Lower motion_amplitude_level to 1 or 2 (or medium/small).",
+        suggestedFix: pickMsg(
+          msgLang,
+          "请将 motion_amplitude_level 调低至 1 或 2（或 medium / small）。",
+          "Lower motion_amplitude_level to 1 or 2 (or medium/small).",
+        ),
       });
     }
   }
@@ -464,7 +542,11 @@ export function expandRecipes(
       if (r.id === forbiddenRecipe || r.alias_ids?.includes(forbiddenRecipe)) {
         pushUniqueBlocked(blocked, {
           ruleId: "RECIPE_FORBID_VIOLATION",
-          message: `Recipe "${r.id}" is forbidden by a selected element or recipe.`,
+          message: pickMsg(
+            msgLang,
+            `配方「${r.id}」被当前选中的元素或配方禁用。`,
+            `Recipe "${r.id}" is forbidden by a selected element or recipe.`,
+          ),
           conflictingIds: [r.id],
         });
       }

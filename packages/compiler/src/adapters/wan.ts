@@ -4,6 +4,7 @@ import {
   collectNormalizedSlots,
   resolvePromptLanguage,
 } from "../pipeline/rules.js";
+import { resolveMessageLanguage } from "../pipeline/helpers.js";
 import type { CompileWarning, ModelAdapter, RoutedContext } from "../types.js";
 import {
   buildAudioParts,
@@ -26,6 +27,7 @@ export const wanAdapter: ModelAdapter = {
 
   render(ctx: RoutedContext) {
     const warnings: CompileWarning[] = [...ctx.warnings];
+    const msgLang = resolveMessageLanguage(ctx.input);
     const lang = resolvePromptLanguage("zh", ctx);
     const maxLen = ctx.modelVersion.includes("2.2")
       ? 800
@@ -48,6 +50,7 @@ export const wanAdapter: ModelAdapter = {
       5,
       warnings,
       "wan",
+      msgLang,
     );
     const ratioClamp = clampAspectRatio(
       ctx.specs.aspect_ratio,
@@ -55,6 +58,7 @@ export const wanAdapter: ModelAdapter = {
       "9:16",
       warnings,
       "wan",
+      msgLang,
     );
 
     const audio = buildAudioParts(slots, ctx, "zh");
@@ -105,6 +109,8 @@ export const wanAdapter: ModelAdapter = {
       maxLen,
       warnings,
       "wan",
+      false,
+      msgLang,
     );
 
     const rawNeg = slots.negativeItems[0];

@@ -277,16 +277,8 @@
           "prompt": "手绘2D动画电影风格，水彩质感背景，柔和自然光，温暖治愈（2.3）/ H3: hand-drawn 2D animated film look, soft watercolor-painted backgrounds, gentle natural light, warm and nostalgic",
           "notes": "手调映射"
         },
-        "vidu": {
-          "prompt": "参考吉卜力动画风格…（Vidu官方示例直接用名，需配风格参考图）",
-          "notes": "手调映射"
-        },
         "wan": {
           "prompt": "手绘2D动画电影风格，水彩质感背景，柔和自然光，温暖治愈",
-          "notes": "手调映射"
-        },
-        "pixverse": {
-          "prompt": "template 'Ghibli Live!' (template_id, i2v effect) or style=anime + prompt",
           "notes": "手调映射"
         },
         "veo": {
@@ -465,14 +457,6 @@
           "prompt": "close-up",
           "notes": "手调映射"
         },
-        "veo": {
-          "prompt": "close-up of …",
-          "notes": "手调映射"
-        },
-        "runway": {
-          "prompt": "a close-up isolates …",
-          "notes": "手调映射"
-        },
         "luma": {
           "prompt": "close-up",
           "notes": "手调映射"
@@ -535,18 +519,6 @@
         "luma": "key=static"
       },
       "overrides": {
-        "kling": {
-          "prompt": "固定镜头 / locked-off static camera (4.0); legacy: omit camera_control",
-          "notes": "手调映射"
-        },
-        "seedance": {
-          "prompt": "camera_fixed=true / --cf true; prompt(2.x): 固定镜头，机位全程不动",
-          "notes": "手调映射"
-        },
-        "hailuo": {
-          "prompt": "[固定] / [Static shot]; H3 prompt: static locked-off shot ([static])",
-          "notes": "手调映射"
-        },
         "vidu": {
           "prompt": "固定镜头 / Static shot",
           "notes": "手调映射"
@@ -555,20 +527,12 @@
           "prompt": "固定镜头",
           "notes": "手调映射"
         },
-        "pixverse": {
-          "prompt": "camera_movement=fix_bg",
-          "notes": "手调映射"
-        },
         "veo": {
           "prompt": "static locked-off shot, the camera does not move",
           "notes": "手调映射"
         },
         "runway": {
           "prompt": "The camera is entirely motionless for the duration of the scene, with movement only occurring from the subject.",
-          "notes": "手调映射"
-        },
-        "luma": {
-          "prompt": "key=static",
           "notes": "手调映射"
         },
         "pika": {
@@ -639,18 +603,6 @@
         "luma": "push in"
       },
       "overrides": {
-        "kling": {
-          "prompt": "camera_control type=forward_up (push+rise preset) or prompt; 4.0 prompt: the camera slowly pushes in toward …",
-          "notes": "手调映射"
-        },
-        "seedance": {
-          "prompt": "镜头缓慢推进/推近到…的近景",
-          "notes": "手调映射"
-        },
-        "hailuo": {
-          "prompt": "[推进] / [Push in]",
-          "notes": "手调映射"
-        },
         "vidu": {
           "prompt": "推镜头 / 镜头推进",
           "notes": "手调映射"
@@ -659,20 +611,12 @@
           "prompt": "镜头推进",
           "notes": "手调映射"
         },
-        "pixverse": {
-          "prompt": "camera_movement=smooth_zoom_in (closest; enum has no true dolly-in) + prompt: slow push-in",
-          "notes": "手调映射"
-        },
         "veo": {
           "prompt": "slow dolly in toward the subject",
           "notes": "手调映射"
         },
         "runway": {
           "prompt": "the camera slowly pushes in on the subject",
-          "notes": "手调映射"
-        },
-        "luma": {
-          "prompt": "key=push_in (listed at launch as 'Push in'; verify via /concepts/list)",
           "notes": "手调映射"
         },
         "pika": {
@@ -833,14 +777,6 @@
         },
         "veo": {
           "prompt": "Ambient noise: howling wind"
-        },
-        "runway": {
-          "prompt": "",
-          "notes": "该模型不生成音频，声音槽位丢弃"
-        },
-        "luma": {
-          "prompt": "",
-          "notes": "该模型不生成音频，声音槽位丢弃"
         },
         "pika": {
           "prompt": "Ambient noise: howling wind"

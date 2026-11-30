@@ -4,6 +4,7 @@ import {
   collectNormalizedSlots,
   resolvePromptLanguage,
 } from "../pipeline/rules.js";
+import { resolveMessageLanguage } from "../pipeline/helpers.js";
 import type { CompileWarning, ModelAdapter, RoutedContext } from "../types.js";
 import {
   collectModelParamBindings,
@@ -77,6 +78,7 @@ export const lumaAdapter: ModelAdapter = {
 
   render(ctx: RoutedContext) {
     const warnings: CompileWarning[] = [...ctx.warnings];
+    const msgLang = resolveMessageLanguage(ctx.input);
     const lang = resolvePromptLanguage("en", ctx);
     const slots = collectNormalizedSlots(
       ctx,
@@ -92,6 +94,7 @@ export const lumaAdapter: ModelAdapter = {
       5,
       warnings,
       "luma",
+      msgLang,
     );
     const ratioClamp = clampAspectRatio(
       ctx.specs.aspect_ratio,
@@ -99,6 +102,7 @@ export const lumaAdapter: ModelAdapter = {
       "16:9",
       warnings,
       "luma",
+      msgLang,
     );
 
     // Camera movement + angle placed FIRST at the beginning of the prompt
@@ -137,6 +141,7 @@ export const lumaAdapter: ModelAdapter = {
       warnings,
       "luma",
       true,
+      msgLang,
     );
 
     const concepts = extractLumaConcepts(ctx);

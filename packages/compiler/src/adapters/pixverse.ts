@@ -5,7 +5,7 @@ import {
   collectNormalizedSlots,
   resolvePromptLanguage,
 } from "../pipeline/rules.js";
-import { pushUniqueWarning } from "../pipeline/helpers.js";
+import { pickMsg, pushUniqueWarning, resolveMessageLanguage } from "../pipeline/helpers.js";
 import type { CompileWarning, ModelAdapter, RoutedContext } from "../types.js";
 import {
   buildAudioParts,
@@ -76,6 +76,7 @@ export const pixverseAdapter: ModelAdapter = {
 
   render(ctx: RoutedContext) {
     const warnings: CompileWarning[] = [...ctx.warnings];
+    const msgLang = resolveMessageLanguage(ctx.input);
     const lang = resolvePromptLanguage("en", ctx);
     const ignoresNegative = ctx.ignoredParams.includes("negative_prompt");
     const slots = collectNormalizedSlots(
@@ -89,20 +90,24 @@ export const pixverseAdapter: ModelAdapter = {
     if (ignoresNegative && (ctx.input.canonicalOverrides?.negativeHints?.length ?? 0) > 0) {
       pushUniqueWarning(warnings, {
         code: "PIXVERSE_V6_NEGATIVE_TO_POSITIVE",
-        message:
+        message: pickMsg(
+          msgLang,
+          "PixVerse V6/C1 不支持 negative_prompt 参数，已将负面约束自动改写为正向画面描述。",
           "PixVerse V6/C1 ignores negative_prompt; negative constraints were converted to positive anchors.",
+        ),
         field: "negativeHints",
       });
     }
 
     const duration = ignoresNegative
-      ? clampDurationRange(ctx.specs.duration_and_fps?.duration_sec, 1, 15, 5, warnings, "pixverse")
+      ? clampDurationRange(ctx.specs.duration_and_fps?.duration_sec, 1, 15, 5, warnings, "pixverse", msgLang)
       : clampDurationDiscrete(
           ctx.specs.duration_and_fps?.duration_sec,
           [5, 8, 10],
           5,
           warnings,
           "pixverse",
+          msgLang,
         );
 
     const ratioClamp = clampAspectRatio(
@@ -111,6 +116,7 @@ export const pixverseAdapter: ModelAdapter = {
       "16:9",
       warnings,
       "pixverse",
+      msgLang,
     );
 
     const styleEnum = detectStyleEnum(ctx.elements);
@@ -157,6 +163,8 @@ export const pixverseAdapter: ModelAdapter = {
       5000,
       warnings,
       "pixverse",
+      false,
+      msgLang,
     );
 
     const negative = !ignoresNegative ? slots.negativeItems[0] : undefined;

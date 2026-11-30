@@ -3,8 +3,8 @@ import {
   collectNormalizedSlots,
   resolvePromptLanguage,
 } from "../pipeline/rules.js";
-import { pushUniqueWarning } from "../pipeline/helpers.js";
-import type { CompileWarning, ModelAdapter, RoutedContext } from "../types.js";
+import { pickMsg, pushUniqueWarning, resolveMessageLanguage } from "../pipeline/helpers.js";
+import type { CompileWarning, ModelAdapter, PromptLanguage, RoutedContext } from "../types.js";
 import {
   finalizePromptSections,
   hasStaticCamera,
@@ -19,6 +19,7 @@ function mapRunwayRatio(
   aspectRatio: string | undefined,
   isI2v: boolean,
   warnings: CompileWarning[],
+  msgLang: PromptLanguage,
 ): string {
   switch (aspectRatio) {
     case "9:16":
@@ -41,7 +42,11 @@ function mapRunwayRatio(
   }
   pushUniqueWarning(warnings, {
     code: "R8_ASPECT_RATIO_CLAMPED",
-    message: `Runway Gen-4.5 T2V supports only 16:9/9:16; clamped "${aspectRatio}" in params.`,
+    message: pickMsg(
+      msgLang,
+      `Runway Gen-4.5 文生视频仅支持 16:9 与 9:16，已在生成参数中将「${aspectRatio}」自动调整。`,
+      `Runway Gen-4.5 T2V supports only 16:9/9:16; clamped "${aspectRatio}" in params.`,
+    ),
     field: "specs.aspect_ratio",
   });
   return aspectRatio === "3:4" || aspectRatio === "9:21" ? "720:1280" : "1280:720";
@@ -59,6 +64,7 @@ export const runwayAdapter: ModelAdapter = {
 
   render(ctx: RoutedContext) {
     const warnings: CompileWarning[] = [...ctx.warnings];
+    const msgLang = resolveMessageLanguage(ctx.input);
     const lang = resolvePromptLanguage("en", ctx);
     const slots = collectNormalizedSlots(
       ctx,
@@ -76,8 +82,9 @@ export const runwayAdapter: ModelAdapter = {
       5,
       warnings,
       "runway",
+      msgLang,
     );
-    const ratio = mapRunwayRatio(ctx.specs.aspect_ratio, i2v, warnings);
+    const ratio = mapRunwayRatio(ctx.specs.aspect_ratio, i2v, warnings, msgLang);
     const isStatic = hasStaticCamera(ctx.elements);
 
     const cameraLine = isStatic
@@ -121,6 +128,7 @@ export const runwayAdapter: ModelAdapter = {
       warnings,
       "runway",
       true,
+      msgLang,
     );
 
     return {

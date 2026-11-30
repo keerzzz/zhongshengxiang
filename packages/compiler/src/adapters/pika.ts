@@ -5,6 +5,7 @@ import {
   collectNormalizedSlots,
   resolvePromptLanguage,
 } from "../pipeline/rules.js";
+import { resolveMessageLanguage } from "../pipeline/helpers.js";
 import type { CompileWarning, ModelAdapter, RoutedContext } from "../types.js";
 import {
   buildAudioParts,
@@ -27,6 +28,7 @@ export const pikaAdapter: ModelAdapter = {
 
   render(ctx: RoutedContext) {
     const warnings: CompileWarning[] = [...ctx.warnings];
+    const msgLang = resolveMessageLanguage(ctx.input);
     const lang = resolvePromptLanguage("en", ctx);
     const isPika25 = ctx.ignoredParams.includes("audio");
     const slots = collectNormalizedSlots(
@@ -38,8 +40,8 @@ export const pikaAdapter: ModelAdapter = {
     );
 
     const duration = isPika25
-      ? clampDurationDiscrete(ctx.specs.duration_and_fps?.duration_sec, [5, 10], 5, warnings, "pika")
-      : clampDurationRange(ctx.specs.duration_and_fps?.duration_sec, 5, 15, 5, warnings, "pika");
+      ? clampDurationDiscrete(ctx.specs.duration_and_fps?.duration_sec, [5, 10], 5, warnings, "pika", msgLang)
+      : clampDurationRange(ctx.specs.duration_and_fps?.duration_sec, 5, 15, 5, warnings, "pika", msgLang);
 
     const ratioClamp = clampAspectRatio(
       ctx.specs.aspect_ratio,
@@ -47,6 +49,7 @@ export const pikaAdapter: ModelAdapter = {
       "16:9",
       warnings,
       "pika",
+      msgLang,
     );
 
     const sceneLine = joinNonEmpty(
@@ -92,6 +95,8 @@ export const pikaAdapter: ModelAdapter = {
       4000,
       warnings,
       "pika",
+      false,
+      msgLang,
     );
 
     const pikaffectBindings = collectModelParamBindings(ctx.elements, "pika");

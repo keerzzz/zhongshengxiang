@@ -1242,3 +1242,104 @@ describe("@zsx/compiler asset-to-model binding fidelity (P1)", () => {
     }
   });
 });
+
+describe("@zsx/compiler localized warnings & blocked issues (zh vs en)", () => {
+  it("localizes KLING_V4_LEGACY_PARAMS_IGNORED and R8_DURATION_CLAMPED (on English-only veo) into Chinese when language='zh'", () => {
+    const rawFixture = JSON.parse(readFileSync(GOLDEN_FIXTURE_PATH, "utf8")) as {
+      elements: Element[];
+      specs: SpecItem[];
+      recipes: Recipe[];
+      models: ModelProfile[];
+    };
+    const panLeftKling = makeTestElement({
+      id: "D3.MOVE.ROTATE.pan_left_loc",
+      dimension: "D3",
+      field: "3.5_camera",
+      name: { zh: "左摇", en: "pan left" },
+      prompt: { zh: "镜头向左摇镜", en: "the camera pans left" },
+      api_param_bindings: { kling: "pan_left" },
+    });
+    const locRegistry = createLexiconRegistry({
+      elements: [...rawFixture.elements, panLeftKling],
+      specs: rawFixture.specs,
+      recipes: rawFixture.recipes,
+      models: rawFixture.models,
+    });
+    const locCompiler = createCompiler(locRegistry);
+
+    const klingZh = locCompiler.compile({
+      elementIds: ["D1.ROLE.HUMAN.AGE.young_adult", panLeftKling.id],
+      specs: makeBaseSpec(),
+      targetModel: "kling",
+      language: "zh",
+    });
+    const klingWarn = klingZh.warnings.find((w) => w.code === "KLING_V4_LEGACY_PARAMS_IGNORED");
+    expect(klingWarn).toBeDefined();
+    expect(klingWarn?.message).toBe(
+      "可灵 4.0 已忽略旧版 camera_control / cfg_scale / negative_prompt 参数，运镜与约束已自动改写为结构化自然语言。",
+    );
+
+    const veoZh = locCompiler.compile({
+      elementIds: ["D1.ROLE.HUMAN.AGE.young_adult"],
+      specs: makeBaseSpec({ duration_and_fps: { duration_sec: 12 } }),
+      targetModel: "veo",
+      language: "zh",
+    });
+    const veoWarn = veoZh.warnings.find((w) => w.code === "R8_DURATION_CLAMPED");
+    expect(veoWarn).toBeDefined();
+    expect(veoWarn?.message).toMatch(/[\u4e00-\u9fff]/);
+    expect(veoWarn?.message).toContain("12 秒");
+    expect(veoWarn?.message).not.toContain("clamped duration");
+    // Prompt itself for English-only model Veo stays English
+    expect(veoZh.prompt).toContain("young adult");
+  });
+
+  it("localizes FORBID and opposite camera movement blocked issues & suggestedFix when language='zh'", () => {
+    const forbidBlocked = compiler.compile({
+      elementIds: ["D3.MOVE.DOLLY.push_in", "D3.MOVE.STATIC.locked"],
+      specs: makeBaseSpec(),
+      targetModel: "veo",
+      language: "zh",
+    });
+    const forbidIssue = forbidBlocked.blocked.find((b) => b.ruleId === "CONFLICT_FORBID_RULE");
+    expect(forbidIssue).toBeDefined();
+    expect(forbidIssue?.message).toMatch(/[\u4e00-\u9fff]/);
+    expect(forbidIssue?.message).toContain("禁用");
+    expect(forbidIssue?.suggestedFix).toMatch(/[\u4e00-\u9fff]/);
+    expect(forbidIssue?.suggestedFix).not.toContain("Remove conflicting");
+
+    const pullOutEl = makeTestElement({
+      id: "D3.MOVE.DOLLY.pull_out_loc",
+      dimension: "D3",
+      field: "3.5_camera",
+      name: { zh: "拉镜头", en: "pull out" },
+      prompt: { zh: "镜头拉远", en: "camera pulls out" },
+    });
+    const rawFixture = JSON.parse(readFileSync(GOLDEN_FIXTURE_PATH, "utf8")) as {
+      elements: Element[];
+      specs: SpecItem[];
+      recipes: Recipe[];
+      models: ModelProfile[];
+    };
+    const oppRegistry = createLexiconRegistry({
+      elements: [...rawFixture.elements, pullOutEl],
+      specs: rawFixture.specs,
+      recipes: rawFixture.recipes,
+      models: rawFixture.models,
+    });
+    const oppCompiler = createCompiler(oppRegistry);
+
+    const oppBlocked = oppCompiler.compile({
+      elementIds: ["D3.MOVE.DOLLY.push_in", pullOutEl.id],
+      specs: makeBaseSpec(),
+      targetModel: "runway",
+      language: "zh",
+    });
+    const oppIssue = oppBlocked.blocked.find((b) => b.ruleId === "SEMANTIC_MOVE_OPPOSITE");
+    expect(oppIssue).toBeDefined();
+    expect(oppIssue?.message).toMatch(/[\u4e00-\u9fff]/);
+    expect(oppIssue?.message).toContain("反向推拉运镜");
+    expect(oppIssue?.suggestedFix).toMatch(/[\u4e00-\u9fff]/);
+    expect(oppIssue?.suggestedFix).toContain("segments");
+  });
+});

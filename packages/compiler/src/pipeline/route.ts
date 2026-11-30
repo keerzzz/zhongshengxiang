@@ -5,7 +5,7 @@ import type {
   RoutedContext,
   VersionGateConfig,
 } from "../types.js";
-import { pushUniqueWarning } from "./helpers.js";
+import { pickMsg, pushUniqueWarning, resolveMessageLanguage } from "./helpers.js";
 
 const ACTIVE_TARGET_MODELS = new Set<TargetModelId>([
   "kling",
@@ -143,6 +143,7 @@ export function routeModel(
   ctx: ExpandedContext,
   registry: LexiconRegistry,
 ): RoutedContext {
+  const msgLang = resolveMessageLanguage(ctx.input);
   const warnings = [...ctx.warnings];
   const requestedRaw = ctx.input.targetModel;
   const requestedLower = requestedRaw.toLowerCase();
@@ -165,7 +166,11 @@ export function routeModel(
     routedFromModel = requestedRaw;
     pushUniqueWarning(warnings, {
       code: "MODEL_RETIRED_FALLBACK",
-      message: `Model "${requestedRaw}" is retired; automatically routed via LIFECYCLE_FALLBACK to "${model}".`,
+      message: pickMsg(
+        msgLang,
+        `模型「${requestedRaw}」已下线（retired），已依据 LIFECYCLE_FALLBACK 自动路由至「${model}」。`,
+        `Model "${requestedRaw}" is retired; automatically routed via LIFECYCLE_FALLBACK to "${model}".`,
+      ),
       field: "targetModel",
     });
   } else if (isActiveTargetModel(requestedRaw)) {
@@ -177,7 +182,11 @@ export function routeModel(
     routedFromModel = requestedRaw;
     pushUniqueWarning(warnings, {
       code: "UNKNOWN_MODEL_FALLBACK",
-      message: `Unknown targetModel "${requestedRaw}"; routed to "${model}".`,
+      message: pickMsg(
+        msgLang,
+        `未知目标模型「${requestedRaw}」，已自动回退路由至「${model}」。`,
+        `Unknown targetModel "${requestedRaw}"; routed to "${model}".`,
+      ),
       field: "targetModel",
     });
   }
@@ -192,7 +201,11 @@ export function routeModel(
     ) {
       pushUniqueWarning(warnings, {
         code: "PRIMARY_COMPAT_MODEL_RETIRED",
-        message: `specs.model_compatibility.primary_routed_model "${compat.primary_routed_model}" is retired; compiling for "${model}".`,
+        message: pickMsg(
+          msgLang,
+          `specs.model_compatibility.primary_routed_model「${compat.primary_routed_model}」已下线，当前改用「${model}」进行编译。`,
+          `specs.model_compatibility.primary_routed_model "${compat.primary_routed_model}" is retired; compiling for "${model}".`,
+        ),
         field: "specs.model_compatibility.primary_routed_model",
       });
     }
@@ -202,7 +215,11 @@ export function routeModel(
   if (profile?.lifecycle === "deprecated") {
     pushUniqueWarning(warnings, {
       code: "MODEL_DEPRECATED",
-      message: `Target model "${model}" is marked deprecated.`,
+      message: pickMsg(
+        msgLang,
+        `目标模型「${model}」已标记为废弃（deprecated）。`,
+        `Target model "${model}" is marked deprecated.`,
+      ),
       field: "targetModel",
     });
   }

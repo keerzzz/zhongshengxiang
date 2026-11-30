@@ -4,6 +4,7 @@ import {
   collectNormalizedSlots,
   resolvePromptLanguage,
 } from "../pipeline/rules.js";
+import { resolveMessageLanguage } from "../pipeline/helpers.js";
 import type { CompileWarning, ModelAdapter, RoutedContext } from "../types.js";
 import { buildAudioParts, finalizePromptSections, joinNonEmpty } from "./shared.js";
 
@@ -21,6 +22,7 @@ export const veoAdapter: ModelAdapter = {
 
   render(ctx: RoutedContext) {
     const warnings: CompileWarning[] = [...ctx.warnings];
+    const msgLang = resolveMessageLanguage(ctx.input);
     const lang = resolvePromptLanguage("en", ctx);
     const slots = collectNormalizedSlots(
       ctx,
@@ -34,13 +36,14 @@ export const veoAdapter: ModelAdapter = {
       (r) => r.role === "reference_image",
     );
     const durationSeconds = hasRefImages
-      ? clampDurationDiscrete(ctx.specs.duration_and_fps?.duration_sec, [8], 8, warnings, "veo")
+      ? clampDurationDiscrete(ctx.specs.duration_and_fps?.duration_sec, [8], 8, warnings, "veo", msgLang)
       : clampDurationDiscrete(
           ctx.specs.duration_and_fps?.duration_sec,
           [4, 6, 8],
           6,
           warnings,
           "veo",
+          msgLang,
         );
 
     const ratioClamp = clampAspectRatio(
@@ -49,6 +52,7 @@ export const veoAdapter: ModelAdapter = {
       "16:9",
       warnings,
       "veo",
+      msgLang,
     );
 
     const cinematography = joinNonEmpty(
@@ -97,6 +101,8 @@ export const veoAdapter: ModelAdapter = {
       2000,
       warnings,
       "veo",
+      false,
+      msgLang,
     );
 
     const negativePrompt = slots.negativeItems[0];

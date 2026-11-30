@@ -3,8 +3,10 @@ import type { ExpandedContext } from "../types.js";
 import {
   buildElementTextBag,
   elementMatchesToken,
+  pickMsg,
   pushUniqueBlocked,
   pushUniqueWarning,
+  resolveMessageLanguage,
 } from "./helpers.js";
 
 const CLOSE_UP_HINTS = [
@@ -152,6 +154,7 @@ function isTruckMove(el: Element): boolean {
  */
 export function validateGuardrails(ctx: ExpandedContext): ExpandedContext {
   const { input, specs, elements, recipes, lockedSlots, warnings, blocked } = ctx;
+  const msgLang = resolveMessageLanguage(input);
   const target = input.targetModel.toLowerCase();
   const refs = input.canonicalOverrides?.references ?? [];
   const hasNonFrameRefs =
@@ -170,7 +173,11 @@ export function validateGuardrails(ctx: ExpandedContext): ExpandedContext {
   if (ctx.forbidModels.some((m) => m.toLowerCase() === target)) {
     pushUniqueBlocked(blocked, {
       ruleId: "FORBID_MODEL_CONFLICT",
-      message: `Target model "${input.targetModel}" is forbidden by a selected element or recipe.`,
+      message: pickMsg(
+        msgLang,
+        `目标模型「${input.targetModel}」被当前选中的元素或配方禁用。`,
+        `Target model "${input.targetModel}" is forbidden by a selected element or recipe.`,
+      ),
       conflictingIds: [input.targetModel],
     });
   }
@@ -183,10 +190,16 @@ export function validateGuardrails(ctx: ExpandedContext): ExpandedContext {
     if (hasNonFrameRefs || hasWanRefBindings) {
       pushUniqueBlocked(blocked, {
         ruleId: "WAN_FLF2V_REF_MUTEX",
-        message:
+        message: pickMsg(
+          msgLang,
+          "通义万相 Wan 3.0 首尾帧模式（flf2v）禁止同时传入 reference_images 或 video_list。",
           "Wan 3.0 first-last-frame mode (flf2v) forbids passing reference_images or video_list.",
-        suggestedFix:
+        ),
+        suggestedFix: pickMsg(
+          msgLang,
+          "请将 input_mode 切换为 r2v，或移除参考图/参考视频素材。",
           "Switch input_mode to r2v or remove reference_image/reference_video assets.",
+        ),
       });
     }
   }
@@ -196,7 +209,11 @@ export function validateGuardrails(ctx: ExpandedContext): ExpandedContext {
     if (specs.aspect_ratio !== undefined && specs.aspect_ratio !== "adaptive") {
       pushUniqueWarning(warnings, {
         code: "SEEDANCE_ADAPTIVE_RATIO_LOCKED",
-        message: `Seedance "${specs.input_mode}" mode forces aspect_ratio="adaptive" (clamped from "${specs.aspect_ratio}").`,
+        message: pickMsg(
+          msgLang,
+          `即梦 Seedance 在「${specs.input_mode}」模式下强制锁定 aspect_ratio="adaptive"（已由「${specs.aspect_ratio}」自动收口）。`,
+          `Seedance "${specs.input_mode}" mode forces aspect_ratio="adaptive" (clamped from "${specs.aspect_ratio}").`,
+        ),
         field: "specs.aspect_ratio",
       });
     }
@@ -211,8 +228,16 @@ export function validateGuardrails(ctx: ExpandedContext): ExpandedContext {
     if (res === "1080p" || (dur !== undefined && dur !== 5)) {
       pushUniqueBlocked(blocked, {
         ruleId: "PIXVERSE_FAST_MODE_INVALID",
-        message: `PixVerse fast mode is prohibited when resolution is 1080p or duration_sec (${String(dur)}) !== 5.`,
-        suggestedFix: 'Use speed_mode="std" (normal), or set resolution <= 720p and duration_sec = 5.',
+        message: pickMsg(
+          msgLang,
+          `PixVerse 在分辨率为 1080p 或时长 duration_sec（${String(dur)}）不等于 5 秒时，禁止开启极速模式（speed_mode="fast"）。`,
+          `PixVerse fast mode is prohibited when resolution is 1080p or duration_sec (${String(dur)}) !== 5.`,
+        ),
+        suggestedFix: pickMsg(
+          msgLang,
+          '请改用 speed_mode="std"（标准模式），或将分辨率降至 720p 及以下且 duration_sec 设为 5。',
+          'Use speed_mode="std" (normal), or set resolution <= 720p and duration_sec = 5.',
+        ),
       });
     }
   }
@@ -229,8 +254,16 @@ export function validateGuardrails(ctx: ExpandedContext): ExpandedContext {
     if (hasTemplate && hasCameraMove) {
       pushUniqueBlocked(blocked, {
         ruleId: "PIXVERSE_TEMPLATE_CAMERA_MUTEX",
-        message: "PixVerse forbids passing template_id together with camera_movement.",
-        suggestedFix: "Remove either template_id or camera movement control.",
+        message: pickMsg(
+          msgLang,
+          "PixVerse 禁止同时传入 template_id 特效模板与 camera_movement 运镜控制。",
+          "PixVerse forbids passing template_id together with camera_movement.",
+        ),
+        suggestedFix: pickMsg(
+          msgLang,
+          "请移除 template_id 模板或取消运镜控制元素。",
+          "Remove either template_id or camera movement control.",
+        ),
       });
     }
   }
@@ -241,8 +274,16 @@ export function validateGuardrails(ctx: ExpandedContext): ExpandedContext {
     if (audio?.voice_profile_id && audio?.preset_voice_id) {
       pushUniqueBlocked(blocked, {
         ruleId: "KLING_VOICE_MUTEX",
-        message: "Kling forbids passing custom voice_profile_id and preset_voice_id simultaneously.",
-        suggestedFix: "Provide either voice_profile_id or preset_voice_id, not both.",
+        message: pickMsg(
+          msgLang,
+          "可灵 Kling 禁止同时传入自定义音色 voice_profile_id 与预设音色 preset_voice_id。",
+          "Kling forbids passing custom voice_profile_id and preset_voice_id simultaneously.",
+        ),
+        suggestedFix: pickMsg(
+          msgLang,
+          "请二选一，仅保留 voice_profile_id 或 preset_voice_id。",
+          "Provide either voice_profile_id or preset_voice_id, not both.",
+        ),
       });
     }
   }
@@ -253,15 +294,31 @@ export function validateGuardrails(ctx: ExpandedContext): ExpandedContext {
     if (mode === "t2v" && specs.aspect_ratio === "adaptive") {
       pushUniqueBlocked(blocked, {
         ruleId: "HAILUO_H3_T2V_ADAPTIVE_FORBIDDEN",
-        message: 'Hailuo H3 T2V mode requires an explicit aspect ratio; "adaptive" is forbidden.',
-        suggestedFix: 'Specify a concrete aspect_ratio such as "16:9" or "9:16".',
+        message: pickMsg(
+          msgLang,
+          '海螺 Hailuo H3 文生视频（T2V）模式必须指定明确画幅比例，禁止使用 "adaptive"。',
+          'Hailuo H3 T2V mode requires an explicit aspect ratio; "adaptive" is forbidden.',
+        ),
+        suggestedFix: pickMsg(
+          msgLang,
+          '请指定具体画幅比例，例如 "16:9" 或 "9:16"。',
+          'Specify a concrete aspect_ratio such as "16:9" or "9:16".',
+        ),
       });
     }
     if (mode === "flf2v" && hasNonFrameRefs) {
       pushUniqueBlocked(blocked, {
         ruleId: "HAILUO_H3_FLF2V_REF_MUTEX",
-        message: "Hailuo H3 first-last-frame mode (flf2v) cannot be mixed with reference assets.",
-        suggestedFix: "Remove reference_image/reference_video assets or switch to r2v.",
+        message: pickMsg(
+          msgLang,
+          "海螺 Hailuo H3 首尾帧模式（flf2v）不可与参考图/参考视频素材混用。",
+          "Hailuo H3 first-last-frame mode (flf2v) cannot be mixed with reference assets.",
+        ),
+        suggestedFix: pickMsg(
+          msgLang,
+          "请移除 reference_image / reference_video 素材，或切换为 r2v 模式。",
+          "Remove reference_image/reference_video assets or switch to r2v.",
+        ),
       });
     }
   }
@@ -278,9 +335,16 @@ export function validateGuardrails(ctx: ExpandedContext): ExpandedContext {
       if (is10s || isHdr || hasLastFrame) {
         pushUniqueBlocked(blocked, {
           ruleId: "LUMA_LOOP_MUTEX",
-          message:
+          message: pickMsg(
+            msgLang,
+            "Luma Ray 3.2 循环模式（loop_mode）不可与 10 秒时长、HDR 动态范围或尾帧（last_frame）同时使用。",
             "Luma Ray 3.2 loop mode cannot be combined with 10s duration, HDR dynamic_range, or last_frame.",
-          suggestedFix: 'Set loop_mode="none", or use 5s SDR without last_frame.',
+          ),
+          suggestedFix: pickMsg(
+            msgLang,
+            '请将 loop_mode 设为 "none"，或改用 5 秒 SDR 且不传入尾帧。',
+            'Set loop_mode="none", or use 5s SDR without last_frame.',
+          ),
         });
       }
     }
@@ -292,9 +356,17 @@ export function validateGuardrails(ctx: ExpandedContext): ExpandedContext {
   if (noonHard && coolMoon && noonHard.id !== coolMoon.id) {
     pushUniqueBlocked(blocked, {
       ruleId: "SEMANTIC_LIGHT_MUTEX",
-      message: `Conflicting lighting polarity: "${noonHard.id}" (hard midday sunlight) cannot be combined with "${coolMoon.id}" (cool blue moonlight).`,
+      message: pickMsg(
+        msgLang,
+        `光影极性冲突：「${noonHard.id}」（正午强日光）不能与「${coolMoon.id}」（冷蓝月光）同时使用。`,
+        `Conflicting lighting polarity: "${noonHard.id}" (hard midday sunlight) cannot be combined with "${coolMoon.id}" (cool blue moonlight).`,
+      ),
       conflictingIds: [noonHard.id, coolMoon.id],
-      suggestedFix: "Keep a single consistent lighting polarity.",
+      suggestedFix: pickMsg(
+        msgLang,
+        "请保持单一且一致的光影极性。",
+        "Keep a single consistent lighting polarity.",
+      ),
     });
   }
 
@@ -303,9 +375,17 @@ export function validateGuardrails(ctx: ExpandedContext): ExpandedContext {
   if (pushIn && pullOut && pushIn.id !== pullOut.id) {
     pushUniqueBlocked(blocked, {
       ruleId: "SEMANTIC_MOVE_OPPOSITE",
-      message: `Opposite camera movements "${pushIn.id}" and "${pullOut.id}" cannot be selected together.`,
+      message: pickMsg(
+        msgLang,
+        `反向推拉运镜「${pushIn.id}」与「${pullOut.id}」不可在同一镜头中同时选择。`,
+        `Opposite camera movements "${pushIn.id}" and "${pullOut.id}" cannot be selected together.`,
+      ),
       conflictingIds: [pushIn.id, pullOut.id],
-      suggestedFix: "Use segments to separate push-in and pull-out across shots.",
+      suggestedFix: pickMsg(
+        msgLang,
+        "请使用多镜头分段（segments）将推近与拉远拆分到不同镜头中。",
+        "Use segments to separate push-in and pull-out across shots.",
+      ),
     });
   }
 
@@ -314,8 +394,17 @@ export function validateGuardrails(ctx: ExpandedContext): ExpandedContext {
   if (panLeft && panRight && panLeft.id !== panRight.id) {
     pushUniqueBlocked(blocked, {
       ruleId: "SEMANTIC_MOVE_OPPOSITE",
-      message: `Opposite pan movements "${panLeft.id}" and "${panRight.id}" cannot be selected together.`,
+      message: pickMsg(
+        msgLang,
+        `反向摇镜「${panLeft.id}」与「${panRight.id}」不可同时选择。`,
+        `Opposite pan movements "${panLeft.id}" and "${panRight.id}" cannot be selected together.`,
+      ),
       conflictingIds: [panLeft.id, panRight.id],
+      suggestedFix: pickMsg(
+        msgLang,
+        "请只保留一个摇镜方向，或拆分为多镜头分段。",
+        "Keep only one pan direction or split across segments.",
+      ),
     });
   }
 
@@ -324,8 +413,17 @@ export function validateGuardrails(ctx: ExpandedContext): ExpandedContext {
   if (truckLeft && truckRight && truckLeft.id !== truckRight.id) {
     pushUniqueBlocked(blocked, {
       ruleId: "SEMANTIC_MOVE_OPPOSITE",
-      message: `Opposite truck movements "${truckLeft.id}" and "${truckRight.id}" cannot be selected together.`,
+      message: pickMsg(
+        msgLang,
+        `反向横移「${truckLeft.id}」与「${truckRight.id}」不可同时选择。`,
+        `Opposite truck movements "${truckLeft.id}" and "${truckRight.id}" cannot be selected together.`,
+      ),
       conflictingIds: [truckLeft.id, truckRight.id],
+      suggestedFix: pickMsg(
+        msgLang,
+        "请只保留一个横移方向，或拆分为多镜头分段。",
+        "Keep only one truck direction or split across segments.",
+      ),
     });
   }
 
@@ -335,9 +433,17 @@ export function validateGuardrails(ctx: ExpandedContext): ExpandedContext {
   if (dollyEl && zoomEl && !hitchcockEl) {
     pushUniqueBlocked(blocked, {
       ruleId: "SEMANTIC_DOLLY_ZOOM_MUTEX",
-      message: `Physical dolly "${dollyEl.id}" and optical zoom "${zoomEl.id}" cannot be combined without a Hitchcock/dolly-zoom element.`,
+      message: pickMsg(
+        msgLang,
+        `物理推拉「${dollyEl.id}」与光学变焦「${zoomEl.id}」不可在未指定希区柯克变焦元素时同时组合。`,
+        `Physical dolly "${dollyEl.id}" and optical zoom "${zoomEl.id}" cannot be combined without a Hitchcock/dolly-zoom element.`,
+      ),
       conflictingIds: [dollyEl.id, zoomEl.id],
-      suggestedFix: "Select either dolly or zoom, or explicitly use a dolly-zoom (Hitchcock) element.",
+      suggestedFix: pickMsg(
+        msgLang,
+        "请只保留推拉或变焦其一，或改用希区柯克（Dolly Zoom）专属元素。",
+        "Select either dolly or zoom, or explicitly use a dolly-zoom (Hitchcock) element.",
+      ),
     });
   }
 
@@ -346,7 +452,11 @@ export function validateGuardrails(ctx: ExpandedContext): ExpandedContext {
   if (slowMo && timelapse && slowMo.id !== timelapse.id) {
     pushUniqueBlocked(blocked, {
       ruleId: "SEMANTIC_SPEED_MUTEX",
-      message: `Conflicting temporal speeds "${slowMo.id}" (slow motion) and "${timelapse.id}" (time-lapse) cannot be selected together.`,
+      message: pickMsg(
+        msgLang,
+        `时间流速冲突：「${slowMo.id}」（慢动作）与「${timelapse.id}」（延时摄影）不可同时选择。`,
+        `Conflicting temporal speeds "${slowMo.id}" (slow motion) and "${timelapse.id}" (time-lapse) cannot be selected together.`,
+      ),
       conflictingIds: [slowMo.id, timelapse.id],
     });
   }
@@ -357,9 +467,17 @@ export function validateGuardrails(ctx: ExpandedContext): ExpandedContext {
     if (panEl && truckEl && panEl.id !== truckEl.id) {
       pushUniqueBlocked(blocked, {
         ruleId: "HAILUO_PAN_TRUCK_MUTEX",
-        message: `Hailuo forbids mixing Pan ("${panEl.id}") and Truck ("${truckEl.id}") in the same shot.`,
+        message: pickMsg(
+          msgLang,
+          `海螺 Hailuo 禁止在同一镜头中混用摇镜（「${panEl.id}」）与横移（「${truckEl.id}」）。`,
+          `Hailuo forbids mixing Pan ("${panEl.id}") and Truck ("${truckEl.id}") in the same shot.`,
+        ),
         conflictingIds: [panEl.id, truckEl.id],
-        suggestedFix: "Choose either Pan or Truck for this shot.",
+        suggestedFix: pickMsg(
+          msgLang,
+          "请在本镜头中仅保留摇镜（Pan）或横移（Truck）其中之一。",
+          "Choose either Pan or Truck for this shot.",
+        ),
       });
     }
   }
@@ -373,9 +491,17 @@ export function validateGuardrails(ctx: ExpandedContext): ExpandedContext {
       if (wideShot) {
         pushUniqueBlocked(blocked, {
           ruleId: "I2V_SHOT_BOUNDARY_EXCEEDED",
-          message: `I2V first frame is "${input.firstFrameShotHint}", which cannot jump to wider framing "${wideShot.id}" on ${target}.`,
+          message: pickMsg(
+            msgLang,
+            `图生视频（I2V）首帧景别为「${input.firstFrameShotHint}」，在 ${target} 模型下无法直接跨跳至更宽的景别「${wideShot.id}」。`,
+            `I2V first frame is "${input.firstFrameShotHint}", which cannot jump to wider framing "${wideShot.id}" on ${target}.`,
+          ),
           conflictingIds: [wideShot.id],
-          suggestedFix: "Keep framing within close-up/medium-close-up bounds or switch to t2v.",
+          suggestedFix: pickMsg(
+            msgLang,
+            "请将景别维持在特写/近景范围内，或切换为文生视频（t2v）模式。",
+            "Keep framing within close-up/medium-close-up bounds or switch to t2v.",
+          ),
         });
       }
     }
@@ -396,7 +522,11 @@ export function validateGuardrails(ctx: ExpandedContext): ExpandedContext {
   ) {
     pushUniqueBlocked(blocked, {
       ruleId: "COMPLIANCE_BLOCKED",
-      message: "NSFW / 18+ content is strictly prohibited by project safety policy.",
+      message: pickMsg(
+        msgLang,
+        "根据项目安全合规红线，严禁编译包含 NSFW / 18+ 的内容。",
+        "NSFW / 18+ content is strictly prohibited by project safety policy.",
+      ),
       ...(nsfwElement ? { conflictingIds: [nsfwElement.id] } : nsfwRecipe ? { conflictingIds: [nsfwRecipe.id] } : {}),
     });
   }
@@ -421,11 +551,17 @@ export function validateGuardrails(ctx: ExpandedContext): ExpandedContext {
       const badId = restrictedEl?.id ?? restrictedRecipe?.id;
       pushUniqueBlocked(blocked, {
         ruleId: "COMPLIANCE_BLOCKED",
-        message:
+        message: pickMsg(
+          msgLang,
+          "商业授权档位为 commercial 时，严禁编译非商用或未获明确授权的真人肖像/IP 资产。",
           "Non-commercial or unverified likeness/IP asset cannot be compiled under commercial_license_tier='commercial'.",
+        ),
         ...(badId ? { conflictingIds: [badId] } : {}),
-        suggestedFix:
+        suggestedFix: pickMsg(
+          msgLang,
+          "请替换为具备商业授权的资产，或调整 specs.rights_and_compliance.commercial_license_tier。",
           "Replace restricted assets with commercially cleared alternatives or change commercial_license_tier.",
+        ),
       });
     }
   }
@@ -462,9 +598,17 @@ export function validateGuardrails(ctx: ExpandedContext): ExpandedContext {
     if (unsafeFraming) {
       pushUniqueBlocked(blocked, {
         ruleId: "LIP_SYNC_SHOT_PROTECTED",
-        message: `Dialogue/lip-sync shot forbids "${unsafeFraming.id}" (extreme long / FPV / whip pan / worm's eye).`,
+        message: pickMsg(
+          msgLang,
+          `含对白/口型同步的镜头禁止使用「${unsafeFraming.id}」（大远景 / 穿越机 / 甩镜 / 虫视视角）。`,
+          `Dialogue/lip-sync shot forbids "${unsafeFraming.id}" (extreme long / FPV / whip pan / worm's eye).`,
+        ),
         conflictingIds: [unsafeFraming.id],
-        suggestedFix: "Lock framing to medium shot or close-up (中景至近景) for clear lip-sync.",
+        suggestedFix: pickMsg(
+          msgLang,
+          "请将景别锁定为中景或近景，以保证人物口型清晰稳定。",
+          "Lock framing to medium shot or close-up (中景至近景) for clear lip-sync.",
+        ),
       });
     }
   }
@@ -475,9 +619,17 @@ export function validateGuardrails(ctx: ExpandedContext): ExpandedContext {
   if (timeFreezeEl && staticCamEl) {
     pushUniqueBlocked(blocked, {
       ruleId: "TIME_FREEZE_STATIC_FORBIDDEN",
-      message: `Time-freeze element "${timeFreezeEl.id}" forbids static camera "${staticCamEl.id}".`,
+      message: pickMsg(
+        msgLang,
+        `时间冻结特效「${timeFreezeEl.id}」禁止搭配固定机位「${staticCamEl.id}」。`,
+        `Time-freeze element "${timeFreezeEl.id}" forbids static camera "${staticCamEl.id}".`,
+      ),
       conflictingIds: [timeFreezeEl.id, staticCamEl.id],
-      suggestedFix: "Use bullet-time (子弹时间) or dolly push-in (推镜头) instead of static camera.",
+      suggestedFix: pickMsg(
+        msgLang,
+        "请改用子弹时间环绕或推镜头（Dolly Push-in），避免使用固定机位。",
+        "Use bullet-time (子弹时间) or dolly push-in (推镜头) instead of static camera.",
+      ),
     });
   }
 

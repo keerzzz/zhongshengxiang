@@ -5,7 +5,7 @@ import {
   collectNormalizedSlots,
   resolvePromptLanguage,
 } from "../pipeline/rules.js";
-import { elementMatchesToken } from "../pipeline/helpers.js";
+import { elementMatchesToken, resolveMessageLanguage } from "../pipeline/helpers.js";
 import type { CompileWarning, ModelAdapter, RoutedContext } from "../types.js";
 import {
   buildAudioParts,
@@ -73,6 +73,7 @@ export const hailuoAdapter: ModelAdapter = {
 
   render(ctx: RoutedContext) {
     const warnings: CompileWarning[] = [...ctx.warnings];
+    const msgLang = resolveMessageLanguage(ctx.input);
     const is23 = ctx.ignoredParams.includes("audio");
 
     if (is23) {
@@ -90,6 +91,7 @@ export const hailuoAdapter: ModelAdapter = {
         6,
         warnings,
         "hailuo",
+        msgLang,
       );
       const cmds = extractHailuoBracketCommands(ctx);
       const bracketSuffix = cmds.length > 0 ? cmds.join("") : "";
@@ -115,6 +117,8 @@ export const hailuoAdapter: ModelAdapter = {
         2000,
         warnings,
         "hailuo",
+        false,
+        msgLang,
       );
 
       return {
@@ -150,6 +154,7 @@ export const hailuoAdapter: ModelAdapter = {
       5,
       warnings,
       "hailuo",
+      msgLang,
     );
     const ratioClamp = clampAspectRatio(
       ctx.specs.aspect_ratio,
@@ -157,6 +162,7 @@ export const hailuoAdapter: ModelAdapter = {
       "16:9",
       warnings,
       "hailuo",
+      msgLang,
     );
 
     const audio = buildAudioParts(slots, ctx, "en");
@@ -210,6 +216,8 @@ export const hailuoAdapter: ModelAdapter = {
       7000,
       warnings,
       "hailuo",
+      false,
+      msgLang,
     );
 
     return {
