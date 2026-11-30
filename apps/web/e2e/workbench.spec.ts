@@ -298,4 +298,37 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
 
     expect(pageErrors).toEqual([]);
   });
+
+  test("v0.2/v0.3 studio asset bindings: quick-links ref image into Kling/Seedance prompts, locks Veo to 8s, and removes on unlink", async ({
+    page,
+  }) => {
+    const pageErrors = attachErrorCollector(page);
+    await page.goto("/#/studio");
+
+    const linkedPanel = page.getByTestId("studio-linked-assets");
+    await expect(linkedPanel).toBeVisible();
+    await expect(linkedPanel).toContainText("橘猫");
+
+    // Link a reference image card via Inspector quick button -> Kling renders @Image1
+    await page.getByTestId("studio-quick-link-ref-btn").click();
+    await expect(linkedPanel).toContainText("参考图 1");
+    await expect(page.getByTestId("compiled-prompt")).toContainText("[Asset Roles]");
+    await expect(page.getByTestId("compiled-prompt")).toContainText("@Image1");
+
+    // Switch to Seedance -> renders @图片1 reference token
+    await page.locator('[data-testid="studio-inspector"] button[data-model-id="seedance"]').click();
+    await expect(page.getByTestId("compiled-prompt")).toContainText("@图片1");
+
+    // Switch to Veo -> reference lock forces 8s duration in Studio + compiled params
+    await page.locator('[data-testid="studio-inspector"] button[data-model-id="veo"]').click();
+    await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText("8s");
+    await expect(page.getByTestId("compiled-params")).toContainText('"durationSeconds": 8');
+
+    // Unlink reference image and switch back to Kling -> @Image1 disappears cleanly
+    await page.locator('[data-testid^="unlink-edge-edge:ref-img-"]').click();
+    await page.locator('[data-testid="studio-inspector"] button[data-model-id="kling"]').click();
+    await expect(page.getByTestId("compiled-prompt")).not.toContainText("@Image1");
+
+    expect(pageErrors).toEqual([]);
+  });
 });

@@ -54,15 +54,18 @@ import {
   Film,
   FolderPlus,
   GripVertical,
+  ImagePlus,
   LayoutGrid,
+  Link2,
   Lock,
   Plus,
   Save,
   Search,
   Sparkles,
+  Unlink,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MODEL_CATALOG, STARTER_LEXICON_BUNDLE } from "../data/starter-lexicon.js";
 import { WEB_MESSAGES, type Locale, type WebMessages } from "../i18n.js";
 import type { LocalProjectStore } from "../index.js";
@@ -70,6 +73,7 @@ import {
   createDefaultStudioProject,
   createLocalProjectStore,
 } from "../store/local-project-store.js";
+import { resolveShotCompileBindings } from "../utils/resolve-shot-assets.js";
 import { CompilerPanel } from "./CompilerPanel.js";
 
 export type StudioStageMode = "canvas2d" | "stage3d" | "split";
@@ -126,23 +130,6 @@ function getProjectTitle(project: Project, locale: Locale): string {
     return project.name;
   }
   return locale === "en-US" ? project.name.en : project.name.zh;
-}
-
-function shotUsesReferenceAssets(shot: Shot, edges: readonly CanvasEdgeRecord[]): boolean {
-  const mode = shot.specs.input_mode;
-  if (mode === "i2v" || mode === "flf2v" || mode === "r2v") {
-    return true;
-  }
-  if (shot.keyframes.some((kf) => Boolean(kf.imageUri))) {
-    return true;
-  }
-  return edges.some(
-    (edge) =>
-      edge.target === shot.id &&
-      (edge.portType === "first_frame" ||
-        edge.portType === "last_frame" ||
-        edge.portType === "ref_image"),
-  );
 }
 
 function toTimelineKeyframe(kf: ShotKeyframe, index: number): TimelineKeyframe {
@@ -395,15 +382,25 @@ export function StudioView({
     deriveCanvasEdges(project),
   );
 
-  // Sync derived asset labels when locale or project ID changes
+  const prevProjectIdRef = useRef(project.id);
+
+  // Sync derived asset labels when locale or project metadata changes while keeping custom canvas assets
   useEffect(() => {
+    const projectChanged = prevProjectIdRef.current !== project.id;
+    prevProjectIdRef.current = project.id;
     setSharedAssets((prev) => {
       const nextDerived = deriveSharedAssets(project, locale);
+      if (projectChanged) {
+        return nextDerived;
+      }
+      const derivedIds = new Set(nextDerived.map((a) => a.id));
       const prevPosMap = new Map(prev.map((a) => [a.id, a.position]));
-      return nextDerived.map((asset) => ({
+      const syncedDerived = nextDerived.map((asset) => ({
         ...asset,
         position: prevPosMap.get(asset.id) ?? asset.position,
       }));
+      const customAssets = prev.filter((asset) => !derivedIds.has(asset.id));
+      return [...syncedDerived, ...customAssets];
     });
   }, [locale, project.id, project.characters, project.scenes]);
 
@@ -459,7 +456,7 @@ export function StudioView({
     () =>
       project.shots.map((shot) => {
         const model = resolveTargetModel(shot);
-        const hasRef = shotUsesReferenceAssets(shot, canvasEdges);
+        const hasRef = resolveShotCompileBindings(shot, sharedAssets, canvasEdges).hasReferenceAssets;
         const rule = getDurationRuleForModel(model, { hasReferenceAssets: hasRef });
         return {
           shotId: shot.id,
@@ -476,7 +473,7 @@ export function StudioView({
           keyframes: shot.keyframes.map((kf, idx) => toTimelineKeyframe(kf, idx)),
         };
       }),
-    [canvasEdges, locale, project.shots],
+    [canvasEdges, locale, project.shots, sharedAssets],
   );
 
   const totalDurationSec = useMemo(
@@ -550,18 +547,24 @@ export function StudioView({
   }, [registry, selectedShot, visibleElements]);
 
   const selectedShotModel = selectedShot ? resolveTargetModel(selectedShot) : "kling";
-  const selectedShotHasRef = selectedShot
-    ? shotUsesReferenceAssets(selectedShot, canvasEdges)
-    : false;
+  const resolvedBindings = useMemo(
+    () =>
+      selectedShot
+        ? resolveShotCompileBindings(selectedShot, sharedAssets, canvasEdges)
+        : null,
+    [canvasEdges, selectedShot, sharedAssets],
+  );
 
   const rawCompileResult = useMemo<CompileResult | null>(() => {
-    if (!selectedShot) {
+    if (!selectedShot || !resolvedBindings) {
       return null;
     }
     const sanitizedShotId = selectedShot.id.replace(/[^A-Za-z0-9_]/g, "_") || "ACTIVE";
     return compiler.compile({
-      elementIds: selectedShot.elements,
-      ...(selectedShot.recipeId !== undefined ? { recipeIds: [selectedShot.recipeId] } : {}),
+      elementIds: resolvedBindings.mergedElementIds,
+      ...(resolvedBindings.mergedRecipeIds.length > 0
+        ? { recipeIds: resolvedBindings.mergedRecipeIds }
+        : {}),
       specs: {
         ...selectedShot.specs,
         id: selectedShot.specs.id ?? `SPC.SHOT.${sanitizedShotId}`,
@@ -573,10 +576,13 @@ export function StudioView({
         },
       },
       targetModel: selectedShotModel,
-      hasReferenceAssets: selectedShotHasRef,
+      ...(resolvedBindings.references.length > 0
+        ? { canonicalOverrides: { references: resolvedBindings.references } }
+        : {}),
+      hasReferenceAssets: resolvedBindings.hasReferenceAssets,
       language: locale === "zh-CN" ? "zh" : "en",
     });
-  }, [compiler, locale, selectedShot, selectedShotHasRef, selectedShotModel]);
+  }, [compiler, locale, resolvedBindings, selectedShot, selectedShotModel]);
 
   const effectiveCompileResult = useMemo<CompileResult | null>(() => {
     if (!rawCompileResult) {
@@ -598,12 +604,13 @@ export function StudioView({
   }, [durationWarnings, rawCompileResult]);
 
   const activeRecipes = useMemo(() => {
-    if (!selectedShot?.recipeId) {
+    if (!resolvedBindings || resolvedBindings.mergedRecipeIds.length === 0) {
       return [];
     }
-    const found = registry.getRecipe(selectedShot.recipeId);
-    return found ? [found] : [];
-  }, [registry, selectedShot?.recipeId]);
+    return resolvedBindings.mergedRecipeIds
+      .map((id) => registry.getRecipe(id))
+      .filter((recipe): recipe is NonNullable<typeof recipe> => Boolean(recipe));
+  }, [registry, resolvedBindings]);
 
   const recipes = useMemo(() => registry.listRecipes(), [registry]);
 
@@ -645,12 +652,105 @@ export function StudioView({
     [registry, selectedShot, updateSelectedShot],
   );
 
+  const syncShotDurationsForBindings = useCallback(
+    (nextAssets: readonly SharedCanvasAsset[], nextEdges: readonly CanvasEdgeRecord[]) => {
+      const nextSelectedWarnings: CompileWarning[] = [];
+      let changed = false;
+      updateProject((prev) => {
+        const nextShots = prev.shots.map((shot) => {
+          const model = resolveTargetModel(shot);
+          const hasRef = resolveShotCompileBindings(shot, nextAssets, nextEdges).hasReferenceAssets;
+          const clamped = clampClipDuration(shot.durationSec, model, {
+            hasReferenceAssets: hasRef,
+          });
+          if (shot.id === selectedShotId) {
+            nextSelectedWarnings.push(...clamped.warnings);
+          }
+          if (clamped.durationSec === shot.durationSec) {
+            return shot;
+          }
+          changed = true;
+          return {
+            ...shot,
+            durationSec: clamped.durationSec,
+            specs: {
+              ...shot.specs,
+              duration_and_fps: {
+                ...shot.specs.duration_and_fps,
+                duration_sec: clamped.durationSec,
+              },
+            },
+            keyframes: shot.keyframes.map((kf) => ({
+              ...kf,
+              timeSec: clampKeyframeOffset(kf.timeSec, clamped.durationSec),
+            })),
+          };
+        });
+        return changed ? { ...prev, shots: nextShots } : prev;
+      });
+      if (nextSelectedWarnings.length > 0) {
+        setDurationWarnings(nextSelectedWarnings);
+      } else {
+        setDurationWarnings([]);
+      }
+    },
+    [selectedShotId, updateProject],
+  );
+
+  const handleCanvasEdgesChange = useCallback(
+    (nextEdges: CanvasEdgeRecord[]) => {
+      setCanvasEdges(nextEdges);
+      syncShotDurationsForBindings(sharedAssets, nextEdges);
+    },
+    [sharedAssets, syncShotDurationsForBindings],
+  );
+
+  const handleQuickLinkReferenceImage = useCallback(() => {
+    if (!selectedShot) {
+      return;
+    }
+    const nextIndex = sharedAssets.filter((asset) => asset.kind === "image").length + 1;
+    const assetId = `ref-img-${nextIndex}-${Date.now().toString(36)}`;
+    const newAsset: SharedCanvasAsset = {
+      id: assetId,
+      kind: "image",
+      label: locale === "en-US" ? `Reference Frame ${nextIndex}` : `参考图 ${nextIndex}`,
+      imageUri: `zsx://studio/ref-${nextIndex}.png`,
+      position: { x: 48, y: 60 + sharedAssets.length * 160 },
+    };
+    const newEdge: CanvasEdgeRecord = {
+      id: `edge:${assetId}->${selectedShot.id}:ref_image`,
+      source: assetId,
+      target: selectedShot.id,
+      portType: "ref_image",
+      sourceHandle: "source",
+      targetHandle: "ref_image",
+    };
+    const nextAssets = [...sharedAssets, newAsset];
+    const nextEdges = [...canvasEdges, newEdge];
+    setSharedAssets(nextAssets);
+    setCanvasEdges(nextEdges);
+    syncShotDurationsForBindings(nextAssets, nextEdges);
+  }, [canvasEdges, locale, selectedShot, sharedAssets, syncShotDurationsForBindings]);
+
+  const handleUnlinkCanvasEdge = useCallback(
+    (edgeId: string) => {
+      const nextEdges = canvasEdges.filter((edge) => edge.id !== edgeId);
+      handleCanvasEdgesChange(nextEdges);
+    },
+    [canvasEdges, handleCanvasEdgesChange],
+  );
+
   const handleShotModelChange = useCallback(
     (nextModel: TargetModelId) => {
       if (!selectedShot) {
         return;
       }
-      const hasRef = shotUsesReferenceAssets(selectedShot, canvasEdges);
+      const hasRef = resolveShotCompileBindings(
+        selectedShot,
+        sharedAssets,
+        canvasEdges,
+      ).hasReferenceAssets;
       const clamped = clampClipDuration(selectedShot.durationSec, nextModel, {
         hasReferenceAssets: hasRef,
       });
@@ -672,7 +772,7 @@ export function StudioView({
         })),
       }));
     },
-    [canvasEdges, selectedShot, updateSelectedShot],
+    [canvasEdges, selectedShot, sharedAssets, updateSelectedShot],
   );
 
   const handleShotRecipeChange = useCallback(
@@ -744,7 +844,7 @@ export function StudioView({
         return;
       }
       const model = resolveTargetModel(target);
-      const hasRef = shotUsesReferenceAssets(target, canvasEdges);
+      const hasRef = resolveShotCompileBindings(target, sharedAssets, canvasEdges).hasReferenceAssets;
       const clamped = clampClipDuration(nextDurationSec, model, {
         hasReferenceAssets: hasRef,
       });
@@ -772,7 +872,7 @@ export function StudioView({
         ),
       }));
     },
-    [canvasEdges, project.shots, updateProject],
+    [canvasEdges, project.shots, sharedAssets, updateProject],
   );
 
   const handleTimelineReorder = useCallback(
@@ -1424,7 +1524,7 @@ export function StudioView({
                   }));
                 }}
                 onSharedAssetsChange={setSharedAssets}
-                onEdgesChange={setCanvasEdges}
+                onEdgesChange={handleCanvasEdgesChange}
                 onAddElementToShot={() => {
                   setDropAlert(null);
                 }}
@@ -1488,7 +1588,7 @@ export function StudioView({
                     }));
                   }}
                   onSharedAssetsChange={setSharedAssets}
-                  onEdgesChange={setCanvasEdges}
+                  onEdgesChange={handleCanvasEdgesChange}
                   onAddElementToShot={() => {
                     setDropAlert(null);
                   }}
@@ -1688,6 +1788,70 @@ export function StudioView({
                   />
                 )}
               </div>
+
+              <section
+                data-testid="studio-linked-assets"
+                className="flex flex-col gap-2 rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--zsx-text-primary)]">
+                    <Link2 className="h-3.5 w-3.5 text-[var(--zsx-accent)]" aria-hidden="true" />
+                    <span>{messages.studioLinkedAssetsTitle}</span>
+                    <span className="zsx-mono rounded bg-[var(--zsx-bg-panel)] px-1.5 py-0.5 text-[10px] text-[var(--zsx-text-muted)]">
+                      {resolvedBindings?.linkedAssets.length ?? 0}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="studio-quick-link-ref-btn"
+                    onClick={handleQuickLinkReferenceImage}
+                    className="inline-flex items-center gap-1 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-2 py-1 text-[11px] font-medium text-[var(--zsx-text-primary)] transition hover:border-[var(--zsx-accent)]"
+                  >
+                    <ImagePlus className="h-3 w-3 text-[var(--zsx-accent)]" aria-hidden="true" />
+                    <span>{messages.studioQuickLinkRefBtn}</span>
+                  </button>
+                </div>
+
+                {resolvedBindings && resolvedBindings.linkedAssets.length > 0 ? (
+                  <ul className="flex flex-col gap-1.5">
+                    {resolvedBindings.linkedAssets.map((item) => (
+                      <li
+                        key={item.edgeId}
+                        data-testid={`linked-asset-${item.assetId}`}
+                        className="flex items-center justify-between gap-2 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-2 py-1 text-[11px]"
+                      >
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span className="truncate font-medium text-[var(--zsx-text-primary)]">
+                            {item.label}
+                          </span>
+                          <span className="zsx-mono shrink-0 rounded bg-[var(--zsx-bg-elevated)] px-1 py-0.5 text-[10px] text-[var(--zsx-text-muted)]">
+                            {item.referenceRole ?? item.portType}
+                          </span>
+                          {item.addedElementCount > 0 && (
+                            <span className="zsx-mono shrink-0 text-[10px] text-[var(--zsx-accent)]">
+                              +{item.addedElementCount}
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          data-testid={`unlink-edge-${item.edgeId}`}
+                          aria-label={`${messages.studioUnlinkAsset}: ${item.label}`}
+                          onClick={() => handleUnlinkCanvasEdge(item.edgeId)}
+                          className="inline-flex shrink-0 items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] text-[var(--zsx-text-muted)] transition hover:bg-[var(--zsx-bg-elevated)] hover:text-[var(--zsx-danger)]"
+                        >
+                          <Unlink className="h-3 w-3" aria-hidden="true" />
+                          <span>{messages.studioUnlinkAsset}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-[11px] text-[var(--zsx-text-muted)]">
+                    {messages.studioLinkedAssetsEmpty}
+                  </p>
+                )}
+              </section>
 
               {/* Reuse CompilerPanel directly for live compilation of selected shot */}
               <CompilerPanel

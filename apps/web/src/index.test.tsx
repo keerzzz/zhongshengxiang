@@ -10,6 +10,7 @@ import {
   Workbench,
   createDefaultStudioProject,
   createLocalProjectStore,
+  resolveShotCompileBindings,
 } from "./index.js";
 
 class MockResizeObserver implements ResizeObserver {
@@ -375,5 +376,137 @@ describe("@zsx/web v0.3 2D/3D director stage & camera-to-D3 sync", () => {
     expect(promptText).not.toContain("9:16");
     expect(promptText).not.toContain("1280");
     expect(promptText).not.toContain("720");
+  });
+});
+
+describe("@zsx/web Studio shared asset bindings to @zsx/compiler (P0)", () => {
+  beforeEach(() => {
+    window.history.replaceState(null, "", "/");
+    window.localStorage.clear();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("resolveShotCompileBindings merges linked elements, recipes, and reference images without duplicates", () => {
+    const project = createDefaultStudioProject("zh-CN");
+    const shot = project.shots[0]!;
+    const existingEl = shot.elements[0]!;
+    const resolved = resolveShotCompileBindings(
+      shot,
+      [
+        {
+          id: "asset-extra",
+          kind: "asset",
+          label: "额外角色动作卡",
+          elementIds: [existingEl, "D1.ACT.HUMAN.walk_slow"],
+          position: { x: 0, y: 0 },
+        },
+        {
+          id: "asset-recipe",
+          kind: "recipe",
+          label: "配方卡",
+          recipeId: "REC.TEST.CUSTOM",
+          position: { x: 0, y: 120 },
+        },
+        {
+          id: "asset-ref",
+          kind: "image",
+          label: "主角三视图",
+          imageUri: "zsx://test/char-sheet.png",
+          position: { x: 0, y: 240 },
+        },
+      ],
+      [
+        {
+          id: "e-asset",
+          source: "asset-extra",
+          target: shot.id,
+          portType: "subject",
+        },
+        {
+          id: "e-recipe",
+          source: "asset-recipe",
+          target: shot.id,
+          portType: "recipe",
+        },
+        {
+          id: "e-ref",
+          source: "asset-ref",
+          target: shot.id,
+          portType: "ref_image",
+        },
+      ],
+    );
+
+    expect(resolved.inheritedElementIds).toEqual(["D1.ACT.HUMAN.walk_slow"]);
+    expect(resolved.mergedElementIds).toContain("D1.ACT.HUMAN.walk_slow");
+    expect(resolved.mergedElementIds.filter((id) => id === existingEl)).toHaveLength(1);
+    expect(resolved.mergedRecipeIds).toContain("REC.TEST.CUSTOM");
+    expect(resolved.hasReferenceAssets).toBe(true);
+    expect(resolved.references).toEqual([
+      {
+        role: "reference_image",
+        uri: "zsx://test/char-sheet.png",
+        label: "主角三视图",
+        keep: "主角三视图",
+      },
+    ]);
+    expect(resolved.linkedAssets).toHaveLength(3);
+  });
+
+  it("links and unlinks a reference image in StudioView to drive Kling @Image1, Seedance @图片1, and Veo 8s lock", async () => {
+    const view = render(<Workbench skipAutoFetch initialView="studio" />);
+
+    const linkedSection = screen.getByTestId("studio-linked-assets");
+    expect(linkedSection.textContent).toContain("橘猫（红围巾）");
+    expect(linkedSection.textContent).toContain("江南古镇雪夜石板巷");
+
+    fireEvent.click(screen.getByTestId("studio-quick-link-ref-btn"));
+
+    await waitFor(() => {
+      const prompt = screen.getByTestId("compiled-prompt").textContent ?? "";
+      expect(prompt).toContain("[Asset Roles]");
+      expect(prompt).toContain("@Image1");
+    });
+
+    const inspectorEl = screen.getByTestId("studio-inspector");
+    const seedanceBtn = inspectorEl.querySelector<HTMLButtonElement>(
+      'button[data-model-id="seedance"]',
+    );
+    expect(seedanceBtn).toBeTruthy();
+    fireEvent.click(seedanceBtn!);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("compiled-prompt").textContent ?? "").toContain("@图片1");
+    });
+
+    const veoBtn = view.container.querySelector<HTMLButtonElement>(
+      '[data-testid="studio-inspector"] button[data-model-id="veo"]',
+    );
+    expect(veoBtn).toBeTruthy();
+    fireEvent.click(veoBtn!);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("studio-shot-duration-badge").textContent).toBe("8s");
+      expect(screen.getByTestId("compiled-params").textContent ?? "").toContain('"durationSeconds": 8');
+    });
+
+    const unlinkRefBtn = view.container.querySelector<HTMLButtonElement>(
+      '[data-testid^="unlink-edge-edge:ref-img-"]',
+    );
+    expect(unlinkRefBtn).toBeTruthy();
+    fireEvent.click(unlinkRefBtn!);
+
+    const klingBtn = view.container.querySelector<HTMLButtonElement>(
+      '[data-testid="studio-inspector"] button[data-model-id="kling"]',
+    );
+    expect(klingBtn).toBeTruthy();
+    fireEvent.click(klingBtn!);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("compiled-prompt").textContent ?? "").not.toContain("@Image1");
+    });
   });
 });

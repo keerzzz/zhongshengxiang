@@ -10,9 +10,12 @@
 - 升级 `AGENTS.md` 协作根协议：纳入第一性原理、十二荣十二耻、四大拒绝、五步闭环、四条核心执行约束（验证反馈/根因收敛/按需防御/按需抽象）、元规则、极致减法/方案对冲及表达规范，并同步已定项目基线（三元协议、6 家图片模型、VRM 策略、方案 5A 与四层双语）。
 
 ### Fixed
+- 修复 `packages/compiler` Vidu 模型适配器遗漏渲染 `@1` / `@2` 参考图槽位文本的问题（`packages/compiler/src/adapters/vidu.ts`）。
 - 修复 `apps/web` 本地完整词库加载覆盖 Starter 演示要素的问题（`mergeLocalWithStarterBundle` 按 ID/alias 去重合并），并修复 `StudioView` 左栏全量渲染与校验卡顿（改为 `40` 条分页增量校验）及 `Stage3DViewport` 外传 `aspectRatio` 实时同步。
 
 ### Added
+- 新增 `@zsx/compiler` 资产与模型绑定保真回归测试套件（`packages/compiler/src/index.test.ts`）：覆盖 16 模型独立 `overrides`、Hailuo / PixVerse / Luma / Kling `api_param_bindings`、Kling / Seedance / Wan / Vidu 多模态 `canonicalOverrides.references` 及 Veo 参考图锁 8s、10 视频与 6 图片模型模态分化及零 D4 泄漏校验（26 项单测通过）。
+- 打通 `apps/web` 分镜工作室共享画布资产连线至 `@zsx/compiler` 实时编译输入（`resolveShotCompileBindings`）：支持 `asset`/`image`/`prompt`/`recipe` 连线自动并入 `elementIds`/`recipeIds`/`canonicalOverrides.references`/`hasReferenceAssets`，在右栏检查器展示「画布连线共享资产」面板、快捷连入参考图、一键断开连线与 Veo 8s 时长自动同步，并新增 Vitest 集成测试与第 6 项 Playwright 端到端验收（6/6 通过）。
 - 新增 `@zsx/web` Playwright 真实浏览器端到端验收套件（`apps/web/playwright.config.ts`、`apps/web/e2e/workbench.spec.ts`）：在真实 Chromium + SwiftShader WebGL 下覆盖 v0.1 全量词库/剪贴板/跨模型 `<dialog>`/`⌘K`/主题切换/`FORBID` 与 `blocked` 拦截、v0.2 分镜画布/时间轴钳制与真实 IndexedDB 持久化、v0.3 3D 导演台运镜回写与 PNG 控制包像素尺寸校验（5/5 通过）。
 - 完成 Sprint 6 `@zsx/camera`、`@zsx/stage3d` 与 `apps/web` v0.3 2D/3D 导演台落地：
   - `@zsx/camera`：实现零 DOM / 零 Three.js 的纯数学 6 自由度相机轨迹分析器（希区柯克变焦、环绕轨道、推拉/横移/升降、摇/俯仰/滚转/变焦、R2 定量速度定级、9 档景别与俯仰/荷兰角机位），严格映射至已注册的 42 条标准 D3 元素 ID，定义 `ControlPackManifest` 规范并附 13 项 Vitest 单测；

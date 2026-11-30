@@ -31,6 +31,11 @@ export {
   createLocalProjectStore,
 } from "./store/local-project-store.js";
 export {
+  resolveShotCompileBindings,
+  type LinkedAssetSummary,
+  type ResolvedShotCompileBindings,
+} from "./utils/resolve-shot-assets.js";
+export {
   CAT_SNOW_NIGHT_PRESET_ELEMENTS,
   MODEL_CATALOG,
   STARTER_LEXICON_BUNDLE,

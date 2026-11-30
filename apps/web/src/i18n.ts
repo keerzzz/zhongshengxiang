@@ -101,6 +101,10 @@ export interface WebMessages {
   readonly studioControlPackExportedNotice: (width: number, height: number) => string;
   readonly studioD3SyncLabel: string;
   readonly studioStageSelectShotHint: string;
+  readonly studioLinkedAssetsTitle: string;
+  readonly studioLinkedAssetsEmpty: string;
+  readonly studioQuickLinkRefBtn: string;
+  readonly studioUnlinkAsset: string;
 }
 
 export const WEB_MESSAGES: Record<Locale, WebMessages> = {
@@ -206,6 +210,10 @@ export const WEB_MESSAGES: Record<Locale, WebMessages> = {
     studioControlPackExportedNotice: (width, height) => `已导出控制图包（${width}×${height}）`,
     studioD3SyncLabel: "D3 运镜同步",
     studioStageSelectShotHint: "请先在时间轴或画布选中一个镜头，以进入 3D 导演台预演。",
+    studioLinkedAssetsTitle: "画布连线共享资产",
+    studioLinkedAssetsEmpty: "暂无连入此镜头的共享资产，可在画布拉线或右侧快捷连入参考图。",
+    studioQuickLinkRefBtn: "+ 连入参考图卡",
+    studioUnlinkAsset: "断开连线",
   },
   "en-US": {
     brandTitle: "ZhongShengXiang",
@@ -310,5 +318,9 @@ export const WEB_MESSAGES: Record<Locale, WebMessages> = {
       `Exported control pack (${width}×${height})`,
     studioD3SyncLabel: "D3 Camera Sync",
     studioStageSelectShotHint: "Select a shot on the timeline or canvas to open the 3D Director Stage.",
+    studioLinkedAssetsTitle: "Linked Canvas Assets",
+    studioLinkedAssetsEmpty: "No shared canvas assets or reference images linked to this shot yet.",
+    studioQuickLinkRefBtn: "Link Ref Image",
+    studioUnlinkAsset: "Unlink",
   },
 };
