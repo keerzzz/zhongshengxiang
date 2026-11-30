@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import "@react-three/fiber";
-import { useFrame } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import { Grid, Line, OrbitControls } from "@react-three/drei";
 import type { VRM } from "@pixiv/three-vrm";
 import {
@@ -13,10 +13,11 @@ import {
   type Vec3,
 } from "@zsx/camera";
 import * as THREE from "three";
+import { disposeObject3D } from "../dispose.js";
+import { loadVrmFromUrl } from "../vrm-loader.js";
 import {
   computeActorOpenPoseJoints,
   computeVrmBoneScales,
-  loadVrmFromUrl,
   type StageActor,
 } from "../vrm.js";
 
@@ -81,16 +82,34 @@ function ProceduralActorMesh({ actor, selected, onSelect }: ProceduralActorMeshP
 
   useEffect(() => {
     let active = true;
+    let currentVrm: VRM | null = null;
+    setLoadedVrm(null);
+
     if (!actor.vrmUrl || actor.vrmUrl.trim().length === 0) {
-      setLoadedVrm(null);
       return;
     }
+
     void loadVrmFromUrl(actor.vrmUrl).then((res) => {
-      if (!active) return;
-      setLoadedVrm(res.ok ? res.vrm : null);
+      if (!active) {
+        if (res.ok) {
+          disposeObject3D(res.vrm.scene);
+        }
+        return;
+      }
+      if (res.ok) {
+        currentVrm = res.vrm;
+        setLoadedVrm(res.vrm);
+      } else {
+        setLoadedVrm(null);
+      }
     });
+
     return () => {
       active = false;
+      if (currentVrm) {
+        disposeObject3D(currentVrm.scene);
+        currentVrm = null;
+      }
     };
   }, [actor.vrmUrl]);
 
@@ -294,6 +313,20 @@ function CameraRigPreview({ cameraPath, previewTimeSec }: CameraRigPreviewProps)
   );
 }
 
+function Stage3DLifecycleGuard() {
+  const gl = useThree((s) => s.gl);
+  const scene = useThree((s) => s.scene);
+
+  useEffect(() => {
+    return () => {
+      disposeObject3D(scene);
+      gl.renderLists?.dispose();
+    };
+  }, [gl, scene]);
+
+  return null;
+}
+
 /**
  * Three.js / React Three Fiber 3D director scene displaying multi-age VRM/procedural
  * avatars, studio grid, camera motion trajectory, and active camera frustum.
@@ -307,6 +340,7 @@ export function Stage3DScene({
 }: Stage3DSceneProps) {
   return (
     <>
+      <Stage3DLifecycleGuard />
       <color attach="background" args={[COLOR_BG]} />
       <ambientLight intensity={0.65} />
       <directionalLight position={[4, 7, 5]} intensity={1.15} />

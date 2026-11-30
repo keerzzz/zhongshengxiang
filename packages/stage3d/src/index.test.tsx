@@ -1,18 +1,25 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { analyzeCameraPath, REGISTERED_CAMERA_D3_IDS, type CameraAnalysisResult } from "@zsx/camera";
 import { VrmBodyParamsSchema } from "@zsx/spec";
+import type * as THREE from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as headlessExports from "./headless.js";
 import {
   AGE_STAGE_PRESETS,
   CAMERA_PATH_PRESETS,
   Stage3DViewport,
+  attachWebGLContextListeners,
   clampVrmBodyParams,
   computeActorOpenPoseJoints,
   computeActorSubjectBounds,
   computeVrmBoneScales,
   createStage3DStore,
   decodeDataUrlDimensions,
+  disposeObject3D,
   exportControlPack,
   loadVrmFromUrl,
   projectPointToScreen,
@@ -235,5 +242,92 @@ describe("@zsx/stage3d Stage3DViewport UI & jsdom fallback", () => {
     });
     const preview = screen.getByTestId("control-pack-preview");
     expect(preview.querySelectorAll("img").length).toBe(4);
+  });
+});
+
+describe("@zsx/stage3d engineering guardrails: GPU dispose, WebGL context listeners & headless split", () => {
+  it("disposeObject3D disposes geometries, single & array materials, and material textures with deduplication", () => {
+    expect(disposeObject3D(null)).toEqual({ geometries: 0, materials: 0, textures: 0 });
+    expect(disposeObject3D(undefined)).toEqual({ geometries: 0, materials: 0, textures: 0 });
+
+    const sharedGeo = { dispose: vi.fn() };
+    const uniqueGeo = { dispose: vi.fn() };
+    const sharedTex = { isTexture: true as const, dispose: vi.fn() };
+    const uniqueTex = { isTexture: true as const, dispose: vi.fn() };
+    const nonTexProp = { isTexture: false, dispose: vi.fn() };
+
+    const sharedMat = { map: sharedTex, extra: nonTexProp, dispose: vi.fn() };
+    const matA = { map: sharedTex, emissiveMap: uniqueTex, dispose: vi.fn() };
+    const matMissingDispose = { map: uniqueTex };
+
+    const nodes = [
+      { geometry: sharedGeo, material: sharedMat },
+      { geometry: sharedGeo, material: [sharedMat, matA, matMissingDispose, null] },
+      { geometry: uniqueGeo, material: null },
+      { geometry: {}, material: undefined },
+    ];
+
+    const mockRoot = {
+      traverse: (cb: (obj: unknown) => void) => {
+        for (const n of nodes) {
+          cb(n);
+        }
+      },
+    } as unknown as THREE.Object3D;
+
+    const stats = disposeObject3D(mockRoot);
+    expect(stats).toEqual({ geometries: 2, materials: 2, textures: 2 });
+    expect(sharedGeo.dispose).toHaveBeenCalledTimes(1);
+    expect(uniqueGeo.dispose).toHaveBeenCalledTimes(1);
+    expect(sharedMat.dispose).toHaveBeenCalledTimes(1);
+    expect(matA.dispose).toHaveBeenCalledTimes(1);
+    expect(sharedTex.dispose).toHaveBeenCalledTimes(1);
+    expect(uniqueTex.dispose).toHaveBeenCalledTimes(1);
+    expect(nonTexProp.dispose).not.toHaveBeenCalled();
+  });
+
+  it("attachWebGLContextListeners calls preventDefault on lost, invokes callbacks, and removes listeners on cleanup", () => {
+    const canvas = document.createElement("canvas");
+    const onContextLost = vi.fn();
+    const onContextRestored = vi.fn();
+
+    const cleanupListeners = attachWebGLContextListeners(canvas, {
+      onContextLost,
+      onContextRestored,
+    });
+
+    const lostEvent = new Event("webglcontextlost", { cancelable: true });
+    canvas.dispatchEvent(lostEvent);
+    expect(lostEvent.defaultPrevented).toBe(true);
+    expect(onContextLost).toHaveBeenCalledTimes(1);
+    expect(onContextRestored).not.toHaveBeenCalled();
+
+    canvas.dispatchEvent(new Event("webglcontextrestored"));
+    expect(onContextRestored).toHaveBeenCalledTimes(1);
+
+    cleanupListeners();
+
+    const lostAfterCleanup = new Event("webglcontextlost", { cancelable: true });
+    canvas.dispatchEvent(lostAfterCleanup);
+    canvas.dispatchEvent(new Event("webglcontextrestored"));
+    expect(lostAfterCleanup.defaultPrevented).toBe(false);
+    expect(onContextLost).toHaveBeenCalledTimes(1);
+    expect(onContextRestored).toHaveBeenCalledTimes(1);
+  });
+
+  it("headless entrypoint exports pure-TS helpers and pure modules contain zero Three.js/R3F/three-vrm imports", () => {
+    expect(headlessExports.AGE_STAGE_PRESETS).toBe(AGE_STAGE_PRESETS);
+    expect(headlessExports.CAMERA_PATH_PRESETS).toBe(CAMERA_PATH_PRESETS);
+    expect(headlessExports.clampVrmBodyParams).toBe(clampVrmBodyParams);
+    expect(headlessExports.exportControlPack).toBe(exportControlPack);
+    expect(headlessExports.decodeDataUrlDimensions).toBe(decodeDataUrlDimensions);
+
+    const srcDir = path.dirname(fileURLToPath(import.meta.url));
+    const forbiddenImportRe = /(?:from|import\s*\()\s*["'](?:three(?:\/[^"']*)?|@react-three\/[^"']+|@pixiv\/three-vrm)["']/;
+
+    for (const file of ["vrm.ts", "headless.ts", "control-pack.ts", "store.ts"]) {
+      const content = readFileSync(path.join(srcDir, file), "utf8");
+      expect(content).not.toMatch(forbiddenImportRe);
+    }
   });
 });

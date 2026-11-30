@@ -2,6 +2,7 @@ import {
   Component,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ErrorInfo,
   type ReactNode,
@@ -21,6 +22,7 @@ import {
   projectPointToScreen,
   type StageExportResult,
 } from "../control-pack.js";
+import { attachWebGLContextListeners } from "../dispose.js";
 import { CAMERA_PATH_PRESETS, createStage3DStore } from "../store.js";
 import {
   AGE_STAGE_PRESETS,
@@ -125,6 +127,8 @@ interface SvgFallbackViewportProps {
   readonly selectedActorId: string | null;
   readonly onSelectActor: (actorId: string) => void;
   readonly locale: "zh" | "en";
+  readonly contextLost?: boolean | undefined;
+  readonly onRetryWebGL?: (() => void) | undefined;
 }
 
 function SvgDirectorFallbackViewport({
@@ -134,6 +138,8 @@ function SvgDirectorFallbackViewport({
   selectedActorId,
   onSelectActor,
   locale,
+  contextLost = false,
+  onRetryWebGL,
 }: SvgFallbackViewportProps) {
   const width = 640;
   const height = 360;
@@ -298,11 +304,35 @@ function SvgDirectorFallbackViewport({
         </svg>
       </div>
 
-      <div className="absolute bottom-2 left-2.5 rounded bg-[var(--zsx-bg-panel)] px-2 py-0.5 text-[11px] text-[var(--zsx-text-secondary)]">
-        {locale === "zh"
-          ? "SVG 透视预演模式（当前环境无 WebGL）"
-          : "SVG Perspective Mode (No WebGL)"}
-      </div>
+      {contextLost ? (
+        <div
+          role="alert"
+          data-testid="stage3d-webgl-lost-banner"
+          className="absolute bottom-2 left-2.5 right-2.5 flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--zsx-warning)] bg-[var(--zsx-warning-soft)] px-2.5 py-1.5 text-[11px] text-[var(--zsx-warning)]"
+        >
+          <span>
+            {locale === "zh"
+              ? "WebGL 上下文已丢失，已切换至 SVG 预演并等待恢复"
+              : "WebGL context lost — using SVG fallback while recovering"}
+          </span>
+          {onRetryWebGL && (
+            <button
+              type="button"
+              data-testid="stage3d-retry-webgl-btn"
+              onClick={onRetryWebGL}
+              className="rounded border border-[var(--zsx-border-strong)] bg-[var(--zsx-bg-panel)] px-2 py-0.5 font-medium text-[var(--zsx-text-primary)] hover:border-[var(--zsx-accent)]"
+            >
+              {locale === "zh" ? "重新初始化 3D 视口" : "Retry 3D Viewport"}
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="absolute bottom-2 left-2.5 rounded bg-[var(--zsx-bg-panel)] px-2 py-0.5 text-[11px] text-[var(--zsx-text-secondary)]">
+          {locale === "zh"
+            ? "SVG 透视预演模式（当前环境无 WebGL）"
+            : "SVG Perspective Mode (No WebGL)"}
+        </div>
+      )}
     </div>
   );
 }
@@ -354,6 +384,16 @@ export function Stage3DViewport({
   const [exportResult, setExportResult] = useState<StageExportResult | null>(null);
   const [exporting, setExporting] = useState<boolean>(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [contextLost, setContextLost] = useState<boolean>(false);
+  const [canvasResetKey, setCanvasResetKey] = useState<number>(0);
+  const contextCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      contextCleanupRef.current?.();
+      contextCleanupRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     if (ASPECT_RATIO_DIMENSIONS[propAspectRatio]) {
@@ -476,6 +516,13 @@ export function Stage3DViewport({
     }
   };
 
+  const handleRetryWebGL = () => {
+    contextCleanupRef.current?.();
+    contextCleanupRef.current = null;
+    setContextLost(false);
+    setCanvasResetKey((prev) => prev + 1);
+  };
+
   const fallbackView = (
     <SvgDirectorFallbackViewport
       actors={actors}
@@ -484,6 +531,8 @@ export function Stage3DViewport({
       selectedActorId={selectedActor?.id ?? null}
       onSelectActor={setSelectedActorId}
       locale={locale}
+      contextLost={contextLost}
+      onRetryWebGL={handleRetryWebGL}
     />
   );
 
@@ -553,10 +602,18 @@ export function Stage3DViewport({
         <div className="flex flex-col gap-2">
           {/* 3D Canvas or SVG Dual-View Fallback */}
           <div className="h-[320px] w-full">
-            {webglAvailable ? (
+            {webglAvailable && !contextLost ? (
               <CanvasErrorBoundary fallback={fallbackView}>
                 <Canvas
+                  key={canvasResetKey}
                   camera={{ position: [3.2, 2.2, 4.4], fov: 45 }}
+                  onCreated={({ gl }) => {
+                    contextCleanupRef.current?.();
+                    contextCleanupRef.current = attachWebGLContextListeners(gl.domElement, {
+                      onContextLost: () => setContextLost(true),
+                      onContextRestored: () => setContextLost(false),
+                    });
+                  }}
                   className="h-full w-full rounded-lg border border-[var(--zsx-border-subtle)]"
                 >
                   <Stage3DScene
