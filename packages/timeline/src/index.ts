@@ -1,3 +1,32 @@
-import type { TargetModelId } from "@zsx/compiler";
-/** TODO: Implement dnd-kit + Canvas timeline & duration clamping per packages/timeline/AGENTS.md. */
-export interface TimelineClip { readonly shotId: string; readonly targetModel: TargetModelId; readonly durationSec: number; }
+export type {
+  TimelineClip,
+  TimelineKeyframe,
+  TimelineKeyframePayloadType,
+  TimelinePlayerProps,
+} from "./types.js";
+
+export {
+  MODEL_DURATION_RULES,
+  clampClipDuration,
+  clampKeyframeOffset,
+  getDefaultClipDuration,
+  getDurationRuleForModel,
+  type ClampClipDurationResult,
+  type DiscreteDurationRule,
+  type DurationClampOptions,
+  type ModelDurationRule,
+  type RangeDurationRule,
+} from "./duration.js";
+
+export {
+  createTimelineStore,
+  findActiveClipAtTime,
+  getTotalDurationSec,
+  type ActiveClipInfo,
+  type TimelineActions,
+  type TimelineState,
+  type TimelineStore,
+} from "./store.js";
+
+export { TimelineRuler, type TimelineRulerProps } from "./components/TimelineRuler.js";
+export { TimelinePlayer } from "./components/TimelinePlayer.js";
