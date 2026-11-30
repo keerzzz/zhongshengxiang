@@ -1,11 +1,12 @@
 import type { Element, Recipe, TargetModelId } from "@zsx/spec";
-import { ElementCard } from "@zsx/ui";
-import { useEffect, useState } from "react";
-import type { Locale, WebMessages } from "../i18n.js";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { Button, ElementCard } from "@zsx/ui";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import type { Locale } from "../i18n.js";
 
 export interface ElementGridProps {
   readonly locale: Locale;
-  readonly messages: WebMessages;
   readonly elements: readonly Element[];
   readonly selectedElementIds: readonly string[];
   readonly targetModel: TargetModelId;
@@ -17,7 +18,17 @@ export interface ElementGridProps {
   readonly onResetFilters: () => void;
 }
 
-const PAGE_SIZE = 48;
+const ESTIMATED_ROW_HEIGHT = 188;
+
+function resolveColumnsForWidth(width: number): 1 | 2 | 3 {
+  if (width <= 0 || width >= 900) {
+    return 3;
+  }
+  if (width >= 560) {
+    return 2;
+  }
+  return 1;
+}
 
 function normalizeFragment(text: string): string {
   return text
@@ -83,11 +94,10 @@ function isElementLocked(el: Element, lockedSlots: Record<string, unknown>): boo
 }
 
 /**
- * Center paginated asset grid rendering restrained `ElementCard` items.
+ * Virtualized center asset grid rendering restrained `ElementCard` items via `@tanstack/react-virtual`.
  */
 export function ElementGrid({
   locale,
-  messages,
   elements,
   selectedElementIds,
   targetModel,
@@ -98,70 +108,165 @@ export function ElementGrid({
   onInspectElement,
   onResetFilters,
 }: ElementGridProps) {
-  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const { t } = useTranslation();
+  const scrollParentRef = useRef<HTMLDivElement | null>(null);
+  const [columns, setColumns] = useState<1 | 2 | 3>(3);
 
   useEffect(() => {
-    setVisibleCount(PAGE_SIZE);
+    const el = scrollParentRef.current;
+    if (!el) {
+      return;
+    }
+
+    const updateWidth = (width: number) => {
+      if (width > 0) {
+        setColumns(resolveColumnsForWidth(width));
+      }
+    };
+
+    updateWidth(el.clientWidth);
+
+    if (typeof ResizeObserver === "undefined") {
+      return;
+    }
+
+    const observer = new ResizeObserver((entries) => {
+      const entryWidth = entries[0]?.contentRect.width ?? el.clientWidth;
+      updateWidth(entryWidth);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [elements.length]);
+
+  useEffect(() => {
+    if (scrollParentRef.current) {
+      scrollParentRef.current.scrollTop = 0;
+    }
   }, [elements]);
 
-  const selectedSet = new Set(selectedElementIds);
-  const visibleElements = elements.slice(0, visibleCount);
-  const hasMore = visibleCount < elements.length;
+  const rows = useMemo(() => {
+    const grouped: Element[][] = [];
+    for (let i = 0; i < elements.length; i += columns) {
+      grouped.push(elements.slice(i, i + columns));
+    }
+    return grouped;
+  }, [columns, elements]);
+
+  const rowVirtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => scrollParentRef.current,
+    estimateSize: () => ESTIMATED_ROW_HEIGHT,
+    overscan: 6,
+    initialRect: { width: 1024, height: 900 },
+    observeElementRect: (instance, cb) => {
+      const element = instance.scrollElement;
+      if (!element) {
+        return;
+      }
+      const report = () => {
+        const rect = element.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          cb({ width: Math.round(rect.width), height: Math.round(rect.height) });
+        }
+      };
+      report();
+      if (typeof ResizeObserver === "undefined") {
+        return;
+      }
+      const observer = new ResizeObserver(report);
+      observer.observe(element);
+      return () => observer.disconnect();
+    },
+    measureElement: (el, entry) => {
+      const boxSize = entry?.borderBoxSize?.[0]?.blockSize;
+      if (boxSize !== undefined && boxSize > 0) {
+        return Math.round(boxSize);
+      }
+      const height = el instanceof HTMLElement ? el.offsetHeight : 0;
+      return height > 0 ? height : ESTIMATED_ROW_HEIGHT;
+    },
+  });
+
+  const selectedSet = useMemo(() => new Set(selectedElementIds), [selectedElementIds]);
+  const gridColsClass =
+    columns === 3 ? "grid-cols-3" : columns === 2 ? "grid-cols-2" : "grid-cols-1";
 
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex items-center justify-between text-xs text-[var(--zsx-text-secondary)]">
-        <span className="zsx-mono">{messages.elementsCountSummary(visibleElements.length, elements.length)}</span>
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
+      <div className="flex shrink-0 items-center justify-between text-xs text-[var(--zsx-text-secondary)]">
+        <span className="zsx-mono">{t("elementsCount", { count: elements.length })}</span>
       </div>
 
-      {visibleElements.length === 0 ? (
+      {elements.length === 0 ? (
         <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-6 py-12 text-center">
-          <p className="text-sm text-[var(--zsx-text-secondary)]">{messages.emptyElements}</p>
-          <button
-            type="button"
-            onClick={onResetFilters}
-            className="rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--zsx-text-primary)] hover:border-[var(--zsx-border-strong)]"
-          >
-            {messages.clearFilters}
-          </button>
+          <p className="text-sm text-[var(--zsx-text-secondary)]">{t("emptyElements")}</p>
+          <Button variant="outline" size="sm" onClick={onResetFilters}>
+            {t("clearFilters")}
+          </Button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
-          {visibleElements.map((el) => {
-            const forbiddenReason = resolveForbiddenReason(el, forbiddenIds, activeRecipes, locale);
-            const locked = isElementLocked(el, lockedSlots);
-            return (
-              <ElementCard
-                key={el.id}
-                id={el.id}
-                dimension={el.dimension}
-                nameZh={el.name.zh}
-                nameEn={el.name.en}
-                tier={el.tier}
-                support={el.support}
-                selectedModel={targetModel}
-                selected={selectedSet.has(el.id)}
-                locked={locked}
-                forbiddenReason={forbiddenReason}
-                promptPreview={locale === "en-US" ? el.prompt.en : el.prompt.zh}
-                locale={locale}
-                onToggle={onToggleElement}
-                onInspect={onInspectElement}
-              />
-            );
-          })}
-        </div>
-      )}
-
-      {hasMore && (
-        <div className="flex justify-center pt-2">
-          <button
-            type="button"
-            onClick={() => setVisibleCount((c) => c + PAGE_SIZE)}
-            className="rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-4 py-1.5 text-xs font-medium text-[var(--zsx-text-primary)] hover:border-[var(--zsx-border-strong)] hover:bg-[var(--zsx-bg-muted)]"
+        <div
+          ref={scrollParentRef}
+          data-testid="element-grid-scroll"
+          className="zsx-scroll min-h-0 flex-1 overflow-y-auto pr-1"
+        >
+          <div
+            style={{
+              height: `${rowVirtualizer.getTotalSize()}px`,
+              width: "100%",
+              position: "relative",
+            }}
           >
-            {messages.loadMore} ({elements.length - visibleElements.length})
-          </button>
+            {rowVirtualizer.getVirtualItems().map((virtualRow) => {
+              const rowItems = rows[virtualRow.index] ?? [];
+              return (
+                <div
+                  key={virtualRow.key}
+                  data-index={virtualRow.index}
+                  ref={rowVirtualizer.measureElement}
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    left: 0,
+                    width: "100%",
+                    transform: `translateY(${virtualRow.start}px)`,
+                  }}
+                  className="pb-3"
+                >
+                  <div className={`grid gap-3 ${gridColsClass}`}>
+                    {rowItems.map((el) => {
+                      const forbiddenReason = resolveForbiddenReason(
+                        el,
+                        forbiddenIds,
+                        activeRecipes,
+                        locale,
+                      );
+                      const locked = isElementLocked(el, lockedSlots);
+                      return (
+                        <ElementCard
+                          key={el.id}
+                          id={el.id}
+                          dimension={el.dimension}
+                          nameZh={el.name.zh}
+                          nameEn={el.name.en}
+                          tier={el.tier}
+                          support={el.support}
+                          selectedModel={targetModel}
+                          selected={selectedSet.has(el.id)}
+                          locked={locked}
+                          forbiddenReason={forbiddenReason}
+                          promptPreview={locale === "en-US" ? el.prompt.en : el.prompt.zh}
+                          locale={locale}
+                          onToggle={onToggleElement}
+                          onInspect={onInspectElement}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
     </div>

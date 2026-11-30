@@ -1,6 +1,7 @@
 import type { Element, Recipe, TargetModelId } from "@zsx/spec";
-import { DimensionBadge, NativeDialog, SupportMatrixBadge } from "@zsx/ui";
-import type { Locale, WebMessages } from "../i18n.js";
+import { Badge, DimensionBadge, NativeDialog, SupportMatrixBadge } from "@zsx/ui";
+import { useTranslation } from "react-i18next";
+import type { Locale } from "../i18n.js";
 
 export type InspectableAsset =
   | { readonly kind: "element"; readonly asset: Element }
@@ -10,29 +11,28 @@ export interface AssetDetailDialogProps {
   readonly open: boolean;
   readonly target: InspectableAsset | null;
   readonly locale: Locale;
-  readonly messages: WebMessages;
   readonly selectedModel: TargetModelId;
   readonly onClose: () => void;
 }
 
 /**
  * Native `<dialog>` inspector displaying full 16-model support matrix,
- * bilingual prompt templates, model overrides, and `api_param_bindings`.
+ * prompt templates, model overrides, and `api_param_bindings`.
  */
 export function AssetDetailDialog({
   open,
   target,
   locale,
-  messages,
   selectedModel,
   onClose,
 }: AssetDetailDialogProps) {
+  const { t } = useTranslation();
   const asset = target?.asset;
   const title = asset
     ? locale === "en-US"
       ? asset.name.en
       : asset.name.zh
-    : messages.detailTitleFallback;
+    : t("detailTitleFallback");
   const subtitle = asset ? `${asset.id} · ${asset.path.join(" / ")}` : undefined;
 
   return (
@@ -41,41 +41,41 @@ export function AssetDetailDialog({
       onClose={onClose}
       title={title}
       subtitle={subtitle}
-      closeLabel={messages.closeLabel}
+      closeLabel={t("closeLabel")}
     >
       {!target || !asset ? (
-        <p className="text-sm text-[var(--zsx-text-secondary)]">{messages.detailNoData}</p>
+        <p className="text-sm text-[var(--zsx-text-secondary)]">{t("detailNoData")}</p>
       ) : (
         <div className="flex flex-col gap-5">
           <div className="flex flex-wrap items-center gap-2">
             <DimensionBadge dimension={asset.dimension} />
-            <span className="zsx-mono rounded bg-[var(--zsx-bg-muted)] px-2 py-0.5 text-xs text-[var(--zsx-text-primary)]">
+            <Badge variant="muted" className="zsx-mono text-xs">
               {asset.id}
-            </span>
+            </Badge>
             {asset.tier && (
-              <span className="zsx-mono rounded border border-[var(--zsx-border-subtle)] px-2 py-0.5 text-[11px] uppercase text-[var(--zsx-text-secondary)]">
-                {asset.tier}
-              </span>
+              <Badge variant="outline" className="text-[11px]">
+                {asset.tier === "core" ? t("tierCore") : t("tierExtended")}
+              </Badge>
             )}
           </div>
 
           {target.kind === "element" && (
             <section className="flex flex-col gap-2">
               <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--zsx-text-secondary)]">
-                {messages.detailBilingualPrompt}
+                {t("detailBilingualPrompt")}
               </h2>
               <div className="grid gap-2 sm:grid-cols-2">
                 <div className="rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-3">
-                  <div className="zsx-mono mb-1 text-[10px] font-semibold uppercase text-[var(--zsx-text-muted)]">
-                    ZH
+                  <div className="mb-1 text-[11px] font-semibold text-[var(--zsx-text-muted)]">
+                    {t("detailPromptZh")}
                   </div>
                   <p className="text-xs leading-relaxed text-[var(--zsx-text-primary)]">
                     {target.asset.prompt.zh}
                   </p>
                 </div>
                 <div className="rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-3">
-                  <div className="zsx-mono mb-1 text-[10px] font-semibold uppercase text-[var(--zsx-text-muted)]">
-                    EN
+                  <div className="mb-1 text-[11px] font-semibold text-[var(--zsx-text-muted)]">
+                    {t("detailPromptEn")}
                   </div>
                   <p className="text-xs leading-relaxed text-[var(--zsx-text-primary)]">
                     {target.asset.prompt.en}
@@ -87,18 +87,19 @@ export function AssetDetailDialog({
 
           <section className="flex flex-col gap-2">
             <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--zsx-text-secondary)]">
-              {messages.detailSupportMatrix}
+              {t("detailSupportMatrix")}
             </h2>
             <SupportMatrixBadge
               support={asset.support ?? {}}
               selectedModel={selectedModel}
+              locale={locale}
               showAll
             />
           </section>
 
           <section className="flex flex-col gap-2">
             <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--zsx-text-secondary)]">
-              {messages.detailOverrides}
+              {t("detailOverrides")}
             </h2>
             {asset.overrides && Object.keys(asset.overrides).length > 0 ? (
               <div className="grid gap-2 sm:grid-cols-2">
@@ -107,8 +108,13 @@ export function AssetDetailDialog({
                     key={modelId}
                     className="rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-2.5 text-xs"
                   >
-                    <div className="zsx-mono mb-1 font-semibold text-[var(--zsx-accent)]">
-                      {modelId}
+                    <div className="mb-1 flex items-center gap-1.5">
+                      <span className="text-[10px] font-medium text-[var(--zsx-text-muted)]">
+                        {t("detailModelLabel")}
+                      </span>
+                      <span className="zsx-mono font-semibold text-[var(--zsx-accent)]">
+                        {modelId}
+                      </span>
                     </div>
                     <p className="text-[var(--zsx-text-primary)]">{ov.prompt}</p>
                     {ov.notes && (
@@ -118,27 +124,27 @@ export function AssetDetailDialog({
                 ))}
               </div>
             ) : (
-              <p className="text-xs text-[var(--zsx-text-muted)]">{messages.detailNoData}</p>
+              <p className="text-xs text-[var(--zsx-text-muted)]">{t("detailNoData")}</p>
             )}
           </section>
 
           <section className="flex flex-col gap-2">
             <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--zsx-text-secondary)]">
-              {messages.detailApiBindings}
+              {t("detailApiBindings")}
             </h2>
             {asset.api_param_bindings && Object.keys(asset.api_param_bindings).length > 0 ? (
               <pre className="zsx-mono overflow-x-auto rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-canvas)] p-3 text-xs text-[var(--zsx-text-secondary)]">
                 {JSON.stringify(asset.api_param_bindings, null, 2)}
               </pre>
             ) : (
-              <p className="text-xs text-[var(--zsx-text-muted)]">{messages.detailNoData}</p>
+              <p className="text-xs text-[var(--zsx-text-muted)]">{t("detailNoData")}</p>
             )}
           </section>
 
           {asset.conflict_rules && (
             <section className="flex flex-col gap-2">
               <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--zsx-text-secondary)]">
-                {messages.detailConflictRules}
+                {t("detailConflictRules")}
               </h2>
               <pre className="zsx-mono overflow-x-auto rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-canvas)] p-3 text-xs text-[var(--zsx-text-secondary)]">
                 {JSON.stringify(asset.conflict_rules, null, 2)}

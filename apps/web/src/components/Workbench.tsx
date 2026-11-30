@@ -11,7 +11,17 @@ import type {
   Tier,
 } from "@zsx/spec";
 import { clampClipDuration } from "@zsx/timeline";
-import { AppShell, DimensionBadge, ThemeToggle } from "@zsx/ui";
+import {
+  AppShell,
+  Badge,
+  Button,
+  DimensionBadge,
+  ThemeToggle,
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@zsx/ui";
 import {
   Box,
   Check,
@@ -30,6 +40,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { I18nextProvider, useTranslation } from "react-i18next";
 import {
   CAT_SNOW_NIGHT_PRESET_ELEMENTS,
   loadWebLexicon,
@@ -37,7 +48,12 @@ import {
   validateAndParseLexiconBundle,
   type LexiconSourceKind,
 } from "../data/starter-lexicon.js";
-import { WEB_MESSAGES, type Locale } from "../i18n.js";
+import {
+  readStoredLocale,
+  setAppLocale,
+  webI18n,
+  type Locale,
+} from "../i18n.js";
 import {
   createDefaultStudioProject,
   createLocalProjectStore,
@@ -148,12 +164,8 @@ function readEffectiveColorMode(): "light" | "dark" {
   return "dark";
 }
 
-/**
- * ZhongShengXiang Web v0.2 unified workbench shell supporting both
- * Lexicon Compiler (`library`) and Storyboard Studio (`studio`) views.
- */
-export function Workbench({
-  defaultLocale = "zh-CN",
+function WorkbenchInner({
+  defaultLocale,
   initialBundle,
   initialTargetModel = "kling",
   initialSelectedElementIds,
@@ -162,7 +174,8 @@ export function Workbench({
   initialView,
   initialStageMode,
 }: WorkbenchProps) {
-  const [locale, setLocale] = useState<Locale>(defaultLocale);
+  const { t } = useTranslation();
+  const [locale, setLocale] = useState<Locale>(() => defaultLocale ?? readStoredLocale());
   const [viewMode, setViewMode] = useState<WorkbenchViewMode>(
     () => initialView ?? readRouteFromLocation().view,
   );
@@ -211,7 +224,13 @@ export function Workbench({
   const [rightDrawerOpen, setRightDrawerOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const messages = WEB_MESSAGES[locale];
+  useEffect(() => {
+    setAppLocale(locale);
+    if (typeof document !== "undefined") {
+      document.documentElement.lang = locale;
+      document.title = webI18n.t("documentTitle", { lng: locale });
+    }
+  }, [locale]);
 
   // Hydrate saved default project if present and user hasn't modified studio yet
   useEffect(() => {
@@ -315,7 +334,7 @@ export function Workbench({
     setIsSavingStudio(true);
     try {
       await projectStore.saveProject(studioProject);
-      setStudioSaveToast(messages.studioSavedToast);
+      setStudioSaveToast(t("studioSavedToast"));
     } finally {
       setIsSavingStudio(false);
     }
@@ -484,25 +503,27 @@ export function Workbench({
       const raw: unknown = JSON.parse(text);
       const parsed = validateAndParseLexiconBundle(raw);
       if (!parsed.ok) {
-        setImportNotice(messages.importFailed(parsed.error));
+        setImportNotice(t("importFailed", { reason: parsed.error }));
         return;
       }
       setBundle(parsed.bundle);
       setLexiconSource("imported");
-      setImportNotice(messages.importSuccess(parsed.bundle.elements.length));
+      setImportNotice(t("importSuccess", { count: parsed.bundle.elements.length }));
     } catch (err) {
       setImportNotice(
-        messages.importFailed(err instanceof Error ? err.message : "Invalid JSON"),
+        t("importFailed", {
+          reason: err instanceof Error ? err.message : "Invalid JSON",
+        }),
       );
     }
   };
 
   const sourceBadgeLabel =
     lexiconSource === "local"
-      ? messages.lexiconLocalBadge
+      ? t("lexiconLocalBadge")
       : lexiconSource === "imported"
-        ? messages.lexiconImportedBadge
-        : messages.lexiconStarterBadge;
+        ? t("lexiconImportedBadge")
+        : t("lexiconStarterBadge");
 
   const studioProjectTitle =
     typeof studioProject.name === "string"
@@ -518,53 +539,65 @@ export function Workbench({
   const isStage3DRoute = viewMode === "studio" && studioStageMode === "stage3d";
 
   const railItemClass = (active: boolean) =>
-    `flex w-full flex-col items-center gap-0.5 rounded-lg px-1 py-1.5 text-[10px] font-medium transition-colors ${
+    `flex h-auto w-full flex-col items-center gap-0.5 rounded-lg px-1 py-1.5 text-[10px] font-medium ${
       active
-        ? "bg-[var(--zsx-accent-soft)] text-[var(--zsx-accent)]"
+        ? "bg-[var(--zsx-accent-soft)] text-[var(--zsx-accent)] hover:bg-[var(--zsx-accent-soft)] hover:text-[var(--zsx-accent)]"
         : "text-[var(--zsx-text-secondary)] hover:bg-[var(--zsx-bg-muted)] hover:text-[var(--zsx-text-primary)]"
     }`;
+
+  const themeTooltipText =
+    locale === "en-US"
+      ? colorMode === "dark"
+        ? "Switch to Paper theme (Light)"
+        : "Switch to Ink Cinema theme (Dark)"
+      : colorMode === "dark"
+        ? "切换至素纸分镜（亮色）"
+        : "切换至墨韵片场（暗色）";
 
   const activityRail = (
     <>
       <div className="flex w-full flex-col items-center gap-1.5 px-1.5">
-        <button
-          type="button"
+        <Button
+          variant="ghost"
+          size="sm"
           data-testid="view-tab-library"
           aria-pressed={isLibraryRoute}
           aria-current={isLibraryRoute ? "page" : undefined}
-          title={messages.viewLibrary}
+          title={t("viewLibrary")}
           onClick={() => switchRoute({ view: "library", stageMode: "canvas2d" })}
           className={railItemClass(isLibraryRoute)}
         >
           <Layers className="h-4 w-4" aria-hidden="true" />
-          <span className="truncate">{messages.railLibrary}</span>
-        </button>
+          <span className="truncate">{t("railLibrary")}</span>
+        </Button>
 
-        <button
-          type="button"
+        <Button
+          variant="ghost"
+          size="sm"
           data-testid="view-tab-studio"
           aria-pressed={isStudio2DRoute}
           aria-current={isStudio2DRoute ? "page" : undefined}
-          title={messages.viewStudio}
+          title={t("viewStudio")}
           onClick={() => switchRoute({ view: "studio", stageMode: "canvas2d" })}
           className={railItemClass(isStudio2DRoute)}
         >
           <Clapperboard className="h-4 w-4" aria-hidden="true" />
-          <span className="truncate">{messages.railStudio}</span>
-        </button>
+          <span className="truncate">{t("railStudio")}</span>
+        </Button>
 
-        <button
-          type="button"
+        <Button
+          variant="ghost"
+          size="sm"
           data-testid="view-tab-stage3d"
           aria-pressed={isStage3DRoute}
           aria-current={isStage3DRoute ? "page" : undefined}
-          title={messages.studioStageMode3D}
+          title={t("studioStageMode3D")}
           onClick={() => switchRoute({ view: "studio", stageMode: "stage3d" })}
           className={railItemClass(isStage3DRoute)}
         >
           <Box className="h-4 w-4" aria-hidden="true" />
-          <span className="truncate">{messages.railStage3D}</span>
-        </button>
+          <span className="truncate">{t("railStage3D")}</span>
+        </Button>
       </div>
 
       <div className="flex w-full flex-col items-center gap-1.5 border-t border-[var(--zsx-border-subtle)] px-1.5 pt-2">
@@ -575,28 +608,51 @@ export function Workbench({
           className="hidden"
           onChange={(e) => void handleImportFile(e)}
         />
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
-          aria-label={messages.importLexicon}
-          title={`${messages.importLexicon} (${sourceBadgeLabel} · ${bundle.elements.length})`}
-          className="flex w-full flex-col items-center gap-0.5 rounded-lg px-1 py-1.5 text-[10px] font-medium text-[var(--zsx-text-secondary)] transition-colors hover:bg-[var(--zsx-bg-muted)] hover:text-[var(--zsx-text-primary)]"
-        >
-          <FileUp className="h-4 w-4" aria-hidden="true" />
-        </button>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => fileInputRef.current?.click()}
+              aria-label={t("importLexicon")}
+              className="flex h-auto w-full flex-col items-center gap-0.5 rounded-lg px-1 py-1.5 text-[10px] font-medium"
+            >
+              <FileUp className="h-4 w-4" aria-hidden="true" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="right">
+            {t("importLexiconWithMeta", {
+              source: sourceBadgeLabel,
+              count: bundle.elements.length,
+            })}
+          </TooltipContent>
+        </Tooltip>
 
-        <button
-          type="button"
-          onClick={() => setLocale((l) => (l === "zh-CN" ? "en-US" : "zh-CN"))}
-          aria-label="Toggle language"
-          title="Toggle language"
-          className="flex w-full flex-col items-center gap-0.5 rounded-lg px-1 py-1 text-[10px] font-medium text-[var(--zsx-text-secondary)] transition-colors hover:bg-[var(--zsx-bg-muted)] hover:text-[var(--zsx-text-primary)]"
-        >
-          <Languages className="h-3.5 w-3.5" aria-hidden="true" />
-          <span className="zsx-mono text-[9px]">{locale === "zh-CN" ? "中" : "EN"}</span>
-        </button>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size="sm"
+              data-testid="language-toggle-btn"
+              onClick={() => setLocale((l) => (l === "zh-CN" ? "en-US" : "zh-CN"))}
+              aria-label={t("toggleLanguage")}
+              className="flex h-auto w-full flex-col items-center gap-0.5 rounded-lg px-1 py-1 text-[10px] font-medium"
+            >
+              <Languages className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="zsx-mono text-[9px]">{t("languageShort")}</span>
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="right">{t("toggleLanguage")}</TooltipContent>
+        </Tooltip>
 
-        <ThemeToggle locale={locale} className="px-2 py-1.5" />
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span className="inline-flex w-full justify-center">
+              <ThemeToggle locale={locale} className="px-2 py-1.5" />
+            </span>
+          </TooltipTrigger>
+          <TooltipContent side="right">{themeTooltipText}</TooltipContent>
+        </Tooltip>
       </div>
     </>
   );
@@ -605,19 +661,20 @@ export function Workbench({
     <div className="flex w-full items-center justify-between gap-2">
       <div className="flex min-w-0 items-center gap-2">
         {viewMode === "library" && (
-          <button
-            type="button"
+          <Button
+            variant="outline"
+            size="sm"
             onClick={() => setLeftDrawerOpen((v) => !v)}
-            aria-label={messages.filtersToggle}
-            className="inline-flex items-center gap-1 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-2 py-1 text-xs text-[var(--zsx-text-primary)] xl:hidden"
+            aria-label={t("filtersToggle")}
+            className="xl:hidden"
           >
             <PanelLeft className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="hidden sm:inline">{messages.filtersToggle}</span>
-          </button>
+            <span className="hidden sm:inline">{t("filtersToggle")}</span>
+          </Button>
         )}
 
         <span className="shrink-0 text-sm font-bold tracking-tight text-[var(--zsx-text-primary)]">
-          {messages.brandTitle}
+          {t("brandTitle")}
         </span>
         <span className="text-xs text-[var(--zsx-text-muted)]" aria-hidden="true">
           /
@@ -626,11 +683,14 @@ export function Workbench({
         {viewMode === "library" ? (
           <div className="flex min-w-0 items-center gap-2">
             <h1 className="truncate text-xs font-semibold text-[var(--zsx-text-primary)]">
-              {messages.viewLibrary}
+              {t("viewLibrary")}
             </h1>
-            <span className="zsx-mono hidden rounded-full border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-muted)] px-2 py-0.5 text-[11px] text-[var(--zsx-text-secondary)] sm:inline-flex">
+            <Badge
+              variant="muted"
+              className="zsx-mono hidden rounded-full border border-[var(--zsx-border-subtle)] px-2 py-0.5 text-[11px] sm:inline-flex"
+            >
               {sourceBadgeLabel} · {bundle.elements.length}
-            </span>
+            </Badge>
           </div>
         ) : (
           <div className="flex min-w-0 items-center gap-2">
@@ -640,9 +700,15 @@ export function Workbench({
             >
               {studioProjectTitle}
             </h1>
-            <span className="zsx-mono hidden rounded-full border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-muted)] px-2 py-0.5 text-[11px] text-[var(--zsx-text-secondary)] sm:inline-flex">
-              {messages.studioShotsSummary(studioProject.shots.length, studioTotalDurationSec)}
-            </span>
+            <Badge
+              variant="muted"
+              className="zsx-mono hidden rounded-full border border-[var(--zsx-border-subtle)] px-2 py-0.5 text-[11px] sm:inline-flex"
+            >
+              {t("studioShotsSummary", {
+                count: studioProject.shots.length,
+                totalSec: studioTotalDurationSec,
+              })}
+            </Badge>
           </div>
         )}
       </div>
@@ -661,8 +727,9 @@ export function Workbench({
               </div>
             )}
 
-            <button
-              type="button"
+            <Button
+              variant={studioStageMode === "split" ? "secondary" : "outline"}
+              size="sm"
               data-testid="studio-mode-split"
               aria-pressed={studioStageMode === "split"}
               onClick={() =>
@@ -670,61 +737,63 @@ export function Workbench({
                   studioStageMode === "split" ? "canvas2d" : "split",
                 )
               }
-              className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors ${
+              className={
                 studioStageMode === "split"
-                  ? "border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)] text-[var(--zsx-text-primary)]"
-                  : "border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] text-[var(--zsx-text-secondary)] hover:border-[var(--zsx-border-strong)] hover:text-[var(--zsx-text-primary)]"
-              }`}
+                  ? "border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)]"
+                  : ""
+              }
             >
               <Columns2 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">{messages.studioStageModeSplit}</span>
-            </button>
+              <span className="hidden sm:inline">{t("studioStageModeSplit")}</span>
+            </Button>
 
-            <button
-              type="button"
+            <Button
+              variant="outline"
+              size="sm"
               data-testid="studio-new-project-btn"
               onClick={handleNewStudioProject}
-              className="inline-flex items-center gap-1 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-2 py-1 text-xs font-medium text-[var(--zsx-text-primary)] transition-colors hover:border-[var(--zsx-border-strong)] hover:bg-[var(--zsx-bg-muted)]"
             >
               <FolderPlus className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="hidden md:inline">{messages.studioNewDefaultProject}</span>
-            </button>
+              <span className="hidden md:inline">{t("studioNewDefaultProject")}</span>
+            </Button>
 
-            <button
-              type="button"
+            <Button
+              variant="default"
+              size="sm"
               data-testid="studio-save-project-btn"
               disabled={isSavingStudio}
               onClick={() => void handleSaveStudioProject()}
-              className="inline-flex items-center gap-1 rounded-md bg-[var(--zsx-accent)] px-2.5 py-1 text-xs font-semibold text-[var(--zsx-accent-fg)] transition-colors hover:bg-[var(--zsx-accent-hover)] disabled:opacity-60"
+              className="font-semibold"
             >
               <Save className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{isSavingStudio ? messages.studioSaving : messages.studioSaveProject}</span>
-            </button>
+              <span>{isSavingStudio ? t("studioSaving") : t("studioSaveProject")}</span>
+            </Button>
           </>
         )}
 
-        <button
-          type="button"
+        <Button
+          variant="outline"
+          size="sm"
           onClick={() => setCommandOpen(true)}
-          className="inline-flex items-center gap-1.5 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-2.5 py-1 text-xs font-medium text-[var(--zsx-text-primary)] hover:border-[var(--zsx-border-strong)]"
         >
           <Command className="h-3.5 w-3.5 text-[var(--zsx-text-secondary)]" aria-hidden="true" />
-          <span className="hidden md:inline">{messages.commandButton}</span>
+          <span className="hidden md:inline">{t("commandButton")}</span>
           <kbd className="zsx-mono rounded bg-[var(--zsx-bg-muted)] px-1 text-[10px] text-[var(--zsx-text-secondary)]">
             ⌘K
           </kbd>
-        </button>
+        </Button>
 
         {viewMode === "library" && (
-          <button
-            type="button"
+          <Button
+            variant="secondary"
+            size="sm"
             onClick={() => setRightDrawerOpen((v) => !v)}
-            aria-label={messages.compilerToggle}
-            className="inline-flex items-center gap-1 rounded-md border border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)] px-2 py-1 text-xs font-medium text-[var(--zsx-text-primary)] xl:hidden"
+            aria-label={t("compilerToggle")}
+            className="border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)] xl:hidden"
           >
             <PanelRight className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="hidden sm:inline">{messages.compilerToggle}</span>
-          </button>
+            <span className="hidden sm:inline">{t("compilerToggle")}</span>
+          </Button>
         )}
       </div>
     </div>
@@ -733,20 +802,19 @@ export function Workbench({
   return (
     <>
       <AppShell
-        fullHeight={viewMode === "studio"}
+        fullHeight
         topBar={topBar}
         activityRail={activityRail}
         leftDrawerOpen={leftDrawerOpen}
         onLeftDrawerClose={() => setLeftDrawerOpen(false)}
         rightDrawerOpen={rightDrawerOpen}
         onRightDrawerClose={() => setRightDrawerOpen(false)}
-        leftDrawerLabel={messages.filtersToggle}
-        rightDrawerLabel={messages.compilerToggle}
+        leftDrawerLabel={t("filtersToggle")}
+        rightDrawerLabel={t("compilerToggle")}
         leftFilter={
           viewMode === "library" ? (
             <FilterSidebar
               locale={locale}
-              messages={messages}
               searchText={searchText}
               onSearchTextChange={setSearchText}
               dimensionFilter={dimensionFilter}
@@ -764,7 +832,6 @@ export function Workbench({
             <div className="flex flex-col">
               <CompilerPanel
                 locale={locale}
-                messages={messages}
                 registry={registry}
                 targetModel={targetModel}
                 onTargetModelChange={setTargetModel}
@@ -784,15 +851,16 @@ export function Workbench({
                 onResolveConflicts={handleResolveConflicts}
               />
               <div className="border-t border-[var(--zsx-border-subtle)] px-3 py-2.5">
-                <button
-                  type="button"
+                <Button
+                  variant="secondary"
+                  size="md"
                   data-testid="send-to-studio-btn"
                   onClick={handleSendToNewShot}
-                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)] px-3 py-2 text-xs font-semibold text-[var(--zsx-text-primary)] transition-colors hover:bg-[var(--zsx-accent)] hover:text-[var(--zsx-accent-fg)]"
+                  className="w-full border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)] font-semibold hover:bg-[var(--zsx-accent)] hover:text-[var(--zsx-accent-fg)]"
                 >
                   <Send className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{messages.sendToNewShot}</span>
-                </button>
+                  <span>{t("sendToNewShot")}</span>
+                </Button>
               </div>
             </div>
           ) : undefined
@@ -805,7 +873,6 @@ export function Workbench({
             stageMode={studioStageMode}
             onStageModeChange={handleStudioStageModeChange}
             locale={locale}
-            messages={messages}
             registry={registry}
             project={studioProject}
             onProjectChange={(next) => {
@@ -818,94 +885,93 @@ export function Workbench({
             colorMode={colorMode}
           />
         ) : (
-          <div className="flex flex-col gap-4 p-4">
+          <div className="flex min-h-0 flex-1 flex-col gap-3 p-4">
             {importNotice && (
               <div
                 role="status"
-                className="flex items-center justify-between gap-2 rounded-lg border border-[var(--zsx-border-strong)] bg-[var(--zsx-bg-elevated)] px-3 py-2 text-xs text-[var(--zsx-text-primary)]"
+                className="flex shrink-0 items-center justify-between gap-2 rounded-lg border border-[var(--zsx-border-strong)] bg-[var(--zsx-bg-elevated)] px-3 py-2 text-xs text-[var(--zsx-text-primary)]"
               >
                 <span>{importNotice}</span>
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
+                  size="icon"
                   onClick={() => setImportNotice(null)}
-                  aria-label={messages.closeLabel}
-                  className="rounded p-0.5 text-[var(--zsx-text-secondary)] hover:text-[var(--zsx-text-primary)]"
+                  aria-label={t("closeLabel")}
+                  className="h-6 w-6"
                 >
                   <X className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
+                </Button>
               </div>
             )}
 
             {bannerVisible && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-3.5 py-2.5">
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-3.5 py-2.5">
                 <div className="flex min-w-0 flex-1 items-center gap-2 text-xs">
                   <Sparkles className="h-4 w-4 shrink-0 text-[var(--zsx-accent)]" aria-hidden="true" />
                   <div className="min-w-0">
                     <span className="mr-2 font-semibold text-[var(--zsx-text-primary)]">
-                      {messages.bannerTitle}
+                      {t("bannerTitle")}
                     </span>
-                    <span className="text-[var(--zsx-text-secondary)]">{messages.bannerBody}</span>
+                    <span className="text-[var(--zsx-text-secondary)]">{t("bannerBody")}</span>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={applyCatPreset}
-                    className="rounded-md bg-[var(--zsx-accent)] px-2.5 py-1 text-xs font-medium text-[var(--zsx-accent-fg)] hover:bg-[var(--zsx-accent-hover)]"
-                  >
-                    {messages.bannerPresetBtn}
-                  </button>
-                  <button
-                    type="button"
+                  <Button variant="default" size="sm" onClick={applyCatPreset}>
+                    {t("bannerPresetBtn")}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
                     onClick={() => setBannerVisible(false)}
-                    aria-label={messages.bannerDismiss}
-                    className="rounded p-1 text-[var(--zsx-text-secondary)] hover:bg-[var(--zsx-bg-muted)] hover:text-[var(--zsx-text-primary)]"
+                    aria-label={t("bannerDismiss")}
+                    className="h-6 w-6"
                   >
                     <X className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
+                  </Button>
                 </div>
               </div>
             )}
 
             {/* Quick Recipe Capsules (bounded to 8 + active; rest searchable via Cmd+K) */}
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
               <span className="mr-1 text-xs font-medium text-[var(--zsx-text-secondary)]">
-                {messages.quickRecipesLabel}:
+                {t("quickRecipesLabel")}:
               </span>
               {quickRecipes.map((recipe) => {
                 const active = activeRecipeIds.includes(recipe.id);
                 return (
                   <div key={recipe.id} className="inline-flex items-center">
-                    <button
-                      type="button"
+                    <Button
+                      variant={active ? "secondary" : "outline"}
+                      size="sm"
                       aria-pressed={active}
                       onClick={() => toggleRecipe(recipe.id)}
-                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+                      className={`h-7 rounded-full px-2.5 text-xs ${
                         active
                           ? "border-[var(--zsx-dim-rcp)] bg-[var(--zsx-accent-soft)] text-[var(--zsx-text-primary)]"
-                          : "border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] text-[var(--zsx-text-secondary)] hover:border-[var(--zsx-border-strong)] hover:text-[var(--zsx-text-primary)]"
+                          : "bg-[var(--zsx-bg-elevated)] text-[var(--zsx-text-secondary)] hover:text-[var(--zsx-text-primary)]"
                       }`}
                     >
                       <DimensionBadge dimension="RCP" />
                       <span>{locale === "en-US" ? recipe.name.en : recipe.name.zh}</span>
-                    </button>
+                    </Button>
                   </div>
                 );
               })}
               {recipes.length > quickRecipes.length && (
-                <button
-                  type="button"
+                <Button
+                  variant="outline"
+                  size="xs"
                   onClick={() => setCommandOpen(true)}
-                  className="zsx-mono rounded-full border border-dashed border-[var(--zsx-border-subtle)] px-2 py-0.5 text-[11px] text-[var(--zsx-text-muted)] hover:border-[var(--zsx-border-strong)] hover:text-[var(--zsx-text-primary)]"
+                  className="zsx-mono rounded-full border-dashed text-[11px] text-[var(--zsx-text-muted)]"
                 >
                   +{recipes.length - quickRecipes.length} (⌘K)
-                </button>
+                </Button>
               )}
             </div>
 
             <ElementGrid
               locale={locale}
-              messages={messages}
               elements={filteredElements}
               selectedElementIds={selectedElementIds}
               targetModel={targetModel}
@@ -933,7 +999,6 @@ export function Workbench({
         open={inspectTarget !== null}
         target={inspectTarget}
         locale={locale}
-        messages={messages}
         selectedModel={targetModel}
         onClose={() => setInspectTarget(null)}
       />
@@ -941,7 +1006,6 @@ export function Workbench({
       <CommandDialog
         open={commandOpen}
         locale={locale}
-        messages={messages}
         registry={registry}
         onClose={() => setCommandOpen(false)}
         onSelectElement={toggleElement}
@@ -949,6 +1013,19 @@ export function Workbench({
         onSelectModel={setTargetModel}
       />
     </>
+  );
+}
+
+/**
+ * Unified Web workbench shell wrapped with `I18nextProvider` and Radix `TooltipProvider`.
+ */
+export function Workbench(props: WorkbenchProps) {
+  return (
+    <I18nextProvider i18n={webI18n}>
+      <TooltipProvider delayDuration={250}>
+        <WorkbenchInner {...props} />
+      </TooltipProvider>
+    </I18nextProvider>
   );
 }
 

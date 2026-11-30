@@ -1,15 +1,23 @@
 import type { CompileResult } from "@zsx/compiler";
 import type { LexiconRegistry } from "@zsx/lexicon";
 import type { Recipe, TargetModelId } from "@zsx/spec";
-import { DimensionBadge, GuardrailBadge } from "@zsx/ui";
+import {
+  Badge,
+  Button,
+  DimensionBadge,
+  GuardrailBadge,
+  Tabs,
+  TabsList,
+  TabsTrigger,
+} from "@zsx/ui";
 import { Check, Copy, Lock, ShieldCheck, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { MODEL_CATALOG } from "../data/starter-lexicon.js";
-import type { Locale, WebMessages } from "../i18n.js";
+import type { Locale } from "../i18n.js";
 
 export interface CompilerPanelProps {
   readonly locale: Locale;
-  readonly messages: WebMessages;
   readonly registry: LexiconRegistry;
   readonly targetModel: TargetModelId;
   readonly onTargetModelChange: (model: TargetModelId) => void;
@@ -27,7 +35,6 @@ export interface CompilerPanelProps {
  */
 export function CompilerPanel({
   locale,
-  messages,
   registry,
   targetModel,
   onTargetModelChange,
@@ -39,6 +46,7 @@ export function CompilerPanel({
   compileResult,
   onResolveConflicts,
 }: CompilerPanelProps) {
+  const { t } = useTranslation();
   const [toastText, setToastText] = useState<string | null>(null);
   const [modelTab, setModelTab] = useState<"video" | "image">(() => {
     const found = MODEL_CATALOG.find((m) => m.id === targetModel);
@@ -72,9 +80,9 @@ export function CompilerPanel({
       if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(text);
       }
-      setToastText(messages.copiedToast(label));
+      setToastText(t("copiedToast", { target: label }));
     } catch {
-      setToastText(messages.copiedToast(label));
+      setToastText(t("copiedToast", { target: label }));
     }
   };
 
@@ -93,67 +101,46 @@ export function CompilerPanel({
       {/* Header + clear */}
       <div className="flex items-center justify-between">
         <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--zsx-text-secondary)]">
-          {messages.compilerTitle}
+          {t("compilerTitle")}
         </h2>
         {(selectedElementIds.length > 0 || activeRecipes.length > 0) && (
-          <button
-            type="button"
-            onClick={onClearAll}
-            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--zsx-text-secondary)] hover:bg-[var(--zsx-bg-muted)] hover:text-[var(--zsx-text-primary)]"
-          >
+          <Button variant="ghost" size="xs" onClick={onClearAll} className="px-1.5">
             <Trash2 className="h-3 w-3" aria-hidden="true" />
-            <span>{messages.clearSelection}</span>
-          </button>
+            <span>{t("clearSelection")}</span>
+          </Button>
         )}
       </div>
 
       {/* 16 Model Switcher (10 Video + 6 Image tabs) */}
       <div className="flex flex-col gap-2 rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-2">
-        <div className="grid grid-cols-2 gap-1 rounded-md bg-[var(--zsx-bg-muted)] p-0.5">
-          <button
-            type="button"
-            aria-pressed={modelTab === "video"}
-            onClick={() => setModelTab("video")}
-            className={`rounded px-2 py-1 text-[11px] font-medium transition-colors ${
-              modelTab === "video"
-                ? "bg-[var(--zsx-bg-panel)] text-[var(--zsx-text-primary)] shadow-xs"
-                : "text-[var(--zsx-text-secondary)] hover:text-[var(--zsx-text-primary)]"
-            }`}
-          >
-            {messages.videoModelsGroup}
-          </button>
-          <button
-            type="button"
-            aria-pressed={modelTab === "image"}
-            onClick={() => setModelTab("image")}
-            className={`rounded px-2 py-1 text-[11px] font-medium transition-colors ${
-              modelTab === "image"
-                ? "bg-[var(--zsx-bg-panel)] text-[var(--zsx-text-primary)] shadow-xs"
-                : "text-[var(--zsx-text-secondary)] hover:text-[var(--zsx-text-primary)]"
-            }`}
-          >
-            {messages.imageModelsGroup}
-          </button>
-        </div>
+        <Tabs value={modelTab} onValueChange={(v) => setModelTab(v as "video" | "image")}>
+          <TabsList className="grid w-full grid-cols-2">
+            <TabsTrigger value="video" className="text-[11px]">
+              {t("videoModelsGroup")}
+            </TabsTrigger>
+            <TabsTrigger value="image" className="text-[11px]">
+              {t("imageModelsGroup")}
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
 
         <div className="grid grid-cols-2 gap-1">
           {visibleModels.map((model) => {
             const active = targetModel === model.id;
             return (
-              <button
+              <Button
                 key={model.id}
-                type="button"
+                variant={active ? "default" : "outline"}
+                size="xs"
                 aria-pressed={active}
                 data-model-id={model.id}
                 onClick={() => onTargetModelChange(model.id)}
-                className={`truncate rounded-md border px-2 py-1 text-left text-[11px] font-medium transition-colors ${
-                  active
-                    ? "border-[var(--zsx-accent)] bg-[var(--zsx-accent)] text-[var(--zsx-accent-fg)]"
-                    : "border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] text-[var(--zsx-text-primary)] hover:border-[var(--zsx-border-strong)]"
-                }`}
+                className="justify-start truncate px-2 text-left text-[11px]"
               >
-                {locale === "en-US" ? model.labelEn : model.labelZh}
-              </button>
+                <span className="truncate">
+                  {locale === "en-US" ? model.labelEn : model.labelZh}
+                </span>
+              </Button>
             );
           })}
         </div>
@@ -164,7 +151,7 @@ export function CompilerPanel({
         {activeRecipes.length > 0 && (
           <div className="flex flex-col gap-1">
             <span className="text-[11px] font-medium text-[var(--zsx-text-secondary)]">
-              {messages.activeRecipesLabel}
+              {t("activeRecipesLabel")}
             </span>
             <div className="flex flex-wrap gap-1">
               {activeRecipes.map((recipe) => (
@@ -181,8 +168,9 @@ export function CompilerPanel({
                   )}
                   <button
                     type="button"
+                    data-remove-recipe-id={recipe.id}
                     onClick={() => onRemoveRecipe(recipe.id)}
-                    aria-label={`Remove ${recipe.id}`}
+                    aria-label={t("removeRecipeAria", { id: recipe.id })}
                     className="rounded-full p-0.5 text-[var(--zsx-text-secondary)] hover:bg-[var(--zsx-bg-muted)] hover:text-[var(--zsx-text-primary)]"
                   >
                     <X className="h-3 w-3" aria-hidden="true" />
@@ -195,11 +183,11 @@ export function CompilerPanel({
 
         <div className="flex flex-col gap-1">
           <span className="text-[11px] font-medium text-[var(--zsx-text-secondary)]">
-            {messages.selectedAssetsLabel} ({selectedElementIds.length})
+            {t("selectedAssetsLabel")} ({selectedElementIds.length})
           </span>
           {selectedElementIds.length === 0 && activeRecipes.length === 0 ? (
             <p className="rounded-md border border-dashed border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-2.5 text-xs text-[var(--zsx-text-muted)]">
-              {messages.noSelectionHint}
+              {t("noSelectionHint")}
             </p>
           ) : (
             <div className="flex flex-wrap gap-1">
@@ -216,8 +204,9 @@ export function CompilerPanel({
                     </span>
                     <button
                       type="button"
+                      data-remove-element-id={id}
                       onClick={() => onRemoveElement(id)}
-                      aria-label={`Remove ${id}`}
+                      aria-label={t("removeElementAria", { id })}
                       className="rounded p-0.5 text-[var(--zsx-text-secondary)] hover:bg-[var(--zsx-bg-muted)] hover:text-[var(--zsx-text-primary)]"
                     >
                       <X className="h-3 w-3" aria-hidden="true" />
@@ -239,21 +228,18 @@ export function CompilerPanel({
         >
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-[var(--zsx-blocked)]">
-              {messages.blockedBannerTitle}
+              {t("blockedBannerTitle")}
             </span>
-            <button
-              type="button"
-              onClick={handleResolveAll}
-              className="rounded border border-[var(--zsx-blocked)] bg-[var(--zsx-bg-panel)] px-2 py-0.5 text-[11px] font-medium text-[var(--zsx-blocked)] hover:bg-[var(--zsx-bg-elevated)]"
-            >
-              {messages.unblockAction}
-            </button>
+            <Button variant="danger" size="xs" onClick={handleResolveAll}>
+              {t("unblockAction")}
+            </Button>
           </div>
           <div className="flex flex-col gap-1.5">
             {compileResult.blocked.map((issue, idx) => (
               <GuardrailBadge
                 key={`${issue.ruleId}-${idx}`}
                 mode="blocked"
+                locale={locale}
                 reason={`${issue.ruleId}: ${issue.message}${
                   issue.suggestedFix ? ` (${issue.suggestedFix})` : ""
                 }`}
@@ -265,11 +251,12 @@ export function CompilerPanel({
 
       {/* Warnings */}
       {compileResult.warnings.length > 0 && (
-        <div className="flex flex-col gap-1.5" aria-label={messages.warningsTitle}>
+        <div className="flex flex-col gap-1.5" aria-label={t("warningsTitle")}>
           {compileResult.warnings.map((w, idx) => (
             <GuardrailBadge
               key={`${w.code}-${idx}`}
               mode="warning"
+              locale={locale}
               reason={`${w.code}: ${w.message}`}
             />
           ))}
@@ -280,12 +267,12 @@ export function CompilerPanel({
       <section className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-xs font-semibold text-[var(--zsx-text-primary)]">
-            {messages.promptSectionTitle}
+            {t("promptSectionTitle")}
           </h3>
-          <span className="inline-flex items-center gap-1 rounded-full border border-[var(--zsx-support-native)] bg-[var(--zsx-bg-elevated)] px-2 py-0.5 text-[10px] font-medium text-[var(--zsx-support-native)]">
+          <Badge variant="success" className="rounded-full px-2 py-0.5 text-[10px]">
             <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-            {messages.zeroD4Verified}
-          </span>
+            {t("zeroD4Verified")}
+          </Badge>
         </div>
         <pre
           data-testid="compiled-prompt"
@@ -299,7 +286,7 @@ export function CompilerPanel({
       {compileResult.negative && (
         <section className="flex flex-col gap-1">
           <h3 className="text-xs font-semibold text-[var(--zsx-text-secondary)]">
-            {messages.negativeSectionTitle}
+            {t("negativeSectionTitle")}
           </h3>
           <pre className="zsx-scroll max-h-24 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-canvas)] p-2 text-xs text-[var(--zsx-text-secondary)]">
             {compileResult.negative}
@@ -310,7 +297,7 @@ export function CompilerPanel({
       {/* Params JSON */}
       <section className="flex flex-col gap-1.5">
         <h3 className="text-xs font-semibold text-[var(--zsx-text-primary)]">
-          {messages.paramsSectionTitle}
+          {t("paramsSectionTitle")}
         </h3>
         <pre
           data-testid="compiled-params"
@@ -323,41 +310,44 @@ export function CompilerPanel({
       {/* Copy Actions */}
       <div className="flex flex-col gap-1.5 pt-1">
         <div className="grid grid-cols-2 gap-1.5">
-          <button
-            type="button"
+          <Button
+            variant="default"
+            size="sm"
             disabled={isBlocked || !compileResult.prompt}
-            onClick={() => void handleCopy("Prompt", compileResult.prompt)}
-            className="inline-flex items-center justify-center gap-1.5 rounded-md bg-[var(--zsx-accent)] px-2.5 py-2 text-xs font-semibold text-[var(--zsx-accent-fg)] transition-colors hover:bg-[var(--zsx-accent-hover)] disabled:cursor-not-allowed disabled:opacity-45"
+            onClick={() => void handleCopy(t("copyTargetPrompt"), compileResult.prompt)}
+            className="font-semibold"
           >
             <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{messages.copyPrompt}</span>
-          </button>
-          <button
-            type="button"
+            <span>{t("copyPrompt")}</span>
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
             disabled={isBlocked}
-            onClick={() => void handleCopy("Params", paramsJson)}
-            className="inline-flex items-center justify-center gap-1.5 rounded-md border border-[var(--zsx-border-strong)] bg-[var(--zsx-bg-elevated)] px-2.5 py-2 text-xs font-semibold text-[var(--zsx-text-primary)] transition-colors hover:bg-[var(--zsx-bg-muted)] disabled:cursor-not-allowed disabled:opacity-45"
+            onClick={() => void handleCopy(t("copyTargetParams"), paramsJson)}
+            className="font-semibold"
           >
             <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{messages.copyParams}</span>
-          </button>
+            <span>{t("copyParams")}</span>
+          </Button>
         </div>
 
-        <button
-          type="button"
+        <Button
+          variant="outline"
+          size="sm"
           disabled={isBlocked}
           onClick={() =>
-            void handleCopy("JSON", JSON.stringify(compileResult, null, 2))
+            void handleCopy(t("copyTargetJson"), JSON.stringify(compileResult, null, 2))
           }
-          className="inline-flex items-center justify-center gap-1.5 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-2.5 py-1.5 text-xs font-medium text-[var(--zsx-text-secondary)] transition-colors hover:text-[var(--zsx-text-primary)] disabled:cursor-not-allowed disabled:opacity-45"
+          className="text-[var(--zsx-text-secondary)]"
         >
           <Copy className="h-3 w-3" aria-hidden="true" />
-          <span>{messages.copyFullJson}</span>
-        </button>
+          <span>{t("copyFullJson")}</span>
+        </Button>
 
         {isBlocked && (
           <p className="text-center text-[11px] text-[var(--zsx-blocked)]">
-            {messages.copyDisabledBlocked}
+            {t("copyDisabledBlocked")}
           </p>
         )}
 

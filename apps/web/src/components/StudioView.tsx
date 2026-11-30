@@ -44,7 +44,18 @@ import {
   type TimelineKeyframe,
   type TimelineKeyframePayloadType,
 } from "@zsx/timeline";
-import { DimensionBadge, GuardrailBadge } from "@zsx/ui";
+import {
+  Badge,
+  Button,
+  DimensionBadge,
+  GuardrailBadge,
+  Input,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@zsx/ui";
 import {
   Box,
   Check,
@@ -66,8 +77,9 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { MODEL_CATALOG, STARTER_LEXICON_BUNDLE } from "../data/starter-lexicon.js";
-import { WEB_MESSAGES, type Locale, type WebMessages } from "../i18n.js";
+import { webI18n, type Locale } from "../i18n.js";
 import type { LocalProjectStore } from "../index.js";
 import {
   createDefaultStudioProject,
@@ -80,7 +92,6 @@ export type StudioStageMode = "canvas2d" | "stage3d" | "split";
 
 export interface StudioViewProps {
   readonly locale?: Locale | undefined;
-  readonly messages?: WebMessages | undefined;
   readonly registry?: LexiconRegistry | undefined;
   readonly project?: Project | undefined;
   readonly onProjectChange?: ((next: Project) => void) | undefined;
@@ -93,6 +104,8 @@ export interface StudioViewProps {
   readonly onStageModeChange?: ((mode: StudioStageMode) => void) | undefined;
   readonly hideToolbar?: boolean | undefined;
 }
+
+const NO_RECIPE_VALUE = "__none__";
 
 const ASPECT_RATIO_OPTIONS = ["16:9", "9:16", "1:1", "21:9", "4:3", "3:4", "adaptive"] as const;
 const STUDIO_ELEMENTS_PAGE_SIZE = 40;
@@ -249,7 +262,7 @@ function deriveStageActorsForShot(
     return [
       {
         id: "actor-default",
-        name: locale === "en-US" ? "Lead Actor" : "主角替身",
+        name: webI18n.t("studioDefaultActor", { lng: locale }),
         vrmUrl: "",
         bodyParams: clampVrmBodyParams(AGE_STAGE_PRESETS.adult),
         position: [0, 0, 0],
@@ -317,7 +330,6 @@ function matchCameraPresetId(keyframes: readonly CameraKeyframe[]): string | und
  */
 export function StudioView({
   locale = "zh-CN",
-  messages: providedMessages,
   registry: providedRegistry,
   project: controlledProject,
   onProjectChange,
@@ -330,7 +342,7 @@ export function StudioView({
   onStageModeChange,
   hideToolbar = false,
 }: StudioViewProps) {
-  const messages = providedMessages ?? WEB_MESSAGES[locale];
+  const { t } = useTranslation();
   const fallbackRegistry = useMemo(
     () => createLexiconRegistry(STARTER_LEXICON_BUNDLE),
     [],
@@ -654,7 +666,7 @@ export function StudioView({
       if (!verdict.allowed) {
         setDropAlert({
           ruleId: verdict.ruleId ?? "GUARDRAIL_BLOCKED",
-          message: verdict.reason ?? "Blocked by guardrail.",
+          message: verdict.reason ?? t("blockedByGuardrail"),
         });
         return;
       }
@@ -732,7 +744,7 @@ export function StudioView({
     const newAsset: SharedCanvasAsset = {
       id: assetId,
       kind: "image",
-      label: locale === "en-US" ? `Reference Frame ${nextIndex}` : `参考图 ${nextIndex}`,
+      label: t("studioRefImageLabel", { index: nextIndex }),
       imageUri: `zsx://studio/ref-${nextIndex}.png`,
       position: { x: 48, y: 60 + sharedAssets.length * 160 },
     };
@@ -1171,7 +1183,7 @@ export function StudioView({
           } else if (!firstBlocked) {
             firstBlocked = {
               ruleId: verdict.ruleId ?? "GUARDRAIL_BLOCKED",
-              message: verdict.reason ?? "Blocked by guardrail.",
+              message: verdict.reason ?? t("blockedByGuardrail"),
             };
           }
         }
@@ -1200,7 +1212,7 @@ export function StudioView({
 
       if (appliedIds.length === 0) {
         if (!firstBlocked) {
-          setCameraSyncToast(messages.studioCameraSyncNoNewNotice);
+          setCameraSyncToast(t("studioCameraSyncNoNewNotice"));
         }
         return;
       }
@@ -1219,24 +1231,27 @@ export function StudioView({
         elements: nextElements,
       }));
       setCameraSyncToast(
-        messages.studioCameraSyncNotice(getShotTitle(selectedShot, locale), appliedIds),
+        t("studioCameraSyncNotice", {
+          shotTitle: getShotTitle(selectedShot, locale),
+          ids: appliedIds.join(locale === "en-US" ? ", " : "、"),
+        }),
       );
     },
-    [locale, messages, registry, selectedShot, updateSelectedShot],
+    [locale, registry, selectedShot, t, updateSelectedShot],
   );
 
   const handleExportControlPack = useCallback(
     async (spec: ControlPackExportSpec): Promise<StageExportResult> => {
       const result = await exportControlPack(stageActors, activeCameraPath, spec);
       setCameraSyncToast(
-        messages.studioControlPackExportedNotice(
-          result.manifest.width,
-          result.manifest.height,
-        ),
+        t("studioControlPackExportedNotice", {
+          width: result.manifest.width,
+          height: result.manifest.height,
+        }),
       );
       return result;
     },
-    [activeCameraPath, messages, stageActors],
+    [activeCameraPath, stageActors, t],
   );
 
   const handleSaveProject = useCallback(async () => {
@@ -1244,17 +1259,26 @@ export function StudioView({
     try {
       const aligned = alignProjectTimeline(project);
       await projectStore.saveProject(aligned);
-      setSaveToast(messages.studioSavedToast);
+      setSaveToast(t("studioSavedToast"));
     } finally {
       setIsSaving(false);
     }
-  }, [messages.studioSavedToast, project, projectStore]);
+  }, [project, projectStore, t]);
 
   const lockedSlots = effectiveCompileResult?.lockedSlots ?? {};
   const lockedAspect =
     typeof lockedSlots["aspect_ratio"] === "string" ? lockedSlots["aspect_ratio"] : undefined;
   const lockedInputMode =
     typeof lockedSlots["input_mode"] === "string" ? lockedSlots["input_mode"] : undefined;
+  const currentStudioAspect = lockedAspect ?? selectedShot?.specs.aspect_ratio ?? "16:9";
+  const currentStudioMode =
+    (lockedInputMode as InputMode | undefined) ?? selectedShot?.specs.input_mode ?? "t2v";
+  const studioLockDetails = [
+    lockedAspect ? t("lockedSlotAspect", { value: lockedAspect }) : "",
+    lockedInputMode ? t("lockedSlotMode", { value: lockedInputMode }) : "",
+  ]
+    .filter(Boolean)
+    .join(locale === "en-US" ? ", " : "、");
 
   return (
     <div
@@ -1272,59 +1296,62 @@ export function StudioView({
           >
             {getProjectTitle(project, locale)}
           </h1>
-          <span className="zsx-mono rounded-full border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-muted)] px-2 py-0.5 text-[11px] text-[var(--zsx-text-secondary)]">
-            {messages.studioShotsSummary(project.shots.length, totalDurationSec)}
-          </span>
+          <Badge variant="muted" className="zsx-mono rounded-full px-2 py-0.5 text-[11px]">
+            {t("studioShotsSummary", { count: project.shots.length, totalSec: totalDurationSec })}
+          </Badge>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           {/* v0.3 2D/3D/Split Stage Mode Switcher */}
           <nav
-            aria-label={messages.studioD3SyncLabel}
+            aria-label={t("studioD3SyncLabel")}
             className="inline-flex items-center rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-muted)] p-0.5"
           >
-            <button
-              type="button"
+            <Button
+              variant={stageMode === "canvas2d" ? "secondary" : "ghost"}
+              size="xs"
               data-testid="studio-mode-canvas2d"
               aria-pressed={stageMode === "canvas2d"}
               onClick={() => setStageMode("canvas2d")}
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors ${
+              className={
                 stageMode === "canvas2d"
                   ? "bg-[var(--zsx-bg-panel)] text-[var(--zsx-text-primary)] shadow-xs"
-                  : "text-[var(--zsx-text-secondary)] hover:text-[var(--zsx-text-primary)]"
-              }`}
+                  : ""
+              }
             >
               <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{messages.studioStageMode2D}</span>
-            </button>
-            <button
-              type="button"
+              <span>{t("studioStageMode2D")}</span>
+            </Button>
+            <Button
+              variant={stageMode === "stage3d" ? "secondary" : "ghost"}
+              size="xs"
               data-testid="studio-mode-stage3d"
               aria-pressed={stageMode === "stage3d"}
               onClick={() => setStageMode("stage3d")}
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors ${
+              className={
                 stageMode === "stage3d"
                   ? "bg-[var(--zsx-bg-panel)] text-[var(--zsx-text-primary)] shadow-xs"
-                  : "text-[var(--zsx-text-secondary)] hover:text-[var(--zsx-text-primary)]"
-              }`}
+                  : ""
+              }
             >
               <Box className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{messages.studioStageMode3D}</span>
-            </button>
-            <button
-              type="button"
+              <span>{t("studioStageMode3D")}</span>
+            </Button>
+            <Button
+              variant={stageMode === "split" ? "secondary" : "ghost"}
+              size="xs"
               data-testid="studio-mode-split"
               aria-pressed={stageMode === "split"}
               onClick={() => setStageMode("split")}
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors ${
+              className={
                 stageMode === "split"
                   ? "bg-[var(--zsx-bg-panel)] text-[var(--zsx-text-primary)] shadow-xs"
-                  : "text-[var(--zsx-text-secondary)] hover:text-[var(--zsx-text-primary)]"
-              }`}
+                  : ""
+              }
             >
               <Columns2 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{messages.studioStageModeSplit}</span>
-            </button>
+              <span>{t("studioStageModeSplit")}</span>
+            </Button>
           </nav>
 
           {cameraSyncToast && (
@@ -1350,26 +1377,27 @@ export function StudioView({
             </div>
           )}
 
-          <button
-            type="button"
+          <Button
+            variant="outline"
+            size="sm"
             data-testid="studio-new-project-btn"
             onClick={handleNewDefaultProject}
-            className="inline-flex items-center gap-1.5 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-2.5 py-1 text-xs font-medium text-[var(--zsx-text-primary)] transition-colors hover:border-[var(--zsx-border-strong)] hover:bg-[var(--zsx-bg-muted)]"
           >
             <FolderPlus className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{messages.studioNewDefaultProject}</span>
-          </button>
+            <span>{t("studioNewDefaultProject")}</span>
+          </Button>
 
-          <button
-            type="button"
+          <Button
+            variant="default"
+            size="sm"
             data-testid="studio-save-project-btn"
             disabled={isSaving}
             onClick={() => void handleSaveProject()}
-            className="inline-flex items-center gap-1.5 rounded-md bg-[var(--zsx-accent)] px-2.5 py-1 text-xs font-semibold text-[var(--zsx-accent-fg)] transition-colors hover:bg-[var(--zsx-accent-hover)] disabled:opacity-60"
+            className="font-semibold"
           >
             <Save className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{isSaving ? messages.studioSaving : messages.studioSaveProject}</span>
-          </button>
+            <span>{isSaving ? t("studioSaving") : t("studioSaveProject")}</span>
+          </Button>
         </div>
       </div>
       )}
@@ -1379,36 +1407,37 @@ export function StudioView({
         {/* Left Collapsible Element Drop Sidebar (240px) */}
         {leftCollapsed ? (
           <div className="flex w-9 shrink-0 flex-col items-center border-r border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] py-2">
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              size="icon"
               data-testid="studio-left-toggle"
-              aria-label={messages.studioExpandPanel}
-              title={messages.studioExpandPanel}
+              aria-label={t("studioExpandPanel")}
+              title={t("studioExpandPanel")}
               onClick={() => setLeftCollapsed(false)}
-              className="rounded p-1.5 text-[var(--zsx-text-secondary)] hover:bg-[var(--zsx-bg-muted)] hover:text-[var(--zsx-text-primary)]"
             >
               <ChevronRight className="h-4 w-4" aria-hidden="true" />
-            </button>
+            </Button>
           </div>
         ) : (
           <aside
-            aria-label={messages.studioElementsTitle}
+            aria-label={t("studioElementsTitle")}
             className="flex w-[240px] shrink-0 flex-col border-r border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)]"
           >
             <div className="flex items-center justify-between border-b border-[var(--zsx-border-subtle)] px-3 py-2">
               <span className="text-xs font-semibold text-[var(--zsx-text-secondary)]">
-                {messages.studioElementsTitle}
+                {t("studioElementsTitle")}
               </span>
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="icon"
                 data-testid="studio-left-toggle"
-                aria-label={messages.studioCollapsePanel}
-                title={messages.studioCollapsePanel}
+                aria-label={t("studioCollapsePanel")}
+                title={t("studioCollapsePanel")}
                 onClick={() => setLeftCollapsed(true)}
-                className="rounded p-1 text-[var(--zsx-text-secondary)] hover:bg-[var(--zsx-bg-muted)] hover:text-[var(--zsx-text-primary)]"
+                className="h-6 w-6"
               >
                 <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
+              </Button>
             </div>
 
             <div className="border-b border-[var(--zsx-border-subtle)] p-2">
@@ -1417,12 +1446,12 @@ export function StudioView({
                   className="pointer-events-none absolute left-2 h-3.5 w-3.5 text-[var(--zsx-text-muted)]"
                   aria-hidden="true"
                 />
-                <input
+                <Input
                   type="search"
                   value={elementSearch}
                   onChange={(e) => setElementSearch(e.target.value)}
-                  placeholder={messages.studioElementsSearchPlaceholder}
-                  className="w-full rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-muted)] py-1 pl-7 pr-2 text-xs text-[var(--zsx-text-primary)] placeholder:text-[var(--zsx-text-muted)] focus:border-[var(--zsx-accent)] focus:outline-none"
+                  placeholder={t("studioElementsSearchPlaceholder")}
+                  className="h-7 bg-[var(--zsx-bg-muted)] pl-7"
                 />
               </div>
             </div>
@@ -1435,17 +1464,19 @@ export function StudioView({
                 <div className="min-w-0 flex-1">
                   <GuardrailBadge
                     mode="blocked"
+                    locale={locale}
                     reason={`${dropAlert.ruleId}: ${dropAlert.message}`}
                   />
                 </div>
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
+                  size="icon"
                   onClick={() => setDropAlert(null)}
-                  aria-label={messages.closeLabel}
-                  className="rounded p-0.5 text-[var(--zsx-text-muted)] hover:text-[var(--zsx-text-primary)]"
+                  aria-label={t("closeLabel")}
+                  className="h-5 w-5"
                 >
                   <X className="h-3 w-3" aria-hidden="true" />
-                </button>
+                </Button>
               </div>
             )}
 
@@ -1489,35 +1520,37 @@ export function StudioView({
                     {isForbidden && verdict && (
                       <GuardrailBadge
                         mode="forbid"
-                        reason={verdict.reason ?? verdict.ruleId ?? "Forbidden by recipe"}
+                        locale={locale}
+                        reason={verdict.reason ?? verdict.ruleId ?? t("forbiddenByRecipe")}
                       />
                     )}
 
-                    <button
-                      type="button"
+                    <Button
+                      variant="outline"
+                      size="xs"
                       data-testid={`studio-add-el-${el.id}`}
                       disabled={!selectedShot || alreadyInShot}
                       onClick={() => handleAddElementToSelectedShot(el.id)}
-                      className="inline-flex items-center justify-center gap-1 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-2 py-1 text-[11px] font-medium text-[var(--zsx-text-primary)] transition-colors hover:border-[var(--zsx-accent)] disabled:cursor-not-allowed disabled:opacity-45"
                     >
                       <Plus className="h-3 w-3" aria-hidden="true" />
                       <span>
                         {selectedShot
-                          ? messages.studioAddToShot
-                          : messages.studioSelectShotFirst}
+                          ? t("studioAddToShot")
+                          : t("studioSelectShotFirst")}
                       </span>
-                    </button>
+                    </Button>
                   </div>
                 );
               })}
               {visibleElements.length < filteredElements.length && (
-                <button
-                  type="button"
+                <Button
+                  variant="outline"
+                  size="xs"
                   onClick={() => setVisibleElementCount((c) => c + STUDIO_ELEMENTS_PAGE_SIZE)}
-                  className="mt-1 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-2 py-1.5 text-[11px] font-medium text-[var(--zsx-text-primary)] hover:border-[var(--zsx-border-strong)]"
+                  className="mt-1"
                 >
-                  {messages.loadMore} ({filteredElements.length - visibleElements.length})
-                </button>
+                  {t("loadMore")} ({filteredElements.length - visibleElements.length})
+                </Button>
               )}
             </div>
           </aside>
@@ -1589,7 +1622,7 @@ export function StudioView({
                 <div className="flex h-full min-h-[240px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-6 text-center">
                   <Box className="h-6 w-6 text-[var(--zsx-text-muted)]" aria-hidden="true" />
                   <p className="text-xs text-[var(--zsx-text-secondary)]">
-                    {messages.studioStageSelectShotHint}
+                    {t("studioStageSelectShotHint")}
                   </p>
                 </div>
               )}
@@ -1648,7 +1681,7 @@ export function StudioView({
                   <div className="flex h-full min-h-[180px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-4 text-center">
                     <Box className="h-5 w-5 text-[var(--zsx-text-muted)]" aria-hidden="true" />
                     <p className="text-xs text-[var(--zsx-text-secondary)]">
-                      {messages.studioStageSelectShotHint}
+                      {t("studioStageSelectShotHint")}
                     </p>
                   </div>
                 )}
@@ -1659,7 +1692,7 @@ export function StudioView({
 
         {/* Right Shot Inspector (360px) */}
         <aside
-          aria-label={messages.studioInspectorTitle}
+          aria-label={t("studioInspectorTitle")}
           data-testid="studio-inspector"
           className="zsx-scroll flex w-[360px] shrink-0 flex-col overflow-y-auto border-l border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)]"
         >
@@ -1667,10 +1700,10 @@ export function StudioView({
             <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
               <Sparkles className="h-6 w-6 text-[var(--zsx-text-muted)]" aria-hidden="true" />
               <h2 className="text-xs font-semibold text-[var(--zsx-text-primary)]">
-                {messages.studioNoShotSelectedTitle}
+                {t("studioNoShotSelectedTitle")}
               </h2>
               <p className="text-xs leading-relaxed text-[var(--zsx-text-secondary)]">
-                {messages.studioNoShotSelectedHint}
+                {t("studioNoShotSelectedHint")}
               </p>
             </div>
           ) : (
@@ -1680,22 +1713,23 @@ export function StudioView({
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--zsx-text-secondary)]">
-                      {messages.studioInspectorTitle}
+                      {t("studioInspectorTitle")}
                     </div>
                     <div className="truncate text-sm font-semibold text-[var(--zsx-text-primary)]">
                       {getShotTitle(selectedShot, locale)}
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
-                    <span className="zsx-mono rounded bg-[var(--zsx-bg-muted)] px-1.5 py-0.5 text-[11px] text-[var(--zsx-text-secondary)]">
+                    <Badge variant="muted" className="zsx-mono text-[11px]">
                       {selectedShot.id}
-                    </span>
-                    <span
+                    </Badge>
+                    <Badge
+                      variant="accent"
                       data-testid="studio-shot-duration-badge"
-                      className="zsx-mono rounded bg-[var(--zsx-accent-soft)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--zsx-accent)]"
+                      className="zsx-mono text-[11px] font-semibold"
                     >
                       {selectedShot.durationSec}s
-                    </span>
+                    </Badge>
                   </div>
                 </div>
 
@@ -1705,22 +1739,31 @@ export function StudioView({
                     htmlFor="zsx-studio-recipe"
                     className="text-[11px] font-medium text-[var(--zsx-text-secondary)]"
                   >
-                    {messages.studioRecipeLabel}
+                    {t("studioRecipeLabel")}
                   </label>
-                  <select
-                    id="zsx-studio-recipe"
-                    data-testid="studio-recipe-select"
-                    value={selectedShot.recipeId ?? ""}
-                    onChange={(e) => handleShotRecipeChange(e.target.value)}
-                    className="rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-2 py-1 text-xs text-[var(--zsx-text-primary)]"
+                  <Select
+                    value={selectedShot.recipeId ?? NO_RECIPE_VALUE}
+                    onValueChange={(val) =>
+                      handleShotRecipeChange(val === NO_RECIPE_VALUE ? "" : val)
+                    }
                   >
-                    <option value="">{messages.studioNoRecipe}</option>
-                    {recipes.map((recipe) => (
-                      <option key={recipe.id} value={recipe.id}>
-                        {locale === "en-US" ? recipe.name.en : recipe.name.zh} ({recipe.id})
-                      </option>
-                    ))}
-                  </select>
+                    <SelectTrigger
+                      id="zsx-studio-recipe"
+                      data-testid="studio-recipe-select"
+                      data-value={selectedShot.recipeId ?? ""}
+                      className="h-8 bg-[var(--zsx-bg-elevated)] text-xs"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NO_RECIPE_VALUE}>{t("studioNoRecipe")}</SelectItem>
+                      {recipes.map((recipe) => (
+                        <SelectItem key={recipe.id} value={recipe.id}>
+                          {locale === "en-US" ? recipe.name.en : recipe.name.zh} ({recipe.id})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
 
                 {/* D4 Aspect Ratio & Input Mode (respects FORCE_LOCK) */}
@@ -1731,7 +1774,7 @@ export function StudioView({
                         htmlFor="zsx-studio-aspect"
                         className="text-[11px] font-medium text-[var(--zsx-text-secondary)]"
                       >
-                        {messages.d4AspectRatio}
+                        {t("d4AspectRatio")}
                       </label>
                       {lockedAspect && (
                         <Lock
@@ -1740,22 +1783,28 @@ export function StudioView({
                         />
                       )}
                     </div>
-                    <select
-                      id="zsx-studio-aspect"
-                      data-testid="studio-d4-aspect"
-                      value={lockedAspect ?? selectedShot.specs.aspect_ratio ?? "16:9"}
+                    <Select
+                      value={currentStudioAspect}
                       disabled={Boolean(lockedAspect)}
-                      onChange={(e) =>
-                        handleShotSpecsPatch({ aspect_ratio: e.target.value })
-                      }
-                      className="zsx-mono rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-2 py-1 text-xs text-[var(--zsx-text-primary)] disabled:cursor-not-allowed disabled:opacity-60"
+                      onValueChange={(val) => handleShotSpecsPatch({ aspect_ratio: val })}
                     >
-                      {ASPECT_RATIO_OPTIONS.map((ratio) => (
-                        <option key={ratio} value={ratio}>
-                          {ratio}
-                        </option>
-                      ))}
-                    </select>
+                      <SelectTrigger
+                        id="zsx-studio-aspect"
+                        data-testid="studio-d4-aspect"
+                        data-value={currentStudioAspect}
+                        disabled={Boolean(lockedAspect)}
+                        className="zsx-mono h-8 bg-[var(--zsx-bg-elevated)] text-xs"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {ASPECT_RATIO_OPTIONS.map((ratio) => (
+                          <SelectItem key={ratio} value={ratio}>
+                            {ratio === "adaptive" ? t("aspectRatioAdaptive") : ratio}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </div>
 
                   <div className="flex flex-col gap-1">
@@ -1764,7 +1813,7 @@ export function StudioView({
                         htmlFor="zsx-studio-mode"
                         className="text-[11px] font-medium text-[var(--zsx-text-secondary)]"
                       >
-                        {messages.d4InputMode}
+                        {t("d4InputMode")}
                       </label>
                       {lockedInputMode && (
                         <Lock
@@ -1773,49 +1822,38 @@ export function StudioView({
                         />
                       )}
                     </div>
-                    <select
-                      id="zsx-studio-mode"
-                      data-testid="studio-d4-mode"
-                      value={
-                        (lockedInputMode as InputMode | undefined) ??
-                        selectedShot.specs.input_mode ??
-                        "t2v"
-                      }
+                    <Select
+                      value={currentStudioMode}
                       disabled={Boolean(lockedInputMode)}
-                      onChange={(e) =>
-                        handleShotSpecsPatch({
-                          input_mode: e.target.value as InputMode,
-                        })
+                      onValueChange={(val) =>
+                        handleShotSpecsPatch({ input_mode: val as InputMode })
                       }
-                      className="zsx-mono rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-2 py-1 text-xs uppercase text-[var(--zsx-text-primary)] disabled:cursor-not-allowed disabled:opacity-60"
                     >
-                      {INPUT_MODE_OPTIONS.map((mode) => (
-                        <option key={mode} value={mode}>
-                          {mode.toUpperCase()}
-                        </option>
-                      ))}
-                    </select>
+                      <SelectTrigger
+                        id="zsx-studio-mode"
+                        data-testid="studio-d4-mode"
+                        data-value={currentStudioMode}
+                        disabled={Boolean(lockedInputMode)}
+                        className="zsx-mono h-8 bg-[var(--zsx-bg-elevated)] text-xs"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {INPUT_MODE_OPTIONS.map((mode) => (
+                          <SelectItem key={mode} value={mode}>
+                            {t(`inputMode.${mode}`)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </div>
                 </div>
 
                 {(lockedAspect || lockedInputMode) && (
                   <GuardrailBadge
                     mode="force_lock"
-                    reason={
-                      locale === "en-US"
-                        ? `${messages.lockedByRecipe}: ${[
-                            lockedAspect ? `aspect_ratio=${lockedAspect}` : "",
-                            lockedInputMode ? `input_mode=${lockedInputMode}` : "",
-                          ]
-                            .filter(Boolean)
-                            .join(", ")}`
-                        : `${messages.lockedByRecipe}：${[
-                            lockedAspect ? `画幅=${lockedAspect}` : "",
-                            lockedInputMode ? `模式=${lockedInputMode}` : "",
-                          ]
-                            .filter(Boolean)
-                            .join("、")}`
-                    }
+                    locale={locale}
+                    reason={t("lockedByRecipeDetail", { details: studioLockDetails })}
                   />
                 )}
               </div>
@@ -1827,20 +1865,21 @@ export function StudioView({
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--zsx-text-primary)]">
                     <Link2 className="h-3.5 w-3.5 text-[var(--zsx-accent)]" aria-hidden="true" />
-                    <span>{messages.studioLinkedAssetsTitle}</span>
-                    <span className="zsx-mono rounded bg-[var(--zsx-bg-panel)] px-1.5 py-0.5 text-[10px] text-[var(--zsx-text-muted)]">
+                    <span>{t("studioLinkedAssetsTitle")}</span>
+                    <Badge variant="muted" className="zsx-mono text-[10px]">
                       {resolvedBindings?.linkedAssets.length ?? 0}
-                    </span>
+                    </Badge>
                   </div>
-                  <button
-                    type="button"
+                  <Button
+                    variant="outline"
+                    size="xs"
                     data-testid="studio-quick-link-ref-btn"
                     onClick={handleQuickLinkReferenceImage}
-                    className="inline-flex items-center gap-1 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-2 py-1 text-[11px] font-medium text-[var(--zsx-text-primary)] transition hover:border-[var(--zsx-accent)]"
+                    className="text-[11px]"
                   >
                     <ImagePlus className="h-3 w-3 text-[var(--zsx-accent)]" aria-hidden="true" />
-                    <span>{messages.studioQuickLinkRefBtn}</span>
-                  </button>
+                    <span>{t("studioQuickLinkRefBtn")}</span>
+                  </Button>
                 </div>
 
                 {resolvedBindings && resolvedBindings.linkedAssets.length > 0 ? (
@@ -1855,31 +1894,32 @@ export function StudioView({
                           <span className="truncate font-medium text-[var(--zsx-text-primary)]">
                             {item.label}
                           </span>
-                          <span className="zsx-mono shrink-0 rounded bg-[var(--zsx-bg-elevated)] px-1 py-0.5 text-[10px] text-[var(--zsx-text-muted)]">
-                            {item.referenceRole ?? item.portType}
-                          </span>
+                          <Badge variant="muted" className="zsx-mono shrink-0 text-[10px]">
+                            {t(`portType.${item.referenceRole ?? item.portType}`)}
+                          </Badge>
                           {item.addedElementCount > 0 && (
                             <span className="zsx-mono shrink-0 text-[10px] text-[var(--zsx-accent)]">
                               +{item.addedElementCount}
                             </span>
                           )}
                         </div>
-                        <button
-                          type="button"
+                        <Button
+                          variant="ghost"
+                          size="xs"
                           data-testid={`unlink-edge-${item.edgeId}`}
-                          aria-label={`${messages.studioUnlinkAsset}: ${item.label}`}
+                          aria-label={`${t("studioUnlinkAsset")}: ${item.label}`}
                           onClick={() => handleUnlinkCanvasEdge(item.edgeId)}
-                          className="inline-flex shrink-0 items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] text-[var(--zsx-text-muted)] transition hover:bg-[var(--zsx-bg-elevated)] hover:text-[var(--zsx-danger)]"
+                          className="h-5 px-1.5 text-[10px] text-[var(--zsx-text-muted)] hover:text-[var(--zsx-blocked)]"
                         >
                           <Unlink className="h-3 w-3" aria-hidden="true" />
-                          <span>{messages.studioUnlinkAsset}</span>
-                        </button>
+                          <span>{t("studioUnlinkAsset")}</span>
+                        </Button>
                       </li>
                     ))}
                   </ul>
                 ) : (
                   <p className="text-[11px] text-[var(--zsx-text-muted)]">
-                    {messages.studioLinkedAssetsEmpty}
+                    {t("studioLinkedAssetsEmpty")}
                   </p>
                 )}
               </section>
@@ -1887,7 +1927,6 @@ export function StudioView({
               {/* Reuse CompilerPanel directly for live compilation of selected shot */}
               <CompilerPanel
                 locale={locale}
-                messages={messages}
                 registry={registry}
                 targetModel={selectedShotModel}
                 onTargetModelChange={handleShotModelChange}

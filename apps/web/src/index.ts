@@ -45,4 +45,10 @@ export {
   type LoadedWebLexicon,
   type ModelCatalogEntry,
 } from "./data/starter-lexicon.js";
-export type { Locale, WebMessages } from "./i18n.js";
+export {
+  LOCALE_STORAGE_KEY,
+  readStoredLocale,
+  setAppLocale,
+  webI18n,
+  type Locale,
+} from "./i18n.js";

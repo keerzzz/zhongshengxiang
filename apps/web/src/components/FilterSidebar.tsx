@@ -1,11 +1,26 @@
 import type { ElementDimension, InputMode, Spec, Tier } from "@zsx/spec";
-import { DimensionBadge, GuardrailBadge } from "@zsx/ui";
+import {
+  Badge,
+  Button,
+  DimensionBadge,
+  GuardrailBadge,
+  Input,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Switch,
+  Tabs,
+  TabsList,
+  TabsTrigger,
+} from "@zsx/ui";
 import { Lock, Search, ShieldCheck } from "lucide-react";
-import type { Locale, WebMessages } from "../i18n.js";
+import { useTranslation } from "react-i18next";
+import type { Locale } from "../i18n.js";
 
 export interface FilterSidebarProps {
   readonly locale: Locale;
-  readonly messages: WebMessages;
   readonly searchText: string;
   readonly onSearchTextChange: (value: string) => void;
   readonly dimensionFilter: ElementDimension | "ALL";
@@ -33,7 +48,6 @@ const DIMENSIONS: readonly ElementDimension[] = ["D1", "D2", "D3", "SND"];
  */
 export function FilterSidebar({
   locale,
-  messages,
   searchText,
   onSearchTextChange,
   dimensionFilter,
@@ -44,6 +58,7 @@ export function FilterSidebar({
   onSpecsChange,
   lockedSlots,
 }: FilterSidebarProps) {
+  const { t } = useTranslation();
   const lockedAspect =
     typeof lockedSlots["aspect_ratio"] === "string" ? lockedSlots["aspect_ratio"] : undefined;
   const lockedInputMode =
@@ -89,12 +104,19 @@ export function FilterSidebar({
     });
   };
 
+  const lockDetails = [
+    lockedAspect ? t("lockedSlotAspect", { value: lockedAspect }) : "",
+    lockedInputMode ? t("lockedSlotMode", { value: lockedInputMode }) : "",
+  ]
+    .filter(Boolean)
+    .join(locale === "en-US" ? ", " : "、");
+
   return (
     <div className="flex flex-col gap-4 p-3">
       {/* Search box */}
       <div>
         <label htmlFor="zsx-element-search" className="sr-only">
-          {messages.searchPlaceholder}
+          {t("searchPlaceholder")}
         </label>
         <div className="relative flex items-center">
           <Search
@@ -102,105 +124,84 @@ export function FilterSidebar({
             strokeWidth={1.75}
             aria-hidden="true"
           />
-          <input
+          <Input
             id="zsx-element-search"
             type="search"
             value={searchText}
             onChange={(e) => onSearchTextChange(e.target.value)}
-            placeholder={messages.searchPlaceholder}
-            className="w-full rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-muted)] py-1.5 pl-8 pr-2.5 text-xs text-[var(--zsx-text-primary)] placeholder:text-[var(--zsx-text-muted)] focus:border-[var(--zsx-accent)] focus:outline-none"
+            placeholder={t("searchPlaceholder")}
+            className="bg-[var(--zsx-bg-muted)] pl-8"
           />
         </div>
       </div>
 
       {/* Dimension Filter */}
-      <section aria-label={messages.dimensionFilterLabel} className="flex flex-col gap-1.5">
+      <section aria-label={t("dimensionFilterLabel")} className="flex flex-col gap-1.5">
         <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[var(--zsx-text-secondary)]">
-          {messages.dimensionFilterLabel}
+          {t("dimensionFilterLabel")}
         </h2>
-        <div className="flex flex-wrap gap-1">
-          <button
-            type="button"
-            aria-pressed={dimensionFilter === "ALL"}
-            onClick={() => onDimensionFilterChange("ALL")}
-            className={`rounded-md border px-2 py-1 text-xs font-medium transition-colors ${
-              dimensionFilter === "ALL"
-                ? "border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)] text-[var(--zsx-text-primary)]"
-                : "border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] text-[var(--zsx-text-secondary)] hover:text-[var(--zsx-text-primary)]"
-            }`}
-          >
-            {messages.allDimensions}
-          </button>
-          {DIMENSIONS.map((dim) => {
-            const active = dimensionFilter === dim;
-            return (
-              <button
-                key={dim}
-                type="button"
-                aria-pressed={active}
-                onClick={() => onDimensionFilterChange(dim)}
-                className={`rounded-md border px-1.5 py-0.5 transition-colors ${
-                  active
-                    ? "border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)]"
-                    : "border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] opacity-85 hover:opacity-100"
-                }`}
-              >
-                <DimensionBadge dimension={dim} />
-              </button>
-            );
-          })}
-        </div>
+        <Tabs
+          value={dimensionFilter}
+          onValueChange={(value) => onDimensionFilterChange(value as ElementDimension | "ALL")}
+        >
+          <TabsList className="grid w-full grid-cols-5 gap-0.5">
+            <TabsTrigger value="ALL" className="px-1 py-1 text-[11px]">
+              {t("allDimensions")}
+            </TabsTrigger>
+            {DIMENSIONS.map((dim) => (
+              <TabsTrigger key={dim} value={dim} className="px-1 py-1 text-[10px]">
+                {dim}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
       </section>
 
       {/* Tier Filter */}
-      <section aria-label={messages.tierFilterLabel} className="flex flex-col gap-1.5">
+      <section aria-label={t("tierFilterLabel")} className="flex flex-col gap-1.5">
         <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[var(--zsx-text-secondary)]">
-          {messages.tierFilterLabel}
+          {t("tierFilterLabel")}
         </h2>
-        <div className="grid grid-cols-3 gap-1">
-          {(
-            [
-              ["ALL", messages.allTiers],
-              ["core", messages.tierCore],
-              ["extended", messages.tierExtended],
-            ] as const
-          ).map(([val, label]) => (
-            <button
-              key={val}
-              type="button"
-              aria-pressed={tierFilter === val}
-              onClick={() => onTierFilterChange(val)}
-              className={`truncate rounded-md border px-1.5 py-1 text-[11px] font-medium transition-colors ${
-                tierFilter === val
-                  ? "border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)] text-[var(--zsx-text-primary)]"
-                  : "border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] text-[var(--zsx-text-secondary)] hover:text-[var(--zsx-text-primary)]"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <Tabs
+          value={tierFilter}
+          onValueChange={(value) => onTierFilterChange(value as Tier | "ALL")}
+        >
+          <TabsList className="grid w-full grid-cols-3">
+            <TabsTrigger value="ALL" className="px-1.5 py-1 text-[11px]">
+              {t("allTiers")}
+            </TabsTrigger>
+            <TabsTrigger value="core" className="px-1.5 py-1 text-[11px]">
+              {t("tierCore")}
+            </TabsTrigger>
+            <TabsTrigger value="extended" className="px-1.5 py-1 text-[11px]">
+              {t("tierExtended")}
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
       </section>
 
       {/* D4 Spec Isolation Region */}
       <section
-        aria-label={messages.d4SectionTitle}
+        aria-label={t("d4SectionTitle")}
         className="flex flex-col gap-3 rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-2.5"
       >
         <div className="flex items-center justify-between gap-1.5">
           <div className="flex items-center gap-1.5">
             <DimensionBadge dimension="D4" />
             <h2 className="text-xs font-semibold text-[var(--zsx-text-primary)]">
-              {messages.d4SectionTitle}
+              {t("d4SectionTitle")}
             </h2>
           </div>
         </div>
 
-        <div className="rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-muted)] px-2 py-1 text-[11px] font-medium text-[var(--zsx-dim-d4)]">
-          {messages.d4SectionBadge}
-        </div>
+        <Badge
+          variant="muted"
+          className="w-fit border border-[var(--zsx-border-subtle)] py-1 text-[11px] text-[var(--zsx-dim-d4)]"
+        >
+          {t("d4SectionBadge")}
+        </Badge>
         <p className="text-[11px] leading-relaxed text-[var(--zsx-text-muted)]">
-          {messages.d4SectionHint}
+          {t("d4SectionHint")}
         </p>
 
         {/* Aspect Ratio */}
@@ -210,28 +211,36 @@ export function FilterSidebar({
               htmlFor="zsx-d4-aspect"
               className="text-[11px] font-medium text-[var(--zsx-text-secondary)]"
             >
-              {messages.d4AspectRatio}
+              {t("d4AspectRatio")}
             </label>
             {lockedAspect && (
-              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-[var(--zsx-lock)]">
+              <Badge variant="warning" className="text-[10px]">
                 <Lock className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
-                LOCK
-              </span>
+                {t("lockedTag")}
+              </Badge>
             )}
           </div>
-          <select
-            id="zsx-d4-aspect"
+          <Select
             value={currentAspect}
             disabled={Boolean(lockedAspect)}
-            onChange={(e) => updateAspectRatio(e.target.value)}
-            className="zsx-mono rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-2 py-1 text-xs text-[var(--zsx-text-primary)] disabled:cursor-not-allowed disabled:opacity-60"
+            onValueChange={updateAspectRatio}
           >
-            {ASPECT_RATIO_OPTIONS.map((ratio) => (
-              <option key={ratio} value={ratio}>
-                {ratio}
-              </option>
-            ))}
-          </select>
+            <SelectTrigger
+              id="zsx-d4-aspect"
+              data-value={currentAspect}
+              disabled={Boolean(lockedAspect)}
+              className="zsx-mono h-8 text-xs"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {ASPECT_RATIO_OPTIONS.map((ratio) => (
+                <SelectItem key={ratio} value={ratio}>
+                  {ratio === "adaptive" ? t("aspectRatioAdaptive") : ratio}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
 
         {/* Input Mode */}
@@ -241,38 +250,46 @@ export function FilterSidebar({
               htmlFor="zsx-d4-mode"
               className="text-[11px] font-medium text-[var(--zsx-text-secondary)]"
             >
-              {messages.d4InputMode}
+              {t("d4InputMode")}
             </label>
             {lockedInputMode && (
-              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-[var(--zsx-lock)]">
+              <Badge variant="warning" className="text-[10px]">
                 <Lock className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
-                LOCK
-              </span>
+                {t("lockedTag")}
+              </Badge>
             )}
           </div>
-          <select
-            id="zsx-d4-mode"
+          <Select
             value={currentMode}
             disabled={Boolean(lockedInputMode)}
-            onChange={(e) => updateInputMode(e.target.value as InputMode)}
-            className="zsx-mono rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-2 py-1 text-xs uppercase text-[var(--zsx-text-primary)] disabled:cursor-not-allowed disabled:opacity-60"
+            onValueChange={(val) => updateInputMode(val as InputMode)}
           >
-            {INPUT_MODE_OPTIONS.map((mode) => (
-              <option key={mode} value={mode}>
-                {mode.toUpperCase()}
-              </option>
-            ))}
-          </select>
+            <SelectTrigger
+              id="zsx-d4-mode"
+              data-value={currentMode}
+              disabled={Boolean(lockedInputMode)}
+              className="zsx-mono h-8 text-xs"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {INPUT_MODE_OPTIONS.map((mode) => (
+                <SelectItem key={mode} value={mode}>
+                  {t(`inputMode.${mode}`)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
 
-        {/* Duration Slider + Number */}
+        {/* Duration Slider + Presets */}
         <div className="flex flex-col gap-1">
           <div className="flex items-center justify-between">
             <label
               htmlFor="zsx-d4-duration"
               className="text-[11px] font-medium text-[var(--zsx-text-secondary)]"
             >
-              {messages.d4DurationSec}
+              {t("d4DurationSec")}
             </label>
             <span className="zsx-mono text-xs font-semibold text-[var(--zsx-text-primary)]">
               {currentDuration}s
@@ -290,54 +307,40 @@ export function FilterSidebar({
           />
           <div className="flex justify-between gap-1">
             {[4, 5, 6, 8, 10].map((presetSec) => (
-              <button
+              <Button
                 key={presetSec}
-                type="button"
+                variant={currentDuration === presetSec ? "default" : "outline"}
+                size="xs"
                 onClick={() => updateDuration(presetSec)}
-                className={`zsx-mono flex-1 rounded border py-0.5 text-[10px] ${
-                  currentDuration === presetSec
-                    ? "border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)] text-[var(--zsx-text-primary)]"
-                    : "border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] text-[var(--zsx-text-secondary)]"
-                }`}
+                className="zsx-mono flex-1 px-1 text-[10px]"
               >
                 {presetSec}s
-              </button>
+              </Button>
             ))}
           </div>
         </div>
 
         {/* Commercial Only Switch */}
-        <label className="flex cursor-pointer items-center justify-between gap-2 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-2 py-1.5 text-xs">
-          <span className="flex items-center gap-1.5 text-[var(--zsx-text-primary)]">
+        <div className="flex items-center justify-between gap-2 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-2 py-1.5 text-xs">
+          <label
+            htmlFor="zsx-d4-commercial"
+            className="flex cursor-pointer items-center gap-1.5 text-[var(--zsx-text-primary)]"
+          >
             <ShieldCheck className="h-3.5 w-3.5 text-[var(--zsx-support-native)]" aria-hidden="true" />
-            <span>{messages.d4CommercialOnly}</span>
-          </span>
-          <input
-            type="checkbox"
+            <span>{t("d4CommercialOnly")}</span>
+          </label>
+          <Switch
+            id="zsx-d4-commercial"
             checked={isCommercial}
-            onChange={(e) => toggleCommercial(e.target.checked)}
-            className="h-3.5 w-3.5 accent-[var(--zsx-accent)]"
+            onCheckedChange={toggleCommercial}
           />
-        </label>
+        </div>
 
         {(lockedAspect || lockedInputMode) && (
           <GuardrailBadge
             mode="force_lock"
-            reason={
-              locale === "en-US"
-                ? `${messages.lockedByRecipe}: ${[
-                    lockedAspect ? `aspect_ratio=${lockedAspect}` : "",
-                    lockedInputMode ? `input_mode=${lockedInputMode}` : "",
-                  ]
-                    .filter(Boolean)
-                    .join(", ")}`
-                : `${messages.lockedByRecipe}：${[
-                    lockedAspect ? `画幅=${lockedAspect}` : "",
-                    lockedInputMode ? `模式=${lockedInputMode}` : "",
-                  ]
-                    .filter(Boolean)
-                    .join("、")}`
-            }
+            locale={locale}
+            reason={t("lockedByRecipeDetail", { details: lockDetails })}
           />
         )}
       </section>

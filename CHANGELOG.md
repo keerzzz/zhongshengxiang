@@ -7,6 +7,9 @@
 ## [Unreleased]
 
 ### Changed
+- 对齐 `DESIGN.md` 与 `AGENTS.md` §5 协议落地的组件库与多语言全量重构：
+  - `@zsx/ui`：基于 `@radix-ui/react-{slot,select,tabs,switch,tooltip}` 与 `cva` 补全 7 个标准 shadcn/ui 原语（`Button` / `Input` / `Badge` / `Select` / `Tabs` / `Switch` / `Tooltip`），移除未使用占位类型 `UiComponentToken`，并全面修复 `ElementCard`（去除中英双行堆叠改为严格单语展示）、`GuardrailBadge`、`SupportLevelDot`、`SupportMatrixBadge` 英文写死问题（10/10 单测通过）；
+  - `apps/web`：以正式 `i18next` + `react-i18next` 替换手写 `WEB_MESSAGES`（支持 `localStorage` 持久化、`<html lang>` 与 `document.title` 同步、清理模型名称与画布端口枚举混排），全面替换为 `@zsx/ui` 原语 + `cmdk`（`CommandDialog`）+ `@tanstack/react-virtual`（`ElementGrid` 虚拟滚动替换 48 条手动分页）并删除相关死代码（15/15 单测与 8/8 Playwright 端到端验收通过）。
 - 重构 Web 端统一外壳与无 `#` 路由（`@zsx/ui` + `apps/web`）：启用 `AppShell` 左侧固定 `56px` 导航轨（`/` 词库、` /studio` 分镜、`/stage3d` 3D 及底部导入/中英/主题工具），将顶栏收口为单行 `48px` 上下文条并移除分镜次级重复工具栏，使用原生 History API 替代 `#` Hash 路由（保留 `/#/studio` 等旧链接自动重定向清理），并同步更新 `DESIGN.md`。
 - 升级 `AGENTS.md` 协作根协议：纳入第一性原理、十二荣十二耻、四大拒绝、五步闭环、四条核心执行约束（验证反馈/根因收敛/按需防御/按需抽象）、元规则、极致减法/方案对冲及表达规范，并同步已定项目基线（三元协议、6 家图片模型、VRM 策略、方案 5A 与四层双语）。
 

@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { validateDropElementOnShot, ZSX_ELEMENT_DRAG_MIME } from "@zsx/canvas";
-import { createLexiconRegistry, validateLexiconIntegrity } from "@zsx/lexicon";
+import { createLexiconRegistry, validateLexiconIntegrity, type LexiconBundleInput } from "@zsx/lexicon";
 import { ProjectSchema } from "@zsx/spec";
 import { decodeDataUrlDimensions } from "@zsx/stage3d";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  LOCALE_STORAGE_KEY,
   STARTER_LEXICON_BUNDLE,
   Workbench,
   createDefaultStudioProject,
@@ -19,6 +20,12 @@ class MockResizeObserver implements ResizeObserver {
   disconnect(): void {}
 }
 
+function selectRadixOption(trigger: HTMLElement, optionLabel: string | RegExp): void {
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  const option = screen.getByRole("option", { name: optionLabel });
+  fireEvent.click(option);
+}
+
 beforeAll(() => {
   if (typeof globalThis.ResizeObserver === "undefined") {
     globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
@@ -30,6 +37,17 @@ beforeAll(() => {
       m41 = 0;
       m42 = 0;
     } as unknown as typeof DOMMatrixReadOnly;
+  }
+  if (typeof Element !== "undefined" && typeof Element.prototype.scrollIntoView !== "function") {
+    Element.prototype.scrollIntoView = () => {};
+  }
+  if (typeof HTMLElement !== "undefined") {
+    if (typeof HTMLElement.prototype.hasPointerCapture !== "function") {
+      HTMLElement.prototype.hasPointerCapture = () => false;
+    }
+    if (typeof HTMLElement.prototype.releasePointerCapture !== "function") {
+      HTMLElement.prototype.releasePointerCapture = () => {};
+    }
   }
 });
 
@@ -93,7 +111,10 @@ describe("@zsx/web v0.1 workbench", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "6 图片模型" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "6 图片模型" }), {
+      button: 0,
+      ctrlKey: false,
+    });
     const mjBtn = document.querySelector('button[data-model-id="midjourney"]') as HTMLButtonElement;
     expect(mjBtn).toBeTruthy();
     fireEvent.click(mjBtn);
@@ -141,6 +162,89 @@ describe("@zsx/web v0.1 workbench", () => {
     fireEvent.click(screen.getByRole("button", { name: /一键解除冲突/ }));
     expect(document.querySelector('[data-compiler-blocked="true"]')).toBeNull();
     expect(copyParamsBtn.disabled).toBe(false);
+  });
+
+  it("enforces strict single-language i18next localization and persists zsx-locale", () => {
+    render(<Workbench skipAutoFetch />);
+
+    // Default zh-CN: Chinese title ONLY (no English subtitle), Chinese document.title & <html lang>
+    expect(document.documentElement.lang).toBe("zh-CN");
+    expect(document.title).toBe("众生相 — AI 短剧「人物 + 镜头」编译工作台");
+
+    const catCardZh = document.querySelector('[data-element-id="D1.ROLE.ANIMAL.cat_orange"]');
+    expect(catCardZh).toBeTruthy();
+    expect(within(catCardZh as HTMLElement).getByText("橘猫（红围巾）")).toBeTruthy();
+    expect(within(catCardZh as HTMLElement).queryByText("Orange tabby cat (red scarf)")).toBeNull();
+
+    // Toggle to en-US
+    fireEvent.click(screen.getByTestId("language-toggle-btn"));
+
+    expect(document.documentElement.lang).toBe("en-US");
+    expect(document.title).toBe("ZhongShengXiang — Character + Camera Compiler");
+    expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe("en-US");
+
+    const catCardEn = document.querySelector('[data-element-id="D1.ROLE.ANIMAL.cat_orange"]');
+    expect(catCardEn).toBeTruthy();
+    expect(within(catCardEn as HTMLElement).getByText("Orange tabby cat (red scarf)")).toBeTruthy();
+    expect(within(catCardEn as HTMLElement).queryByText("橘猫（红围巾）")).toBeNull();
+  });
+
+  it("supports cmdk keyboard search + Enter to switch target model to midjourney", async () => {
+    render(
+      <Workbench
+        skipAutoFetch
+        initialSelectedElementIds={["D1.ROLE.ANIMAL.cat_orange"]}
+      />,
+    );
+
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+
+    const dialog = document.querySelector("dialog[open]");
+    expect(dialog).toBeTruthy();
+    const cmdInput = dialog?.querySelector("[cmdk-input]") as HTMLInputElement | null;
+    expect(cmdInput).toBeTruthy();
+
+    fireEvent.change(cmdInput!, { target: { value: "midjourney" } });
+    await waitFor(() => {
+      const selected = dialog?.querySelector('[cmdk-item][data-selected="true"]');
+      expect(selected?.textContent).toContain("Midjourney");
+    });
+
+    fireEvent.keyDown(cmdInput!, { key: "Enter" });
+
+    await waitFor(() => {
+      const params = JSON.parse(screen.getByTestId("compiled-params").textContent ?? "{}") as {
+        model?: string;
+      };
+      expect(params.model).toBe("midjourney-v7");
+    });
+  });
+
+  it("virtualizes ElementGrid via @tanstack/react-virtual with zero loadMore button", () => {
+    const baseEl = STARTER_LEXICON_BUNDLE.elements[0]!;
+    const manyElements = Array.from({ length: 100 }, (_, index) => ({
+      ...baseEl,
+      id: `D1.ROLE.SYNTH.item_${index}`,
+      name: {
+        zh: `虚拟要素 ${index}`,
+        en: `Virtual Element ${index}`,
+      },
+    }));
+    const largeBundle: LexiconBundleInput = {
+      ...STARTER_LEXICON_BUNDLE,
+      elements: manyElements,
+    };
+
+    render(<Workbench skipAutoFetch initialBundle={largeBundle} />);
+
+    expect(screen.getByTestId("element-grid-scroll")).toBeTruthy();
+    expect(screen.getByText("共 100 条要素")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /加载更多|Load more/ })).toBeNull();
+
+    // Virtualizer mounts only visible + overscan window cards rather than all 100
+    const renderedCards = document.querySelectorAll("[data-element-id]");
+    expect(renderedCards.length).toBeGreaterThan(0);
+    expect(renderedCards.length).toBeLessThan(100);
   });
 });
 
@@ -244,8 +348,8 @@ describe("@zsx/web v0.2 storyboard studio & local project persistence", () => {
     expect(screen.getByTestId("studio-inspector").textContent).toContain("R8_DURATION_CLAMPED");
 
     // Bind RCP.001 (which FORBIDs "orbit") to shot-1
-    const recipeSelect = screen.getByTestId("studio-recipe-select") as HTMLSelectElement;
-    fireEvent.change(recipeSelect, { target: { value: "RCP.001" } });
+    const recipeSelect = screen.getByTestId("studio-recipe-select");
+    selectRadixOption(recipeSelect, /RCP\.001/);
 
     const registry = createLexiconRegistry(STARTER_LEXICON_BUNDLE);
     const defaultProj = createDefaultStudioProject();
@@ -315,8 +419,8 @@ describe("@zsx/web v0.3 2D/3D director stage & camera-to-D3 sync", () => {
     // Inspector & live @zsx/compiler update immediately with new D3 move and zero D4 leakage
     const inspector = screen.getByTestId("studio-inspector");
     expect(inspector.textContent).toContain("左弧绕");
-    expect(inspector.querySelector('button[aria-label="Remove D3.MOVE.DOLLY.push_in"]')).toBeNull();
-    expect(inspector.querySelector('button[aria-label="Remove D3.MOVE.ORBIT.arc_left"]')).toBeTruthy();
+    expect(inspector.querySelector('button[data-remove-element-id="D3.MOVE.DOLLY.push_in"]')).toBeNull();
+    expect(inspector.querySelector('button[data-remove-element-id="D3.MOVE.ORBIT.arc_left"]')).toBeTruthy();
 
     const promptText = screen.getByTestId("compiled-prompt").textContent ?? "";
     expect(promptText).toContain("左弧");
@@ -357,8 +461,8 @@ describe("@zsx/web v0.3 2D/3D director stage & camera-to-D3 sync", () => {
     }
 
     // Switch Shot 1 D4 aspect ratio to 16:9 and export again -> 1280x720
-    const aspectSelect = screen.getByTestId("studio-d4-aspect") as HTMLSelectElement;
-    fireEvent.change(aspectSelect, { target: { value: "16:9" } });
+    const aspectSelect = screen.getByTestId("studio-d4-aspect");
+    selectRadixOption(aspectSelect, "16:9");
 
     fireEvent.click(screen.getByRole("button", { name: "导出控制包" }));
 

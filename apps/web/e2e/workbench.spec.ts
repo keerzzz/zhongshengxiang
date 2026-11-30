@@ -30,7 +30,7 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     await page.goto("/");
 
     // Wait for Vite dev middleware local lexicon merge or starter fallback badge
-    await expect(page.getByText(/本地全量词库|公开 Starter 词库/)).toBeVisible();
+    await expect(page.getByText(/本地全量词库|公开基础词库/)).toBeVisible();
     await expect(page.locator("#zsx-element-search")).toBeVisible();
 
     // Apply "古镇雪夜橘猫" one-click preset
@@ -94,6 +94,7 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     const commandDialog = page.locator("dialog[open]");
     await expect(commandDialog).toBeVisible();
     await commandDialog.locator('input[type="search"], input[type="text"]').first().fill("midjourney");
+    await expect(commandDialog.locator('[cmdk-item][data-selected="true"]')).toContainText("Midjourney");
     await page.keyboard.press("Enter");
     await expect(commandDialog).toBeHidden();
 
@@ -121,19 +122,20 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
   }) => {
     const pageErrors = attachErrorCollector(page);
     await page.goto("/");
-    await expect(page.getByText(/本地全量词库|公开 Starter 词库/)).toBeVisible();
+    await expect(page.getByText(/本地全量词库|公开基础词库/)).toBeVisible();
 
     // Activate RCP.009 ("捏捏", which FORBIDs "orbit" & FORCE_LOCKs i2v) via Cmd+K
     await page.keyboard.press("Control+k");
     const cmdDialog = page.locator("dialog[open]");
     await expect(cmdDialog).toBeVisible();
     await cmdDialog.locator('input[type="search"], input[type="text"]').first().fill("RCP.009");
+    await expect(cmdDialog.locator('[cmdk-item][data-selected="true"]')).toContainText("RCP.009");
     await page.keyboard.press("Enter");
 
     // D4 input_mode must reflect FORCE_LOCK
     const modeSelect = page.locator("#zsx-d4-mode");
     await expect(modeSelect).toBeDisabled();
-    await expect(modeSelect).toHaveValue("i2v");
+    await expect(modeSelect).toHaveAttribute("data-value", "i2v");
 
     // Search for an orbit element and assert FORBID dimming + aria-disabled="true"
     const searchInput = page.locator("#zsx-element-search");
@@ -280,7 +282,8 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     }
 
     // Switch shot-1 D4 aspect ratio to 16:9 -> control pack updates to 1280x720 with zero D4 leakage in prompt
-    await page.getByTestId("studio-d4-aspect").selectOption("16:9");
+    await page.getByTestId("studio-d4-aspect").click();
+    await page.getByRole("option", { name: "16:9", exact: true }).click();
     await page.getByRole("button", { name: "导出控制包" }).click();
     await expect(preview).toContainText("1280×720");
 
@@ -370,6 +373,48 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     await expect(page.getByTestId("studio-view")).toBeVisible();
     expect(new URL(page.url()).pathname).toBe("/studio");
     expect(new URL(page.url()).hash).toBe("");
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("v0.3 strict single-language i18next switching persists across reload with zero bilingual leakage", async ({
+    page,
+  }) => {
+    const pageErrors = attachErrorCollector(page);
+    await page.goto("/");
+
+    const catSearch = page.locator("#zsx-element-search");
+    await catSearch.fill("D1.ROLE.ANIMAL.cat_orange");
+    const catCard = page.locator('[data-element-id="D1.ROLE.ANIMAL.cat_orange"]');
+    await expect(catCard).toBeVisible();
+
+    // Default zh-CN: Chinese title ONLY, pure Chinese document.title and html[lang]
+    await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
+    await expect(page).toHaveTitle("众生相 — AI 短剧「人物 + 镜头」编译工作台");
+    await expect(catCard).toContainText("橘猫（红围巾）");
+    await expect(catCard).not.toContainText("Orange tabby cat (red scarf)");
+
+    // Switch to en-US -> English title ONLY, persists across page.reload()
+    await page.getByTestId("language-toggle-btn").click();
+    await expect(page.locator("html")).toHaveAttribute("lang", "en-US");
+    await expect(page).toHaveTitle("ZhongShengXiang — Character + Camera Compiler");
+    await expect(catCard).toContainText("Orange tabby cat (red scarf)");
+    await expect(catCard).not.toContainText("橘猫（红围巾）");
+
+    await page.reload();
+    await page.locator("#zsx-element-search").fill("D1.ROLE.ANIMAL.cat_orange");
+    const catCardAfterReload = page.locator('[data-element-id="D1.ROLE.ANIMAL.cat_orange"]');
+    await expect(page.locator("html")).toHaveAttribute("lang", "en-US");
+    await expect(page).toHaveTitle("ZhongShengXiang — Character + Camera Compiler");
+    await expect(catCardAfterReload).toContainText("Orange tabby cat (red scarf)");
+    await expect(catCardAfterReload).not.toContainText("橘猫（红围巾）");
+
+    // Switch back to zh-CN
+    await page.getByTestId("language-toggle-btn").click();
+    await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
+    await expect(page).toHaveTitle("众生相 — AI 短剧「人物 + 镜头」编译工作台");
+    await expect(catCardAfterReload).toContainText("橘猫（红围巾）");
+    await expect(catCardAfterReload).not.toContainText("Orange tabby cat (red scarf)");
 
     expect(pageErrors).toEqual([]);
   });
