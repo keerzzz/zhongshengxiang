@@ -127,6 +127,7 @@ export const viduAdapter: ModelAdapter = {
 
     const prompt = finalizePromptSections(
       [
+        { priority: 2, text: joinNonEmpty(slots.referencesText, "；") },
         { priority: 2, text: sceneParagraph ? `${sceneParagraph}。` : "" },
         { priority: 1, text: subjectParagraph ? `${subjectParagraph}。` : "" },
         { priority: 1, text: actionParagraph ? `${actionParagraph}。` : "" },

@@ -952,3 +952,229 @@ describe("@zsx/compiler 6 Guardrail Categories, Recipes, R11, R12 & Retired Rout
     expect(veoPref.model).toBe("veo");
   });
 });
+
+describe("@zsx/compiler asset-to-model binding fidelity (P1)", () => {
+  const overrideRole = makeTestElement({
+    id: "D1.ROLE.TEST.model_override_hero",
+    dimension: "D1",
+    field: "1.1_role",
+    name: { zh: "专属重写主角", en: "override hero" },
+    prompt: {
+      zh: "一位通用设定的女侠",
+      en: "a generic martial hero",
+    },
+    overrides: {
+      kling: { prompt: "一位身着玄色劲装的宋代女侠，衣袂随风微动" },
+      veo: { prompt: "a Song-dynasty swordswoman in dark linen robes as gusts ripple her sleeves" },
+      midjourney: { prompt: "portrait of an ink-wash Song-dynasty swordswoman, razor-sharp silk texture" },
+    },
+  });
+
+  const panLeftForPixverse = makeTestElement({
+    id: "D3.MOVE.ROTATE.pan_left_pix",
+    dimension: "D3",
+    field: "3.5_camera",
+    name: { zh: "左摇参数绑定", en: "pan left binding" },
+    prompt: { zh: "镜头缓缓向左摇镜", en: "the camera pans smoothly left" },
+    api_param_bindings: {
+      pixverse: { camera_movement: "pan_left" },
+      kling: "pan_left",
+    },
+  });
+
+  const lowAngleWithLuma = makeTestElement({
+    id: "D3.ANGLE.VERT.low_bound",
+    dimension: "D3",
+    field: "3.5_camera",
+    name: { zh: "低仰拍绑定", en: "low angle binding" },
+    prompt: { zh: "低角度仰拍构图", en: "low-angle upward framing" },
+    api_param_bindings: {
+      luma: "low_angle",
+    },
+  });
+
+  const rawFixture = JSON.parse(readFileSync(GOLDEN_FIXTURE_PATH, "utf8")) as {
+    elements: Element[];
+    specs: SpecItem[];
+    recipes: Recipe[];
+    models: ModelProfile[];
+  };
+  const fidelityRegistry = createLexiconRegistry({
+    elements: [...rawFixture.elements, overrideRole, panLeftForPixverse, lowAngleWithLuma],
+    specs: rawFixture.specs,
+    recipes: rawFixture.recipes,
+    models: rawFixture.models,
+  });
+  const fidelityCompiler = createCompiler(fidelityRegistry);
+
+  it("selects per-model overrides when matching target script and falls back to base prompt[lang]", () => {
+    const klingRes = fidelityCompiler.compile({
+      elementIds: [overrideRole.id],
+      specs: makeBaseSpec(),
+      targetModel: "kling",
+      language: "zh",
+    });
+    expect(klingRes.prompt).toContain("宋代女侠");
+    expect(klingRes.prompt).not.toContain("通用设定");
+
+    const veoRes = fidelityCompiler.compile({
+      elementIds: [overrideRole.id],
+      specs: makeBaseSpec(),
+      targetModel: "veo",
+    });
+    expect(veoRes.prompt).toContain("Song-dynasty swordswoman in dark linen robes");
+    expect(veoRes.prompt).not.toContain("generic martial hero");
+
+    const mjRes = fidelityCompiler.compile({
+      elementIds: [overrideRole.id],
+      specs: makeBaseSpec(),
+      targetModel: "midjourney",
+    });
+    expect(mjRes.prompt).toContain("razor-sharp silk texture");
+
+    const fluxRes = fidelityCompiler.compile({
+      elementIds: [overrideRole.id],
+      specs: makeBaseSpec(),
+      targetModel: "flux",
+    });
+    expect(fluxRes.prompt).toContain("a generic martial hero");
+  });
+
+  it("maps api_param_bindings per model (Hailuo 2.3 brackets, PixVerse enum, Luma concepts, Kling 4.0 legacy warning)", () => {
+    const hailuo23 = compiler.compile({
+      elementIds: ["D1.ROLE.ANIMAL.cat_orange", "D3.MOVE.ROTATE.pan_left"],
+      specs: makeBaseSpec(),
+      targetModel: "hailuo",
+      modelVersion: "2.3",
+    });
+    expect(hailuo23.prompt).toContain("[Pan left]");
+
+    const pixRes = fidelityCompiler.compile({
+      elementIds: [overrideRole.id, panLeftForPixverse.id],
+      specs: makeBaseSpec(),
+      targetModel: "pixverse",
+    });
+    expect(pixRes.params["camera_movement"]).toBe("pan_left");
+    expect(pixRes.supportSummary?.[panLeftForPixverse.id]).toBe("native");
+
+    const lumaRes = fidelityCompiler.compile({
+      elementIds: [overrideRole.id, lowAngleWithLuma.id],
+      specs: makeBaseSpec(),
+      targetModel: "luma",
+    });
+    expect(lumaRes.params["concepts"]).toEqual([{ key: "low_angle" }]);
+
+    const klingLegacyWarn = fidelityCompiler.compile({
+      elementIds: [overrideRole.id, panLeftForPixverse.id],
+      specs: makeBaseSpec(),
+      targetModel: "kling",
+      language: "zh",
+    });
+    expect(klingLegacyWarn.warnings.some((w) => w.code === "KLING_V4_LEGACY_PARAMS_IGNORED")).toBe(true);
+    expect(klingLegacyWarn.params["camera_control"]).toBeUndefined();
+  });
+
+  it("renders multimodal reference bindings across Kling, Seedance, Wan, Vidu and locks Veo to 8s", () => {
+    const refs = [
+      {
+        role: "first_frame" as const,
+        uri: "zsx://canvas-asset/first-frame",
+        keep: "红围巾橘猫首帧构图",
+        drop: "多余背景",
+      },
+      {
+        role: "reference_image" as const,
+        uri: "zsx://canvas-asset/ref-lantern",
+        keep: "江南雪夜红灯笼",
+        drop: "现代路灯",
+      },
+    ];
+
+    const kling = compiler.compile({
+      elementIds: ["D1.ROLE.ANIMAL.cat_orange"],
+      specs: makeBaseSpec({ input_mode: "r2v" }),
+      targetModel: "kling",
+      language: "zh",
+      canonicalOverrides: { references: refs },
+    });
+    expect(kling.prompt).toContain("[Asset Roles]");
+    expect(kling.prompt).toContain("@Image1");
+    expect(kling.prompt).toContain("@Image2");
+    expect(Array.isArray(kling.params["contents"])).toBe(true);
+    expect((kling.params["contents"] as unknown[]).length).toBe(2);
+
+    const seedance = compiler.compile({
+      elementIds: ["D1.ROLE.ANIMAL.cat_orange"],
+      specs: makeBaseSpec({ input_mode: "r2v" }),
+      targetModel: "seedance",
+      canonicalOverrides: { references: refs },
+    });
+    expect(seedance.prompt).toContain("@图片1");
+    expect(seedance.prompt).toContain("@图片2");
+
+    const wan = compiler.compile({
+      elementIds: ["D1.ROLE.ANIMAL.cat_orange"],
+      specs: makeBaseSpec({ input_mode: "r2v" }),
+      targetModel: "wan",
+      canonicalOverrides: { references: refs },
+    });
+    expect(wan.prompt).toContain("图 1");
+    expect(wan.prompt).toContain("图 2");
+
+    const vidu = compiler.compile({
+      elementIds: ["D1.ROLE.ANIMAL.cat_orange"],
+      specs: makeBaseSpec({ input_mode: "r2v" }),
+      targetModel: "vidu",
+      canonicalOverrides: { references: refs },
+    });
+    expect(vidu.prompt).toContain("@1");
+    expect(vidu.prompt).toContain("@2");
+
+    const veo = compiler.compile({
+      elementIds: ["D1.ROLE.ANIMAL.cat_orange"],
+      specs: makeBaseSpec({
+        input_mode: "r2v",
+        duration_and_fps: { duration_sec: 4 },
+      }),
+      targetModel: "veo",
+      canonicalOverrides: { references: refs },
+    });
+    expect(veo.params["durationSeconds"]).toBe(8);
+    expect(veo.warnings.some((w) => w.code === "R8_DURATION_CLAMPED")).toBe(true);
+  });
+
+  it("differentiates modality handling across all 16 models with zero D4 sentinel leakage", () => {
+    const sentinel = "D4_FIDELITY_SENTINEL_5519";
+    for (const modelId of ALL_16_MODELS) {
+      const res = compiler.compile({
+        elementIds: [
+          "D1.ROLE.ANIMAL.cat_orange",
+          "D2.SCENE.CN_OLD_TOWN.stone_alley_lanterns",
+          "D3.MOVE.DOLLY.push_in",
+          "SND.SFX.paw_steps_snow",
+        ],
+        specs: makeBaseSpec({
+          aspect_ratio: "9:16",
+          rights_and_compliance: {
+            commercial_license_tier: "commercial",
+            watermark_provenance: sentinel,
+          },
+        }),
+        targetModel: modelId,
+      });
+
+      expect(res.blocked).toEqual([]);
+      expect(res.prompt.length).toBeGreaterThan(0);
+      expect(res.prompt).not.toContain(sentinel);
+      expect(res.prompt).not.toContain("9:16");
+      expect(res.prompt).not.toContain("commercial");
+
+      if (IMAGE_6_MODELS.includes(modelId)) {
+        expect(res.prompt.toLowerCase()).not.toContain("paw steps");
+        expect(res.prompt).not.toContain("踩雪");
+        expect(res.warnings.some((w) => w.code === "AUDIO_UNSUPPORTED_DROPPED")).toBe(true);
+        expect(res.warnings.some((w) => w.code === "CAMERA_MOVE_IGNORED_FOR_IMAGE")).toBe(true);
+      }
+    }
+  });
+});
