@@ -438,14 +438,14 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     const pageErrors = attachErrorCollector(page);
     await page.goto("/");
 
-    // Wait for full >= 4,351-element / >= 114-recipe local lexicon
+    // Wait for full >= 4,337 active elements (4,351 total minus 14 deprecated SND.SYNTAX.*) / >= 114-recipe local lexicon
     await expect(page.getByText(/本地全量词库/)).toBeVisible();
     const rcpTabText = (await page.getByTestId("dim-tab-RCP").textContent()) ?? "";
     const rcpCount = Number(rcpTabText.replace(/\D+/g, ""));
     expect(rcpCount).toBeGreaterThanOrEqual(114);
     const allTabText = (await page.getByTestId("dim-tab-ALL").textContent()) ?? "";
     const allCount = Number(allTabText.replace(/\D+/g, ""));
-    expect(allCount).toBeGreaterThanOrEqual(4351);
+    expect(allCount).toBeGreaterThanOrEqual(4337);
 
     // D4 section starts collapsed by default with 1-line summary
     await expect(page.getByTestId("d4-collapsible-trigger")).toContainText("16:9");
@@ -559,16 +559,26 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     await expect(page.getByTestId("detail-prev-btn")).toHaveCount(0);
     await page.getByTestId("detail-close-footer-btn").click();
 
-    // 2. Single-select slot replacement (D3.SHOT)
+    // 2. Single-select slot replacement (D3.SHOT.SCALE) + orthogonal D3.SHOT.FRAMING coexistence
     await searchInput.fill("D3.SHOT.STD");
     const closeUpBtn = page.locator('[data-element-id="D3.SHOT.STD.close_up"] button[aria-pressed]');
     const mediumBtn = page.locator('[data-element-id="D3.SHOT.STD.medium"] button[aria-pressed]');
+    await expect(closeUpBtn).toContainText("单选");
     await closeUpBtn.click();
     await expect(closeUpBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(mediumBtn).toContainText("替换");
     await mediumBtn.click();
     await expect(mediumBtn).toHaveAttribute("aria-pressed", "true");
     await expect(closeUpBtn).toHaveAttribute("aria-pressed", "false");
     await expect(page.getByTestId("cardinality-notice")).toBeVisible();
+
+    await searchInput.fill("D3.SHOT.FRAMING.two_shot");
+    const twoShotBtn = page.locator('[data-element-id="D3.SHOT.FRAMING.two_shot"] button[aria-pressed]');
+    await twoShotBtn.click();
+    await expect(twoShotBtn).toHaveAttribute("aria-pressed", "true");
+    const selectedSection = page.getByTestId("compiler-selected-section");
+    await expect(selectedSection.locator('button[data-inspect-element-id="D3.SHOT.STD.medium"]')).toBeVisible();
+    await expect(selectedSection.locator('button[data-inspect-element-id="D3.SHOT.FRAMING.two_shot"]')).toBeVisible();
 
     // 2b. Collapse desktop right compiler -> SelectionDock appears with selected element -> inspect from dock -> restore
     await page.getByTestId("toggle-right-inspector-btn").click();
@@ -581,6 +591,25 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     await page.getByTestId("detail-close-footer-btn").click();
     await page.getByTestId("dock-open-compiler-btn").click();
     await expect(page.getByTestId("compiler-model-switcher")).toBeVisible();
+
+    // 2b-2. Under midjourney (image model): video-only element shows soft badge without disabling toggle,
+    // filter-image-applicable-btn hides/restores it on demand, and deprecated SND.SYNTAX.* returns 0 cards
+    await searchInput.fill("D3.MOVE.DOLLY.push_in");
+    const pushInCardMj = page.locator('[data-element-id="D3.MOVE.DOLLY.push_in"]');
+    await expect(pushInCardMj).toBeVisible();
+    await expect(pushInCardMj.locator('[data-modality-notice="true"]')).toContainText("仅视频生效");
+    await expect(pushInCardMj.locator("button[aria-pressed]")).not.toHaveAttribute("aria-disabled", "true");
+
+    const imageApplicableBtn = page.getByTestId("filter-image-applicable-btn");
+    await imageApplicableBtn.click();
+    await expect(imageApplicableBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(pushInCardMj).toHaveCount(0);
+    await imageApplicableBtn.click();
+    await expect(imageApplicableBtn).toHaveAttribute("aria-pressed", "false");
+    await expect(pushInCardMj).toBeVisible();
+
+    await searchInput.fill("SND.SYNTAX");
+    await expect(page.locator("[data-element-id]")).toHaveCount(0);
 
     // 2c. Switch back from midjourney (image tab) to Kling 4.0 (video tab) and select D3.MOVE.DOLLY.push_in -> pure Chinese warning without raw code prefix
     const modelSwitcher = page.getByTestId("compiler-model-switcher").first();

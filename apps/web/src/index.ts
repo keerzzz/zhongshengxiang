@@ -81,10 +81,16 @@ export {
   type UserSettings,
 } from "./utils/user-settings.js";
 export {
-  EXCLUSIVE_SINGLE_SELECT_PREFIXES,
+  getElementSelectionMode,
+  getExclusiveSlotGroup,
   getExclusiveSlotPrefix,
+  isElementApplicableToModality,
+  mergeElementSelections,
   mergeElementsWithCardinality,
+  toggleElementSelection,
   toggleElementWithCardinality,
+  type ElementSelectionMode,
+  type SelectionToggleResult,
   type ToggleCardinalityResult,
 } from "./utils/selection-cardinality.js";
 export {

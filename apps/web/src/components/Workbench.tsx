@@ -44,6 +44,7 @@ import { I18nextProvider, useTranslation } from "react-i18next";
 import {
   CAT_SNOW_NIGHT_PRESET_ELEMENTS,
   loadWebLexicon,
+  MODEL_CATALOG,
   STARTER_LEXICON_BUNDLE,
   validateAndParseLexiconBundle,
   type LexiconSourceKind,
@@ -59,6 +60,7 @@ import {
   createLocalProjectStore,
 } from "../store/local-project-store.js";
 import {
+  isElementApplicableToModality,
   mergeElementsWithCardinality,
   toggleElementWithCardinality,
 } from "../utils/selection-cardinality.js";
@@ -241,6 +243,7 @@ function WorkbenchInner({
   const [recipeGroupKey, setRecipeGroupKey] = useState<string | null>(null);
   const [tierFilter, setTierFilter] = useState<Tier | "ALL">("ALL");
   const [supportFilter, setSupportFilter] = useState<SupportLevel | "ALL">("ALL");
+  const [imageApplicableOnly, setImageApplicableOnly] = useState(false);
   const [density, setDensity] = useState<LibraryViewDensity>("grid");
   const [specs, setSpecs] = useState<Spec>(DEFAULT_SPECS);
 
@@ -439,6 +442,14 @@ function WorkbenchInner({
     ],
   );
 
+  const targetModality = MODEL_CATALOG.find((m) => m.id === targetModel)?.group ?? "video";
+  const displayedElements = useMemo(() => {
+    if (targetModality !== "image" || !imageApplicableOnly) {
+      return facets.filteredElements;
+    }
+    return facets.filteredElements.filter((el) => isElementApplicableToModality(el, "image"));
+  }, [facets.filteredElements, imageApplicableOnly, targetModality]);
+
   const activeRecipes = useMemo(
     () =>
       activeRecipeIds
@@ -560,6 +571,7 @@ function WorkbenchInner({
     handleClearDirectory();
     setTierFilter("ALL");
     setSupportFilter("ALL");
+    setImageApplicableOnly(false);
     setSearchText("");
   };
 
@@ -1226,6 +1238,8 @@ function WorkbenchInner({
               recipeGroupKey={recipeGroupKey}
               tierFilter={tierFilter}
               supportFilter={supportFilter}
+              targetModality={targetModality}
+              imageApplicableOnly={imageApplicableOnly}
               searchText={searchText}
               density={density}
               specs={specs}
@@ -1233,7 +1247,7 @@ function WorkbenchInner({
               resultCount={
                 scope === "RCP"
                   ? facets.filteredRecipes.length
-                  : facets.filteredElements.length
+                  : displayedElements.length
               }
               l1Tree={facets.l1Tree}
               l3Options={facets.l3Options}
@@ -1247,6 +1261,7 @@ function WorkbenchInner({
               onSelectL3={setL3Key}
               onTierFilterChange={setTierFilter}
               onSupportFilterChange={setSupportFilter}
+              onImageApplicableOnlyChange={setImageApplicableOnly}
               onDensityChange={setDensity}
               onClearDirectory={handleClearDirectory}
               onClearAllFilters={handleClearAllFilters}
@@ -1267,7 +1282,7 @@ function WorkbenchInner({
             ) : (
               <ElementGrid
                 locale={locale}
-                elements={facets.filteredElements}
+                elements={displayedElements}
                 selectedElementIds={selectedElementIds}
                 targetModel={targetModel}
                 forbiddenIds={forbiddenIds}

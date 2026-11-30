@@ -22,6 +22,10 @@
   - `apps/web`：收口左侧导航轨底部入口至 `/settings` 全页设置台（语言/主题/开发者语义 ID 开关/默认模型与多版本偏好/词库 JSON 导入与版本检查）；L3 孙分类改为 `flex-wrap` 自动换行（默认 12 项 + 展开全部）并为维度与分面按钮补齐悬浮提示；新增槽位单选替换与多选叠加互斥校验（`selection-cardinality.ts`）；重构全交互式 `AssetDetailDialog`（移除多余全库 `← / →` 翻页，保留 16 模型本地实时对比与一键同步、双语标准提示词分栏复制、配方要素下钻、折叠元数据与吸底 `+ 选用`）；右栏 `CompilerPanel` 将已选要素置顶并支持点击看详情，新增桌面端可折叠右侧编译台与隐藏态自动浮出的底部悬浮预览 `SelectionDock`；升级 `/studio` 为 3 标签精准要素库与「镜头 / 共享资产 / 参考图」分化节点检查器，并在编译栏增加「追加到当前镜头」；基于 `@zsx/stage3d/viewport` + `React.lazy` 实现 3D 视口按需懒加载（实测首屏 `index` 主包由 `2,338.7 kB` 降至 `1,210.16 kB`，`Stage3DViewport` 拆为 `1,125.92 kB` 独立分包；23/23 Vitest 单测与 10/10 Playwright 端到端通过）。
 
 ### Changed
+- 下沉并校准资产选词正交单/多选边界与图片/视频模态闭环（`@zsx/lexicon` + `@zsx/compiler` + `@zsx/ui` + `apps/web`）：
+  - `@zsx/lexicon`：按红线 2 将 14 条非创作型 `SND.SYNTAX.*` 模型语法文档标记为 `lifecycle: "deprecated"`（保留 ID 不删除，前端默认仅展示 4,337 条 `active` 词条；11/11 单测通过）；
+  - `@zsx/compiler`：新增单一事实源模块 `pipeline/cardinality.ts`（`getExclusiveSlotGroup` / `toggleElementSelection` / `mergeElementSelections` / `isElementApplicableToModality`），纠偏 `D2.TIME` / `D3.SHOT` / `D3.COLOR` 粗暴整类单选误杀，改按正交物理轴精准约束单选替换并保留多角色/多场景加选自由（33/33 单测通过）；
+  - `@zsx/ui` & `apps/web`：删除前端重复互斥表改为薄消费 `@zsx/compiler`，`ElementCard` 与详情弹窗显性区分 `单选` / `替换` / `+ 选用`，切到 6 家图片模型时为纯视频/声音词条提供「仅视频生效」柔和提示与可选「仅看图片适用」筛选（不硬锁跨模态复用；`@zsx/ui` 17/17、`@zsx/web` 26/26 与 Playwright 10/10 通过）。
 - 优化首页三列心智分区与模型版本联动（`apps/web`）：将原本错置于左栏底部的 D4 折叠输出规格条迁移至右侧 `CompilerPanel` 模型区正下方（左栏回归纯粹分类目录树），移除标题栏孤立的 `v2.5` 下拉框，通过 `getModelDisplayLabel` 解耦品牌名与版本号并在 `compiler-model-switcher` 底部嵌入随选中模型联动的多版本分段切换条（同步更新模型按钮标签、`Params JSON`、编译器版本门禁与 `/settings` / `⌘K` / 详情弹窗；25/25 Vitest 单测与 10/10 Playwright 端到端通过）。
 - 对齐 `DESIGN.md` 与 `AGENTS.md` §5 协议落地的组件库与多语言全量重构：
   - `@zsx/ui`：基于 `@radix-ui/react-{slot,select,tabs,switch,tooltip}` 与 `cva` 补全 7 个标准 shadcn/ui 原语（`Button` / `Input` / `Badge` / `Select` / `Tabs` / `Switch` / `Tooltip`），移除未使用占位类型 `UiComponentToken`，并全面修复 `ElementCard`（去除中英双行堆叠改为严格单语展示）、`GuardrailBadge`、`SupportLevelDot`、`SupportMatrixBadge` 英文写死问题（10/10 单测通过）；

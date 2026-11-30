@@ -7,10 +7,15 @@ import {
   GuardrailBadge,
   SupportLevelDot,
 } from "@zsx/ui";
-import { Check, Eye, Lock } from "lucide-react";
+import { Check, CircleDot, Eye, Info, Lock, RefreshCw } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { MODEL_CATALOG } from "../data/starter-lexicon.js";
 import type { Locale } from "../i18n.js";
+import {
+  getExclusiveSlotGroup,
+  isElementApplicableToModality,
+} from "../utils/selection-cardinality.js";
 import { getElementTaxonomy } from "../utils/taxonomy.js";
 import type { LibraryViewDensity } from "./LibraryFilterHeader.js";
 
@@ -282,6 +287,16 @@ export function ElementGrid({
   }, [density, rows, rowVirtualizer]);
 
   const selectedSet = useMemo(() => new Set(selectedElementIds), [selectedElementIds]);
+  const targetModality = MODEL_CATALOG.find((m) => m.id === targetModel)?.group ?? "video";
+  const selectedSlotGroups = useMemo(
+    () =>
+      new Set(
+        selectedElementIds
+          .map((id) => getExclusiveSlotGroup(id))
+          .filter((g): g is string => g !== null),
+      ),
+    [selectedElementIds],
+  );
   const gridColsClass =
     columns === 3 ? "grid-cols-3" : columns === 2 ? "grid-cols-2" : "grid-cols-1";
 
@@ -372,6 +387,14 @@ export function ElementGrid({
                       const locked = isElementLocked(el, lockedSlots);
                       const supportLevel = el.support?.[targetModel];
                       const title = locale === "en-US" ? el.name.en : el.name.zh;
+                      const slotGroup = getExclusiveSlotGroup(el.id);
+                      const selectionMode = slotGroup ? "single" : "multi";
+                      const willReplace = Boolean(
+                        slotGroup && !selected && selectedSlotGroups.has(slotGroup),
+                      );
+                      const modalityNotice = !isElementApplicableToModality(el, targetModality)
+                        ? t("videoOnlyModalityBadge")
+                        : undefined;
                       return (
                         <article
                           key={el.id}
@@ -408,6 +431,20 @@ export function ElementGrid({
                                 locale={locale}
                               />
                             )}
+                            {modalityNotice && (
+                              <span
+                                role="note"
+                                data-modality-notice="true"
+                                className="inline-flex shrink-0 items-center gap-1 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-muted)] px-1.5 py-0.5 text-[10px] text-[var(--zsx-text-secondary)]"
+                              >
+                                <Info
+                                  className="h-2.5 w-2.5 text-[var(--zsx-warning)]"
+                                  strokeWidth={2}
+                                  aria-hidden="true"
+                                />
+                                <span>{modalityNotice}</span>
+                              </span>
+                            )}
                           </div>
 
                           <div className="flex shrink-0 items-center gap-1.5">
@@ -424,6 +461,8 @@ export function ElementGrid({
                               size="xs"
                               aria-disabled={isForbidden ? "true" : undefined}
                               aria-pressed={selected}
+                              data-selection-mode={selectionMode}
+                              data-will-replace={willReplace ? "true" : "false"}
                               onClick={() => {
                                 if (!isForbidden) {
                                   onToggleElement(el.id);
@@ -435,6 +474,26 @@ export function ElementGrid({
                                   <Check className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
                                   <span>{t("recipeSelected")}</span>
                                 </>
+                              ) : selectionMode === "single" ? (
+                                willReplace ? (
+                                  <>
+                                    <RefreshCw
+                                      className="h-3 w-3"
+                                      strokeWidth={2}
+                                      aria-hidden="true"
+                                    />
+                                    <span>{t("cardReplaceAction")}</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <CircleDot
+                                      className="h-3 w-3"
+                                      strokeWidth={2}
+                                      aria-hidden="true"
+                                    />
+                                    <span>{t("cardSingleSelectAction")}</span>
+                                  </>
+                                )
                               ) : (
                                 <span>{t("recipeSelect")}</span>
                               )}
@@ -462,6 +521,15 @@ export function ElementGrid({
                           locale,
                         );
                         const locked = isElementLocked(el, lockedSlots);
+                        const selected = selectedSet.has(el.id);
+                        const slotGroup = getExclusiveSlotGroup(el.id);
+                        const selectionMode = slotGroup ? "single" : "multi";
+                        const willReplace = Boolean(
+                          slotGroup && !selected && selectedSlotGroups.has(slotGroup),
+                        );
+                        const modalityNotice = !isElementApplicableToModality(el, targetModality)
+                          ? t("videoOnlyModalityBadge")
+                          : undefined;
                         const previewImage = (el as { readonly preview_image?: string })
                           .preview_image;
                         return (
@@ -474,9 +542,12 @@ export function ElementGrid({
                             tier={el.tier}
                             support={el.support}
                             selectedModel={targetModel}
-                            selected={selectedSet.has(el.id)}
+                            selected={selected}
                             locked={locked}
                             forbiddenReason={forbiddenReason}
+                            selectionMode={selectionMode}
+                            willReplace={willReplace}
+                            modalityNotice={modalityNotice}
                             promptPreview={locale === "en-US" ? el.prompt.en : el.prompt.zh}
                             previewImage={previewImage}
                             showSemanticId={showSemanticIds}

@@ -15,10 +15,15 @@ import {
   computeLibraryFacets,
   createDefaultStudioProject,
   createLocalProjectStore,
+  getElementSelectionMode,
   getElementTaxonomy,
+  getExclusiveSlotGroup,
   getExclusiveSlotPrefix,
+  isElementApplicableToModality,
+  mergeElementSelections,
   mergeElementsWithCardinality,
   resolveShotCompileBindings,
+  toggleElementSelection,
   toggleElementWithCardinality,
 } from "./index.js";
 
@@ -419,7 +424,7 @@ describe("@zsx/web v0.3 2D/3D director stage & camera-to-D3 sync", () => {
     expect(window.location.pathname).toBe("/stage3d");
     expect(window.location.hash).toBe("");
     expect(screen.getByTestId("studio-stage3d-pane")).toBeTruthy();
-    expect(await screen.findByTestId("stage3d-svg-fallback")).toBeTruthy();
+    expect(await screen.findByTestId("stage3d-svg-fallback", {}, { timeout: 5000 })).toBeTruthy();
 
     const hud = screen.getByTestId("camera-analysis-hud");
     expect(hud.textContent).toContain("D3.MOVE.DOLLY.push_in");
@@ -455,7 +460,7 @@ describe("@zsx/web v0.3 2D/3D director stage & camera-to-D3 sync", () => {
     fireEvent.click(screen.getByTestId("studio-mode-split"));
     expect(screen.getByTestId("studio-split-pane")).toBeTruthy();
     expect(screen.getByTestId("storyboard-canvas")).toBeTruthy();
-    expect(await screen.findByTestId("stage3d-svg-fallback")).toBeTruthy();
+    expect(await screen.findByTestId("stage3d-svg-fallback", {}, { timeout: 5000 })).toBeTruthy();
     expect(
       screen.getByTestId("shot-node-shot-1").querySelector('[data-element-tag="D3.MOVE.ORBIT.arc_left"]'),
     ).toBeTruthy();
@@ -466,7 +471,7 @@ describe("@zsx/web v0.3 2D/3D director stage & camera-to-D3 sync", () => {
     fireEvent.click(screen.getByTestId("view-tab-stage3d"));
 
     // Shot 1 defaults to D4 aspect_ratio = "9:16" -> 720x1280
-    const exportBtn = await screen.findByRole("button", { name: "导出控制包" });
+    const exportBtn = await screen.findByRole("button", { name: "导出控制包" }, { timeout: 5000 });
     fireEvent.click(exportBtn);
 
     await waitFor(() => {
@@ -652,7 +657,7 @@ describe("@zsx/web Studio shared asset bindings to @zsx/compiler (P0)", () => {
     expect(window.location.pathname).toBe("/stage3d");
     expect(window.location.hash).toBe("");
     expect(screen.getByTestId("studio-stage3d-pane")).toBeTruthy();
-    expect(await screen.findByTestId("stage3d-svg-fallback")).toBeTruthy();
+    expect(await screen.findByTestId("stage3d-svg-fallback", {}, { timeout: 5000 })).toBeTruthy();
 
     fireEvent.click(screen.getByTestId("view-tab-library"));
     expect(window.location.pathname).toBe("/");
@@ -930,20 +935,28 @@ describe("@zsx/web Stage 3 cardinality, /settings, interactive AssetDetailDialog
     vi.restoreAllMocks();
   });
 
-  it("selection-cardinality enforces exclusive replacement on single-select slots and additive multi-select on open slots", () => {
+  it("selection-cardinality enforces orthogonal slot stacking, cross-prefix D3.SHOT.SCALE replacement, multi-select, and modality applicability", () => {
     const exclusivePairs: ReadonlyArray<readonly [string, string, string]> = [
-      ["D3.SHOT", "D3.SHOT.STD.close_up", "D3.SHOT.STD.medium"],
+      ["D3.SHOT.SCALE", "D3.SHOT.STD.close_up", "D3.SHOT.STD.medium"],
+      ["D3.SHOT.SCALE", "D3.SHOT.STD.close_up", "D3.SHOT.BODY.cowboy"],
       ["D3.ANGLE.VERT", "D3.ANGLE.VERT.low", "D3.ANGLE.VERT.high"],
-      ["D2.TIME", "D2.TIME.NIGHT.light_snow", "D2.TIME.DAY.sunny"],
+      ["D2.TIME.SEASON", "D2.TIME.SEASON.winter", "D2.TIME.SEASON.summer"],
+      ["D2.TIME.DAYPART", "D2.TIME.DAYPART.dusk", "D2.TIME.DAYPART.noon"],
+      ["D2.TIME.WEATHER", "D2.TIME.WEATHER.snow", "D2.TIME.WEATHER.rain"],
       ["D2.ERA", "D2.ERA.ANCIENT.tang", "D2.ERA.MODERN.cyberpunk"],
       ["D3.ART", "D3.ART.REAL.cinematic", "D3.ART.ANIME.cel"],
-      ["D3.COLOR", "D3.COLOR.TONE.warm", "D3.COLOR.TONE.cool"],
+      ["D3.COLOR.TONE", "D3.COLOR.TONE.warm", "D3.COLOR.TONE.cool"],
+      ["D3.COLOR.SAT", "D3.COLOR.SAT.muted", "D3.COLOR.SAT.vivid"],
+      ["D3.COLOR.GRADE", "D3.COLOR.GRADE.teal_orange", "D3.COLOR.GRADE.bleach_bypass"],
       ["D3.SPEED", "D3.SPEED.SLOW.two_x", "D3.SPEED.FAST.timelapse"],
     ];
 
-    for (const [prefix, firstId, secondId] of exclusivePairs) {
-      expect(getExclusiveSlotPrefix(firstId)).toBe(prefix);
-      const step1 = toggleElementWithCardinality([], firstId);
+    for (const [slotGroup, firstId, secondId] of exclusivePairs) {
+      expect(getExclusiveSlotGroup(firstId)).toBe(slotGroup);
+      expect(getExclusiveSlotPrefix(firstId)).toBe(slotGroup);
+      expect(getElementSelectionMode(firstId)).toBe("single");
+
+      const step1 = toggleElementSelection([], firstId);
       expect(step1.nextIds).toEqual([firstId]);
       expect(step1.replacedId).toBeUndefined();
 
@@ -952,40 +965,169 @@ describe("@zsx/web Stage 3 cardinality, /settings, interactive AssetDetailDialog
       expect(step2.replacedId).toBe(firstId);
 
       // Toggling already-selected item removes it
-      const step3 = toggleElementWithCardinality(step2.nextIds, secondId);
+      const step3 = toggleElementSelection(step2.nextIds, secondId);
       expect(step3.nextIds).toEqual([]);
       expect(step3.replacedId).toBeUndefined();
     }
 
+    // Orthogonal sub-slots coexist: D2.TIME.SEASON + DAYPART + WEATHER; D3.COLOR.TONE + SAT + GRADE; D3.SHOT.STD + FRAMING
+    let stacked: string[] = [];
+    for (const id of [
+      "D2.TIME.SEASON.winter",
+      "D2.TIME.DAYPART.night",
+      "D2.TIME.WEATHER.light_snow",
+      "D3.COLOR.TONE.warm",
+      "D3.COLOR.SAT.muted",
+      "D3.COLOR.GRADE.teal_orange",
+      "D3.SHOT.STD.close_up",
+      "D3.SHOT.FRAMING.two_shot",
+    ]) {
+      const res = toggleElementSelection(stacked, id);
+      expect(res.replacedId).toBeUndefined();
+      stacked = res.nextIds;
+    }
+    expect(stacked).toHaveLength(8);
+
+    // D3.SHOT.BODY replaces D3.SHOT.STD while keeping D3.SHOT.FRAMING
+    const bodyReplace = toggleElementSelection(stacked, "D3.SHOT.BODY.cowboy");
+    expect(bodyReplace.replacedId).toBe("D3.SHOT.STD.close_up");
+    expect(bodyReplace.nextIds).toContain("D3.SHOT.BODY.cowboy");
+    expect(bodyReplace.nextIds).toContain("D3.SHOT.FRAMING.two_shot");
+    expect(bodyReplace.nextIds).not.toContain("D3.SHOT.STD.close_up");
+
+    // Multi-select open slots (D1.ROLE, D2.SCENE, D3.LIGHT.SOURCE, etc.)
     const additiveIds = [
       "D1.ROLE.ANIMAL.cat_orange",
+      "D1.ROLE.HUMAN.girl",
       "D1.LOOK.WEAR.red_scarf",
       "D1.ACT.LOCOMOTION.trot_and_look_back",
       "D2.SCENE.CN_OLD_TOWN.stone_alley_lanterns",
+      "D2.SCENE.FOREST.bamboo",
       "D2.FX.WEATHER.snowflakes",
-      "D3.LIGHT.PRACTICAL.lantern_warm",
+      "D3.LIGHT.SOURCE.lantern",
+      "D3.LIGHT.SOURCE.moonlight",
       "D3.MOVE.DOLLY.push_in",
       "SND.AMB.SNOW_CHIME",
     ];
 
     let acc: string[] = [];
     for (const id of additiveIds) {
-      expect(getExclusiveSlotPrefix(id)).toBeNull();
+      expect(getExclusiveSlotGroup(id)).toBeNull();
+      expect(getElementSelectionMode(id)).toBe("multi");
       const res = toggleElementWithCardinality(acc, id);
       expect(res.replacedId).toBeUndefined();
       acc = res.nextIds;
     }
     expect(acc).toEqual(additiveIds);
 
-    const merged = mergeElementsWithCardinality(
-      ["D1.ROLE.ANIMAL.cat_orange", "D3.SHOT.STD.close_up"],
-      ["D1.ROLE.ANIMAL.cat_orange", "D3.SHOT.STD.medium", "D3.LIGHT.PRACTICAL.lantern_warm"],
+    const merged = mergeElementSelections(
+      ["D1.ROLE.ANIMAL.cat_orange", "D3.SHOT.STD.close_up", "D3.SHOT.FRAMING.two_shot"],
+      ["D1.ROLE.ANIMAL.cat_orange", "D3.SHOT.BODY.cowboy", "D3.LIGHT.SOURCE.lantern"],
     );
     expect(merged).toEqual([
       "D1.ROLE.ANIMAL.cat_orange",
-      "D3.SHOT.STD.medium",
-      "D3.LIGHT.PRACTICAL.lantern_warm",
+      "D3.SHOT.FRAMING.two_shot",
+      "D3.SHOT.BODY.cowboy",
+      "D3.LIGHT.SOURCE.lantern",
     ]);
+    expect(
+      mergeElementsWithCardinality(["D3.SHOT.STD.close_up"], ["D3.SHOT.STD.medium"]),
+    ).toEqual(["D3.SHOT.STD.medium"]);
+
+    // Modality applicability filtering for "image" vs "video"
+    expect(isElementApplicableToModality("D1.ROLE.ANIMAL.cat_orange", "image")).toBe(true);
+    expect(isElementApplicableToModality("D2.SCENE.CN_OLD_TOWN.stone_alley_lanterns", "image")).toBe(true);
+    expect(isElementApplicableToModality("D3.SHOT.STD.close_up", "image")).toBe(true);
+    expect(isElementApplicableToModality("D3.MOVE.DOLLY.push_in", "image")).toBe(false);
+    expect(isElementApplicableToModality("D3.SPEED.SLOW.two_x", "image")).toBe(false);
+    expect(isElementApplicableToModality("D3.EDIT.CUT.match_cut", "image")).toBe(false);
+    expect(isElementApplicableToModality("D1.ACT.MOTION_QUALITY.fluid", "image")).toBe(false);
+    expect(isElementApplicableToModality("SND.AMB.SNOW_CHIME", "image")).toBe(false);
+    expect(isElementApplicableToModality("D3.MOVE.DOLLY.push_in", "video")).toBe(true);
+    expect(isElementApplicableToModality("SND.AMB.SNOW_CHIME", "video")).toBe(true);
+  });
+
+  it("propagates single/replace card labels, Midjourney modality soft notice + image-applicable filter, and excludes deprecated SND.SYNTAX.*", () => {
+    const baseSnd = STARTER_LEXICON_BUNDLE.elements.find((e) => e.dimension === "SND")!;
+    const bundleWithDeprecated: LexiconBundleInput = {
+      ...STARTER_LEXICON_BUNDLE,
+      elements: [
+        ...STARTER_LEXICON_BUNDLE.elements,
+        {
+          ...baseSnd,
+          id: "SND.SYNTAX.veo_dialogue",
+          name: { zh: "Veo 对白语法", en: "Veo Dialogue Syntax" },
+          prompt: { zh: "Veo 对白语法", en: "veo dialogue syntax" },
+          lifecycle: "deprecated",
+        },
+      ],
+    };
+
+    render(<Workbench skipAutoFetch initialBundle={bundleWithDeprecated} />);
+
+    // Deprecated SND.SYNTAX.* never appears in active library search/browsing
+    expect(document.querySelector('[data-element-id="SND.SYNTAX.veo_dialogue"]')).toBeNull();
+    const searchInput = document.querySelector("#zsx-element-search") as HTMLInputElement;
+    fireEvent.change(searchInput, { target: { value: "SND.SYNTAX" } });
+    expect(document.querySelectorAll("[data-element-id]")).toHaveLength(0);
+    fireEvent.change(searchInput, { target: { value: "" } });
+
+    // Multi-select D1.ROLE shows "+ 选用"; exclusive D3.SHOT.STD shows "单选" -> "替换"
+    const catToggle = document.querySelector(
+      '[data-element-id="D1.ROLE.ANIMAL.cat_orange"] button[aria-pressed]',
+    ) as HTMLButtonElement;
+    expect(catToggle.textContent).toContain("+ 选用");
+
+    const closeUpBtn = document.querySelector(
+      '[data-element-id="D3.SHOT.STD.close_up"] button[aria-pressed]',
+    ) as HTMLButtonElement;
+    const mediumBtn = document.querySelector(
+      '[data-element-id="D3.SHOT.STD.medium"] button[aria-pressed]',
+    ) as HTMLButtonElement;
+    expect(closeUpBtn.textContent).toContain("单选");
+    expect(mediumBtn.textContent).toContain("单选");
+
+    fireEvent.click(closeUpBtn);
+    expect(closeUpBtn.textContent).toContain("已选");
+    expect(mediumBtn.textContent).toContain("替换");
+
+    // Inspecting D3.SHOT.STD.medium in AssetDetailDialog shows "替换同类" on footer CTA
+    fireEvent.click(
+      within(
+        document.querySelector('[data-element-id="D3.SHOT.STD.medium"]') as HTMLElement,
+      ).getByRole("button", { name: /查看 D3\.SHOT\.STD\.medium 详情/ }),
+    );
+    expect(screen.getByTestId("detail-toggle-select-btn").textContent).toContain("替换同类");
+    fireEvent.click(screen.getByTestId("detail-close-footer-btn"));
+
+    // Switch target model to midjourney -> video-only card shows soft notice without disabling toggle
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "6 图片模型" }), {
+      button: 0,
+      ctrlKey: false,
+    });
+    const mjBtn = document.querySelector('button[data-model-id="midjourney"]') as HTMLButtonElement;
+    fireEvent.click(mjBtn);
+
+    const pushInCard = document.querySelector('[data-element-id="D3.MOVE.DOLLY.push_in"]') as HTMLElement;
+    expect(pushInCard).toBeTruthy();
+    const pushInNotice = pushInCard.querySelector('[data-modality-notice="true"]');
+    expect(pushInNotice?.textContent).toContain("仅视频生效");
+    const pushInToggle = pushInCard.querySelector("button[aria-pressed]") as HTMLButtonElement;
+    expect(pushInToggle.getAttribute("aria-disabled")).toBeNull();
+    fireEvent.click(pushInToggle);
+    expect(pushInToggle.getAttribute("aria-pressed")).toBe("true");
+
+    // Toggle filter-image-applicable-btn ON -> hides D3.MOVE.DOLLY.push_in; toggle OFF -> restores it
+    const imageFilterBtn = screen.getByTestId("filter-image-applicable-btn");
+    fireEvent.click(imageFilterBtn);
+    expect(imageFilterBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByTestId("active-chip-image-applicable")).toBeTruthy();
+    expect(document.querySelector('[data-element-id="D3.MOVE.DOLLY.push_in"]')).toBeNull();
+    expect(document.querySelector('[data-element-id="D1.ROLE.ANIMAL.cat_orange"]')).toBeTruthy();
+
+    fireEvent.click(imageFilterBtn);
+    expect(imageFilterBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(document.querySelector('[data-element-id="D3.MOVE.DOLLY.push_in"]')).toBeTruthy();
   });
 
   it("renders /settings view: toggles Developer Mode semantic IDs, language/theme, and bundle check-update card", () => {

@@ -17,12 +17,17 @@ import {
   Check,
   ChevronDown,
   Copy,
+  Info,
   Sparkles,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { MODEL_CATALOG } from "../data/starter-lexicon.js";
 import type { Locale } from "../i18n.js";
+import {
+  getExclusiveSlotGroup,
+  isElementApplicableToModality,
+} from "../utils/selection-cardinality.js";
 import { getModelDisplayLabel } from "../utils/user-settings.js";
 
 export type InspectableAsset =
@@ -189,6 +194,13 @@ export function AssetDetailDialog({
   const previewOverride = asset?.overrides?.[previewModel];
   const previewModelLabel = localizedModelLabels[previewModel] ?? previewModel;
   const previewSupportLevel: SupportLevel = matrixSupport[previewModel] ?? "prompt";
+  const targetModality = MODEL_CATALOG.find((m) => m.id === previewModel)?.group ?? "video";
+  const selectedModelModality = MODEL_CATALOG.find((m) => m.id === selectedModel)?.group ?? "video";
+  const showPreviewModalityNotice =
+    target?.kind === "element" && !isElementApplicableToModality(target.asset, targetModality);
+  const showSelectedModalityNotice =
+    target?.kind === "element" &&
+    !isElementApplicableToModality(target.asset, selectedModelModality);
 
   const isSelected = Boolean(
     target &&
@@ -197,6 +209,21 @@ export function AssetDetailDialog({
         : activeRecipeIds.includes(target.asset.id)),
   );
   const isForbidden = Boolean(target?.kind === "element" && forbiddenReason);
+  const slotGroup = target?.kind === "element" ? getExclusiveSlotGroup(target.asset.id) : null;
+  const willReplace = Boolean(
+    !isSelected &&
+      slotGroup &&
+      selectedElementIds.some((id) => getExclusiveSlotGroup(id) === slotGroup),
+  );
+  const selectButtonLabel = isSelected
+    ? t("detailSelectedRemove")
+    : target?.kind === "element"
+      ? slotGroup
+        ? willReplace
+          ? t("detailReplaceAction")
+          : t("detailSingleSelectAction")
+        : t("detailSelectAction")
+      : t("detailSelectToCompiler");
 
   const previewImageUrl =
     target?.kind === "element"
@@ -255,6 +282,16 @@ export function AssetDetailDialog({
           {isForbidden && forbiddenReason && (
             <GuardrailBadge mode="forbid" reason={forbiddenReason} locale={locale} />
           )}
+          {!isForbidden && showSelectedModalityNotice && (
+            <Badge
+              variant="muted"
+              data-selected-modality={selectedModelModality}
+              className="gap-1 text-[11px] text-[var(--zsx-text-secondary)]"
+            >
+              <Info className="h-3 w-3 text-[var(--zsx-warning)]" aria-hidden="true" />
+              <span>{t("videoOnlyModalityBadge")}</span>
+            </Badge>
+          )}
         </div>
         <div className="flex items-center gap-2">
           {onToggleSelect && (
@@ -262,11 +299,13 @@ export function AssetDetailDialog({
               variant={isSelected ? "secondary" : "default"}
               size="sm"
               data-testid="detail-toggle-select-btn"
+              data-selection-mode={slotGroup ? "single" : "multi"}
+              data-will-replace={willReplace ? "true" : "false"}
               disabled={isForbidden}
               aria-pressed={isSelected}
               onClick={() => onToggleSelect(target)}
             >
-              {isSelected ? t("detailSelectedRemove") : t("detailSelectToCompiler")}
+              {selectButtonLabel}
             </Button>
           )}
           <Button
@@ -490,6 +529,21 @@ export function AssetDetailDialog({
               showAll
               onSelectModel={(modelId) => setPreviewModel(modelId as TargetModelId)}
             />
+
+            {showPreviewModalityNotice && (
+              <div
+                role="note"
+                data-testid="detail-modality-notice"
+                className="flex items-start gap-2 rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-muted)] px-3 py-2 text-xs leading-relaxed text-[var(--zsx-text-secondary)]"
+              >
+                <Info
+                  className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--zsx-warning)]"
+                  strokeWidth={2}
+                  aria-hidden="true"
+                />
+                <span>{t("videoOnlyModalityDetail")}</span>
+              </div>
+            )}
 
             {/* Live Model Compilation Preview Box */}
             {previewCompile && (

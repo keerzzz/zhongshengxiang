@@ -39,6 +39,8 @@ export interface LibraryFilterHeaderProps {
   readonly recipeGroupKey: string | null;
   readonly tierFilter: Tier | "ALL";
   readonly supportFilter: SupportLevel | "ALL";
+  readonly targetModality?: "video" | "image" | undefined;
+  readonly imageApplicableOnly?: boolean | undefined;
   readonly searchText: string;
   readonly density: LibraryViewDensity;
   readonly specs: Spec;
@@ -56,6 +58,7 @@ export interface LibraryFilterHeaderProps {
   readonly onSelectL3: (l3Key: string | null) => void;
   readonly onTierFilterChange: (tier: Tier | "ALL") => void;
   readonly onSupportFilterChange: (support: SupportLevel | "ALL") => void;
+  readonly onImageApplicableOnlyChange?: ((next: boolean) => void) | undefined;
   readonly onDensityChange: (density: LibraryViewDensity) => void;
   readonly onClearDirectory: () => void;
   readonly onClearAllFilters: () => void;
@@ -83,6 +86,8 @@ export function LibraryFilterHeader({
   recipeGroupKey,
   tierFilter,
   supportFilter,
+  targetModality = "video",
+  imageApplicableOnly = false,
   searchText,
   density,
   specs,
@@ -100,6 +105,7 @@ export function LibraryFilterHeader({
   onSelectL3,
   onTierFilterChange,
   onSupportFilterChange,
+  onImageApplicableOnlyChange,
   onDensityChange,
   onClearDirectory,
   onClearAllFilters,
@@ -164,11 +170,13 @@ export function LibraryFilterHeader({
     l3Key !== null ||
     recipeGroupKey !== null;
   const hasSearch = searchText.trim().length > 0;
+  const isImageApplicableActive = targetModality === "image" && imageApplicableOnly;
   const hasAnyFilter =
     hasDirectoryFilter ||
     tierFilter !== "ALL" ||
     supportFilter !== "ALL" ||
-    hasSearch;
+    hasSearch ||
+    isImageApplicableActive;
 
   const l3TotalCount = l3Options.reduce((sum, opt) => sum + opt.count, 0);
   const totalSupportCount =
@@ -465,6 +473,23 @@ export function LibraryFilterHeader({
                   </div>
                 </PopoverContent>
               </Popover>
+
+              {targetModality === "image" && onImageApplicableOnlyChange && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  data-testid="filter-image-applicable-btn"
+                  aria-pressed={imageApplicableOnly}
+                  onClick={() => onImageApplicableOnlyChange(!imageApplicableOnly)}
+                  className={`border-dashed ${
+                    imageApplicableOnly
+                      ? "border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)] text-[var(--zsx-text-primary)]"
+                      : "text-[var(--zsx-text-secondary)]"
+                  }`}
+                >
+                  <span>{t("filterImageApplicable")}</span>
+                </Button>
+              )}
             </>
           )}
 
@@ -622,6 +647,24 @@ export function LibraryFilterHeader({
                   aria-label={t("activeChipRemoveAria", {
                     label: tierFilter === "core" ? t("tierCore") : t("tierExtended"),
                   })}
+                  className="rounded-sm p-0.5 hover:bg-[var(--zsx-bg-muted)]"
+                >
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </Badge>
+            )}
+
+            {scope !== "RCP" && isImageApplicableActive && onImageApplicableOnlyChange && (
+              <Badge
+                variant="default"
+                data-testid="active-chip-image-applicable"
+                className="gap-1 py-0.5 pr-1 text-[11px]"
+              >
+                <span>{t("filterImageApplicable")}</span>
+                <button
+                  type="button"
+                  onClick={() => onImageApplicableOnlyChange(false)}
+                  aria-label={t("activeChipRemoveAria", { label: t("filterImageApplicable") })}
                   className="rounded-sm p-0.5 hover:bg-[var(--zsx-bg-muted)]"
                 >
                   <X className="h-3 w-3" aria-hidden="true" />
