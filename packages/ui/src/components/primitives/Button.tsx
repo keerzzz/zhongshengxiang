@@ -25,7 +25,7 @@ export const buttonVariants = cva(
           "border-[color-mix(in_srgb,var(--zsx-blocked)_45%,transparent)] bg-[var(--zsx-blocked-soft)] text-[var(--zsx-blocked)] hover:border-[var(--zsx-blocked)]",
       },
       size: {
-        xs: "h-6 px-2 text-[11px]",
+        xs: "h-6 px-2 text-[11px] leading-none",
         sm: "h-7 px-2.5 text-xs",
         md: "h-8 px-3 text-xs",
         icon: "h-7 w-7 p-0",

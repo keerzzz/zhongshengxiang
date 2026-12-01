@@ -345,10 +345,10 @@ export function CompilerPanel({
       >
         <Tabs value={modelTab} onValueChange={(v) => setModelTab(v as "video" | "image")}>
           <TabsList className="grid w-full grid-cols-2">
-            <TabsTrigger value="video" className="text-[11px]">
+            <TabsTrigger value="video" className="h-6 py-0 text-[11px] leading-none">
               {t("videoModelsGroup")}
             </TabsTrigger>
-            <TabsTrigger value="image" className="text-[11px]">
+            <TabsTrigger value="image" className="h-6 py-0 text-[11px] leading-none">
               {t("imageModelsGroup")}
             </TabsTrigger>
           </TabsList>
@@ -365,9 +365,9 @@ export function CompilerPanel({
                 aria-pressed={active}
                 data-model-id={model.id}
                 onClick={() => onTargetModelChange(model.id)}
-                className="justify-start truncate px-2 text-left text-[11px]"
+                className="min-w-0 justify-start text-left"
               >
-                <span className="truncate">
+                <span className="truncate py-0.5">
                   {getModelDisplayLabel(model, locale, effectiveModelVersions)}
                 </span>
               </Button>
@@ -394,7 +394,7 @@ export function CompilerPanel({
                     data-testid={`compiler-version-opt-${ver}`}
                     aria-pressed={isVerActive}
                     onClick={() => onModelVersionChange(ver)}
-                    className="zsx-mono h-6 px-2 text-[11px]"
+                    className="zsx-mono"
                   >
                     v{ver}
                   </Button>

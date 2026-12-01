@@ -529,6 +529,7 @@ describe("@zsx/ui components", () => {
     const link = screen.getByRole("link", { name: "Docs" });
     expect(link.tagName).toBe("A");
     expect(link.className).toContain("h-6");
+    expect(link.className).toContain("leading-none");
 
     const input = screen.getByLabelText("Search elements") as HTMLInputElement;
     expect(input.disabled).toBe(true);
