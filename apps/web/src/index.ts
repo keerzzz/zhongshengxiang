@@ -65,10 +65,15 @@ export {
   type SettingsViewProps,
 } from "./components/SettingsView.js";
 export {
+  AiRefineDrawer,
+  type AiRefineDrawerProps,
+} from "./components/AiRefineDrawer.js";
+export {
   SelectionDock,
   type SelectionDockProps,
 } from "./components/SelectionDock.js";
 export {
+  DEFAULT_AI_REFINE_SETTINGS,
   DEFAULT_USER_SETTINGS,
   MODEL_VERSIONS_BY_MODEL,
   MULTI_VERSION_MODELS,
@@ -78,8 +83,24 @@ export {
   readUserSettings,
   resolveModelVersion,
   saveUserSettings,
+  type AiRefineMode,
+  type AiRefineSettings,
   type UserSettings,
 } from "./utils/user-settings.js";
+export {
+  auditRefinedPrompt,
+  buildDirectorRefineMessages,
+  parseOpenAiSseLines,
+  streamPromptRefine,
+  stripLeakedD4Tokens,
+  type AiRefinePreset,
+  type DirectorRefineContext,
+  type DirectorRefineMessages,
+  type RefinedPromptAuditIssue,
+  type RefinedPromptAuditResult,
+  type SseParseResult,
+  type StreamRefineCallbacks,
+} from "./utils/ai-refine-client.js";
 export {
   EMPTY_ASSET_SELECTION_STATE,
   applyAssetAction,

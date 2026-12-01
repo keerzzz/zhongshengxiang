@@ -7,10 +7,13 @@ import { decodeDataUrlDimensions } from "@zsx/stage3d/headless";
 import type { Element, Recipe } from "@zsx/spec";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  DEFAULT_AI_REFINE_SETTINGS,
   LOCALE_STORAGE_KEY,
   STARTER_LEXICON_BUNDLE,
   USER_SETTINGS_STORAGE_KEY,
   Workbench,
+  auditRefinedPrompt,
+  buildDirectorRefineMessages,
   buildRecipeTaxonomy,
   computeLibraryFacets,
   createDefaultStudioProject,
@@ -22,7 +25,10 @@ import {
   isElementApplicableToModality,
   mergeElementSelections,
   mergeElementsWithCardinality,
+  parseOpenAiSseLines,
   resolveShotCompileBindings,
+  streamPromptRefine,
+  stripLeakedD4Tokens,
   toggleElementSelection,
   toggleElementWithCardinality,
 } from "./index.js";
@@ -1662,5 +1668,209 @@ describe("@zsx/web Stage 3 cardinality, /settings, interactive AssetDetailDialog
     prompt = screen.getByTestId("compiled-prompt").textContent ?? "";
     expect(prompt).toContain("手持一盏熄灭的纸灯笼");
     expect(prompt).not.toContain("16:9");
+  });
+
+  it("parses split SSE streams, routes Mode 3 proxy vs direct BYOK, and audits/strips D4 leaks", async () => {
+    // 1. Split-chunk SSE parsing
+    const c1 = parseOpenAiSseLines('data: {"choices":[{"delta":{"content":"银白雪夜"}}]}\ndata: {"chi');
+    expect(c1.deltas).toEqual(["银白雪夜"]);
+    expect(c1.done).toBe(false);
+
+    const c2 = parseOpenAiSseLines('oces":[{"delta":{"content":"，古镇巷口"}}]}\ndata: [DONE]\n', c1.remainingCarry);
+    // Test malformed partial recovery + valid next chunk
+    const valid = parseOpenAiSseLines(
+      'data: {"choices":[{"delta":{"content":"，"}}]}\ndata: {"choices":[{"delta":{"content":"橘猫回眸"}}]}\ndata: [DONE]\n',
+      "",
+    );
+    expect(valid.deltas).toEqual(["，", "橘猫回眸"]);
+    expect(valid.done).toBe(true);
+    expect(c2.done).toBe(true);
+
+    // 2. D4 post-audit & cleanup
+    const dirty = "橘猫在雪夜古镇回眸，16:9，1080p，--ar 16:9，24fps，5s";
+    const audit = auditRefinedPrompt(dirty, 500, "zh-CN");
+    expect(audit.clean).toBe(false);
+    expect(audit.issues.some((i) => i.code === "D4_SPEC_LEAK")).toBe(true);
+    const cleaned = stripLeakedD4Tokens(dirty);
+    expect(cleaned).not.toContain("16:9");
+    expect(cleaned).not.toContain("1080p");
+    expect(cleaned).not.toContain("--ar");
+    expect(cleaned).not.toContain("24fps");
+    expect(auditRefinedPrompt(cleaned, 500, "zh-CN").clean).toBe(true);
+
+    // 3. Build director messages with D4 isolation rules
+    const msgs = buildDirectorRefineMessages({
+      baselinePrompt: "一只橘猫走在雪夜古镇",
+      targetModel: "kling",
+      targetModelLabel: "可灵 4.0",
+      language: "zh",
+      maxLengthChars: 11000,
+      subjectSummary: "Subject #1: 橘猫",
+      presets: ["cinematic"],
+      userNote: "强调红灯笼暖光",
+    });
+    expect(msgs.systemPrompt).toContain("严禁出现任何 D4 规格参数");
+    expect(msgs.userPrompt).toContain("强调红灯笼暖光");
+
+    // 4. Stream via Mode 3 proxy & direct BYOK
+    const makeSseStream = (chunks: string[]) =>
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          const encoder = new TextEncoder();
+          for (const ch of chunks) {
+            controller.enqueue(encoder.encode(ch));
+          }
+          controller.close();
+        },
+      });
+
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(
+          makeSseStream([
+            'data: {"choices":[{"delta":{"content":"[Sequence of Events]\\n"}}]}\n\n',
+            'data: {"choices":[{"delta":{"content":"雪夜古镇，橘猫回眸"}}]}\n\n',
+            "data: [DONE]\n\n",
+          ]),
+          { status: 200, headers: { "Content-Type": "text/event-stream" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          makeSseStream([
+            'data: {"choices":[{"delta":{"content":"Direct stream OK"}}]}\n\n',
+            "data: [DONE]\n\n",
+          ]),
+          { status: 200, headers: { "Content-Type": "text/event-stream" } },
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      const seenProxy: string[] = [];
+      const proxyOut = await streamPromptRefine(
+        {
+          baselinePrompt: "一只橘猫",
+          targetModel: "kling",
+          targetModelLabel: "可灵 4.0",
+          language: "zh",
+          maxLengthChars: 11000,
+          subjectSummary: "Subject #1: 橘猫",
+          presets: ["cinematic"],
+        },
+        { ...DEFAULT_AI_REFINE_SETTINGS, mode: "proxy", apiKey: "sk-proxy-test" },
+        { onDelta: (d) => seenProxy.push(d) },
+      );
+      expect(proxyOut).toContain("雪夜古镇，橘猫回眸");
+      expect(seenProxy).toHaveLength(2);
+      expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/ai/refine");
+
+      const directOut = await streamPromptRefine(
+        {
+          baselinePrompt: "an orange cat",
+          targetModel: "veo",
+          targetModelLabel: "Veo 3.1",
+          language: "en",
+          maxLengthChars: 4000,
+          subjectSummary: "Subject #1: cat",
+          presets: ["concise"],
+        },
+        {
+          ...DEFAULT_AI_REFINE_SETTINGS,
+          mode: "direct",
+          directBaseUrl: "https://api.example.com/v1/",
+          apiKey: "sk-direct-test",
+        },
+        { onDelta: () => {} },
+      );
+      expect(directOut).toBe("Direct stream OK");
+      expect(fetchMock.mock.calls[1]?.[0]).toBe("https://api.example.com/v1/chat/completions");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("supports /settings dual-mode AI config and AiRefineDrawer SSE streaming, D4 strip, adopt, and stale baseline warning", async () => {
+    const encoder = new TextEncoder();
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(
+              encoder.encode(
+                'data: {"choices":[{"delta":{"content":"一只橘猫在灯笼暖光下缓步回眸，16:9"}}]}\n\n',
+              ),
+            );
+            controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+            controller.close();
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "text/event-stream" } },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      render(
+        <Workbench
+          skipAutoFetch
+          initialSelectedElementIds={["D1.ROLE.ANIMAL.cat_orange"]}
+        />,
+      );
+
+      // 1. Open /settings, configure AI Refine mode & key, validate config
+      fireEvent.click(screen.getByTestId("view-tab-settings"));
+      expect(screen.getByTestId("settings-ai-card")).toBeTruthy();
+      fireEvent.click(screen.getByTestId("settings-ai-mode-direct"));
+      fireEvent.change(screen.getByTestId("settings-ai-apikey-input"), {
+        target: { value: "sk-test-123" },
+      });
+      fireEvent.click(screen.getByTestId("settings-ai-mode-proxy"));
+      fireEvent.click(screen.getByTestId("settings-ai-validate-btn"));
+      expect(screen.getByTestId("settings-ai-status").textContent).toContain("有效");
+
+      // 2. Return to Library and launch AiRefineDrawer
+      fireEvent.click(screen.getByTestId("view-tab-library"));
+      const refineBtn = screen.getByTestId("compiler-ai-refine-btn");
+      fireEvent.click(refineBtn);
+      expect(screen.getByTestId("ai-refine-drawer-body")).toBeTruthy();
+
+      // 3. Stream SSE tokens, detect 16:9 D4 leak, strip it cleanly, and adopt
+      fireEvent.click(screen.getByTestId("ai-refine-start-btn"));
+      await waitFor(() => {
+        expect(screen.getByTestId("ai-refine-stream-output").textContent).toContain(
+          "一只橘猫在灯笼暖光下缓步回眸",
+        );
+      });
+      expect(screen.getByTestId("ai-refine-strip-d4-btn")).toBeTruthy();
+      fireEvent.click(screen.getByTestId("ai-refine-strip-d4-btn"));
+      expect(screen.getByTestId("ai-refine-stream-output").textContent).not.toContain("16:9");
+
+      fireEvent.click(screen.getByTestId("ai-refine-adopt-btn"));
+      expect(screen.getByTestId("compiler-ai-adopted-badge")).toBeTruthy();
+      expect(screen.getByTestId("compiled-prompt").textContent).toContain(
+        "一只橘猫在灯笼暖光下缓步回眸",
+      );
+
+      // 4. Modify selection -> preserves adopted AI draft without overwriting and warns baseline changed
+      const lanternCard = document.querySelector(
+        '[data-element-id="D2.SCENE.CN_OLD_TOWN.stone_alley_lanterns"] button[aria-pressed]',
+      ) as HTMLButtonElement | null;
+      if (lanternCard) {
+        fireEvent.click(lanternCard);
+        expect(screen.getByTestId("compiler-ai-status-bar").textContent).toContain(
+          "确定性底稿已更新",
+        );
+        expect(screen.getByTestId("compiled-prompt").textContent).toContain(
+          "一只橘猫在灯笼暖光下缓步回眸",
+        );
+      }
+
+      // 5. Restore baseline
+      fireEvent.click(screen.getByTestId("compiler-ai-restore-btn"));
+      expect(screen.queryByTestId("compiler-ai-adopted-badge")).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

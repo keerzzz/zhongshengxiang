@@ -1,4 +1,4 @@
-import type { CompileResult } from "@zsx/compiler";
+import { getModelAdapter, type CompileResult } from "@zsx/compiler";
 import type { LexiconRegistry } from "@zsx/lexicon";
 import type { InputMode, Recipe, Spec, TargetModelId } from "@zsx/spec";
 import {
@@ -22,16 +22,19 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@zsx/ui";
-import { Check, ChevronDown, Copy, Lock, ShieldCheck, Trash2, X } from "lucide-react";
+import { Check, ChevronDown, Copy, Lock, ShieldCheck, Sparkles, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { MODEL_CATALOG } from "../data/starter-lexicon.js";
 import type { Locale } from "../i18n.js";
 import { getElementAssetRole, type AssetSelectionState } from "../utils/selection-cardinality.js";
 import {
+  DEFAULT_AI_REFINE_SETTINGS,
   MODEL_VERSIONS_BY_MODEL,
   getModelDisplayLabel,
+  type AiRefineSettings,
 } from "../utils/user-settings.js";
+import { AiRefineDrawer } from "./AiRefineDrawer.js";
 
 const ASPECT_RATIO_OPTIONS = ["16:9", "9:16", "1:1", "21:9", "4:3", "3:4", "adaptive"] as const;
 const INPUT_MODE_OPTIONS: readonly InputMode[] = [
@@ -65,6 +68,8 @@ export interface CompilerPanelProps {
   readonly onFocusDimension?: ((dim: "D1" | "D2" | "D3") => void) | undefined;
   readonly freeText?: string | undefined;
   readonly onFreeTextChange?: ((next: string) => void) | undefined;
+  readonly aiRefineSettings?: AiRefineSettings | undefined;
+  readonly onOpenAiSettings?: (() => void) | undefined;
   readonly onClearAll: () => void;
   readonly compileResult: CompileResult;
   readonly onResolveConflicts: (conflictingIds: readonly string[]) => void;
@@ -96,6 +101,8 @@ export function CompilerPanel({
   onFocusDimension,
   freeText,
   onFreeTextChange,
+  aiRefineSettings,
+  onOpenAiSettings,
   onClearAll,
   compileResult,
   onResolveConflicts,
@@ -104,6 +111,12 @@ export function CompilerPanel({
   const { t } = useTranslation();
   const [toastText, setToastText] = useState<string | null>(null);
   const [d4Open, setD4Open] = useState(false);
+  const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
+  const [adoptedRefine, setAdoptedRefine] = useState<{
+    readonly text: string;
+    readonly baselineSnapshot: string;
+  } | null>(null);
+  const [viewingBaseline, setViewingBaseline] = useState(false);
   const [modelTab, setModelTab] = useState<"video" | "image">(() => {
     const found = MODEL_CATALOG.find((m) => m.id === targetModel);
     return found?.group ?? "video";
@@ -238,6 +251,53 @@ export function CompilerPanel({
     }
     onResolveConflicts(Array.from(ids));
   };
+
+  useEffect(() => {
+    if (selectedElementIds.length === 0 && activeRecipes.length === 0 && !freeText?.trim()) {
+      setAdoptedRefine(null);
+      setViewingBaseline(false);
+    }
+  }, [activeRecipes.length, freeText, selectedElementIds.length]);
+
+  const effectiveAiSettings = aiRefineSettings ?? DEFAULT_AI_REFINE_SETTINGS;
+  const targetModelLabel = activeModelEntry
+    ? getModelDisplayLabel(activeModelEntry, locale, effectiveModelVersions)
+    : targetModel;
+  const adapterMeta = getModelAdapter(targetModel);
+  const refineLanguage: "zh" | "en" =
+    adapterMeta.preferredLanguage === "bilingual"
+      ? locale === "en-US"
+        ? "en"
+        : "zh"
+      : adapterMeta.preferredLanguage;
+
+  const subjectSummary = useMemo(() => {
+    const getName = (id: string) => {
+      const el = registry.getElement(id);
+      return el ? (locale === "en-US" ? el.name.en : el.name.zh) : id;
+    };
+    if (selectionState && selectionState.subjects.length > 0) {
+      return selectionState.subjects
+        .map((sub, idx) => {
+          const anchor = sub.anchorId ? getName(sub.anchorId) : t("subjectUnassignedAnchor");
+          const attrs = [
+            ...sub.traitIds,
+            ...sub.lookIds,
+            ...sub.actionIds,
+            ...sub.voiceIds,
+          ].map(getName);
+          return `Subject #${idx + 1}: ${anchor}${attrs.length > 0 ? ` [${attrs.join(", ")}]` : ""}`;
+        })
+        .join("\n");
+    }
+    return selectedElementIds.map(getName).join(", ");
+  }, [locale, registry, selectedElementIds, selectionState, t]);
+
+  const displayedPromptText =
+    adoptedRefine && !viewingBaseline ? adoptedRefine.text : compileResult.prompt;
+  const isAdoptedStale = Boolean(
+    adoptedRefine && adoptedRefine.baselineSnapshot !== compileResult.prompt,
+  );
 
   const hasSubjectAnchor = selectionState
     ? selectionState.subjects.some((s) => s.anchorId !== null)
@@ -841,20 +901,82 @@ export function CompilerPanel({
 
       {/* Compiled Prompt */}
       <section className="flex flex-col gap-1.5">
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="text-xs font-semibold text-[var(--zsx-text-primary)]">
-            {t("promptSectionTitle")}
-          </h3>
-          <Badge variant="success" className="rounded-full px-2 py-0.5 text-[10px]">
-            <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-            {t("zeroD4Verified")}
-          </Badge>
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
+          <div className="flex items-center gap-1.5">
+            <h3 className="text-xs font-semibold text-[var(--zsx-text-primary)]">
+              {t("promptSectionTitle")}
+            </h3>
+            {adoptedRefine && !viewingBaseline && (
+              <Badge
+                variant="accent"
+                data-testid="compiler-ai-adopted-badge"
+                className="rounded-full px-2 py-0.5 text-[10px]"
+              >
+                {t("aiRefineAdoptedBadge")}
+              </Badge>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Badge variant="success" className="rounded-full px-2 py-0.5 text-[10px]">
+              <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+              {t("zeroD4Verified")}
+            </Badge>
+            <Button
+              variant="outline"
+              size="xs"
+              data-testid="compiler-ai-refine-btn"
+              disabled={isBlocked || !compileResult.prompt}
+              onClick={() => setAiDrawerOpen(true)}
+            >
+              <Sparkles className="h-3 w-3 text-[var(--zsx-accent)]" aria-hidden="true" />
+              <span>{t("aiRefineBtn")}</span>
+            </Button>
+          </div>
         </div>
+
+        {adoptedRefine && (
+          <div
+            data-testid="compiler-ai-status-bar"
+            className="flex flex-wrap items-center justify-between gap-1.5 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-2 py-1 text-[11px]"
+          >
+            <span
+              className={
+                isAdoptedStale
+                  ? "text-[var(--zsx-warning)]"
+                  : "text-[var(--zsx-text-secondary)]"
+              }
+            >
+              {isAdoptedStale ? t("aiRefineBaselineChangedBanner") : t("aiRefineAdoptedBadge")}
+            </span>
+            <div className="flex items-center gap-1">
+              <Button
+                variant="ghost"
+                size="xs"
+                data-testid="compiler-ai-toggle-view-btn"
+                onClick={() => setViewingBaseline((v) => !v)}
+              >
+                {viewingBaseline ? t("aiRefineSwitchToRefined") : t("aiRefineViewBaseline")}
+              </Button>
+              <Button
+                variant="ghost"
+                size="xs"
+                data-testid="compiler-ai-restore-btn"
+                onClick={() => {
+                  setAdoptedRefine(null);
+                  setViewingBaseline(false);
+                }}
+              >
+                {t("aiRefineRestoreBtn")}
+              </Button>
+            </div>
+          </div>
+        )}
+
         <pre
           data-testid="compiled-prompt"
           className="zsx-scroll max-h-40 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-canvas)] p-2.5 text-xs leading-relaxed text-[var(--zsx-text-primary)]"
         >
-          {compileResult.prompt || (isBlocked ? "—" : "")}
+          {displayedPromptText || (isBlocked ? "—" : "")}
         </pre>
       </section>
 
@@ -890,8 +1012,8 @@ export function CompilerPanel({
             variant="default"
             size="sm"
             data-testid="copy-prompt-btn"
-            disabled={isBlocked || !compileResult.prompt}
-            onClick={() => void handleCopy(t("copyTargetPrompt"), compileResult.prompt)}
+            disabled={isBlocked || !displayedPromptText}
+            onClick={() => void handleCopy(t("copyTargetPrompt"), displayedPromptText)}
             className="font-semibold"
           >
             <Copy className="h-3.5 w-3.5" aria-hidden="true" />
@@ -947,6 +1069,27 @@ export function CompilerPanel({
           </div>
         )}
       </div>
+
+      <AiRefineDrawer
+        open={aiDrawerOpen}
+        locale={locale}
+        baselinePrompt={compileResult.prompt}
+        targetModel={targetModel}
+        targetModelLabel={targetModelLabel}
+        language={refineLanguage}
+        maxLengthChars={adapterMeta.maxLengthChars}
+        subjectSummary={subjectSummary}
+        aiSettings={effectiveAiSettings}
+        onClose={() => setAiDrawerOpen(false)}
+        onOpenSettings={onOpenAiSettings}
+        onAdopt={(refinedPrompt) => {
+          setAdoptedRefine({
+            text: refinedPrompt,
+            baselineSnapshot: compileResult.prompt,
+          });
+          setViewingBaseline(false);
+        }}
+      />
     </div>
   );
 }

@@ -1166,6 +1166,10 @@ function WorkbenchInner({
                 onFocusDimension={(dim) => handleSelectScope(dim)}
                 freeText={freeText}
                 onFreeTextChange={setFreeText}
+                aiRefineSettings={userSettings.aiRefine}
+                onOpenAiSettings={() =>
+                  switchRoute({ view: "settings", stageMode: studioStageMode })
+                }
                 onClearAll={() => {
                   setSelectionState(EMPTY_ASSET_SELECTION_STATE);
                   setActiveRecipeIds([]);

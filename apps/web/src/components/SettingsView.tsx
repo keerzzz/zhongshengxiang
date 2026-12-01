@@ -3,6 +3,7 @@ import type { TargetModelId } from "@zsx/spec";
 import {
   Badge,
   Button,
+  Input,
   Select,
   SelectContent,
   SelectItem,
@@ -17,11 +18,14 @@ import {
 import {
   CheckCircle2,
   Cpu,
+  Eye,
+  EyeOff,
   FileUp,
   Languages,
   Package,
   RefreshCw,
   SlidersHorizontal,
+  Sparkles,
   X,
 } from "lucide-react";
 import { useState } from "react";
@@ -29,10 +33,12 @@ import { useTranslation } from "react-i18next";
 import { MODEL_CATALOG, type LexiconSourceKind } from "../data/starter-lexicon.js";
 import type { Locale } from "../i18n.js";
 import {
+  DEFAULT_AI_REFINE_SETTINGS,
   getModelDisplayLabel,
   getSupportedVersions,
   MULTI_VERSION_MODELS,
   resolveModelVersion,
+  type AiRefineSettings,
   type UserSettings,
 } from "../utils/user-settings.js";
 
@@ -68,6 +74,51 @@ export function SettingsView({
   const { t } = useTranslation();
   const [updateCheckMessage, setUpdateCheckMessage] = useState<string | null>(null);
   const [updateCheckOk, setUpdateCheckOk] = useState(true);
+  const [showApiKey, setShowApiKey] = useState(false);
+  const [aiStatusMessage, setAiStatusMessage] = useState<string | null>(null);
+  const [aiStatusOk, setAiStatusOk] = useState(true);
+
+  const updateAiRefine = (patch: Partial<AiRefineSettings>) => {
+    setAiStatusMessage(null);
+    onUserSettingsChange({
+      ...userSettings,
+      aiRefine: {
+        ...userSettings.aiRefine,
+        ...patch,
+      },
+    });
+  };
+
+  const handleValidateAiConfig = () => {
+    const ai = userSettings.aiRefine;
+    const isDirect = ai.mode === "direct";
+    const endpoint = isDirect ? ai.directBaseUrl.trim() : ai.proxyEndpoint.trim();
+    const hasValidProxy =
+      endpoint.startsWith("/") || /^https?:\/\/.+/i.test(endpoint);
+    const hasValidDirect = /^https?:\/\/.+/i.test(endpoint);
+
+    if (isDirect && !hasValidDirect) {
+      setAiStatusOk(false);
+      setAiStatusMessage(t("settingsAiValidInvalidEndpoint"));
+      return;
+    }
+    if (!isDirect && !hasValidProxy) {
+      setAiStatusOk(false);
+      setAiStatusMessage(t("settingsAiValidInvalidEndpoint"));
+      return;
+    }
+    if (!isDirect && !ai.apiKey.trim()) {
+      setAiStatusOk(true);
+      setAiStatusMessage(t("settingsAiValidProxyNoKey"));
+      return;
+    }
+    setAiStatusOk(true);
+    setAiStatusMessage(
+      t("settingsAiValidReady", {
+        mode: isDirect ? t("settingsAiModeDirect") : t("settingsAiModeProxy"),
+      }),
+    );
+  };
 
   const sourceLabel =
     lexiconSource === "local"
@@ -411,6 +462,182 @@ export function SettingsView({
                 </div>
               )}
             </div>
+          </section>
+
+          {/* Card 5: AI Director Refine (Dual-Mode SSE) */}
+          <section
+            data-testid="settings-ai-card"
+            className="flex flex-col justify-between gap-4 rounded-xl border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-4 md:col-span-2"
+          >
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center gap-2 text-sm font-semibold text-[var(--zsx-text-primary)]">
+                <Sparkles className="h-4 w-4 text-[var(--zsx-accent)]" aria-hidden="true" />
+                <h3>{t("settingsAiTitle")}</h3>
+              </div>
+              <p className="text-xs leading-relaxed text-[var(--zsx-text-secondary)]">
+                {t("settingsAiDesc")}
+              </p>
+            </div>
+
+            <div className="grid gap-3 md:grid-cols-2">
+              <div className="flex flex-col gap-1.5">
+                <span className="text-xs font-medium text-[var(--zsx-text-primary)]">
+                  {t("settingsAiModeLabel")}
+                </span>
+                <div className="inline-flex w-full items-center gap-1 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-muted)] p-0.5">
+                  <Button
+                    variant={userSettings.aiRefine.mode === "proxy" ? "default" : "ghost"}
+                    size="xs"
+                    data-testid="settings-ai-mode-proxy"
+                    aria-pressed={userSettings.aiRefine.mode === "proxy"}
+                    onClick={() => updateAiRefine({ mode: "proxy" })}
+                    className="flex-1"
+                  >
+                    {t("settingsAiModeProxy")}
+                  </Button>
+                  <Button
+                    variant={userSettings.aiRefine.mode === "direct" ? "default" : "ghost"}
+                    size="xs"
+                    data-testid="settings-ai-mode-direct"
+                    aria-pressed={userSettings.aiRefine.mode === "direct"}
+                    onClick={() => updateAiRefine({ mode: "direct" })}
+                    className="flex-1"
+                  >
+                    {t("settingsAiModeDirect")}
+                  </Button>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label
+                  htmlFor="zsx-settings-ai-model"
+                  className="text-xs font-medium text-[var(--zsx-text-primary)]"
+                >
+                  {t("settingsAiModelLabel")}
+                </label>
+                <Input
+                  id="zsx-settings-ai-model"
+                  data-testid="settings-ai-model-input"
+                  value={userSettings.aiRefine.model}
+                  onChange={(e) => updateAiRefine({ model: e.target.value })}
+                  className="zsx-mono h-8 text-xs"
+                />
+              </div>
+
+              {userSettings.aiRefine.mode === "proxy" && (
+                <div className="flex flex-col gap-1.5">
+                  <label
+                    htmlFor="zsx-settings-ai-proxy"
+                    className="text-xs font-medium text-[var(--zsx-text-primary)]"
+                  >
+                    {t("settingsAiProxyEndpointLabel")}
+                  </label>
+                  <Input
+                    id="zsx-settings-ai-proxy"
+                    data-testid="settings-ai-proxy-input"
+                    value={userSettings.aiRefine.proxyEndpoint}
+                    onChange={(e) => updateAiRefine({ proxyEndpoint: e.target.value })}
+                    className="zsx-mono h-8 text-xs"
+                  />
+                </div>
+              )}
+
+              <div className="flex flex-col gap-1.5">
+                <label
+                  htmlFor="zsx-settings-ai-baseurl"
+                  className="text-xs font-medium text-[var(--zsx-text-primary)]"
+                >
+                  {t("settingsAiDirectBaseUrlLabel")}
+                </label>
+                <Input
+                  id="zsx-settings-ai-baseurl"
+                  data-testid="settings-ai-baseurl-input"
+                  value={userSettings.aiRefine.directBaseUrl}
+                  onChange={(e) => updateAiRefine({ directBaseUrl: e.target.value })}
+                  className="zsx-mono h-8 text-xs"
+                />
+              </div>
+
+              <div
+                className={`flex flex-col gap-1.5 ${userSettings.aiRefine.mode === "proxy" ? "" : "md:col-span-2"}`}
+              >
+                <label
+                  htmlFor="zsx-settings-ai-apikey"
+                  className="text-xs font-medium text-[var(--zsx-text-primary)]"
+                >
+                  {t("settingsAiApiKeyLabel")}
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <Input
+                    id="zsx-settings-ai-apikey"
+                    data-testid="settings-ai-apikey-input"
+                    type={showApiKey ? "text" : "password"}
+                    value={userSettings.aiRefine.apiKey}
+                    onChange={(e) => updateAiRefine({ apiKey: e.target.value })}
+                    placeholder={t("settingsAiApiKeyPlaceholder")}
+                    className="zsx-mono h-8 flex-1 text-xs"
+                  />
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    onClick={() => setShowApiKey((v) => !v)}
+                    aria-label={showApiKey ? "Hide API key" : "Show API key"}
+                    className="h-8 w-8 shrink-0"
+                  >
+                    {showApiKey ? (
+                      <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                    ) : (
+                      <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                  </Button>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--zsx-border-subtle)] pt-3">
+              <p className="text-[11px] text-[var(--zsx-text-muted)]">
+                {t("settingsAiSecurityNote")}
+              </p>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  data-testid="settings-ai-reset-btn"
+                  onClick={() => {
+                    setAiStatusMessage(null);
+                    onUserSettingsChange({
+                      ...userSettings,
+                      aiRefine: DEFAULT_AI_REFINE_SETTINGS,
+                    });
+                  }}
+                >
+                  {t("settingsAiResetBtn")}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  data-testid="settings-ai-validate-btn"
+                  onClick={handleValidateAiConfig}
+                >
+                  {t("settingsAiValidateBtn")}
+                </Button>
+              </div>
+            </div>
+
+            {aiStatusMessage && (
+              <div
+                role="status"
+                data-testid="settings-ai-status"
+                className={`flex items-start gap-1.5 rounded-lg border px-2.5 py-2 text-xs ${
+                  aiStatusOk
+                    ? "border-[var(--zsx-support-native)] bg-[var(--zsx-bg-elevated)] text-[var(--zsx-support-native)]"
+                    : "border-[var(--zsx-warning)] bg-[var(--zsx-warning-soft)] text-[var(--zsx-warning)]"
+                }`}
+              >
+                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{aiStatusMessage}</span>
+              </div>
+            )}
           </section>
         </div>
       </div>

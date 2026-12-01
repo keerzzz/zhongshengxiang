@@ -19,16 +19,36 @@ export const MULTI_VERSION_MODELS: readonly TargetModelId[] = [
   "hailuo",
 ];
 
+export type AiRefineMode = "proxy" | "direct";
+
+export interface AiRefineSettings {
+  readonly mode: AiRefineMode;
+  readonly proxyEndpoint: string;
+  readonly directBaseUrl: string;
+  readonly model: string;
+  readonly apiKey: string;
+}
+
+export const DEFAULT_AI_REFINE_SETTINGS: AiRefineSettings = {
+  mode: "proxy",
+  proxyEndpoint: "/api/ai/refine",
+  directBaseUrl: "https://api.openai.com/v1",
+  model: "gpt-4o-mini",
+  apiKey: "",
+};
+
 export interface UserSettings {
   readonly showSemanticIds: boolean;
   readonly defaultModel: TargetModelId;
   readonly modelVersions: Partial<Record<TargetModelId, string>>;
+  readonly aiRefine: AiRefineSettings;
 }
 
 export const DEFAULT_USER_SETTINGS: UserSettings = {
   showSemanticIds: false,
   defaultModel: "kling",
   modelVersions: {},
+  aiRefine: DEFAULT_AI_REFINE_SETTINGS,
 };
 
 const VALID_MODEL_IDS = new Set<string>(MODEL_CATALOG.map((m) => m.id));
@@ -122,10 +142,33 @@ export function readUserSettings(): UserSettings {
       }
     }
 
+    const rawAiRefine = obj["aiRefine"];
+    let aiRefine: AiRefineSettings = DEFAULT_AI_REFINE_SETTINGS;
+    if (typeof rawAiRefine === "object" && rawAiRefine !== null && !Array.isArray(rawAiRefine)) {
+      const ar = rawAiRefine as Record<string, unknown>;
+      aiRefine = {
+        mode: ar["mode"] === "direct" ? "direct" : "proxy",
+        proxyEndpoint:
+          typeof ar["proxyEndpoint"] === "string" && ar["proxyEndpoint"].trim().length > 0
+            ? ar["proxyEndpoint"].trim()
+            : DEFAULT_AI_REFINE_SETTINGS.proxyEndpoint,
+        directBaseUrl:
+          typeof ar["directBaseUrl"] === "string" && ar["directBaseUrl"].trim().length > 0
+            ? ar["directBaseUrl"].trim()
+            : DEFAULT_AI_REFINE_SETTINGS.directBaseUrl,
+        model:
+          typeof ar["model"] === "string" && ar["model"].trim().length > 0
+            ? ar["model"].trim()
+            : DEFAULT_AI_REFINE_SETTINGS.model,
+        apiKey: typeof ar["apiKey"] === "string" ? ar["apiKey"] : "",
+      };
+    }
+
     return {
       showSemanticIds,
       defaultModel,
       modelVersions,
+      aiRefine,
     };
   } catch {
     return DEFAULT_USER_SETTINGS;
