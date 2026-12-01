@@ -31,7 +31,7 @@ const {
   validateLayerIsolation,
 } = await import(pathToFileURL(SPEC_DIST_ENTRY).href);
 
-const { createLexiconRegistry, isMetaAnnotationText } = await import(
+const { createLexiconRegistry, isMetaAnnotationText, CORE_META_POLLUTION_REGEX } = await import(
   pathToFileURL(LEXICON_DIST_ENTRY).href
 );
 
@@ -94,6 +94,15 @@ for (const item of bundle.elements ?? []) {
     const issue = res.error.issues[0];
     errors.push(
       `[SCHEMA_ELEMENT] "${id}" (${issue?.path?.join(".") ?? ""}): ${issue?.message ?? "invalid"}`,
+    );
+  }
+  if (
+    item?.lifecycle === "active" &&
+    typeof item?.prompt?.zh === "string" &&
+    CORE_META_POLLUTION_REGEX.test(item.prompt.zh)
+  ) {
+    errors.push(
+      `[POLLUTED_CORE_PROMPT] Element "${id}" prompt.zh contains meta/promotional note: ${JSON.stringify(item.prompt.zh)}`,
     );
   }
   for (const [model, ov] of Object.entries(item?.overrides ?? {})) {

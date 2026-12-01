@@ -928,6 +928,134 @@ export function resolveRecipeFallbackPrompt(
   return chosen.trim() || null;
 }
 
+const ZH_SUBJECT_CLASSIFIER_RE = /^(?:一位|一名|一个|一只|一条|一头|一对)\s*/u;
+const ZH_GENERIC_AGE_ANCHOR_RE = /^(一[位名个只条头])(.+?)的(?:年轻人|成年人|中年人|老人|人)$/u;
+const EN_SUBJECT_ARTICLE_RE = /^(?:a|an|the)\s+/i;
+
+function stripZhSecondaryTrait(raw: string): { readonly kind: "adj" | "noun"; readonly text: string } {
+  const noCls = raw.trim().replace(ZH_SUBJECT_CLASSIFIER_RE, "").trim();
+  if (noCls.endsWith("的人") && noCls.length > 2) {
+    return { kind: "adj", text: noCls.slice(0, -2).trim() };
+  }
+  return { kind: "noun", text: noCls };
+}
+
+function stripEnSecondaryTrait(raw: string): string {
+  const noArt = raw.trim().replace(EN_SUBJECT_ARTICLE_RE, "").trim();
+  if (/\s+person$/i.test(noArt)) {
+    return noArt.replace(/\s+person$/i, "").trim();
+  }
+  return noArt;
+}
+
+/**
+ * Fuses a subject anchor element and complementary role traits into a single natural phrase,
+ * stripping duplicate leading classifiers (`一位`/`一个`/`a`/`an`).
+ */
+export function composeSubjectIdentity(
+  anchor: Element | undefined,
+  traits: readonly Element[],
+  model: TargetModelId,
+  lang: PromptLanguage,
+  warnings: CompileWarning[],
+  msgLang: PromptLanguage = lang,
+): string {
+  const ordered = anchor ? [anchor, ...traits] : [...traits];
+  const phrases: string[] = [];
+  for (const el of ordered) {
+    const phrase = selectElementPhrase(el, model, lang, warnings, msgLang);
+    if (phrase && !phrases.includes(phrase)) {
+      phrases.push(phrase);
+    }
+  }
+  if (phrases.length === 0) {
+    return "";
+  }
+  if (phrases.length === 1) {
+    return phrases[0]!;
+  }
+
+  const primary = phrases[0]!;
+  const secondaries = phrases.slice(1);
+
+  if (lang === "zh") {
+    const adjMods: string[] = [];
+    const nounTraits: string[] = [];
+    for (const sec of secondaries) {
+      const parsed = stripZhSecondaryTrait(sec);
+      if (!parsed.text) continue;
+      if (parsed.kind === "adj") {
+        adjMods.push(parsed.text);
+      } else {
+        nounTraits.push(parsed.text);
+      }
+    }
+
+    const genericMatch = ZH_GENERIC_AGE_ANCHOR_RE.exec(primary);
+    if (genericMatch) {
+      const cls = genericMatch[1]!;
+      const coreMod = genericMatch[2]!;
+      const allMods = [coreMod, ...adjMods].filter((m) => m.length > 0);
+      if (nounTraits.length > 0) {
+        const primaryNoun = nounTraits[0]!;
+        const extraNouns = nounTraits.slice(1);
+        const modPrefix = allMods.length > 0 ? `${allMods.join("、")}的` : "";
+        const extraSuffix = extraNouns.length > 0 ? `（${extraNouns.join("、")}）` : "";
+        return `${cls}${modPrefix}${primaryNoun}${extraSuffix}`;
+      }
+      if (allMods.length > 0) {
+        return `${cls}${allMods.join("、")}的年轻人`;
+      }
+    }
+
+    const mergedSecondaries = [
+      ...adjMods.map((m) => `${m}的`),
+      ...nounTraits,
+    ].filter((s) => s.length > 0);
+    return mergedSecondaries.length > 0
+      ? `${primary}（${mergedSecondaries.join("，")}）`
+      : primary;
+  }
+
+  const cleanSecondaries = secondaries
+    .map(stripEnSecondaryTrait)
+    .filter((s) => s.length > 0);
+  return cleanSecondaries.length > 0
+    ? `${primary}, ${cleanSecondaries.join(", ")}`
+    : primary;
+}
+
+function resolveElementFromMap(
+  rawId: string,
+  byId: ReadonlyMap<string, Element>,
+): Element | undefined {
+  return byId.get(rawId);
+}
+
+function isHumanTraitMergeablePair(elements: readonly Element[]): boolean {
+  let hasAgeOrArchetype = false;
+  let hasTrait = false;
+  for (const el of elements) {
+    if (
+      el.id.startsWith("D1.ROLE.HUMAN.AGE.") ||
+      (el.id.startsWith("D1.ROLE.GROUP.") && !el.id.startsWith("D1.ROLE.GROUP.RELATION."))
+    ) {
+      hasAgeOrArchetype = true;
+    } else if (
+      el.id.startsWith("D1.ROLE.HUMAN.GENDER.") ||
+      el.id.startsWith("D1.ROLE.HUMAN.BODY.") ||
+      el.id.startsWith("D1.ROLE.HUMAN.ETHNIC.") ||
+      el.id.startsWith("D1.ROLE.HUMAN.JOB_") ||
+      el.id.startsWith("D1.ROLE.HUMAN.SUB_") ||
+      el.id.startsWith("D1.ROLE.HUMAN.HIST_") ||
+      el.id.startsWith("D1.ROLE.HUMAN.FAMILY.")
+    ) {
+      hasTrait = true;
+    }
+  }
+  return hasAgeOrArchetype && hasTrait;
+}
+
 export function collectNormalizedSlots(
   ctx: RoutedContext,
   lang: PromptLanguage,
@@ -991,7 +1119,155 @@ export function collectNormalizedSlots(
   let droppedAudio = false;
   let droppedCameraMove = false;
 
+  const elementById = new Map<string, Element>();
   for (const el of ctx.elements) {
+    elementById.set(el.id, el);
+    for (const alias of el.alias_ids ?? []) {
+      if (!elementById.has(alias)) {
+        elementById.set(alias, el);
+      }
+    }
+  }
+
+  const groupedIds = new Set<string>();
+  const recipeSubjectIdentities: string[] = [];
+
+  if (ctx.input.subjectGroups && ctx.input.subjectGroups.length > 0) {
+    interface ResolvedSubjectGroup {
+      readonly anchor?: Element | undefined;
+      readonly traits: Element[];
+      readonly looks: Element[];
+      readonly actions: Element[];
+      readonly voices: Element[];
+    }
+    const resolvedGroups: ResolvedSubjectGroup[] = [];
+
+    for (const group of ctx.input.subjectGroups) {
+      const anchor = group.anchorId ? resolveElementFromMap(group.anchorId, elementById) : undefined;
+      if (anchor) groupedIds.add(anchor.id);
+
+      const traits: Element[] = [];
+      for (const tid of group.traitIds ?? []) {
+        const el = resolveElementFromMap(tid, elementById);
+        if (el) {
+          groupedIds.add(el.id);
+          traits.push(el);
+        }
+      }
+
+      const looks: Element[] = [];
+      for (const lid of group.lookIds ?? []) {
+        const el = resolveElementFromMap(lid, elementById);
+        if (el) {
+          groupedIds.add(el.id);
+          looks.push(el);
+        }
+      }
+
+      const actions: Element[] = [];
+      for (const aid of group.actionIds ?? []) {
+        const el = resolveElementFromMap(aid, elementById);
+        if (el) {
+          groupedIds.add(el.id);
+          actions.push(el);
+        }
+      }
+
+      const voices: Element[] = [];
+      for (const vid of group.voiceIds ?? []) {
+        const el = resolveElementFromMap(vid, elementById);
+        if (el) {
+          groupedIds.add(el.id);
+          if (!options.supportsAudio) {
+            droppedAudio = true;
+          } else {
+            voices.push(el);
+          }
+        }
+      }
+
+      if (anchor || traits.length > 0 || looks.length > 0 || actions.length > 0 || voices.length > 0) {
+        resolvedGroups.push({ anchor, traits, looks, actions, voices });
+      }
+    }
+
+    if (resolvedGroups.length === 1) {
+      const only = resolvedGroups[0]!;
+      const identity = composeSubjectIdentity(
+        only.anchor,
+        only.traits,
+        ctx.model,
+        lang,
+        warnings,
+        msgLang,
+      );
+      if (identity) {
+        slots.subject.push(identity);
+        recipeSubjectIdentities.push(identity);
+      }
+      for (const el of only.looks) {
+        const phrase = selectElementPhrase(el, ctx.model, lang, warnings, msgLang);
+        if (phrase) slots.look.push(phrase);
+      }
+      for (const el of only.actions) {
+        const phrase = selectElementPhrase(el, ctx.model, lang, warnings, msgLang);
+        if (phrase) slots.action.push(phrase);
+      }
+      for (const el of only.voices) {
+        const phrase = selectElementPhrase(el, ctx.model, lang, warnings, msgLang);
+        if (phrase) slots.voice.push(phrase);
+      }
+    } else if (resolvedGroups.length >= 2) {
+      const groupSep = lang === "zh" ? "，" : ", ";
+      const clauseStrings: string[] = [];
+      for (let i = 0; i < resolvedGroups.length; i += 1) {
+        const g = resolvedGroups[i]!;
+        const identity = composeSubjectIdentity(
+          g.anchor,
+          g.traits,
+          ctx.model,
+          lang,
+          warnings,
+          msgLang,
+        );
+        if (identity) {
+          recipeSubjectIdentities.push(identity);
+        }
+        const lookPhrases = g.looks
+          .map((el) => selectElementPhrase(el, ctx.model, lang, warnings, msgLang))
+          .filter(Boolean);
+        const actionPhrases = g.actions
+          .map((el) => selectElementPhrase(el, ctx.model, lang, warnings, msgLang))
+          .filter(Boolean);
+        const voicePhrases = g.voices
+          .map((el) => selectElementPhrase(el, ctx.model, lang, warnings, msgLang))
+          .filter(Boolean);
+        const body = [
+          identity,
+          lookPhrases.join(groupSep),
+          actionPhrases.join(groupSep),
+          voicePhrases.join(groupSep),
+        ]
+          .filter((p) => p.length > 0)
+          .join(groupSep);
+        if (body) {
+          clauseStrings.push(
+            lang === "zh" ? `主体${i + 1}：${body}` : `Subject ${i + 1}: ${body}`,
+          );
+        }
+      }
+      if (clauseStrings.length > 0) {
+        slots.subject.push(clauseStrings.join(lang === "zh" ? "；" : "; "));
+      }
+    }
+  }
+
+  const ungroupedSubjectElements: Element[] = [];
+
+  for (const el of ctx.elements) {
+    if (groupedIds.has(el.id)) {
+      continue;
+    }
     const slotKey = classifyElementSlot(el);
     if (
       !options.supportsAudio &&
@@ -1006,13 +1282,48 @@ export function collectNormalizedSlots(
       continue;
     }
 
+    if (slotKey === "subject") {
+      ungroupedSubjectElements.push(el);
+      continue;
+    }
+
     const phrase = selectElementPhrase(el, ctx.model, lang, warnings, msgLang);
     if (phrase) {
       slots[slotKey].push(phrase);
     }
   }
 
-  const initialSubjects = [...slots.subject];
+  if (ungroupedSubjectElements.length > 0) {
+    if (
+      slots.subject.length === 0 &&
+      ungroupedSubjectElements.length >= 2 &&
+      isHumanTraitMergeablePair(ungroupedSubjectElements)
+    ) {
+      const mergedSubject = composeSubjectIdentity(
+        ungroupedSubjectElements[0],
+        ungroupedSubjectElements.slice(1),
+        ctx.model,
+        lang,
+        warnings,
+        msgLang,
+      );
+      if (mergedSubject) {
+        slots.subject.push(mergedSubject);
+        recipeSubjectIdentities.push(mergedSubject);
+      }
+    } else {
+      for (const el of ungroupedSubjectElements) {
+        const phrase = selectElementPhrase(el, ctx.model, lang, warnings, msgLang);
+        if (phrase) {
+          slots.subject.push(phrase);
+          recipeSubjectIdentities.push(phrase);
+        }
+      }
+    }
+  }
+
+  const initialSubjects =
+    recipeSubjectIdentities.length > 0 ? recipeSubjectIdentities : [...slots.subject];
   let consumedSubject = false;
   const recipeActionPrompts: string[] = [];
   for (const recipe of ctx.recipes) {
@@ -1057,7 +1368,7 @@ export function collectNormalizedSlots(
               : "the subject";
         expanded = expanded.replace(/\{subject\}/gi, subjectText);
       }
-      if (initialSubjects.length > 0) {
+      if (initialSubjects.length > 0 && recipeSubjectIdentities.length <= 1) {
         consumedSubject = true;
       }
     }

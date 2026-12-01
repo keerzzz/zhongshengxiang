@@ -303,6 +303,15 @@ export function expandRecipes(
   for (const rawId of input.elementIds) {
     resolveUserElementId(rawId);
   }
+  for (const group of input.subjectGroups ?? []) {
+    if (group.anchorId) {
+      resolveUserElementId(group.anchorId);
+    }
+    for (const tid of group.traitIds ?? []) resolveUserElementId(tid);
+    for (const lid of group.lookIds ?? []) resolveUserElementId(lid);
+    for (const aid of group.actionIds ?? []) resolveUserElementId(aid);
+    for (const vid of group.voiceIds ?? []) resolveUserElementId(vid);
+  }
   for (const rawId of collectOverrideElementIds(input)) {
     resolveUserElementId(rawId);
   }

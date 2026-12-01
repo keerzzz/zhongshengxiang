@@ -1052,7 +1052,9 @@ describe("@zsx/web Stage 3 cardinality, /settings, interactive AssetDetailDialog
     const bundleWithDeprecated: LexiconBundleInput = {
       ...STARTER_LEXICON_BUNDLE,
       elements: [
-        ...STARTER_LEXICON_BUNDLE.elements,
+        ...STARTER_LEXICON_BUNDLE.elements.filter(
+          (item) => item.id !== "D1.ROLE.HUMAN.AGE.young_adult",
+        ),
         {
           ...baseSnd,
           id: "SND.SYNTAX.veo_dialogue",
@@ -1072,11 +1074,11 @@ describe("@zsx/web Stage 3 cardinality, /settings, interactive AssetDetailDialog
     expect(document.querySelectorAll("[data-element-id]")).toHaveLength(0);
     fireEvent.change(searchInput, { target: { value: "" } });
 
-    // Multi-select D1.ROLE shows "+ 选用"; exclusive D3.SHOT.STD shows "单选" -> "替换"
+    // Subject anchor D1.ROLE shows "选择"; exclusive D3.SHOT.STD shows "单选" -> "替换"
     const catToggle = document.querySelector(
       '[data-element-id="D1.ROLE.ANIMAL.cat_orange"] button[aria-pressed]',
     ) as HTMLButtonElement;
-    expect(catToggle.textContent).toContain("+ 选用");
+    expect(catToggle.textContent).toContain("选择");
 
     const closeUpBtn = document.querySelector(
       '[data-element-id="D3.SHOT.STD.close_up"] button[aria-pressed]',
@@ -1519,5 +1521,146 @@ describe("@zsx/web Stage 3 cardinality, /settings, interactive AssetDetailDialog
     const previewBox = screen.getByTestId("detail-model-preview");
     expect(previewBox.textContent).toContain("画面中的主体身上突然涌出黑色油亮的黏液");
     expect(previewBox.textContent).not.toContain("{subject}");
+  });
+
+  it("supports anchor select/replace vs attachment insert, active-subject-bar switching, selected-assets-tree, and freeText", () => {
+    const customBundle: LexiconBundleInput = {
+      ...STARTER_LEXICON_BUNDLE,
+      elements: [
+        {
+          id: "D1.ROLE.HUMAN.AGE.young_adult",
+          layer: "element",
+          dimension: "D1",
+          field: "1.1_role",
+          path: ["人物", "角色", "人类", "年龄段"],
+          name: { zh: "青年(18-25岁)", en: "Young Adult (18-25)" },
+          prompt: { zh: "一位二十出头的年轻人", en: "a young adult in their early twenties" },
+          prompt_injection_allowed: true,
+          tier: "core",
+          lifecycle: "active",
+          version: "0.1.0",
+        },
+        {
+          id: "D1.ROLE.HUMAN.AGE.adult_30s",
+          layer: "element",
+          dimension: "D1",
+          field: "1.1_role",
+          path: ["人物", "角色", "人类", "年龄段"],
+          name: { zh: "壮年(30-40岁)", en: "Adult (30-40s)" },
+          prompt: { zh: "一位三十多岁的成年人", en: "an adult in their thirties" },
+          prompt_injection_allowed: true,
+          tier: "extended",
+          lifecycle: "active",
+          version: "0.1.0",
+        },
+        {
+          id: "D1.ROLE.HUMAN.GENDER.woman",
+          layer: "element",
+          dimension: "D1",
+          field: "1.1_role",
+          path: ["人物", "角色", "人类", "性别"],
+          name: { zh: "女性", en: "Woman" },
+          prompt: { zh: "一个女人", en: "a woman" },
+          prompt_injection_allowed: true,
+          tier: "core",
+          lifecycle: "active",
+          version: "0.1.0",
+        },
+        {
+          id: "D1.LOOK.ETHNIC_CN.hanfu",
+          layer: "element",
+          dimension: "D1",
+          field: "1.2_look",
+          path: ["人物", "服化道", "中华传统", "汉服"],
+          name: { zh: "汉服", en: "Hanfu" },
+          prompt: { zh: "穿着汉服", en: "wearing a traditional hanfu" },
+          prompt_injection_allowed: true,
+          tier: "extended",
+          lifecycle: "active",
+          version: "0.1.0",
+        },
+        ...STARTER_LEXICON_BUNDLE.elements.filter(
+          (item) => item.id !== "D1.ROLE.HUMAN.AGE.young_adult",
+        ),
+      ],
+    };
+
+    render(<Workbench skipAutoFetch initialBundle={customBundle} />);
+
+    // Verify category path, core highlight, and anchor/hybrid/attachment role badges
+    const youthCard = document.querySelector(
+      '[data-element-id="D1.ROLE.HUMAN.AGE.young_adult"]',
+    ) as HTMLElement;
+    expect(youthCard.querySelector('[data-category-label="true"]')?.textContent).toBeTruthy();
+    expect(youthCard.querySelector('[data-role-badge="anchor"]')?.textContent).toBe("主干");
+    expect(youthCard.querySelector('[data-tier-badge="core"]')?.textContent).toBe("★ 核心");
+
+    const womanCard = document.querySelector(
+      '[data-element-id="D1.ROLE.HUMAN.GENDER.woman"]',
+    ) as HTMLElement;
+    expect(womanCard.querySelector('[data-role-badge="hybrid"]')?.textContent).toBe("可主可附");
+
+    const hanfuCard = document.querySelector(
+      '[data-element-id="D1.LOOK.ETHNIC_CN.hanfu"]',
+    ) as HTMLElement;
+    expect(hanfuCard.querySelector('[data-role-badge="attachment"]')?.textContent).toBe("附件");
+
+    // 1. Select 青年(18-25岁) as Subject #1 anchor
+    const youthBtn = document.querySelector(
+      '[data-element-id="D1.ROLE.HUMAN.AGE.young_adult"] button[aria-pressed]',
+    ) as HTMLButtonElement;
+    fireEvent.click(youthBtn);
+    expect(screen.getByTestId("active-subject-bar")).toBeTruthy();
+    expect(screen.getByTestId("selected-assets-tree")).toBeTruthy();
+    expect(screen.getByTestId("subject-group-subject-1")).toBeTruthy();
+
+    // 2. 壮年(30-40岁) shows "替换" + "+ 新主体"; clicking primary replaces 青年 without stacking
+    const adultBtn = document.querySelector(
+      '[data-element-id="D1.ROLE.HUMAN.AGE.adult_30s"] button[aria-pressed]',
+    ) as HTMLButtonElement;
+    expect(adultBtn.textContent).toContain("替换");
+    expect(screen.getByTestId("new-subject-D1.ROLE.HUMAN.AGE.adult_30s")).toBeTruthy();
+    fireEvent.click(adultBtn);
+
+    let prompt = screen.getByTestId("compiled-prompt").textContent ?? "";
+    expect(prompt).toContain("一位三十多岁的成年人");
+    expect(prompt).not.toContain("一位二十出头的年轻人");
+
+    // 3. Switch back to 青年, then insert 女性 + 汉服 onto Subject #1 -> zero duplicate "一位"
+    fireEvent.click(
+      document.querySelector(
+        '[data-element-id="D1.ROLE.HUMAN.AGE.young_adult"] button[aria-pressed]',
+      ) as HTMLButtonElement,
+    );
+    const womanBtn = document.querySelector(
+      '[data-element-id="D1.ROLE.HUMAN.GENDER.woman"] button[aria-pressed]',
+    ) as HTMLButtonElement;
+    expect(womanBtn.textContent).toContain("插入");
+    fireEvent.click(womanBtn);
+
+    const hanfuBtn = document.querySelector(
+      '[data-element-id="D1.LOOK.ETHNIC_CN.hanfu"] button[aria-pressed]',
+    ) as HTMLButtonElement;
+    expect(hanfuBtn.textContent).toContain("插入");
+    fireEvent.click(hanfuBtn);
+
+    prompt = screen.getByTestId("compiled-prompt").textContent ?? "";
+    expect(prompt).toContain("一位二十出头的女人");
+    expect(prompt).toContain("穿着汉服");
+    expect(prompt).not.toMatch(/一位.*一位/);
+
+    // 4. Add 壮年 via "+ 新主体" -> creates Subject #2 and isolates prompts
+    fireEvent.click(screen.getByTestId("new-subject-D1.ROLE.HUMAN.AGE.adult_30s"));
+    expect(screen.getByTestId("subject-group-subject-2")).toBeTruthy();
+    prompt = screen.getByTestId("compiled-prompt").textContent ?? "";
+    expect(prompt).toContain("主体1：一位二十出头的女人，穿着汉服");
+    expect(prompt).toContain("主体2：一位三十多岁的成年人");
+
+    // 5. Enter freeText story supplement -> compiled live with zero D4 leakage
+    const freeInput = screen.getByTestId("compiler-freetext-input") as HTMLTextAreaElement;
+    fireEvent.change(freeInput, { target: { value: "手持一盏熄灭的纸灯笼" } });
+    prompt = screen.getByTestId("compiled-prompt").textContent ?? "";
+    expect(prompt).toContain("手持一盏熄灭的纸灯笼");
+    expect(prompt).not.toContain("16:9");
   });
 });

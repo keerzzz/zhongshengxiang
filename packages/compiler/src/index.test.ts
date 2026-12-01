@@ -9,9 +9,15 @@ import {
 } from "@zsx/lexicon";
 import type { Element, ModelProfile, Recipe, Spec, SpecItem } from "@zsx/spec";
 import {
+  EMPTY_ASSET_SELECTION_STATE,
+  applyAssetAction,
+  composeSubjectIdentity,
   createCompiler,
+  flattenSelectionStateToIds,
+  getElementAssetRole,
   getElementSelectionMode,
   getExclusiveSlotGroup,
+  hydrateSelectionStateFromIds,
   isElementApplicableToModality,
   listModelAdapters,
   mergeElementSelections,
@@ -1689,5 +1695,240 @@ describe("@zsx/compiler cardinality & modality applicability", () => {
     expect(mjWithCat.prompt.match(/an orange tabby cat/g)).toHaveLength(1);
     expect(mjWithCat.prompt).not.toContain("{subject}");
     expect(mjWithCat.prompt).not.toContain("9:16");
+  });
+
+  it("enforces anchor/attachment ontology, subject state machine, and subject phrase fusion across adapters", () => {
+    // 1. D1 slot exclusivity & core D1.ROLE.GROUP conflict with D1.ROLE.HUMAN.AGE
+    expect(getExclusiveSlotGroup("D1.ROLE.HUMAN.AGE.young_adult")).toBe("D1.ROLE.AGE");
+    expect(getExclusiveSlotGroup("D1.ROLE.HUMAN.AGE.adult_30s")).toBe("D1.ROLE.AGE");
+    expect(getExclusiveSlotGroup("D1.ROLE.GROUP.elderly_person_and_senior")).toBe("D1.ROLE.AGE");
+    expect(getExclusiveSlotGroup("D1.ROLE.GROUP.RELATION.couple")).toBeNull();
+    expect(getExclusiveSlotGroup("D1.ROLE.HUMAN.GENDER.woman")).toBe("D1.ROLE.GENDER");
+
+    const replacedAge = toggleElementSelection(
+      ["D1.ROLE.HUMAN.AGE.young_adult"],
+      "D1.ROLE.HUMAN.AGE.adult_30s",
+    );
+    expect(replacedAge.nextIds).toEqual(["D1.ROLE.HUMAN.AGE.adult_30s"]);
+    expect(replacedAge.replacedId).toBe("D1.ROLE.HUMAN.AGE.young_adult");
+
+    const replacedByCoreGroup = toggleElementSelection(
+      ["D1.ROLE.HUMAN.AGE.young_adult"],
+      "D1.ROLE.GROUP.elderly_person_and_senior",
+    );
+    expect(replacedByCoreGroup.nextIds).toEqual(["D1.ROLE.GROUP.elderly_person_and_senior"]);
+
+    // 2. Role ontology classification
+    expect(getElementAssetRole("D1.ROLE.HUMAN.AGE.young_adult")).toMatchObject({
+      role: "anchor",
+      scope: "subject",
+      isSubjectEntity: true,
+      isRoleTrait: false,
+    });
+    expect(getElementAssetRole("D1.ROLE.HUMAN.GENDER.woman")).toMatchObject({
+      role: "anchor",
+      scope: "subject",
+      isSubjectEntity: true,
+      isRoleTrait: true,
+    });
+    expect(getElementAssetRole("D1.LOOK.ETHNIC_CN.hanfu")).toMatchObject({
+      role: "attachment",
+      scope: "subject",
+    });
+    expect(getElementAssetRole("D2.SCENE.CN.old_town")).toMatchObject({
+      role: "anchor",
+      scope: "scene",
+    });
+    expect(getElementAssetRole("SND.AMB.snow")).toMatchObject({
+      role: "attachment",
+      scope: "scene",
+    });
+
+    // 3. State machine: placeholder on early attachment -> select anchor -> keep outfit when swapping anchor -> new_subject
+    const r1 = applyAssetAction(EMPTY_ASSET_SELECTION_STATE, "D1.LOOK.ETHNIC_CN.hanfu", "insert");
+    expect(r1.notice).toBe("missing_subject_placeholder");
+    expect(r1.nextState.subjects).toHaveLength(1);
+    expect(r1.nextState.subjects[0]?.anchorId).toBeNull();
+    expect(r1.nextState.subjects[0]?.lookIds).toEqual(["D1.LOOK.ETHNIC_CN.hanfu"]);
+
+    const r2 = applyAssetAction(r1.nextState, "D1.ROLE.HUMAN.AGE.young_adult", "select");
+    expect(r2.nextState.subjects[0]?.anchorId).toBe("D1.ROLE.HUMAN.AGE.young_adult");
+    expect(r2.nextState.subjects[0]?.lookIds).toEqual(["D1.LOOK.ETHNIC_CN.hanfu"]);
+
+    // Swap anchor ("换角留装")
+    const r3 = applyAssetAction(r2.nextState, "D1.ROLE.HUMAN.AGE.adult_30s", "select");
+    expect(r3.notice).toBe("replaced_slot");
+    expect(r3.nextState.subjects[0]?.anchorId).toBe("D1.ROLE.HUMAN.AGE.adult_30s");
+    expect(r3.nextState.subjects[0]?.lookIds).toEqual(["D1.LOOK.ETHNIC_CN.hanfu"]);
+
+    // Removing anchor keeps attachment on placeholder
+    const rRemoved = applyAssetAction(r3.nextState, "D1.ROLE.HUMAN.AGE.adult_30s", "remove");
+    expect(rRemoved.nextState.subjects[0]?.anchorId).toBeNull();
+    expect(rRemoved.nextState.subjects[0]?.lookIds).toEqual(["D1.LOOK.ETHNIC_CN.hanfu"]);
+
+    // Re-hydrate from flat IDs
+    const hydrated = hydrateSelectionStateFromIds([
+      "D1.ROLE.HUMAN.AGE.young_adult",
+      "D1.ROLE.HUMAN.GENDER.woman",
+      "D1.LOOK.ETHNIC_CN.hanfu",
+      "D1.ROLE.HUMAN.AGE.adult_30s",
+    ]);
+    expect(hydrated.subjects).toHaveLength(2);
+    expect(flattenSelectionStateToIds(hydrated)).toEqual([
+      "D1.ROLE.HUMAN.AGE.young_adult",
+      "D1.ROLE.HUMAN.GENDER.woman",
+      "D1.LOOK.ETHNIC_CN.hanfu",
+      "D1.ROLE.HUMAN.AGE.adult_30s",
+    ]);
+
+    // 4. Subject identity fusion & multi-subject isolation compilation
+    const rawFixture = JSON.parse(readFileSync(GOLDEN_FIXTURE_PATH, "utf8")) as {
+      elements: Element[];
+      specs: SpecItem[];
+      recipes: Recipe[];
+      models: ModelProfile[];
+    };
+
+    const roleRegistry = createLexiconRegistry({
+      elements: [
+        ...rawFixture.elements,
+        makeTestElement({
+          id: "D1.ROLE.HUMAN.AGE.adult_30s",
+          dimension: "D1",
+          field: "1.1_role",
+          name: { zh: "壮年(30-40岁)", en: "adult (30-40s)" },
+          prompt: { zh: "一位三十多岁的成年人", en: "an adult in their thirties" },
+        }),
+        makeTestElement({
+          id: "D1.ROLE.HUMAN.GENDER.woman",
+          dimension: "D1",
+          field: "1.1_role",
+          name: { zh: "女性", en: "woman" },
+          prompt: { zh: "一个女人", en: "a woman" },
+        }),
+        makeTestElement({
+          id: "D1.ROLE.HUMAN.BODY.slim",
+          dimension: "D1",
+          field: "1.1_role",
+          name: { zh: "纤瘦", en: "slim" },
+          prompt: { zh: "一位纤瘦的人", en: "a slim person" },
+        }),
+        makeTestElement({
+          id: "D1.ROLE.HUMAN.JOB_MED.doctor",
+          dimension: "D1",
+          field: "1.1_role",
+          name: { zh: "医生", en: "doctor" },
+          prompt: {
+            zh: "一位穿白大褂、戴听诊器的医生",
+            en: "a doctor in a white lab coat with a stethoscope",
+          },
+        }),
+        makeTestElement({
+          id: "D1.LOOK.ETHNIC_CN.hanfu",
+          dimension: "D1",
+          field: "1.2_look",
+          name: { zh: "汉服", en: "hanfu" },
+          prompt: { zh: "穿着汉服", en: "wearing a traditional hanfu" },
+        }),
+        makeTestElement({
+          id: "D1.LOOK.OUTFIT_STYLE.suit",
+          dimension: "D1",
+          field: "1.2_look",
+          name: { zh: "商务正装", en: "business suit" },
+          prompt: { zh: "穿着深色定制西装", en: "wearing a tailored dark suit" },
+        }),
+        makeTestElement({
+          id: "D1.ACT.EXPR.smile",
+          dimension: "D1",
+          field: "1.3_action",
+          name: { zh: "微笑", en: "smile" },
+          prompt: { zh: "嘴角轻轻上扬微笑", en: "smiling gently" },
+        }),
+        makeTestElement({
+          id: "D1.ACT.BODY.wave",
+          dimension: "D1",
+          field: "1.3_action",
+          name: { zh: "挥手打招呼", en: "wave hello" },
+          prompt: { zh: "抬手向镜头挥手致意", en: "waving toward the camera" },
+        }),
+      ],
+      specs: rawFixture.specs,
+      recipes: rawFixture.recipes,
+      models: rawFixture.models,
+    });
+
+    const roleCompiler = createCompiler(roleRegistry);
+
+    const fusedZh = composeSubjectIdentity(
+      roleRegistry.getElement("D1.ROLE.HUMAN.AGE.young_adult"),
+      [
+        roleRegistry.getElement("D1.ROLE.HUMAN.GENDER.woman")!,
+        roleRegistry.getElement("D1.ROLE.HUMAN.BODY.slim")!,
+        roleRegistry.getElement("D1.ROLE.HUMAN.JOB_MED.doctor")!,
+      ],
+      "kling",
+      "zh",
+      [],
+    );
+    expect(fusedZh).toBe("一位二十出头、纤瘦的女人（穿白大褂、戴听诊器的医生）");
+    expect(fusedZh.match(/一位/g)).toHaveLength(1);
+
+    const singleSubjectCompiled = roleCompiler.compile({
+      elementIds: [
+        "D1.ROLE.HUMAN.AGE.young_adult",
+        "D1.ROLE.HUMAN.GENDER.woman",
+        "D1.LOOK.ETHNIC_CN.hanfu",
+        "D1.ACT.EXPR.smile",
+      ],
+      subjectGroups: [
+        {
+          id: "subject-1",
+          anchorId: "D1.ROLE.HUMAN.AGE.young_adult",
+          traitIds: ["D1.ROLE.HUMAN.GENDER.woman"],
+          lookIds: ["D1.LOOK.ETHNIC_CN.hanfu"],
+          actionIds: ["D1.ACT.EXPR.smile"],
+        },
+      ],
+      specs: makeBaseSpec({ aspect_ratio: "16:9", duration_and_fps: { duration_sec: 5 } }),
+      targetModel: "kling",
+      language: "zh",
+    });
+    expect(singleSubjectCompiled.prompt).toContain("一位二十出头的女人");
+    expect(singleSubjectCompiled.prompt).toContain("穿着汉服");
+    expect(singleSubjectCompiled.prompt).toContain("嘴角轻轻上扬微笑");
+    expect(singleSubjectCompiled.prompt).not.toMatch(/一位.*一位/);
+    expect(singleSubjectCompiled.prompt).not.toContain("16:9");
+
+    const dualSubjectCompiled = roleCompiler.compile({
+      elementIds: [
+        "D1.ROLE.HUMAN.AGE.young_adult",
+        "D1.ROLE.HUMAN.GENDER.woman",
+        "D1.LOOK.ETHNIC_CN.hanfu",
+        "D1.ACT.EXPR.smile",
+        "D1.ROLE.HUMAN.AGE.adult_30s",
+        "D1.LOOK.OUTFIT_STYLE.suit",
+        "D1.ACT.BODY.wave",
+      ],
+      subjectGroups: [
+        {
+          id: "subject-1",
+          anchorId: "D1.ROLE.HUMAN.AGE.young_adult",
+          traitIds: ["D1.ROLE.HUMAN.GENDER.woman"],
+          lookIds: ["D1.LOOK.ETHNIC_CN.hanfu"],
+          actionIds: ["D1.ACT.EXPR.smile"],
+        },
+        {
+          id: "subject-2",
+          anchorId: "D1.ROLE.HUMAN.AGE.adult_30s",
+          lookIds: ["D1.LOOK.OUTFIT_STYLE.suit"],
+          actionIds: ["D1.ACT.BODY.wave"],
+        },
+      ],
+      specs: makeBaseSpec({ aspect_ratio: "16:9", duration_and_fps: { duration_sec: 5 } }),
+      targetModel: "kling",
+      language: "zh",
+    });
+    expect(dualSubjectCompiled.prompt).toContain("主体1：一位二十出头的女人，穿着汉服，嘴角轻轻上扬微笑");
+    expect(dualSubjectCompiled.prompt).toContain("主体2：一位三十多岁的成年人，穿着深色定制西装，抬手向镜头挥手致意");
   });
 });

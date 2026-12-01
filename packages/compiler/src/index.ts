@@ -12,13 +12,28 @@ import type {
 
 export * from "./types.js";
 export {
+  EMPTY_ASSET_SELECTION_STATE,
+  applyAssetAction,
+  flattenSelectionStateToIds,
+  getElementAssetRole,
   getElementSelectionMode,
   getExclusiveSlotGroup,
+  hydrateSelectionStateFromIds,
   isElementApplicableToModality,
+  isElementSelectedInActiveScope,
+  isElementSelectedInState,
   mergeElementSelections,
   toggleElementSelection,
+  type ApplyAssetActionResult,
+  type AssetActionKind,
+  type AssetActionNotice,
+  type AssetScope,
+  type AssetSelectionState,
+  type ElementAssetRole,
+  type ElementRoleDescriptor,
   type ElementSelectionMode,
   type SelectionToggleResult,
+  type SubjectGroupState,
 } from "./pipeline/cardinality.js";
 export { expandRecipes } from "./pipeline/expand-recipes.js";
 export { validateGuardrails } from "./pipeline/guardrails.js";
@@ -37,6 +52,7 @@ export {
   clampDurationDiscrete,
   clampDurationRange,
   collectNormalizedSlots,
+  composeSubjectIdentity,
   enforceLengthBudget,
   formatDialogueLine,
   formatReferences,

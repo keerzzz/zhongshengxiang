@@ -20,8 +20,18 @@ export type NegativeHandlingMode =
   | "positive_rewrite"
   | "cli_flag_no";
 
+export interface SubjectGroupInput {
+  readonly id: string;
+  readonly anchorId?: string | null;
+  readonly traitIds?: readonly string[];
+  readonly lookIds?: readonly string[];
+  readonly actionIds?: readonly string[];
+  readonly voiceIds?: readonly string[];
+}
+
 export interface CompileInput {
   readonly elementIds: string[];
+  readonly subjectGroups?: readonly SubjectGroupInput[];
   readonly recipeIds?: string[];
   readonly specs: Spec;
   readonly targetModel: TargetModelId | (string & {});

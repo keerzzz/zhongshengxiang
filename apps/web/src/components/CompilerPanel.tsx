@@ -27,6 +27,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { MODEL_CATALOG } from "../data/starter-lexicon.js";
 import type { Locale } from "../i18n.js";
+import { getElementAssetRole, type AssetSelectionState } from "../utils/selection-cardinality.js";
 import {
   MODEL_VERSIONS_BY_MODEL,
   getModelDisplayLabel,
@@ -54,11 +55,16 @@ export interface CompilerPanelProps {
   readonly onSpecsChange?: ((next: Spec) => void) | undefined;
   readonly lockedSlots?: Readonly<Record<string, unknown>> | undefined;
   readonly selectedElementIds: readonly string[];
-  readonly onRemoveElement: (id: string) => void;
+  readonly selectionState?: AssetSelectionState | undefined;
+  readonly onSelectActiveSubject?: ((subjectId: string) => void) | undefined;
+  readonly onRemoveElement: (id: string, subjectId?: string) => void;
   readonly activeRecipes: readonly Recipe[];
   readonly onRemoveRecipe: (id: string) => void;
   readonly onInspectElement?: ((id: string) => void) | undefined;
   readonly onInspectRecipe?: ((id: string) => void) | undefined;
+  readonly onFocusDimension?: ((dim: "D1" | "D2" | "D3") => void) | undefined;
+  readonly freeText?: string | undefined;
+  readonly onFreeTextChange?: ((next: string) => void) | undefined;
   readonly onClearAll: () => void;
   readonly compileResult: CompileResult;
   readonly onResolveConflicts: (conflictingIds: readonly string[]) => void;
@@ -80,11 +86,16 @@ export function CompilerPanel({
   onSpecsChange,
   lockedSlots,
   selectedElementIds,
+  selectionState,
+  onSelectActiveSubject,
   onRemoveElement,
   activeRecipes,
   onRemoveRecipe,
   onInspectElement,
   onInspectRecipe,
+  onFocusDimension,
+  freeText,
+  onFreeTextChange,
   onClearAll,
   compileResult,
   onResolveConflicts,
@@ -228,6 +239,63 @@ export function CompilerPanel({
     onResolveConflicts(Array.from(ids));
   };
 
+  const hasSubjectAnchor = selectionState
+    ? selectionState.subjects.some((s) => s.anchorId !== null)
+    : selectedElementIds.some((id) => id.startsWith("D1.ROLE."));
+  const hasSceneAnchor = selectedElementIds.some(
+    (id) => id.startsWith("D2.SCENE.") || id.startsWith("D2.ERA."),
+  );
+  const hasCameraAnchor = selectedElementIds.some((id) => id.startsWith("D3."));
+
+  const globalSceneIds = useMemo(
+    () =>
+      (selectionState?.globalElementIds ?? []).filter(
+        (id) => getElementAssetRole(id).scope === "scene",
+      ),
+    [selectionState?.globalElementIds],
+  );
+  const globalCameraIds = useMemo(
+    () =>
+      (selectionState?.globalElementIds ?? []).filter(
+        (id) => getElementAssetRole(id).scope === "camera",
+      ),
+    [selectionState?.globalElementIds],
+  );
+
+  const renderElementChip = (id: string, subjectId?: string) => {
+    const el = registry.getElement(id);
+    const elLabel = el ? (locale === "en-US" ? el.name.en : el.name.zh) : id;
+    return (
+      <span
+        key={subjectId ? `${subjectId}:${id}` : id}
+        className="inline-flex items-center gap-1 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-1.5 py-0.5 text-[11px] text-[var(--zsx-text-primary)]"
+      >
+        {el && <DimensionBadge dimension={el.dimension} />}
+        {onInspectElement && el ? (
+          <button
+            type="button"
+            data-inspect-element-id={id}
+            onClick={() => onInspectElement(id)}
+            className="max-w-[140px] truncate text-left hover:text-[var(--zsx-accent)] hover:underline focus-visible:outline-none focus-visible:underline"
+          >
+            {elLabel}
+          </button>
+        ) : (
+          <span className="max-w-[140px] truncate">{elLabel}</span>
+        )}
+        <button
+          type="button"
+          data-remove-element-id={id}
+          onClick={() => onRemoveElement(id, subjectId)}
+          aria-label={t("removeElementAria", { id })}
+          className="rounded p-0.5 text-[var(--zsx-text-secondary)] hover:bg-[var(--zsx-bg-muted)] hover:text-[var(--zsx-text-primary)]"
+        >
+          <X className="h-3 w-3" aria-hidden="true" />
+        </button>
+      </span>
+    );
+  };
+
   return (
     <div className="flex flex-col gap-3.5 p-3">
       {/* Header + clear */}
@@ -235,7 +303,7 @@ export function CompilerPanel({
         <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--zsx-text-secondary)]">
           {t("compilerTitle")}
         </h2>
-        {(selectedElementIds.length > 0 || activeRecipes.length > 0) && (
+        {(selectedElementIds.length > 0 || activeRecipes.length > 0 || Boolean(freeText?.trim())) && (
           <Button variant="ghost" size="xs" onClick={onClearAll} className="px-1.5">
             <Trash2 className="h-3 w-3" aria-hidden="true" />
             <span>{t("clearSelection")}</span>
@@ -243,7 +311,37 @@ export function CompilerPanel({
         )}
       </div>
 
-      {/* Selected Elements & Active Recipes Chips */}
+      {/* Skeleton Completeness Bar (soft guidance) */}
+      <div
+        data-testid="skeleton-status-bar"
+        className="flex flex-wrap items-center gap-1.5 text-[11px]"
+      >
+        {(
+          [
+            ["D1", hasSubjectAnchor, t("skeletonSubject")],
+            ["D2", hasSceneAnchor, t("skeletonScene")],
+            ["D3", hasCameraAnchor, t("skeletonCamera")],
+          ] as const
+        ).map(([dim, ready, label]) => (
+          <button
+            key={dim}
+            type="button"
+            data-skeleton-dim={dim}
+            data-skeleton-ready={ready ? "true" : "false"}
+            onClick={() => onFocusDimension?.(dim)}
+            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 leading-none transition-colors ${
+              ready
+                ? "border-[color-mix(in_srgb,var(--zsx-support-native)_40%,transparent)] bg-[color-mix(in_srgb,var(--zsx-support-native)_10%,transparent)] text-[var(--zsx-support-native)]"
+                : "border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] text-[var(--zsx-text-muted)] hover:border-[var(--zsx-border-strong)] hover:text-[var(--zsx-text-primary)]"
+            }`}
+          >
+            <span>{ready ? "✓" : "○"}</span>
+            <span>{label}</span>
+          </button>
+        ))}
+      </div>
+
+      {/* Selected Elements & Active Recipes Tree */}
       <div data-testid="compiler-selected-section" className="flex flex-col gap-2">
         {activeRecipes.length > 0 && (
           <div className="flex flex-col gap-1">
@@ -298,41 +396,79 @@ export function CompilerPanel({
             <p className="rounded-md border border-dashed border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-2.5 text-xs text-[var(--zsx-text-muted)]">
               {t("noSelectionHint")}
             </p>
-          ) : (
-            <div className="flex flex-wrap gap-1">
-              {selectedElementIds.map((id) => {
-                const el = registry.getElement(id);
-                const elLabel = el ? (locale === "en-US" ? el.name.en : el.name.zh) : id;
+          ) : selectionState ? (
+            <div data-testid="selected-assets-tree" className="flex flex-col gap-1.5">
+              {selectionState.subjects.map((sub, idx) => {
+                const isActiveSub =
+                  (selectionState.activeSubjectId ?? selectionState.subjects[0]?.id) === sub.id;
+                const attachmentIds = [
+                  ...sub.traitIds,
+                  ...sub.lookIds,
+                  ...sub.actionIds,
+                  ...sub.voiceIds,
+                ];
                 return (
-                  <span
-                    key={id}
-                    className="inline-flex items-center gap-1 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-1.5 py-0.5 text-[11px] text-[var(--zsx-text-primary)]"
+                  <div
+                    key={sub.id}
+                    data-testid={`subject-group-${sub.id}`}
+                    className={`flex flex-col gap-1.5 rounded-lg border p-2 transition-colors ${
+                      sub.anchorId === null
+                        ? "border-dashed border-[var(--zsx-warning)] bg-[var(--zsx-warning-soft)]"
+                        : isActiveSub
+                          ? "border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)]"
+                          : "border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)]"
+                    }`}
                   >
-                    {el && <DimensionBadge dimension={el.dimension} />}
-                    {onInspectElement && el ? (
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
                       <button
                         type="button"
-                        data-inspect-element-id={id}
-                        onClick={() => onInspectElement(id)}
-                        className="max-w-[140px] truncate text-left hover:text-[var(--zsx-accent)] hover:underline focus-visible:outline-none focus-visible:underline"
+                        onClick={() => onSelectActiveSubject?.(sub.id)}
+                        className="text-left text-[11px] font-semibold text-[var(--zsx-text-primary)] hover:text-[var(--zsx-accent)]"
                       >
-                        {elLabel}
+                        {t("subjectLabelIndex", { index: idx + 1 })}
                       </button>
-                    ) : (
-                      <span className="max-w-[140px] truncate">{elLabel}</span>
+                      {sub.anchorId ? (
+                        renderElementChip(sub.anchorId, sub.id)
+                      ) : (
+                        <span className="text-[11px] text-[var(--zsx-warning)]">
+                          {t("subjectPlaceholderDropHint", { count: attachmentIds.length })}
+                        </span>
+                      )}
+                    </div>
+                    {attachmentIds.length > 0 && (
+                      <div className="flex flex-wrap gap-1 border-l-2 border-[var(--zsx-border-strong)] pl-2">
+                        {attachmentIds.map((aid) => renderElementChip(aid, sub.id))}
+                      </div>
                     )}
-                    <button
-                      type="button"
-                      data-remove-element-id={id}
-                      onClick={() => onRemoveElement(id)}
-                      aria-label={t("removeElementAria", { id })}
-                      className="rounded p-0.5 text-[var(--zsx-text-secondary)] hover:bg-[var(--zsx-bg-muted)] hover:text-[var(--zsx-text-primary)]"
-                    >
-                      <X className="h-3 w-3" aria-hidden="true" />
-                    </button>
-                  </span>
+                  </div>
                 );
               })}
+
+              {globalSceneIds.length > 0 && (
+                <div className="flex flex-col gap-1 rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-2">
+                  <span className="text-[11px] font-medium text-[var(--zsx-text-secondary)]">
+                    {t("globalSceneGroupLabel")}
+                  </span>
+                  <div className="flex flex-wrap gap-1">
+                    {globalSceneIds.map((gid) => renderElementChip(gid))}
+                  </div>
+                </div>
+              )}
+
+              {globalCameraIds.length > 0 && (
+                <div className="flex flex-col gap-1 rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-2">
+                  <span className="text-[11px] font-medium text-[var(--zsx-text-secondary)]">
+                    {t("globalCameraGroupLabel")}
+                  </span>
+                  <div className="flex flex-wrap gap-1">
+                    {globalCameraIds.map((gid) => renderElementChip(gid))}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="flex flex-wrap gap-1">
+              {selectedElementIds.map((id) => renderElementChip(id))}
             </div>
           )}
         </div>
@@ -668,6 +804,39 @@ export function CompilerPanel({
             </div>
           ))}
         </div>
+      )}
+
+      {/* Story & Detail Supplement (freeText) */}
+      {onFreeTextChange && (
+        <section className="flex flex-col gap-1">
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor="zsx-compiler-freetext"
+              className="text-xs font-semibold text-[var(--zsx-text-primary)]"
+            >
+              {t("freeTextLabel")}
+            </label>
+            {Boolean(freeText && freeText.trim().length > 0) && (
+              <Button
+                variant="ghost"
+                size="xs"
+                data-testid="compiler-freetext-clear-btn"
+                onClick={() => onFreeTextChange("")}
+              >
+                {t("freeTextClear")}
+              </Button>
+            )}
+          </div>
+          <textarea
+            id="zsx-compiler-freetext"
+            data-testid="compiler-freetext-input"
+            rows={2}
+            value={freeText ?? ""}
+            onChange={(e) => onFreeTextChange(e.target.value)}
+            placeholder={t("freeTextPlaceholder")}
+            className="zsx-scroll w-full resize-y rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-canvas)] px-2.5 py-1.5 text-xs leading-relaxed text-[var(--zsx-text-primary)] placeholder:text-[var(--zsx-text-muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--zsx-accent)]"
+          />
+        </section>
       )}
 
       {/* Compiled Prompt */}

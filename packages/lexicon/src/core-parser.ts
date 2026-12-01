@@ -96,6 +96,44 @@ function cleanLabel(raw: string): string {
     .trim();
 }
 
+export const CORE_META_POLLUTION_REGEX =
+  /支持\s*(?:kling|veo|seedance|wan|hailuo|vidu|runway|luma|pika|pixverse|多语种|高准确)|适配\s*(?:veo|kling|seedance|wan)|适用于|适合(?:夜店|街头|都市|悬疑|二次元|宠物|美食|广告)|最具传播力|教程中|播客|口型同步|母语级|对白口音控制/i;
+
+const CORE_ATMOSPHERE_LOCATION_REGEX =
+  /滑雪场|写字楼|操场|片场|海滩|沙漠|山坡|茶坊|柏油路|古街石阶|林荫小径/u;
+
+function stripTrailingParen(text: string): string {
+  return text.replace(/[（(][^（）()]*[）)]$/g, "").trim();
+}
+
+/**
+ * Cleans `core` element Chinese prompt text when research-doc `examples` contain
+ * platform/marketing meta-notes or scenario-locked descriptions (`1.1_role` / `2.3_atmosphere`).
+ * Preserves the original `examples` field untouched for reference inspection.
+ */
+export function sanitizeCorePromptZh(
+  nameZh: string,
+  examples: string,
+  dimension: ElementDimension,
+  field: string,
+): string {
+  const cleanName = stripTrailingParen(nameZh) || nameZh.trim();
+  const cleanExamples = examples.trim();
+  if (!cleanExamples) {
+    return cleanName;
+  }
+  if (CORE_META_POLLUTION_REGEX.test(cleanExamples)) {
+    return cleanName;
+  }
+  if (dimension === "D1" && field === "1.1_role") {
+    return cleanName;
+  }
+  if (dimension === "D2" && field === "2.3_atmosphere" && CORE_ATMOSPHERE_LOCATION_REGEX.test(cleanExamples)) {
+    return cleanName;
+  }
+  return cleanExamples;
+}
+
 function matchFieldHeading(line: string): FieldHeadingMeta | undefined {
   if (line.includes("角色主体")) {
     return { dimension: "D1", field: "1.1_role", prefix: "D1.ROLE", l1Zh: "角色主体" };
@@ -382,7 +420,7 @@ function parseSection2Elements(
         path,
         name: { zh: nameZh, en: nameEn },
         prompt: {
-          zh: examples || nameZh,
+          zh: sanitizeCorePromptZh(nameZh, examples, currentMeta.dimension, currentMeta.field),
           en: nameEn,
         },
         examples: examples || nameZh,

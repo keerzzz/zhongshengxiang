@@ -60,9 +60,16 @@ import {
   createLocalProjectStore,
 } from "../store/local-project-store.js";
 import {
+  EMPTY_ASSET_SELECTION_STATE,
+  applyAssetAction,
+  flattenSelectionStateToIds,
+  getElementAssetRole,
+  hydrateSelectionStateFromIds,
   isElementApplicableToModality,
+  isElementSelectedInActiveScope,
   mergeElementsWithCardinality,
-  toggleElementWithCardinality,
+  type AssetActionKind,
+  type AssetSelectionState,
 } from "../utils/selection-cardinality.js";
 import { computeLibraryFacets, type LibraryScope } from "../utils/taxonomy.js";
 import {
@@ -250,9 +257,16 @@ function WorkbenchInner({
   const [targetModel, setTargetModel] = useState<TargetModelId>(
     () => initialTargetModel ?? readUserSettings().defaultModel,
   );
-  const [selectedElementIds, setSelectedElementIds] = useState<string[]>(() =>
-    initialSelectedElementIds ? [...initialSelectedElementIds] : [],
+  const [selectionState, setSelectionState] = useState<AssetSelectionState>(() =>
+    initialSelectedElementIds
+      ? hydrateSelectionStateFromIds(initialSelectedElementIds)
+      : EMPTY_ASSET_SELECTION_STATE,
   );
+  const selectedElementIds = useMemo(
+    () => flattenSelectionStateToIds(selectionState),
+    [selectionState],
+  );
+  const [freeText, setFreeText] = useState("");
   const [activeRecipeIds, setActiveRecipeIds] = useState<string[]>(() =>
     initialRecipeIds ? [...initialRecipeIds] : [],
   );
@@ -511,18 +525,31 @@ function WorkbenchInner({
     () =>
       compiler.compile({
         elementIds: selectedElementIds,
+        ...(selectionState.subjects.length > 0 ? { subjectGroups: selectionState.subjects } : {}),
         recipeIds: activeRecipeIds,
         specs,
         targetModel,
         ...(activeModelVersion ? { modelVersion: activeModelVersion } : {}),
+        ...(freeText.trim().length > 0
+          ? {
+              canonicalOverrides: {
+                freeText: {
+                  zh: freeText.trim(),
+                  en: freeText.trim(),
+                },
+              },
+            }
+          : {}),
         language: locale === "zh-CN" ? "zh" : "en",
       }),
     [
       activeModelVersion,
       activeRecipeIds,
       compiler,
+      freeText,
       locale,
       selectedElementIds,
+      selectionState.subjects,
       specs,
       targetModel,
     ],
@@ -575,29 +602,69 @@ function WorkbenchInner({
     setSearchText("");
   };
 
-  const toggleElement = (id: string) => {
-    setSelectedElementIds((prev) => {
-      const result = toggleElementWithCardinality(prev, id);
-      if (result.replacedId) {
-        const prevEl = registry.getElement(result.replacedId);
-        const nextEl = registry.getElement(id);
-        const prevName = prevEl
-          ? locale === "en-US"
-            ? prevEl.name.en
-            : prevEl.name.zh
-          : result.replacedId;
-        const nextName = nextEl
-          ? locale === "en-US"
-            ? nextEl.name.en
-            : nextEl.name.zh
-          : id;
-        setCardinalityNotice(
-          t("cardinalityReplacedToast", { previous: prevName, next: nextName }),
+  const handleAssetAction = useCallback(
+    (id: string, action: AssetActionKind, subjectId?: string) => {
+      setSelectionState((prev) => {
+        const result = applyAssetAction(prev, id, action, subjectId);
+        const activeIdx = Math.max(
+          0,
+          result.nextState.subjects.findIndex(
+            (s) => s.id === result.nextState.activeSubjectId,
+          ),
         );
+        const targetLabel = t("subjectLabelIndex", { index: activeIdx + 1 });
+
+        if (result.notice === "replaced_slot" && result.replacedId) {
+          const prevEl = registry.getElement(result.replacedId);
+          const nextEl = registry.getElement(id);
+          const prevName = prevEl
+            ? locale === "en-US"
+              ? prevEl.name.en
+              : prevEl.name.zh
+            : result.replacedId;
+          const nextName = nextEl
+            ? locale === "en-US"
+              ? nextEl.name.en
+              : nextEl.name.zh
+            : id;
+          setCardinalityNotice(
+            t("cardinalityReplacedToast", { previous: prevName, next: nextName }),
+          );
+        } else if (result.notice === "created_subject") {
+          setCardinalityNotice(t("subjectCreatedToast", { target: targetLabel }));
+        } else if (result.notice === "missing_subject_placeholder") {
+          setCardinalityNotice(t("missingSubjectPlaceholderToast", { target: targetLabel }));
+        } else if (result.notice === "cross_species_hint") {
+          setCardinalityNotice(t("crossSpeciesHintToast", { target: targetLabel }));
+        }
+        return result.nextState;
+      });
+    },
+    [locale, registry, t],
+  );
+
+  const toggleElement = useCallback(
+    (id: string) => {
+      const desc = getElementAssetRole(id);
+      const selectedInActive = isElementSelectedInActiveScope(selectionState, id);
+      let action: AssetActionKind;
+      if (selectedInActive) {
+        action = "remove";
+      } else if (desc.scope === "subject") {
+        if (desc.isSubjectEntity && !desc.isRoleTrait) {
+          action = "select";
+        } else if (desc.isRoleTrait && selectionState.subjects.length === 0) {
+          action = "select";
+        } else {
+          action = "insert";
+        }
+      } else {
+        action = desc.role === "anchor" ? "select" : "insert";
       }
-      return result.nextIds;
-    });
-  };
+      handleAssetAction(id, action);
+    },
+    [handleAssetAction, selectionState],
+  );
 
   const toggleRecipe = (id: string) => {
     setActiveRecipeIds((prev) =>
@@ -606,8 +673,9 @@ function WorkbenchInner({
   };
 
   const applyCatPreset = () => {
-    setSelectedElementIds([...CAT_SNOW_NIGHT_PRESET_ELEMENTS]);
+    setSelectionState(hydrateSelectionStateFromIds(CAT_SNOW_NIGHT_PRESET_ELEMENTS));
     setActiveRecipeIds([]);
+    setFreeText("");
     setSpecs((prev) => ({
       ...prev,
       input_mode: "t2v",
@@ -624,7 +692,13 @@ function WorkbenchInner({
     const conflictSet = new Set(conflictingIds);
     const hasElementConflict = selectedElementIds.some((id) => conflictSet.has(id));
     if (hasElementConflict) {
-      setSelectedElementIds((prev) => prev.filter((id) => !conflictSet.has(id)));
+      setSelectionState((prev) => {
+        let next = prev;
+        for (const cid of conflictSet) {
+          next = applyAssetAction(next, cid, "remove").nextState;
+        }
+        return next;
+      });
     }
     const hasRecipeConflict = activeRecipeIds.some((id) => conflictSet.has(id));
     if (hasRecipeConflict && !hasElementConflict) {
@@ -1078,18 +1152,24 @@ function WorkbenchInner({
                 onSpecsChange={setSpecs}
                 lockedSlots={lockedSlots}
                 selectedElementIds={selectedElementIds}
-                onRemoveElement={(id) =>
-                  setSelectedElementIds((prev) => prev.filter((item) => item !== id))
+                selectionState={selectionState}
+                onSelectActiveSubject={(subjectId) =>
+                  setSelectionState((prev) => ({ ...prev, activeSubjectId: subjectId }))
                 }
+                onRemoveElement={(id, subjectId) => handleAssetAction(id, "remove", subjectId)}
                 activeRecipes={activeRecipes}
                 onRemoveRecipe={(id) =>
                   setActiveRecipeIds((prev) => prev.filter((item) => item !== id))
                 }
                 onInspectElement={handleInspectElementById}
                 onInspectRecipe={handleInspectRecipeById}
+                onFocusDimension={(dim) => handleSelectScope(dim)}
+                freeText={freeText}
+                onFreeTextChange={setFreeText}
                 onClearAll={() => {
-                  setSelectedElementIds([]);
+                  setSelectionState(EMPTY_ASSET_SELECTION_STATE);
                   setActiveRecipeIds([]);
+                  setFreeText("");
                 }}
                 compileResult={compileResult}
                 onResolveConflicts={handleResolveConflicts}
@@ -1284,6 +1364,8 @@ function WorkbenchInner({
                 locale={locale}
                 elements={displayedElements}
                 selectedElementIds={selectedElementIds}
+                selectionState={selectionState}
+                registry={registry}
                 targetModel={targetModel}
                 forbiddenIds={forbiddenIds}
                 lockedSlots={lockedSlots}
@@ -1292,6 +1374,10 @@ function WorkbenchInner({
                 showSemanticIds={userSettings.showSemanticIds}
                 groupByL3={l2Key !== null && l3Key === null}
                 onToggleElement={toggleElement}
+                onAssetAction={handleAssetAction}
+                onSelectActiveSubject={(subjectId) =>
+                  setSelectionState((prev) => ({ ...prev, activeSubjectId: subjectId }))
+                }
                 onInspectElement={handleInspectElementById}
                 onResetFilters={handleClearAllFilters}
               />
@@ -1306,17 +1392,16 @@ function WorkbenchInner({
                 activeRecipes={activeRecipes}
                 compileResult={compileResult}
                 alwaysVisible={rightCollapsed}
-                onRemoveElement={(id) =>
-                  setSelectedElementIds((prev) => prev.filter((item) => item !== id))
-                }
+                onRemoveElement={(id) => handleAssetAction(id, "remove")}
                 onRemoveRecipe={(id) =>
                   setActiveRecipeIds((prev) => prev.filter((item) => item !== id))
                 }
                 onInspectElement={handleInspectElementById}
                 onInspectRecipe={handleInspectRecipeById}
                 onClearAll={() => {
-                  setSelectedElementIds([]);
+                  setSelectionState(EMPTY_ASSET_SELECTION_STATE);
                   setActiveRecipeIds([]);
+                  setFreeText("");
                 }}
                 onOpenCompiler={() => {
                   setRightCollapsed(false);

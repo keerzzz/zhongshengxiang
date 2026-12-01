@@ -123,7 +123,7 @@ describe("@zsx/ui components", () => {
     expect(card?.className).toContain("opacity-45");
     expect(screen.getByRole("status", { name: "规格锁定" })).toBeTruthy();
     expect(screen.getByText("已锁定")).toBeTruthy();
-    expect(screen.getByText("核心")).toBeTruthy();
+    expect(screen.getByText("★ 核心")).toBeTruthy();
     expect(screen.getByText("配方禁用")).toBeTruthy();
     expect(screen.getByText("Time-freeze recipe forbids static camera")).toBeTruthy();
     expect(screen.queryByText("Static Camera")).toBeNull();
@@ -537,6 +537,62 @@ describe("@zsx/ui components", () => {
 
     const badge = screen.getByText("Native");
     expect(badge.className).toContain("--zsx-support-native");
+  });
+
+  it("renders ElementCard dual-action anchor/attachment labels, attachTargetHint, and secondaryAction", () => {
+    const onToggle = vi.fn();
+    const onNewSubject = vi.fn();
+    render(
+      <div>
+        <ElementCard
+          id="D1.ROLE.HUMAN.AGE.adult_30s"
+          dimension="D1"
+          nameZh="壮年(30-40岁)"
+          nameEn="Adult (30-40s)"
+          tier="core"
+          categoryLabel="人类 · 年龄段"
+          assetRole="anchor"
+          assetRoleBadge="anchor"
+          selectionMode="single"
+          willReplace
+          primaryActionLabel="替换"
+          secondaryAction={{
+            label: "+ 新主体",
+            testId: "new-subject-btn",
+            onClick: onNewSubject,
+          }}
+          onToggle={onToggle}
+        />
+        <ElementCard
+          id="D1.LOOK.ETHNIC_CN.hanfu"
+          dimension="D1"
+          nameZh="汉服"
+          nameEn="Hanfu"
+          categoryLabel="中华传统"
+          assetRole="attachment"
+          assetRoleBadge="attachment"
+          attachTargetHint="→ 主体 #1（青年）"
+          onToggle={onToggle}
+        />
+      </div>,
+    );
+
+    expect(screen.getByText("人类 · 年龄段")).toBeTruthy();
+    expect(screen.getByText("主干")).toBeTruthy();
+    expect(screen.getByText("附件")).toBeTruthy();
+
+    const replaceBtn = screen.getByRole("button", { name: "替换" });
+    fireEvent.click(replaceBtn);
+    expect(onToggle).toHaveBeenCalledWith("D1.ROLE.HUMAN.AGE.adult_30s");
+
+    const secBtn = screen.getByTestId("new-subject-btn");
+    fireEvent.click(secBtn);
+    expect(onNewSubject).toHaveBeenCalledTimes(1);
+
+    expect(screen.getByText("→ 主体 #1（青年）")).toBeTruthy();
+    const insertBtn = screen.getByRole("button", { name: "插入" });
+    fireEvent.click(insertBtn);
+    expect(onToggle).toHaveBeenCalledWith("D1.LOOK.ETHNIC_CN.hanfu");
   });
 
   it("renders Radix Tabs and Switch primitives cleanly", () => {

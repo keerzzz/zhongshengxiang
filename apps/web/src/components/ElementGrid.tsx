@@ -1,4 +1,5 @@
 import type { Element, Recipe, TargetModelId } from "@zsx/spec";
+import type { LexiconRegistry } from "@zsx/lexicon";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   Button,
@@ -6,15 +7,20 @@ import {
   ElementCard,
   GuardrailBadge,
   SupportLevelDot,
+  type ElementCardSecondaryAction,
 } from "@zsx/ui";
-import { Check, CircleDot, Eye, Info, Lock, RefreshCw } from "lucide-react";
+import { Check, CircleDot, Eye, Info, Lock, Plus, RefreshCw } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { MODEL_CATALOG } from "../data/starter-lexicon.js";
 import type { Locale } from "../i18n.js";
 import {
+  getElementAssetRole,
   getExclusiveSlotGroup,
   isElementApplicableToModality,
+  isElementSelectedInActiveScope,
+  type AssetActionKind,
+  type AssetSelectionState,
 } from "../utils/selection-cardinality.js";
 import { getElementTaxonomy } from "../utils/taxonomy.js";
 import type { LibraryViewDensity } from "./LibraryFilterHeader.js";
@@ -23,6 +29,8 @@ export interface ElementGridProps {
   readonly locale: Locale;
   readonly elements: readonly Element[];
   readonly selectedElementIds: readonly string[];
+  readonly selectionState?: AssetSelectionState | undefined;
+  readonly registry?: LexiconRegistry | undefined;
   readonly targetModel: TargetModelId;
   readonly forbiddenIds: readonly string[];
   readonly lockedSlots: Record<string, unknown>;
@@ -31,6 +39,8 @@ export interface ElementGridProps {
   readonly showSemanticIds?: boolean | undefined;
   readonly groupByL3?: boolean | undefined;
   readonly onToggleElement: (id: string) => void;
+  readonly onAssetAction?: ((id: string, action: AssetActionKind) => void) | undefined;
+  readonly onSelectActiveSubject?: ((subjectId: string) => void) | undefined;
   readonly onInspectElement: (id: string) => void;
   readonly onResetFilters: () => void;
 }
@@ -48,8 +58,8 @@ type VirtualRowDescriptor =
       readonly items: readonly Element[];
     };
 
-const ESTIMATED_GRID_ROW_HEIGHT = 188;
-const ESTIMATED_LIST_ROW_HEIGHT = 48;
+const ESTIMATED_GRID_ROW_HEIGHT = 212;
+const ESTIMATED_LIST_ROW_HEIGHT = 50;
 const ESTIMATED_HEADER_HEIGHT = 34;
 
 function resolveColumnsForWidth(width: number): 1 | 2 | 3 {
@@ -133,6 +143,8 @@ export function ElementGrid({
   locale,
   elements,
   selectedElementIds,
+  selectionState,
+  registry,
   targetModel,
   forbiddenIds,
   lockedSlots,
@@ -141,6 +153,8 @@ export function ElementGrid({
   showSemanticIds = false,
   groupByL3 = false,
   onToggleElement,
+  onAssetAction,
+  onSelectActiveSubject,
   onInspectElement,
   onResetFilters,
 }: ElementGridProps) {
@@ -300,10 +314,217 @@ export function ElementGrid({
   const gridColsClass =
     columns === 3 ? "grid-cols-3" : columns === 2 ? "grid-cols-2" : "grid-cols-1";
 
+  const activeSubject = useMemo(() => {
+    if (!selectionState || selectionState.subjects.length === 0) {
+      return undefined;
+    }
+    return (
+      selectionState.subjects.find((s) => s.id === selectionState.activeSubjectId) ??
+      selectionState.subjects[0]
+    );
+  }, [selectionState]);
+
+  const activeSubjectDisplayLabel = useMemo(() => {
+    if (!selectionState || !activeSubject) {
+      return undefined;
+    }
+    const idx = selectionState.subjects.findIndex((s) => s.id === activeSubject.id);
+    const base = t("subjectLabelIndex", { index: idx + 1 });
+    if (!activeSubject.anchorId) {
+      return `${base}（${t("subjectUnassignedAnchor")}）`;
+    }
+    const anchorEl = registry?.getElement(activeSubject.anchorId);
+    const anchorName = anchorEl
+      ? locale === "en-US"
+        ? anchorEl.name.en
+        : anchorEl.name.zh
+      : activeSubject.anchorId;
+    return `${base}（${anchorName}）`;
+  }, [activeSubject, locale, registry, selectionState, t]);
+
+  const resolvePresentation = (el: Element) => {
+    const title = locale === "en-US" ? el.name.en : el.name.zh;
+    const desc = getElementAssetRole(el.id);
+    const slotGroup = desc.exclusiveSlot;
+    const selectionMode: "single" | "multi" = slotGroup ? "single" : "multi";
+
+    const selected = selectionState
+      ? isElementSelectedInActiveScope(selectionState, el.id)
+      : selectedSet.has(el.id);
+
+    let willReplace = false;
+    if (!selected) {
+      if (selectionState) {
+        if (desc.scope === "subject" && activeSubject) {
+          if (desc.isSubjectEntity && !desc.isRoleTrait && activeSubject.anchorId !== null) {
+            willReplace = true;
+          } else if (slotGroup) {
+            const activeIds = [
+              activeSubject.anchorId,
+              ...activeSubject.traitIds,
+              ...activeSubject.lookIds,
+              ...activeSubject.actionIds,
+              ...activeSubject.voiceIds,
+            ].filter((x): x is string => Boolean(x));
+            willReplace = activeIds.some((aid) => getExclusiveSlotGroup(aid) === slotGroup);
+          }
+        } else if (desc.scope !== "subject" && slotGroup) {
+          willReplace = selectionState.globalElementIds.some(
+            (gid) => getExclusiveSlotGroup(gid) === slotGroup,
+          );
+        }
+      } else {
+        willReplace = Boolean(slotGroup && selectedSlotGroups.has(slotGroup));
+      }
+    }
+
+    let actionToDispatch: AssetActionKind;
+    if (selected) {
+      actionToDispatch = "remove";
+    } else if (desc.scope === "subject") {
+      if (desc.isSubjectEntity && !desc.isRoleTrait) {
+        actionToDispatch = "select";
+      } else if (desc.isRoleTrait && (!selectionState || selectionState.subjects.length === 0)) {
+        actionToDispatch = "select";
+      } else {
+        actionToDispatch = "insert";
+      }
+    } else {
+      actionToDispatch = desc.role === "anchor" ? "select" : "insert";
+    }
+
+    let primaryActionLabel: string;
+    if (selected) {
+      primaryActionLabel = t("recipeSelected");
+    } else if (willReplace) {
+      primaryActionLabel = t("cardReplaceAction");
+    } else if (actionToDispatch === "insert") {
+      primaryActionLabel = t("cardAttachmentInsert");
+    } else if (desc.role === "anchor" && selectionMode === "single") {
+      primaryActionLabel = t("cardSingleSelectAction");
+    } else {
+      primaryActionLabel = t("cardAnchorSelect");
+    }
+
+    const taxonomy = getElementTaxonomy(el);
+    const l2Label = locale === "en-US" ? taxonomy.l2.labelEn : taxonomy.l2.labelZh;
+    const l3Label = taxonomy.l3
+      ? locale === "en-US"
+        ? taxonomy.l3.labelEn
+        : taxonomy.l3.labelZh
+      : undefined;
+    const categoryParts = [l2Label, l3Label].filter(
+      (part, idx, arr): part is string =>
+        Boolean(part) && arr.indexOf(part) === idx,
+    );
+    const categoryLabel = categoryParts.length > 0 ? categoryParts.join(" · ") : undefined;
+    const assetRoleBadge: "anchor" | "attachment" | "hybrid" = desc.isRoleTrait
+      ? "hybrid"
+      : desc.role;
+
+    let attachTargetHint: string | undefined;
+    if (!selected) {
+      if (desc.isRoleTrait) {
+        attachTargetHint = activeSubjectDisplayLabel
+          ? t("cardHybridWithSubjectHint", { target: activeSubjectDisplayLabel })
+          : t("cardHybridNoSubjectHint");
+      } else if (actionToDispatch === "insert") {
+        if (desc.scope === "subject") {
+          attachTargetHint = activeSubjectDisplayLabel
+            ? t("cardAttachToSubjectHint", { target: activeSubjectDisplayLabel })
+            : t("cardAttachToPlaceholderHint");
+        } else if (desc.scope === "scene") {
+          attachTargetHint = t("cardAttachToSceneHint");
+        } else {
+          attachTargetHint = t("cardAttachToCameraHint");
+        }
+      } else if (desc.isSubjectEntity && (!selectionState || selectionState.subjects.length === 0)) {
+        attachTargetHint = t("cardCoreAnchorHint");
+      }
+    }
+
+    const secondaryAction: ElementCardSecondaryAction | undefined =
+      desc.isSubjectEntity &&
+      selectionState &&
+      selectionState.subjects.length > 0 &&
+      !selected &&
+      onAssetAction
+        ? {
+            label: t("cardNewSubjectAction"),
+            ariaLabel: t("cardNewSubjectAria", { name: title }),
+            title: t("cardNewSubjectAria", { name: title }),
+            testId: `new-subject-${el.id}`,
+            onClick: () => onAssetAction(el.id, "new_subject"),
+          }
+        : undefined;
+
+    const handlePrimaryAction = () => {
+      if (onAssetAction) {
+        onAssetAction(el.id, actionToDispatch);
+      } else {
+        onToggleElement(el.id);
+      }
+    };
+
+    return {
+      title,
+      categoryLabel,
+      assetRoleBadge,
+      desc,
+      selectionMode,
+      selected,
+      willReplace,
+      actionToDispatch,
+      primaryActionLabel,
+      attachTargetHint,
+      secondaryAction,
+      handlePrimaryAction,
+    };
+  };
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2.5">
-      <div className="flex shrink-0 items-center justify-between text-xs text-[var(--zsx-text-secondary)]">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 text-xs text-[var(--zsx-text-secondary)]">
         <span className="zsx-mono">{t("elementsCount", { count: elements.length })}</span>
+        {selectionState && selectionState.subjects.length > 0 && (
+          <div
+            data-testid="active-subject-bar"
+            className="flex flex-wrap items-center gap-1 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-2 py-1"
+          >
+            <span className="text-[11px] font-medium text-[var(--zsx-text-muted)]">
+              {t("activeTargetBarLabel")}:
+            </span>
+            {selectionState.subjects.map((sub, idx) => {
+              const isFocus = activeSubject?.id === sub.id;
+              const anchorEl = sub.anchorId ? registry?.getElement(sub.anchorId) : undefined;
+              const anchorText = sub.anchorId
+                ? anchorEl
+                  ? locale === "en-US"
+                    ? anchorEl.name.en
+                    : anchorEl.name.zh
+                  : sub.anchorId
+                : t("subjectUnassignedAnchor");
+              return (
+                <button
+                  key={sub.id}
+                  type="button"
+                  data-testid={`active-subject-chip-${sub.id}`}
+                  aria-pressed={isFocus}
+                  onClick={() => onSelectActiveSubject?.(sub.id)}
+                  className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] leading-none transition-colors ${
+                    isFocus
+                      ? "bg-[var(--zsx-accent)] font-medium text-[var(--zsx-accent-fg)]"
+                      : "bg-[var(--zsx-bg-muted)] text-[var(--zsx-text-secondary)] hover:text-[var(--zsx-text-primary)]"
+                  }`}
+                >
+                  <span>
+                    {t("subjectLabelIndex", { index: idx + 1 })}·{anchorText}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {elements.length === 0 ? (
@@ -383,34 +604,33 @@ export function ElementGrid({
                         locale,
                       );
                       const isForbidden = Boolean(forbiddenReason);
-                      const selected = selectedSet.has(el.id);
                       const locked = isElementLocked(el, lockedSlots);
                       const supportLevel = el.support?.[targetModel];
-                      const title = locale === "en-US" ? el.name.en : el.name.zh;
-                      const slotGroup = getExclusiveSlotGroup(el.id);
-                      const selectionMode = slotGroup ? "single" : "multi";
-                      const willReplace = Boolean(
-                        slotGroup && !selected && selectedSlotGroups.has(slotGroup),
-                      );
                       const modalityNotice = !isElementApplicableToModality(el, targetModality)
                         ? t("videoOnlyModalityBadge")
                         : undefined;
+                      const pres = resolvePresentation(el);
                       return (
                         <article
                           key={el.id}
                           data-element-id={el.id}
                           data-forbidden={isForbidden ? "true" : "false"}
-                          data-selected={selected ? "true" : "false"}
+                          data-selected={pres.selected ? "true" : "false"}
                           className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 transition-colors ${
-                            selected
+                            pres.selected
                               ? "border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)]"
                               : "border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] hover:border-[var(--zsx-border-strong)]"
                           } ${isForbidden ? "opacity-45" : ""}`}
                         >
                           <div className="flex min-w-0 flex-1 items-center gap-2">
                             <DimensionBadge dimension={el.dimension} />
+                            {pres.categoryLabel && (
+                              <span className="hidden max-w-[120px] truncate text-[11px] text-[var(--zsx-text-muted)] md:inline">
+                                {pres.categoryLabel}
+                              </span>
+                            )}
                             <span className="truncate text-xs font-semibold text-[var(--zsx-text-primary)]">
-                              {title}
+                              {pres.title}
                             </span>
                             {showSemanticIds && (
                               <span className="zsx-mono hidden truncate text-[11px] text-[var(--zsx-text-muted)] sm:inline">
@@ -457,47 +677,63 @@ export function ElementGrid({
                               />
                             )}
                             <Button
-                              variant={selected ? "default" : "outline"}
+                              variant={pres.selected ? "default" : "outline"}
                               size="xs"
                               aria-disabled={isForbidden ? "true" : undefined}
-                              aria-pressed={selected}
-                              data-selection-mode={selectionMode}
-                              data-will-replace={willReplace ? "true" : "false"}
+                              aria-pressed={pres.selected}
+                              data-selection-mode={pres.selectionMode}
+                              data-asset-role={pres.desc.role}
+                              data-will-replace={pres.willReplace ? "true" : "false"}
                               onClick={() => {
                                 if (!isForbidden) {
-                                  onToggleElement(el.id);
+                                  pres.handlePrimaryAction();
                                 }
                               }}
                             >
-                              {selected ? (
+                              {pres.selected ? (
                                 <>
                                   <Check className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
-                                  <span>{t("recipeSelected")}</span>
+                                  <span>{pres.primaryActionLabel}</span>
                                 </>
-                              ) : selectionMode === "single" ? (
-                                willReplace ? (
-                                  <>
-                                    <RefreshCw
-                                      className="h-3 w-3"
-                                      strokeWidth={2}
-                                      aria-hidden="true"
-                                    />
-                                    <span>{t("cardReplaceAction")}</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <CircleDot
-                                      className="h-3 w-3"
-                                      strokeWidth={2}
-                                      aria-hidden="true"
-                                    />
-                                    <span>{t("cardSingleSelectAction")}</span>
-                                  </>
-                                )
+                              ) : pres.willReplace ? (
+                                <>
+                                  <RefreshCw
+                                    className="h-3 w-3"
+                                    strokeWidth={2}
+                                    aria-hidden="true"
+                                  />
+                                  <span>{pres.primaryActionLabel}</span>
+                                </>
+                              ) : pres.actionToDispatch === "insert" ? (
+                                <>
+                                  <Plus className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+                                  <span>{pres.primaryActionLabel}</span>
+                                </>
+                              ) : pres.selectionMode === "single" ? (
+                                <>
+                                  <CircleDot
+                                    className="h-3 w-3"
+                                    strokeWidth={2}
+                                    aria-hidden="true"
+                                  />
+                                  <span>{pres.primaryActionLabel}</span>
+                                </>
                               ) : (
-                                <span>{t("recipeSelect")}</span>
+                                <span>{pres.primaryActionLabel}</span>
                               )}
                             </Button>
+                            {pres.secondaryAction && !isForbidden && (
+                              <Button
+                                variant="outline"
+                                size="xs"
+                                data-testid={pres.secondaryAction.testId}
+                                aria-label={pres.secondaryAction.ariaLabel}
+                                title={pres.secondaryAction.title}
+                                onClick={pres.secondaryAction.onClick}
+                              >
+                                {pres.secondaryAction.label}
+                              </Button>
+                            )}
                             <Button
                               variant="outline"
                               size="icon"
@@ -521,17 +757,12 @@ export function ElementGrid({
                           locale,
                         );
                         const locked = isElementLocked(el, lockedSlots);
-                        const selected = selectedSet.has(el.id);
-                        const slotGroup = getExclusiveSlotGroup(el.id);
-                        const selectionMode = slotGroup ? "single" : "multi";
-                        const willReplace = Boolean(
-                          slotGroup && !selected && selectedSlotGroups.has(slotGroup),
-                        );
                         const modalityNotice = !isElementApplicableToModality(el, targetModality)
                           ? t("videoOnlyModalityBadge")
                           : undefined;
                         const previewImage = (el as { readonly preview_image?: string })
                           .preview_image;
+                        const pres = resolvePresentation(el);
                         return (
                           <ElementCard
                             key={el.id}
@@ -540,19 +771,25 @@ export function ElementGrid({
                             nameZh={el.name.zh}
                             nameEn={el.name.en}
                             tier={el.tier}
+                            categoryLabel={pres.categoryLabel}
+                            assetRoleBadge={pres.assetRoleBadge}
                             support={el.support}
                             selectedModel={targetModel}
-                            selected={selected}
+                            selected={pres.selected}
                             locked={locked}
                             forbiddenReason={forbiddenReason}
-                            selectionMode={selectionMode}
-                            willReplace={willReplace}
+                            selectionMode={pres.selectionMode}
+                            assetRole={pres.desc.role}
+                            willReplace={pres.willReplace}
+                            primaryActionLabel={pres.primaryActionLabel}
+                            secondaryAction={pres.secondaryAction}
+                            attachTargetHint={pres.attachTargetHint}
                             modalityNotice={modalityNotice}
                             promptPreview={locale === "en-US" ? el.prompt.en : el.prompt.zh}
                             previewImage={previewImage}
                             showSemanticId={showSemanticIds}
                             locale={locale}
-                            onToggle={onToggleElement}
+                            onToggle={() => pres.handlePrimaryAction()}
                             onInspect={onInspectElement}
                           />
                         );

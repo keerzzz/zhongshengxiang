@@ -22,6 +22,7 @@ import {
   parseCoreResearchMarkdown,
   parseCsv,
   parseCsvObjects,
+  sanitizeCorePromptZh,
   sanitizeRecipePromptText,
   serializeCsv,
   validateLexiconIntegrity,
@@ -303,6 +304,41 @@ RCP\\_R1\\_001,Recipe,配方层,R.1 材质变换与解压类,软体挤压特效,
       prompt_injection_allowed: false,
       alias_ids: ["AV.RATIO.VERT.9_16"],
     });
+  });
+
+  it("sanitizes polluted core prompt.zh meta-notes and locked scenarios while preserving examples", () => {
+    expect(
+      sanitizeCorePromptZh(
+        "中文普通话与方言",
+        "支持 Kling 3.0 与 Seedance 的高准确度中文多声部口型同步",
+        "SND",
+        "A.3_voice",
+      ),
+    ).toBe("中文普通话与方言");
+    expect(
+      sanitizeCorePromptZh(
+        "银发长者",
+        "满头银发、坐在摇椅读报的老人",
+        "D1",
+        "1.1_role",
+      ),
+    ).toBe("银发长者");
+    expect(
+      sanitizeCorePromptZh(
+        "破晓蓝光微明（日出前晨曦）",
+        "滑雪场天际线刚刚泛起淡蓝鱼肚白的时刻",
+        "D2",
+        "2.3_atmosphere",
+      ),
+    ).toBe("破晓蓝光微明");
+    expect(
+      sanitizeCorePromptZh(
+        "含蓄微笑与释然回眸",
+        "转头望向窗外轻轻扬起嘴角",
+        "D1",
+        "1.3_action",
+      ),
+    ).toBe("转头望向窗外轻轻扬起嘴角");
   });
 });
 
