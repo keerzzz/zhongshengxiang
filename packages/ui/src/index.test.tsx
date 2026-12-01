@@ -254,7 +254,7 @@ describe("@zsx/ui components", () => {
       />,
     );
 
-    const singleBtn = screen.getByRole("button", { name: "单选" });
+    const singleBtn = screen.getByRole("button", { name: "选择" });
     expect(singleBtn.getAttribute("data-selection-mode")).toBe("single");
     expect(singleBtn.getAttribute("data-will-replace")).toBe("false");
     expect(singleBtn.getAttribute("aria-pressed")).toBe("false");
@@ -593,6 +593,30 @@ describe("@zsx/ui components", () => {
     const insertBtn = screen.getByRole("button", { name: "插入" });
     fireEvent.click(insertBtn);
     expect(onToggle).toHaveBeenCalledWith("D1.LOOK.ETHNIC_CN.hanfu");
+
+    const disabledInsert = vi.fn();
+    render(
+      <ElementCard
+        id="D1.ROLE.HUMAN.GENDER.man"
+        dimension="D1"
+        nameZh="男性"
+        nameEn="Man"
+        assetRole="anchor"
+        assetRoleBadge="anchor"
+        primaryActionLabel="选择"
+        secondaryAction={{
+          label: "插入",
+          testId: "disabled-insert-btn",
+          disabled: true,
+          onClick: disabledInsert,
+        }}
+        onToggle={onToggle}
+      />,
+    );
+    const disabledBtn = screen.getByTestId("disabled-insert-btn") as HTMLButtonElement;
+    expect(disabledBtn.disabled).toBe(true);
+    fireEvent.click(disabledBtn);
+    expect(disabledInsert).not.toHaveBeenCalled();
   });
 
   it("renders Radix Tabs and Switch primitives cleanly", () => {

@@ -583,6 +583,46 @@ export function applyAssetAction(
   let targetIdx = getTargetSubjectIndex(subjects, state.activeSubjectId, targetSubjectId);
   let createdPlaceholder = false;
 
+  // Selecting a D1.ROLE subject anchor creates a new independent subject whenever
+  // the active subject already has an anchor; if active subject is an anchorless
+  // placeholder (anchorId === null), fill it while preserving existing attachments.
+  if (action === "select" && desc.isSubjectEntity) {
+    if (targetIdx >= 0 && subjects[targetIdx]!.anchorId === null) {
+      const currentGroup = subjects[targetIdx]!;
+      const newSlot = getExclusiveSlotGroup(id);
+      const filteredTraits = currentGroup.traitIds.filter((tid) => {
+        if (tid === id) return false;
+        const tSlot = getExclusiveSlotGroup(tid);
+        return !(newSlot && tSlot === newSlot);
+      });
+      const updatedGroup: SubjectGroupState = {
+        ...currentGroup,
+        anchorId: id,
+        traitIds: filteredTraits,
+      };
+      subjects[targetIdx] = updatedGroup;
+      return {
+        nextState: {
+          ...state,
+          subjects,
+          activeSubjectId: updatedGroup.id,
+        },
+      };
+    }
+
+    const newId = nextSubjectId(subjects);
+    const created: SubjectGroupState = makeEmptySubjectGroup(newId, id);
+    const hadSubjects = subjects.length > 0;
+    return {
+      nextState: {
+        ...state,
+        subjects: [...subjects, created],
+        activeSubjectId: newId,
+      },
+      ...(hadSubjects ? { notice: "created_subject" as const } : {}),
+    };
+  }
+
   if (targetIdx < 0) {
     const newId = nextSubjectId(subjects);
     subjects.push(makeEmptySubjectGroup(newId, null));
@@ -591,33 +631,6 @@ export function applyAssetAction(
   }
 
   const currentGroup = subjects[targetIdx]!;
-
-  // Selecting an anchor onto current subject preserves lookIds/actionIds/voiceIds ("换角留装")
-  if (action === "select" && desc.isSubjectEntity) {
-    const replacedId = currentGroup.anchorId && currentGroup.anchorId !== id
-      ? currentGroup.anchorId
-      : undefined;
-    const newSlot = getExclusiveSlotGroup(id);
-    const filteredTraits = currentGroup.traitIds.filter((tid) => {
-      if (tid === id) return false;
-      const tSlot = getExclusiveSlotGroup(tid);
-      return !(newSlot && tSlot === newSlot);
-    });
-    const updatedGroup: SubjectGroupState = {
-      ...currentGroup,
-      anchorId: id,
-      traitIds: filteredTraits,
-    };
-    subjects[targetIdx] = updatedGroup;
-    return {
-      nextState: {
-        ...state,
-        subjects,
-        activeSubjectId: updatedGroup.id,
-      },
-      ...(replacedId !== undefined ? { notice: "replaced_slot" as const, replacedId } : {}),
-    };
-  }
 
   // Inserting onto current subject (role trait or look/action/voice attachment)
   if (desc.isSubjectEntity) {

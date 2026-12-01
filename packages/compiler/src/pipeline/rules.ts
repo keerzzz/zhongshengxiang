@@ -960,7 +960,20 @@ export function composeSubjectIdentity(
   warnings: CompileWarning[],
   msgLang: PromptLanguage = lang,
 ): string {
-  const ordered = anchor ? [anchor, ...traits] : [...traits];
+  const baseOrdered = anchor ? [anchor, ...traits] : [...traits];
+  const isHumanGroup = !anchor || anchor.id.startsWith("D1.ROLE.HUMAN.");
+  const ageIndex =
+    lang === "zh" && isHumanGroup
+      ? baseOrdered.findIndex((el) => el.id.startsWith("D1.ROLE.HUMAN.AGE."))
+      : -1;
+  const ordered =
+    ageIndex > 0
+      ? [
+          baseOrdered[ageIndex]!,
+          ...baseOrdered.slice(0, ageIndex),
+          ...baseOrdered.slice(ageIndex + 1),
+        ]
+      : baseOrdered;
   const phrases: string[] = [];
   for (const el of ordered) {
     const phrase = selectElementPhrase(el, model, lang, warnings, msgLang);

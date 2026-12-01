@@ -356,9 +356,9 @@ export function ElementGrid({
     if (!selected) {
       if (selectionState) {
         if (desc.scope === "subject" && activeSubject) {
-          if (desc.isSubjectEntity && !desc.isRoleTrait && activeSubject.anchorId !== null) {
-            willReplace = true;
-          } else if (slotGroup) {
+          // D1.ROLE primary button is "选择" (creates a new independent subject),
+          // so only subject attachments (D1.LOOK/ACT/SND.VOICE) show "替换" on slot collision.
+          if (!desc.isSubjectEntity && slotGroup) {
             const activeIds = [
               activeSubject.anchorId,
               ...activeSubject.traitIds,
@@ -382,13 +382,7 @@ export function ElementGrid({
     if (selected) {
       actionToDispatch = "remove";
     } else if (desc.scope === "subject") {
-      if (desc.isSubjectEntity && !desc.isRoleTrait) {
-        actionToDispatch = "select";
-      } else if (desc.isRoleTrait && (!selectionState || selectionState.subjects.length === 0)) {
-        actionToDispatch = "select";
-      } else {
-        actionToDispatch = "insert";
-      }
+      actionToDispatch = desc.isSubjectEntity ? "select" : "insert";
     } else {
       actionToDispatch = desc.role === "anchor" ? "select" : "insert";
     }
@@ -400,8 +394,6 @@ export function ElementGrid({
       primaryActionLabel = t("cardReplaceAction");
     } else if (actionToDispatch === "insert") {
       primaryActionLabel = t("cardAttachmentInsert");
-    } else if (desc.role === "anchor" && selectionMode === "single") {
-      primaryActionLabel = t("cardSingleSelectAction");
     } else {
       primaryActionLabel = t("cardAnchorSelect");
     }
@@ -424,10 +416,10 @@ export function ElementGrid({
 
     let attachTargetHint: string | undefined;
     if (!selected) {
-      if (desc.isRoleTrait) {
+      if (desc.isSubjectEntity) {
         attachTargetHint = activeSubjectDisplayLabel
-          ? t("cardHybridWithSubjectHint", { target: activeSubjectDisplayLabel })
-          : t("cardHybridNoSubjectHint");
+          ? t("cardRoleWithSubjectHint", { target: activeSubjectDisplayLabel })
+          : t("cardRoleNoSubjectHint");
       } else if (actionToDispatch === "insert") {
         if (desc.scope === "subject") {
           attachTargetHint = activeSubjectDisplayLabel
@@ -438,23 +430,23 @@ export function ElementGrid({
         } else {
           attachTargetHint = t("cardAttachToCameraHint");
         }
-      } else if (desc.isSubjectEntity && (!selectionState || selectionState.subjects.length === 0)) {
-        attachTargetHint = t("cardCoreAnchorHint");
       }
     }
 
+    const hasAnySubject = Boolean(selectionState && selectionState.subjects.length > 0);
     const secondaryAction: ElementCardSecondaryAction | undefined =
-      desc.isSubjectEntity &&
-      selectionState &&
-      selectionState.subjects.length > 0 &&
-      !selected &&
-      onAssetAction
+      desc.isSubjectEntity && !selected && onAssetAction
         ? {
-            label: t("cardNewSubjectAction"),
-            ariaLabel: t("cardNewSubjectAria", { name: title }),
-            title: t("cardNewSubjectAria", { name: title }),
-            testId: `new-subject-${el.id}`,
-            onClick: () => onAssetAction(el.id, "new_subject"),
+            label: t("cardInsertIntoActiveAction"),
+            disabled: !hasAnySubject,
+            ariaLabel: activeSubjectDisplayLabel
+              ? t("cardInsertIntoActiveTitle", { name: title, target: activeSubjectDisplayLabel })
+              : t("cardInsertNeedAnchorTitle"),
+            title: activeSubjectDisplayLabel
+              ? t("cardInsertIntoActiveTitle", { name: title, target: activeSubjectDisplayLabel })
+              : t("cardInsertNeedAnchorTitle"),
+            testId: `insert-into-subject-${el.id}`,
+            onClick: () => onAssetAction(el.id, "insert"),
           }
         : undefined;
 
@@ -726,10 +718,16 @@ export function ElementGrid({
                               <Button
                                 variant="outline"
                                 size="xs"
+                                disabled={Boolean(pres.secondaryAction.disabled)}
+                                aria-disabled={pres.secondaryAction.disabled ? "true" : undefined}
                                 data-testid={pres.secondaryAction.testId}
                                 aria-label={pres.secondaryAction.ariaLabel}
                                 title={pres.secondaryAction.title}
-                                onClick={pres.secondaryAction.onClick}
+                                onClick={() => {
+                                  if (!pres.secondaryAction?.disabled) {
+                                    pres.secondaryAction?.onClick();
+                                  }
+                                }}
                               >
                                 {pres.secondaryAction.label}
                               </Button>

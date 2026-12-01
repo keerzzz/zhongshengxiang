@@ -10,6 +10,7 @@ export interface ElementCardSecondaryAction {
   readonly title?: string | undefined;
   readonly ariaLabel?: string | undefined;
   readonly testId?: string | undefined;
+  readonly disabled?: boolean | undefined;
   readonly onClick: () => void;
 }
 
@@ -312,7 +313,7 @@ export function ElementCard({
           ) : selectionMode === "single" ? (
             <>
               <CircleDot className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />
-              <span className="truncate">{locale === "en-US" ? "Select" : "单选"}</span>
+              <span className="truncate">{locale === "en-US" ? "Select" : "选择"}</span>
             </>
           ) : assetRole === "attachment" ? (
             <>
@@ -329,11 +330,22 @@ export function ElementCard({
         {secondaryAction && !isForbidden && (
           <button
             type="button"
+            disabled={Boolean(secondaryAction.disabled)}
+            aria-disabled={secondaryAction.disabled ? "true" : undefined}
             data-testid={secondaryAction.testId}
             aria-label={secondaryAction.ariaLabel ?? secondaryAction.label}
             title={secondaryAction.title ?? secondaryAction.label}
-            onClick={secondaryAction.onClick}
-            className="inline-flex shrink-0 items-center justify-center gap-1 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-2 py-1.5 text-xs font-medium leading-normal text-[var(--zsx-text-secondary)] transition-colors hover:border-[var(--zsx-accent)] hover:text-[var(--zsx-accent)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--zsx-accent)]"
+            onClick={() => {
+              if (!secondaryAction.disabled) {
+                secondaryAction.onClick();
+              }
+            }}
+            className={cn(
+              "inline-flex shrink-0 items-center justify-center gap-1 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-2 py-1.5 text-xs font-medium leading-normal text-[var(--zsx-text-secondary)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--zsx-accent)]",
+              secondaryAction.disabled
+                ? "cursor-not-allowed opacity-45"
+                : "hover:border-[var(--zsx-accent)] hover:text-[var(--zsx-accent)]",
+            )}
           >
             <span className="whitespace-nowrap">{secondaryAction.label}</span>
           </button>

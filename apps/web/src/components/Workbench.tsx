@@ -651,13 +651,7 @@ function WorkbenchInner({
       if (selectedInActive) {
         action = "remove";
       } else if (desc.scope === "subject") {
-        if (desc.isSubjectEntity && !desc.isRoleTrait) {
-          action = "select";
-        } else if (desc.isRoleTrait && selectionState.subjects.length === 0) {
-          action = "select";
-        } else {
-          action = "insert";
-        }
+        action = desc.isSubjectEntity ? "select" : "insert";
       } else {
         action = desc.role === "anchor" ? "select" : "insert";
       }
