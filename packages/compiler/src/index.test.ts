@@ -19,6 +19,8 @@ import {
   getExclusiveSlotGroup,
   hydrateSelectionStateFromIds,
   isElementApplicableToModality,
+  isEnsembleInteractionElement,
+  isGlobalVoiceElement,
   listModelAdapters,
   mergeElementSelections,
   toggleElementSelection,
@@ -1451,12 +1453,14 @@ describe("@zsx/compiler cardinality & modality applicability", () => {
     expect(getExclusiveSlotGroup("D3.MOVE.PARAM.speed_slow")).toBe("D3.MOVE.PARAM");
     expect(getExclusiveSlotGroup("D3.MOVE.RIG.steadicam")).toBe("D3.MOVE.RIG");
 
+    expect(getExclusiveSlotGroup("D2.SCENE.NATURE.mountain")).toBe("D2.SCENE");
+    expect(getElementSelectionMode("D2.SCENE.NATURE.mountain")).toBe("single");
+
     // Multi-select categories stay null / multi
     for (const multiId of [
       "D1.ROLE.HUMAN.warrior",
       "D1.LOOK.CLOTHING.hanfu",
       "D1.ACT.BODY.run",
-      "D2.SCENE.NATURE.mountain",
       "D2.FX.PARTICLE.embers",
       "D3.MOVE.DOLLY.push_in",
       "D3.MOVE.ORBIT.360",
@@ -1741,7 +1745,7 @@ describe("@zsx/compiler cardinality & modality applicability", () => {
     });
     expect(getElementAssetRole("SND.AMB.snow")).toMatchObject({
       role: "attachment",
-      scope: "scene",
+      scope: "audio",
     });
 
     // 3. State machine: placeholder on early attachment -> select fills placeholder keeping outfit
@@ -2009,5 +2013,184 @@ describe("@zsx/compiler cardinality & modality applicability", () => {
     expect(fourSubjectCompiled.prompt).toContain("主体3：一个蹒跚学步的幼儿");
     expect(fourSubjectCompiled.prompt).toContain("主体4：一只橘猫");
     expect(fourSubjectCompiled.prompt).not.toContain("16:9");
+  });
+
+  it("enforces P0-P2 category ontology across SND audio, D2.SCENE/GROUP/FX, D1.ACT sub-axes & interactions, and D3.MAT/STATIC", () => {
+    // P0: SND audio scope + global vs character voiceover + silent/no_bgm auto-eviction
+    expect(getElementAssetRole("SND.MIX.no_bgm")).toMatchObject({
+      role: "anchor",
+      scope: "audio",
+      exclusiveSlot: "SND.MIX.BGM_MODE",
+    });
+    expect(getElementAssetRole("SND.MOOD.suspense")).toMatchObject({
+      role: "anchor",
+      scope: "audio",
+      exclusiveSlot: "SND.BGM.MOOD",
+    });
+    expect(getElementAssetRole("SND.MUSIC.guzheng")).toMatchObject({
+      role: "attachment",
+      scope: "audio",
+    });
+    expect(isGlobalVoiceElement("SND.VOICE.voiceover")).toBe(true);
+    expect(getElementAssetRole("SND.VOICE.voiceover")).toMatchObject({
+      role: "attachment",
+      scope: "audio",
+    });
+    expect(isGlobalVoiceElement("SND.VOICE.dialogue")).toBe(false);
+    expect(getElementAssetRole("SND.VOICE.dialogue")).toMatchObject({
+      role: "attachment",
+      scope: "subject",
+    });
+
+    let audioState = applyAssetAction(EMPTY_ASSET_SELECTION_STATE, "SND.MOOD.suspense", "select").nextState;
+    audioState = applyAssetAction(audioState, "SND.MUSIC.guzheng", "insert").nextState;
+    audioState = applyAssetAction(audioState, "SND.AMB.rain", "insert").nextState;
+    expect(audioState.globalElementIds).toEqual([
+      "SND.MOOD.suspense",
+      "SND.MUSIC.guzheng",
+      "SND.AMB.rain",
+    ]);
+
+    const noBgmRes = applyAssetAction(audioState, "SND.MIX.no_bgm", "select");
+    expect(noBgmRes.notice).toBe("replaced_slot");
+    expect(noBgmRes.nextState.globalElementIds).toEqual(["SND.AMB.rain", "SND.MIX.no_bgm"]);
+
+    const silentRes = applyAssetAction(noBgmRes.nextState, "SND.MIX.silent", "select");
+    expect(silentRes.notice).toBe("replaced_slot");
+    expect(silentRes.nextState.globalElementIds).toEqual(["SND.MIX.silent"]);
+
+    const unmutedRes = applyAssetAction(silentRes.nextState, "SND.MOOD.romantic", "select");
+    expect(unmutedRes.notice).toBe("replaced_slot");
+    expect(unmutedRes.nextState.globalElementIds).toEqual(["SND.MOOD.romantic"]);
+
+    // P1: D2.SCENE replacement, D1.ACT.MOTION_QUALITY sub-axes, and CORE_GROUP physical slots
+    let sceneState = applyAssetAction(EMPTY_ASSET_SELECTION_STATE, "D2.SCENE.CN.old_town", "select").nextState;
+    const swappedScene = applyAssetAction(sceneState, "D2.SCENE.FUTURE.cyberpunk", "select");
+    expect(swappedScene.notice).toBe("replaced_slot");
+    expect(swappedScene.nextState.globalElementIds).toEqual(["D2.SCENE.FUTURE.cyberpunk"]);
+
+    expect(getExclusiveSlotGroup("D1.ACT.MOTION_QUALITY.SPEED.slow")).toBe("D1.ACT.MOTION_QUALITY.SPEED");
+    expect(getExclusiveSlotGroup("D1.ACT.MOTION_QUALITY.FORCE.soft")).toBe("D1.ACT.MOTION_QUALITY.FORCE");
+    const mqMerged = mergeElementSelections(
+      ["D1.ACT.MOTION_QUALITY.SPEED.very_slow", "D1.ACT.MOTION_QUALITY.FORCE.soft"],
+      ["D1.ACT.MOTION_QUALITY.SPEED.quick"],
+    );
+    expect(mqMerged).toEqual([
+      "D1.ACT.MOTION_QUALITY.FORCE.soft",
+      "D1.ACT.MOTION_QUALITY.SPEED.quick",
+    ]);
+
+    expect(getExclusiveSlotGroup("D2.TIME.GROUP.sunrise_morning_light")).toBe("D2.TIME.DAYPART");
+    expect(getExclusiveSlotGroup("D3.CAM.GROUP.high_angle_shot_looking_down")).toBe("D3.ANGLE.VERT");
+    expect(getExclusiveSlotGroup("D3.LIGHT.GROUP.rembrandt_lighting_with_cheek_light")).toBe("D3.LIGHT.SETUP");
+    expect(getExclusiveSlotGroup("D3.COLOR.GROUP.muted_desaturated_morandi_grey_toned")).toBe("D3.COLOR.SAT");
+    expect(getExclusiveSlotGroup("D3.COLOR.GROUP.neon")).toBeNull();
+    expect(getExclusiveSlotGroup("D3.LIGHT.GROUP.practical")).toBeNull();
+
+    // P2: D3.MAT / D3.LOOK attachments + D3.MOVE.STATIC <-> dynamic swap
+    expect(getElementAssetRole("D3.MAT.METAL.chrome")).toMatchObject({
+      role: "attachment",
+      scope: "camera",
+    });
+    expect(getElementAssetRole("D3.LOOK.FILM.35mm")).toMatchObject({
+      role: "attachment",
+      scope: "camera",
+    });
+    expect(getElementAssetRole("D3.LOOK.MONO.bw_noir")).toMatchObject({
+      role: "anchor",
+      scope: "camera",
+    });
+    expect(getElementAssetRole("D3.MOVE.STATIC.locked")).toMatchObject({
+      role: "anchor",
+      scope: "camera",
+      exclusiveSlot: "D3.MOVE.STATIC",
+    });
+
+    const camStatic = applyAssetAction(EMPTY_ASSET_SELECTION_STATE, "D3.MOVE.STATIC.locked", "select");
+    const camPush = applyAssetAction(camStatic.nextState, "D3.MOVE.DOLLY.push_in", "insert");
+    expect(camPush.notice).toBe("replaced_slot");
+    expect(camPush.nextState.globalElementIds).toEqual(["D3.MOVE.DOLLY.push_in"]);
+    const camBackToStatic = applyAssetAction(camPush.nextState, "D3.MOVE.STATIC.locked", "select");
+    expect(camBackToStatic.notice).toBe("replaced_slot");
+    expect(camBackToStatic.nextState.globalElementIds).toEqual(["D3.MOVE.STATIC.locked"]);
+
+    // P2: D1.ACT.INTERACT ensemble action + D2.FX compiling cleanly
+    expect(isEnsembleInteractionElement("D1.ACT.INTERACT.DUO.AFFECTION.hug")).toBe(true);
+    expect(getElementAssetRole("D1.ACT.INTERACT.DUO.AFFECTION.hug")).toMatchObject({
+      role: "attachment",
+      scope: "scene",
+    });
+
+    let ensembleState = applyAssetAction(EMPTY_ASSET_SELECTION_STATE, "D1.ROLE.HUMAN.GENDER.man", "select").nextState;
+    ensembleState = applyAssetAction(ensembleState, "D1.ROLE.HUMAN.GENDER.woman", "select").nextState;
+    ensembleState = applyAssetAction(ensembleState, "D1.ACT.INTERACT.DUO.AFFECTION.hug", "insert").nextState;
+    ensembleState = applyAssetAction(ensembleState, "D2.FX.FIRE.sparks", "insert").nextState;
+    expect(ensembleState.subjects).toHaveLength(2);
+    expect(ensembleState.subjects.every((sub) => sub.actionIds.length === 0)).toBe(true);
+    expect(ensembleState.globalElementIds).toEqual([
+      "D1.ACT.INTERACT.DUO.AFFECTION.hug",
+      "D2.FX.FIRE.sparks",
+    ]);
+
+    const rawFixture = JSON.parse(readFileSync(GOLDEN_FIXTURE_PATH, "utf8")) as {
+      elements: Element[];
+      specs: SpecItem[];
+      recipes: Recipe[];
+      models: ModelProfile[];
+    };
+    const ensembleExtras = [
+      makeTestElement({
+        id: "D1.ROLE.HUMAN.GENDER.man",
+        dimension: "D1",
+        field: "1.1_role",
+        name: { zh: "男性", en: "man" },
+        prompt: { zh: "一个男人", en: "a man" },
+      }),
+      makeTestElement({
+        id: "D1.ROLE.HUMAN.GENDER.woman",
+        dimension: "D1",
+        field: "1.1_role",
+        name: { zh: "女性", en: "woman" },
+        prompt: { zh: "一个女人", en: "a woman" },
+      }),
+      makeTestElement({
+        id: "D1.ACT.INTERACT.DUO.AFFECTION.hug",
+        dimension: "D1",
+        field: "1.3_action",
+        name: { zh: "拥抱", en: "hug" },
+        prompt: { zh: "两人张开双臂紧紧拥抱", en: "two people hugging tightly" },
+      }),
+      makeTestElement({
+        id: "D2.FX.FIRE.sparks",
+        dimension: "D2",
+        field: "2.4_vfx",
+        name: { zh: "火星飞溅", en: "flying sparks" },
+        prompt: { zh: "金色火星在夜空中缓缓飘散", en: "golden sparks drifting in the night air" },
+      }),
+    ];
+    const ensembleIds = new Set(ensembleExtras.map((e) => e.id));
+    const ensembleCompiler = createCompiler(
+      createLexiconRegistry({
+        elements: [
+          ...rawFixture.elements.filter((e) => !ensembleIds.has(e.id)),
+          ...ensembleExtras,
+        ],
+        specs: rawFixture.specs,
+        recipes: rawFixture.recipes,
+        models: rawFixture.models,
+      }),
+    );
+
+    const ensembleResult = ensembleCompiler.compile({
+      elementIds: flattenSelectionStateToIds(ensembleState),
+      subjectGroups: ensembleState.subjects,
+      specs: makeBaseSpec({ aspect_ratio: "16:9", duration_and_fps: { duration_sec: 5 } }),
+      targetModel: "kling",
+      language: "zh",
+    });
+    expect(ensembleResult.blocked).toEqual([]);
+    expect(ensembleResult.prompt).toContain("主体1：一个男人；主体2：一个女人");
+    expect(ensembleResult.prompt).toContain("两人张开双臂紧紧拥抱");
+    expect(ensembleResult.prompt).toContain("金色火星在夜空中缓缓飘散");
   });
 });

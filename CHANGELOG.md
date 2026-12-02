@@ -6,6 +6,17 @@
 
 ## [Unreleased]
 
+### Added
+- 角色卡片「选择 / 插入」双按钮与多主体编排工作流（`@zsx/compiler` + `@zsx/ui` + `apps/web`）：
+  - `@zsx/compiler`：`applyAssetAction` 对 `D1.ROLE.*` 的 `select` 动作支持回填无主干占位或持续新增独立主体（`subject-1..N`），`insert` 动作仅在当前激活主体内替换同轴属性；`composeSubjectIdentity` 中文融合支持年龄段（`D1.ROLE.HUMAN.AGE.*`）前置修饰，确保「男性 + 壮年」稳定输出「一位三十多岁的男人」且无重复量词；
+  - `@zsx/ui` & `apps/web`：移除「单选」按钮文案，全部 `D1.ROLE.*` 卡片提供「选择（新建主体）+ 插入（融入当前主体，空态置灰禁用）」双按钮；右栏新增剧情与细节补充框（`freeText`）及「AI 导演流式润色（SSE 双模）」抽屉与 D4 泄漏自动审计。
+
+### Fixed
+- 完成全分类（`D1.ACT` / `D2` / `D3` / `SND` / `RCP`）P0–P2 本体归属、互斥槽位与配方模板修复（`@zsx/lexicon` + `@zsx/compiler` + `apps/web`）：
+  - `@zsx/lexicon`：为 2 条核心防呆配方 `RCP.ai_baby_podcast`（AI 萌娃播客）与 `RCP.miniature_world`（微观小人国）补齐纯净双语 `native_templates.default.fallback_prompt`（含 `{subject}`）及构成要素绑定，并重建全量 `data/generated/`（114/114 激活配方均有可用提示词）；
+  - `@zsx/compiler`：新增独立 `"audio"` 作用域收口 `SND.MIX` / `SND.MOOD` / `SND.MUSIC` / `SND.AMB` / `SND.SFX` / `SND.ASMR` 及全局旁白与多角色对白 `SND.VOICE.*`，补全 `SND.MIX.silent` / `no_bgm` 自动替出互斥；将 `D2.SCENE`、`D1.ACT.MOTION_QUALITY` 6 子轴、`D3.MOVE.STATIC`（与动态运镜互替）以及 `D2.TIME.GROUP` / `D3.CAM.GROUP` / `D3.LIGHT.GROUP` / `D3.COLOR.GROUP` 核心物理单槽接入互斥规则；将 `D3.MAT.*` / `D3.LOOK.*`（除 `D3.LOOK.MONO`）归类为镜头质感附件；将 `D1.ACT.INTERACT.*` 双人/群像互动收口为全局互动附件；修正 `classifyElementSlot` 使 `D2.FX.*`、`2.3_atmosphere` 与 `SND.MUSIC/MOOD/MIX` 准确落入对应编译槽位；
+  - `apps/web`：右栏已选树新增独立「声音与配乐」与「多主体互动」分组，修正 `D3 镜头` 骨架状态灯仅由 `D3` 镜头主干点亮（不被声音或质感附件误触发）。
+
 ### Fixed
 - 修复配方核心双语提示词构建与编译展开（`@zsx/lexicon` + `@zsx/compiler` + `scripts/validate-data.mjs` + `apps/web`）：
   - `@zsx/lexicon` + `scripts/validate-data.mjs`：新增 `sanitizeRecipePromptText` 清洗 `recipes.csv` / `recipes_permodel_long.csv` 中的 `[整体设定]` / `5秒，9:16竖屏` / `overall_soundscape: (见声音列...)` 等 D4 与备注文本，写入纯净双语 `fallback_prompt.{zh,en}` 与 `"default"` 后备条目并在 `validate-data.mjs` 加入配方 D4 泄漏及备注校验（12/12 单测通过）；

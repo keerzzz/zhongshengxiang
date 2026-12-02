@@ -19,6 +19,7 @@ import {
   getExclusiveSlotGroup,
   isElementApplicableToModality,
   isElementSelectedInActiveScope,
+  isEnsembleInteractionElement,
   type AssetActionKind,
   type AssetSelectionState,
 } from "../utils/selection-cardinality.js";
@@ -421,15 +422,21 @@ export function ElementGrid({
           ? t("cardRoleWithSubjectHint", { target: activeSubjectDisplayLabel })
           : t("cardRoleNoSubjectHint");
       } else if (actionToDispatch === "insert") {
-        if (desc.scope === "subject") {
+        if (isEnsembleInteractionElement(el.id)) {
+          attachTargetHint = t("cardAttachToInteractHint");
+        } else if (desc.scope === "subject") {
           attachTargetHint = activeSubjectDisplayLabel
             ? t("cardAttachToSubjectHint", { target: activeSubjectDisplayLabel })
             : t("cardAttachToPlaceholderHint");
         } else if (desc.scope === "scene") {
           attachTargetHint = t("cardAttachToSceneHint");
+        } else if (desc.scope === "audio") {
+          attachTargetHint = t("cardAttachToAudioHint");
         } else {
           attachTargetHint = t("cardAttachToCameraHint");
         }
+      } else if (desc.scope === "audio") {
+        attachTargetHint = t("cardAttachToAudioHint");
       }
     }
 

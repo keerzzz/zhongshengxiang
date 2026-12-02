@@ -1295,12 +1295,58 @@ export function mergeLexiconSources(sources: LexiconRawSources): MergedLexiconBu
     recipes.push(RecipeSchema.parse(recipeCandidate));
   }
 
+  const coreRecipeDefaults: Record<
+    string,
+    {
+      readonly slots: Record<string, readonly string[]>;
+      readonly inputTypes: string[];
+      readonly fallbackPrompt: { readonly zh: string; readonly en: string };
+    }
+  > = {
+    ai_baby_podcast: {
+      slots: {
+        framing: ["D3.SHOT.STD.medium_close"],
+        camera: ["D3.MOVE.STATIC.locked"],
+        action: ["D1.ACT.VOICE.SPEAK.talk_camera"],
+        sound: ["SND.VOICE.dialogue"],
+      },
+      inputTypes: ["i2v"],
+      fallbackPrompt: {
+        zh: "{subject}化身为戴着超大头戴式耳机的萌娃主播，在温馨专业的播客录音棚中近景固定机位下坐在电容麦克风前，神情生动地看着镜头侃侃而谈，口型清晰自然同步",
+        en: "Medium close-up in a cozy podcast studio with a static locked-off camera, {subject} styled as an adorable toddler podcast host wearing oversized studio headphones in front of a condenser microphone, speaking expressively to the lens with crisp lip-sync",
+      },
+    },
+    miniature_world: {
+      slots: {
+        framing: ["D3.SHOT.STD.macro"],
+        camera: ["D3.CAM.GROUP.tilt_shift_miniature_lens_effect", "D3.LENS.DOF.shallow"],
+        world: ["D2.SCENE.MICRO.miniature_city"],
+      },
+      inputTypes: ["t2v", "i2v"],
+      fallbackPrompt: {
+        zh: "移轴微距摄影视角，极浅景深与柔和散景下的微缩玩具比例小人国世界，微缩化的{subject}在精细模型场景中忙碌穿梭，画面呈现逼真的微缩景观尺度感",
+        en: "Tilt-shift extreme macro photography with ultra-shallow depth of field and soft bokeh, a miniature toy-scale diorama world where tiny {subject} bustles through intricate scale-model scenery",
+      },
+    },
+  };
+
   // Ensure any unmatched §6.2 core recipe (e.g. AI Baby Podcast, Miniature World) is also included
   for (const rule of coreData.recipeLockRules) {
     if (matchedRuleKeys.has(rule.key)) {
       continue;
     }
     const rcpId = ensureUniqueId(`RCP.${toSemanticSlug(rule.key, "core")}`, usedIds, disambiguatedIds);
+    const defaults = coreRecipeDefaults[rule.key];
+    const resolvedBindings: Record<string, string[]> = {};
+    if (defaults) {
+      for (const [slotKey, ids] of Object.entries(defaults.slots)) {
+        const presentIds = ids.filter((id) => usedIds.has(id));
+        if (presentIds.length > 0) {
+          resolvedBindings[slotKey] = presentIds;
+        }
+      }
+    }
+
     const candidate: Recipe = {
       id: rcpId,
       layer: "recipe",
@@ -1315,7 +1361,18 @@ export function mergeLexiconSources(sources: LexiconRawSources): MergedLexiconBu
       ...(rule.reason ? { examples: rule.reason } : {}),
       sources: ["AI视频提示词中台架构调研.md"],
       version: DEFAULT_VERSION,
-      elements: [],
+      elements: Object.keys(resolvedBindings).length > 0 ? resolvedBindings : [],
+      ...(defaults
+        ? {
+            input_types: defaults.inputTypes,
+            native_templates: {
+              default: {
+                mode: "prompt",
+                fallback_prompt: defaults.fallbackPrompt,
+              },
+            },
+          }
+        : {}),
     };
     recipes.push(RecipeSchema.parse(candidate));
   }

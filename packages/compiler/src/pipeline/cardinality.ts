@@ -2,7 +2,7 @@ import type { Element } from "@zsx/spec";
 
 export type ElementSelectionMode = "single" | "multi";
 export type ElementAssetRole = "anchor" | "attachment";
-export type AssetScope = "subject" | "scene" | "camera";
+export type AssetScope = "subject" | "scene" | "camera" | "audio";
 export type AssetActionKind = "select" | "insert" | "new_subject" | "remove";
 export type AssetActionNotice =
   | "missing_subject_placeholder"
@@ -60,6 +60,13 @@ const EXCLUSIVE_SLOT_RULES: ReadonlyArray<readonly [prefix: string, group: strin
   ["D1.LOOK.HAIR_BANGS", "D1.LOOK.HAIR_BANGS"],
   ["D1.LOOK.FACIAL_HAIR", "D1.LOOK.FACIAL_HAIR"],
   ["D1.LOOK.STATE", "D1.LOOK.STATE"],
+  ["D1.ACT.MOTION_QUALITY.SPEED", "D1.ACT.MOTION_QUALITY.SPEED"],
+  ["D1.ACT.MOTION_QUALITY.FORCE", "D1.ACT.MOTION_QUALITY.FORCE"],
+  ["D1.ACT.MOTION_QUALITY.RHYTHM", "D1.ACT.MOTION_QUALITY.RHYTHM"],
+  ["D1.ACT.MOTION_QUALITY.SEQUENCE", "D1.ACT.MOTION_QUALITY.SEQUENCE"],
+  ["D1.ACT.MOTION_QUALITY.TIME", "D1.ACT.MOTION_QUALITY.TIME"],
+  ["D1.ACT.MOTION_QUALITY.AMPLITUDE", "D1.ACT.MOTION_QUALITY.AMPLITUDE"],
+  ["D2.SCENE", "D2.SCENE"],
   ["D2.ERA", "D2.ERA"],
   ["D2.TIME.SEASON", "D2.TIME.SEASON"],
   ["D2.TIME.DAYPART", "D2.TIME.DAYPART"],
@@ -82,9 +89,120 @@ const EXCLUSIVE_SLOT_RULES: ReadonlyArray<readonly [prefix: string, group: strin
   ["D3.LIGHT.SETUP", "D3.LIGHT.SETUP"],
   ["D3.LOOK.MONO", "D3.LOOK.MONO"],
   ["D3.SPEED", "D3.SPEED"],
+  ["D3.MOVE.STATIC", "D3.MOVE.STATIC"],
   ["D3.MOVE.PARAM", "D3.MOVE.PARAM"],
   ["D3.MOVE.RIG", "D3.MOVE.RIG"],
+  ["SND.MOOD", "SND.BGM.MOOD"],
 ];
+
+const EXACT_EXCLUSIVE_SLOT_MAP: Readonly<Record<string, string>> = {
+  // Audio mix exclusivity
+  "SND.MIX.silent": "SND.MIX.BGM_MODE",
+  "SND.MIX.no_bgm": "SND.MIX.BGM_MODE",
+  "SND.MIX.music_only": "SND.MIX.BGM_MODE",
+  "SND.MIX.diegetic": "SND.MIX.DIEGETIC",
+  "SND.MIX.non_diegetic": "SND.MIX.DIEGETIC",
+
+  // D2.TIME.GROUP physical axes
+  "D2.TIME.GROUP.first_light_pre_dawn": "D2.TIME.DAYPART",
+  "D2.TIME.GROUP.sunrise_morning_light": "D2.TIME.DAYPART",
+  "D2.TIME.GROUP.golden_hour_sunset": "D2.TIME.DAYPART",
+  "D2.TIME.GROUP.blue_hour_twilight": "D2.TIME.DAYPART",
+  "D2.TIME.GROUP.bright_harsh_midday_sun": "D2.TIME.DAYPART",
+  "D2.TIME.GROUP.overcast_midday_diffused_daylight": "D2.TIME.DAYPART",
+  "D2.TIME.GROUP.midnight_neon_night": "D2.TIME.DAYPART",
+  "D2.TIME.GROUP.two_in_the_morning_dead": "D2.TIME.DAYPART",
+  "D2.TIME.GROUP.spring_cherry_blossom_and_fresh": "D2.TIME.SEASON",
+  "D2.TIME.GROUP.lush_summer_foliage_and_heat": "D2.TIME.SEASON",
+  "D2.TIME.GROUP.golden_autumn_falling_leaves": "D2.TIME.SEASON",
+  "D2.TIME.GROUP.winter_frost_bare_trees_and": "D2.TIME.SEASON",
+  "D2.TIME.GROUP.clear_blue_sky": "D2.TIME.WEATHER",
+  "D2.TIME.GROUP.overcast_stormy_dark_clouds": "D2.TIME.WEATHER",
+  "D2.TIME.GROUP.light_drizzle_and_misting_rain": "D2.TIME.WEATHER",
+  "D2.TIME.GROUP.heavy_pouring_downpour_and_rain": "D2.TIME.WEATHER",
+  "D2.TIME.GROUP.heavy_snowfall_and_blizzard": "D2.TIME.WEATHER",
+  "D2.TIME.GROUP.supercell_thunderstorm_and_branching_lightning": "D2.TIME.WEATHER",
+
+  // D3.CAM.GROUP physical axes
+  "D3.CAM.GROUP.extreme_wide_establishing_shot": "D3.SHOT.SCALE",
+  "D3.CAM.GROUP.high_angle_shot_looking_down": "D3.ANGLE.VERT",
+  "D3.CAM.GROUP.low_angle_shot_looking_up": "D3.ANGLE.VERT",
+  "D3.CAM.GROUP.overhead_bird_s_eye_top": "D3.ANGLE.VERT",
+  "D3.CAM.GROUP.worm_s_eye_ground_level": "D3.ANGLE.VERT",
+  "D3.CAM.GROUP.first_person_point_of_view": "D3.ANGLE.SUBJ",
+  "D3.CAM.GROUP.dutch_angle_canted_tilt": "D3.ANGLE.TILT",
+  "D3.CAM.GROUP.head_on_symmetrical_view_three": "D3.ANGLE.HORIZ",
+  "D3.CAM.GROUP.static_locked_off_camera_no": "D3.MOVE.STATIC",
+  "D3.CAM.GROUP.handheld_sway_aggressive_camera_shake": "D3.MOVE.RIG",
+  "D3.CAM.GROUP.ultra_wide_angle_16mm_24mm": "D3.LENS.FOCAL",
+  "D3.CAM.GROUP.85mm_200mm_telephoto_lens_with": "D3.LENS.FOCAL",
+  "D3.CAM.GROUP.extreme_fisheye_lens_distortion": "D3.LENS.FOCAL",
+  "D3.CAM.GROUP.macro_lens_close_focus": "D3.LENS.FOCAL",
+  "D3.CAM.GROUP.shallow_depth_of_field_soft": "D3.LENS.DOF",
+  "D3.CAM.GROUP.tilt_shift_miniature_lens_effect": "D3.LENS.DOF",
+  "D3.CAM.GROUP.anamorphic_widescreen_lens_with_horizontal": "D3.LENS.FORMAT",
+  "D3.CAM.GROUP.real_time_natural_motion_speed": "D3.SPEED",
+  "D3.CAM.GROUP.high_frame_rate_slow_motion": "D3.SPEED",
+  "D3.CAM.GROUP.fast_motion_and_dynamic_speed": "D3.SPEED",
+  "D3.CAM.GROUP.time_lapse_and_hyperlapse": "D3.SPEED",
+  "D3.CAM.GROUP.bullet_time_freeze_frame_camera": "D3.SPEED",
+  "D3.CAM.GROUP.low_shutter_step_printing_motion": "D3.SPEED",
+
+  // D3.LIGHT.GROUP physical axes (additive sources stay null)
+  "D3.LIGHT.GROUP.hard_midday_direct_sunlight": "D3.LIGHT.QUALITY",
+  "D3.LIGHT.GROUP.overcast_softbox_sky_natural_light": "D3.LIGHT.QUALITY",
+  "D3.LIGHT.GROUP.low_key_dramatic_chiaroscuro_high": "D3.LIGHT.QUALITY",
+  "D3.LIGHT.GROUP.high_key_bright_softbox_diffused": "D3.LIGHT.QUALITY",
+  "D3.LIGHT.GROUP.rembrandt_lighting_with_cheek_light": "D3.LIGHT.SETUP",
+  "D3.LIGHT.GROUP.butterfly_beauty_paramount_lighting": "D3.LIGHT.SETUP",
+  "D3.LIGHT.GROUP.split_hard_side_lighting": "D3.LIGHT.SETUP",
+  "D3.LIGHT.GROUP.loop_soft_key_lighting": "D3.LIGHT.SETUP",
+  "D3.LIGHT.GROUP.classic_three_point_studio_lighting": "D3.LIGHT.SETUP",
+
+  // D3.COLOR.GROUP physical axes (additive schemes stay null)
+  "D3.COLOR.GROUP.high_saturation_vibrant_pop_color": "D3.COLOR.SAT",
+  "D3.COLOR.GROUP.muted_desaturated_morandi_grey_toned": "D3.COLOR.SAT",
+  "D3.COLOR.GROUP.desaturated_cold_steel_grey_thriller": "D3.COLOR.SAT",
+  "D3.COLOR.GROUP.high_contrast_monochrome_black_and": "D3.LOOK.MONO",
+  "D3.COLOR.GROUP.high_key_bright_airy_luminance": "D3.COLOR.TONE",
+  "D3.COLOR.GROUP.low_key_deep_dark_shadows": "D3.COLOR.TONE",
+  "D3.COLOR.GROUP.blockbuster_teal_and_orange_color": "D3.COLOR.GRADE",
+  "D3.COLOR.GROUP.wong_kar_wai_inspired_retro": "D3.COLOR.GRADE",
+  "D3.COLOR.GROUP.kodak_vision3_500t_tungsten_film": "D3.COLOR.GRADE",
+  "D3.COLOR.GROUP.kodak_portra_400_warm_natural": "D3.COLOR.GRADE",
+  "D3.COLOR.GROUP.fuji_eterna_cinema_subtle_desaturated": "D3.COLOR.GRADE",
+  "D3.COLOR.GROUP.cinestill_800t_film_grade_with": "D3.COLOR.GRADE",
+  "D3.COLOR.GROUP.bleach_bypass_silver_retention_high": "D3.COLOR.GRADE",
+  "D3.COLOR.GROUP.vintage_technicolor_three_strip_vibrant": "D3.COLOR.GRADE",
+};
+
+const GLOBAL_VOICE_ELEMENT_IDS = new Set<string>([
+  "SND.VOICE.voiceover",
+  "SND.VOICE.doc_narrator",
+  "SND.VOICE.science",
+  "SND.VOICE.tagline",
+  "SND.VOICE.multi_char",
+  "SND.VOICE.voice_ref",
+  "SND.VOICE.GROUP.multi_speaker_scripted_dialogue_with",
+  "SND.VOICE.GROUP.off_screen_commentary_narration_and",
+  "SND.VOICE.GROUP.no_dialogue_no_narration_silent",
+]);
+
+/**
+ * Returns true when an `SND.VOICE.*` asset describes global narration, multi-speaker
+ * scripted dialogue, or voiceover rather than a single subject's voice/speech.
+ */
+export function isGlobalVoiceElement(elementId: string): boolean {
+  return GLOBAL_VOICE_ELEMENT_IDS.has(elementId.trim());
+}
+
+/**
+ * Returns true when an action describes multi-subject / ensemble interaction (`D1.ACT.INTERACT.*`)
+ * that attaches at the global scene-ensemble level rather than onto one individual character.
+ */
+export function isEnsembleInteractionElement(elementId: string): boolean {
+  return matchesSemanticPrefix(elementId.trim(), "D1.ACT.INTERACT");
+}
 
 const ROLE_TRAIT_PREFIXES = [
   "D1.ROLE.HUMAN.GENDER",
@@ -125,6 +243,10 @@ export function getExclusiveSlotGroup(elementId: string): string | null {
   if (!id) {
     return null;
   }
+  const exact = EXACT_EXCLUSIVE_SLOT_MAP[id];
+  if (exact) {
+    return exact;
+  }
   if (isCoreRoleGroupArchetype(id)) {
     return "D1.ROLE.AGE";
   }
@@ -154,14 +276,34 @@ export function getElementAssetRole(elementId: string): ElementRoleDescriptor {
     };
   }
 
+  if (isEnsembleInteractionElement(id)) {
+    return {
+      role: "attachment",
+      scope: "scene",
+      exclusiveSlot,
+      isRoleTrait: false,
+      isSubjectEntity: false,
+    };
+  }
+
   if (
     matchesSemanticPrefix(id, "D1.LOOK") ||
     matchesSemanticPrefix(id, "D1.ACT") ||
-    matchesSemanticPrefix(id, "SND.VOICE")
+    (matchesSemanticPrefix(id, "SND.VOICE") && !isGlobalVoiceElement(id))
   ) {
     return {
       role: "attachment",
       scope: "subject",
+      exclusiveSlot,
+      isRoleTrait: false,
+      isSubjectEntity: false,
+    };
+  }
+
+  if (matchesSemanticPrefix(id, "SND")) {
+    return {
+      role: exclusiveSlot ? "anchor" : "attachment",
+      scope: "audio",
       exclusiveSlot,
       isRoleTrait: false,
       isSubjectEntity: false,
@@ -183,15 +325,7 @@ export function getElementAssetRole(elementId: string): ElementRoleDescriptor {
     };
   }
 
-  if (
-    matchesSemanticPrefix(id, "D3.FX") ||
-    matchesSemanticPrefix(id, "D2.FX") ||
-    matchesSemanticPrefix(id, "SND.AMB") ||
-    matchesSemanticPrefix(id, "SND.SFX") ||
-    matchesSemanticPrefix(id, "SND.ASMR") ||
-    matchesSemanticPrefix(id, "SND.BGM") ||
-    matchesSemanticPrefix(id, "SND.MUSIC")
-  ) {
+  if (matchesSemanticPrefix(id, "D2.FX")) {
     return {
       role: "attachment",
       scope: "scene",
@@ -201,11 +335,7 @@ export function getElementAssetRole(elementId: string): ElementRoleDescriptor {
     };
   }
 
-  if (
-    matchesSemanticPrefix(id, "D3.MOVE") &&
-    !matchesSemanticPrefix(id, "D3.MOVE.PARAM") &&
-    !matchesSemanticPrefix(id, "D3.MOVE.RIG")
-  ) {
+  if (matchesSemanticPrefix(id, "D3.FX")) {
     return {
       role: "attachment",
       scope: "camera",
@@ -215,7 +345,27 @@ export function getElementAssetRole(elementId: string): ElementRoleDescriptor {
     };
   }
 
-  if (matchesSemanticPrefix(id, "D3.EDIT")) {
+  if (
+    matchesSemanticPrefix(id, "D3.MOVE.STATIC") ||
+    id === "D3.CAM.GROUP.static_locked_off_camera_no"
+  ) {
+    return {
+      role: "anchor",
+      scope: "camera",
+      exclusiveSlot,
+      isRoleTrait: false,
+      isSubjectEntity: false,
+    };
+  }
+
+  if (
+    (matchesSemanticPrefix(id, "D3.MOVE") &&
+      !matchesSemanticPrefix(id, "D3.MOVE.PARAM") &&
+      !matchesSemanticPrefix(id, "D3.MOVE.RIG")) ||
+    matchesSemanticPrefix(id, "D3.EDIT") ||
+    matchesSemanticPrefix(id, "D3.MAT") ||
+    (matchesSemanticPrefix(id, "D3.LOOK") && !matchesSemanticPrefix(id, "D3.LOOK.MONO"))
+  ) {
     return {
       role: "attachment",
       scope: "camera",
@@ -495,6 +645,97 @@ export function hydrateSelectionStateFromIds(elementIds: readonly string[]): Ass
   return state;
 }
 
+const DYNAMIC_CAM_GROUP_MOVE_IDS = new Set<string>([
+  "D3.CAM.GROUP.slow_or_crash_zoom_in",
+  "D3.CAM.GROUP.slow_or_crash_zoom_out",
+  "D3.CAM.GROUP.tracking_shot_steadicam_follow_shot",
+  "D3.CAM.GROUP.fpv_racing_drone_fly_through",
+  "D3.CAM.GROUP.compound_descend_back_forward_tilt",
+]);
+
+function isStaticCameraMove(id: string): boolean {
+  return (
+    matchesSemanticPrefix(id, "D3.MOVE.STATIC") ||
+    id === "D3.CAM.GROUP.static_locked_off_camera_no"
+  );
+}
+
+function isDynamicCameraMove(id: string): boolean {
+  if (DYNAMIC_CAM_GROUP_MOVE_IDS.has(id)) {
+    return true;
+  }
+  return (
+    matchesSemanticPrefix(id, "D3.MOVE") &&
+    !matchesSemanticPrefix(id, "D3.MOVE.STATIC") &&
+    !matchesSemanticPrefix(id, "D3.MOVE.PARAM") &&
+    !matchesSemanticPrefix(id, "D3.MOVE.RIG")
+  );
+}
+
+function isPositiveBgmElement(id: string): boolean {
+  return (
+    matchesSemanticPrefix(id, "SND.MUSIC") ||
+    matchesSemanticPrefix(id, "SND.BGM") ||
+    matchesSemanticPrefix(id, "SND.MOOD")
+  );
+}
+
+function isAnyPositiveGlobalAudio(id: string): boolean {
+  return (
+    isPositiveBgmElement(id) ||
+    matchesSemanticPrefix(id, "SND.AMB") ||
+    matchesSemanticPrefix(id, "SND.SFX") ||
+    matchesSemanticPrefix(id, "SND.ASMR") ||
+    (matchesSemanticPrefix(id, "SND.VOICE") &&
+      id !== "SND.VOICE.GROUP.no_dialogue_no_narration_silent")
+  );
+}
+
+function evictConflictingGlobalElements(
+  currentIds: readonly string[],
+  incomingId: string,
+): { readonly filtered: string[]; readonly evictedId?: string | undefined } {
+  const incomingIsStatic = isStaticCameraMove(incomingId);
+  const incomingIsDynamic = isDynamicCameraMove(incomingId);
+  const incomingIsSilent = incomingId === "SND.MIX.silent";
+  const incomingIsNoBgm = incomingId === "SND.MIX.no_bgm";
+  const incomingIsPositiveBgm = isPositiveBgmElement(incomingId);
+  const incomingIsPositiveAudio = isAnyPositiveGlobalAudio(incomingId);
+  const incomingIsNoDialogue =
+    incomingId === "SND.MIX.no_dialogue" ||
+    incomingId === "SND.VOICE.GROUP.no_dialogue_no_narration_silent";
+  const incomingIsPositiveVoice =
+    matchesSemanticPrefix(incomingId, "SND.VOICE") &&
+    incomingId !== "SND.VOICE.GROUP.no_dialogue_no_narration_silent";
+
+  let evictedId: string | undefined;
+  const filtered: string[] = [];
+
+  for (const existing of currentIds) {
+    const conflict =
+      (incomingIsStatic && isDynamicCameraMove(existing)) ||
+      (incomingIsDynamic && isStaticCameraMove(existing)) ||
+      (incomingIsSilent && isAnyPositiveGlobalAudio(existing)) ||
+      (incomingIsNoBgm && isPositiveBgmElement(existing)) ||
+      (incomingIsPositiveBgm && (existing === "SND.MIX.silent" || existing === "SND.MIX.no_bgm")) ||
+      (incomingIsPositiveAudio && existing === "SND.MIX.silent") ||
+      (incomingIsNoDialogue &&
+        matchesSemanticPrefix(existing, "SND.VOICE") &&
+        existing !== incomingId) ||
+      (incomingIsPositiveVoice &&
+        (existing === "SND.MIX.no_dialogue" ||
+          existing === "SND.VOICE.GROUP.no_dialogue_no_narration_silent"));
+
+    if (conflict) {
+      evictedId ??= existing;
+      continue;
+    }
+    filtered.push(existing);
+  }
+
+  return { filtered, evictedId };
+}
+
 /**
  * Pure state machine applying explicit `"select" | "insert" | "new_subject" | "remove"`
  * semantics on `AssetSelectionState`.
@@ -550,18 +791,22 @@ export function applyAssetAction(
     };
   }
 
-  // Non-subject scopes (scene / camera) live in globalElementIds
+  // Non-subject scopes (scene / camera / audio) live in globalElementIds
   if (desc.scope !== "subject") {
     if (state.globalElementIds.includes(id)) {
       return { nextState: state };
     }
-    const { next, replacedId } = appendOrReplaceInBucket(state.globalElementIds, id);
+    const { filtered, evictedId } = evictConflictingGlobalElements(state.globalElementIds, id);
+    const { next, replacedId } = appendOrReplaceInBucket(filtered, id);
+    const effectiveReplacedId = replacedId ?? evictedId;
     return {
       nextState: {
         ...state,
         globalElementIds: next,
       },
-      ...(replacedId !== undefined ? { notice: "replaced_slot" as const, replacedId } : {}),
+      ...(effectiveReplacedId !== undefined
+        ? { notice: "replaced_slot" as const, replacedId: effectiveReplacedId }
+        : {}),
     };
   }
 

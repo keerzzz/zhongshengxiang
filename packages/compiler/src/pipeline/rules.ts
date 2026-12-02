@@ -813,8 +813,11 @@ function classifyElementSlot(el: Element): ElementSlotKey {
   if (f === "2.2_era" || id.startsWith("D2.ERA.")) {
     return "era";
   }
-  if (f === "2.3_time" || id.startsWith("D2.TIME.")) {
+  if (f === "2.3_time" || f === "2.3_atmosphere" || id.startsWith("D2.TIME.") || id.startsWith("D2.WEATHER.")) {
     return "timeWeather";
+  }
+  if (f === "2.4_vfx" || id.startsWith("D2.FX.") || id.startsWith("D3.FX.")) {
+    return "fx";
   }
   if (f === "3.1_art_style" || id.startsWith("D3.ART.")) {
     return "style";
@@ -830,9 +833,6 @@ function classifyElementSlot(el: Element): ElementSlotKey {
   }
   if (f === "3.6_texture" || id.startsWith("D3.LOOK.") || id.startsWith("D3.MAT.")) {
     return "texture";
-  }
-  if (id.startsWith("D3.FX.")) {
-    return "fx";
   }
   if (id.startsWith("D3.SHOT.")) {
     return "shot";
@@ -865,14 +865,20 @@ function classifyElementSlot(el: Element): ElementSlotKey {
     }
     return "cameraMove";
   }
-  if (f === "A.1_bgm" || id.startsWith("SND.BGM.")) {
+  if (f === "A.3_voice" || id.startsWith("SND.VOICE.")) {
+    return "voice";
+  }
+  if (
+    f === "A.1_bgm" ||
+    id.startsWith("SND.BGM.") ||
+    id.startsWith("SND.MUSIC.") ||
+    id.startsWith("SND.MOOD.") ||
+    id.startsWith("SND.MIX.")
+  ) {
     return "music";
   }
   if (f === "A.2_sfx" || id.startsWith("SND.AMB.") || id.startsWith("SND.SFX.")) {
     return id.startsWith("SND.SFX.") ? "sfx" : "ambience";
-  }
-  if (f === "A.3_voice" || id.startsWith("SND.VOICE.")) {
-    return "voice";
   }
   if (f === "A.4_asmr" || id.startsWith("SND.ASMR.")) {
     return "ambience";

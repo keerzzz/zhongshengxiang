@@ -570,4 +570,35 @@ describe("@zsx/lexicon Golden Fixture & Registry integrity", () => {
       }
     }
   });
+
+  it("populates bilingual fallback_prompt for unmatched §6.2 core recipes (ai_baby_podcast & miniature_world)", () => {
+    const emptyElemCsv =
+      '"id","L1","L2","L3","L4","name_zh","name_en","prompt_zh","prompt_en","notes","source"\n';
+    const coreMd = `
+### **6.2 跨字段去重与边界校验（Mutex & Lock Rules）**
+
+| 选中配方（Recipe） | 强制锁定槽位与规格（FORCE_LOCK） | 互斥禁用词条与规格（MUTEX_FORBID） | 工程防崩坏原因 |
+| :---- | :---- | :---- | :---- |
+| AI 萌娃播客 (AI Baby Podcast) | input_mode = audio_driven_lipsync | 禁用 whip pan | 保持口型同步稳定 |
+| 微观小人国 (Miniature World) | 3.5 镜头 = tilt-shift macro lens | 禁用 deep focus | 保留微缩错觉 |
+`;
+    const bundle = mergeLexiconSources({
+      perRoleCsv: emptyElemCsv,
+      perActCsv: emptyElemCsv,
+      worldStyleCsv: emptyElemCsv,
+      avCameraCsv: emptyElemCsv,
+      coreResearchMd: coreMd,
+    });
+    for (const rcpId of ["RCP.ai_baby_podcast", "RCP.miniature_world"] as const) {
+      const rcp = bundle.recipes.find((r) => r.id === rcpId);
+      expect(rcp).toBeDefined();
+      const def = rcp?.native_templates?.["default"];
+      expect(def && typeof def === "object").toBe(true);
+      if (def && typeof def === "object") {
+        expect(def.fallback_prompt?.zh).toContain("{subject}");
+        expect(def.fallback_prompt?.en).toContain("{subject}");
+        expect(def.fallback_prompt?.zh).not.toMatch(/9:16|1080p|5秒/);
+      }
+    }
+  });
 });

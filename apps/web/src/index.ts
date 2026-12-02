@@ -113,6 +113,8 @@ export {
   isElementApplicableToModality,
   isElementSelectedInActiveScope,
   isElementSelectedInState,
+  isEnsembleInteractionElement,
+  isGlobalVoiceElement,
   mergeElementSelections,
   mergeElementsWithCardinality,
   toggleElementSelection,

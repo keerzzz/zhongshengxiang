@@ -1001,14 +1001,22 @@ describe("@zsx/web Stage 3 cardinality, /settings, interactive AssetDetailDialog
     expect(bodyReplace.nextIds).toContain("D3.SHOT.FRAMING.two_shot");
     expect(bodyReplace.nextIds).not.toContain("D3.SHOT.STD.close_up");
 
-    // Multi-select open slots (D1.ROLE, D2.SCENE, D3.LIGHT.SOURCE, etc.)
+    // Single-shot main scene replacement (D2.SCENE)
+    expect(getExclusiveSlotGroup("D2.SCENE.CN_OLD_TOWN.stone_alley_lanterns")).toBe("D2.SCENE");
+    expect(getElementSelectionMode("D2.SCENE.CN_OLD_TOWN.stone_alley_lanterns")).toBe("single");
+    const sceneSwap = toggleElementWithCardinality(
+      ["D2.SCENE.CN_OLD_TOWN.stone_alley_lanterns"],
+      "D2.SCENE.FOREST.bamboo",
+    );
+    expect(sceneSwap.replacedId).toBe("D2.SCENE.CN_OLD_TOWN.stone_alley_lanterns");
+    expect(sceneSwap.nextIds).toEqual(["D2.SCENE.FOREST.bamboo"]);
+
+    // Multi-select open slots (D1.ROLE, D3.LIGHT.SOURCE, D3.MOVE, SND.AMB, etc.)
     const additiveIds = [
       "D1.ROLE.ANIMAL.cat_orange",
       "D1.ROLE.HUMAN.girl",
       "D1.LOOK.WEAR.red_scarf",
       "D1.ACT.LOCOMOTION.trot_and_look_back",
-      "D2.SCENE.CN_OLD_TOWN.stone_alley_lanterns",
-      "D2.SCENE.FOREST.bamboo",
       "D2.FX.WEATHER.snowflakes",
       "D3.LIGHT.SOURCE.lantern",
       "D3.LIGHT.SOURCE.moonlight",
@@ -1932,5 +1940,172 @@ describe("@zsx/web Stage 3 cardinality, /settings, interactive AssetDetailDialog
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("isolates audio into global-audio-group, ensemble D1.ACT.INTERACT into global-interaction-group, D2.SCENE mutex, and D3.MAT attachments", () => {
+    const p02Elements: LexiconBundleInput["elements"] = [
+      {
+        id: "D1.ROLE.HUMAN.GENDER.man",
+        layer: "element",
+        dimension: "D1",
+        field: "1.1_role",
+        path: ["人物", "角色", "人类", "性别"],
+        name: { zh: "男性", en: "Man" },
+        prompt: { zh: "一个男人", en: "a man" },
+        prompt_injection_allowed: true,
+        tier: "core",
+        lifecycle: "active",
+        version: "0.1.0",
+      },
+      {
+        id: "D1.ROLE.HUMAN.GENDER.woman",
+        layer: "element",
+        dimension: "D1",
+        field: "1.1_role",
+        path: ["人物", "角色", "人类", "性别"],
+        name: { zh: "女性", en: "Woman" },
+        prompt: { zh: "一个女人", en: "a woman" },
+        prompt_injection_allowed: true,
+        tier: "core",
+        lifecycle: "active",
+        version: "0.1.0",
+      },
+      {
+        id: "D1.ACT.INTERACT.DUO.AFFECTION.hug",
+        layer: "element",
+        dimension: "D1",
+        field: "1.3_action",
+        path: ["人物", "动作", "互动", "亲密"],
+        name: { zh: "拥抱", en: "Hug" },
+        prompt: { zh: "两人张开双臂紧紧拥抱", en: "two people hugging tightly" },
+        prompt_injection_allowed: true,
+        tier: "extended",
+        lifecycle: "active",
+        version: "0.1.0",
+      },
+      {
+        id: "D2.SCENE.CN.old_town",
+        layer: "element",
+        dimension: "D2",
+        field: "2.1_scene",
+        path: ["世界", "场景", "中国", "古镇"],
+        name: { zh: "古镇", en: "Old Town" },
+        prompt: { zh: "江南水乡古镇", en: "ancient water town" },
+        prompt_injection_allowed: true,
+        tier: "extended",
+        lifecycle: "active",
+        version: "0.1.0",
+      },
+      {
+        id: "D2.SCENE.FUTURE.cyberpunk",
+        layer: "element",
+        dimension: "D2",
+        field: "2.1_scene",
+        path: ["世界", "场景", "科幻", "赛博都市"],
+        name: { zh: "赛博都市", en: "Cyberpunk City" },
+        prompt: { zh: "霓虹赛博朋克都市", en: "neon cyberpunk city" },
+        prompt_injection_allowed: true,
+        tier: "extended",
+        lifecycle: "active",
+        version: "0.1.0",
+      },
+      {
+        id: "D3.MAT.METAL.chrome",
+        layer: "element",
+        dimension: "D3",
+        field: "3.6_texture",
+        path: ["美学", "质感", "金属", "镜面铬"],
+        name: { zh: "镜面铬", en: "Chrome Metal" },
+        prompt: { zh: "镜面铬金属", en: "mirror chrome metal" },
+        prompt_injection_allowed: true,
+        tier: "extended",
+        lifecycle: "active",
+        version: "0.1.0",
+      },
+      {
+        id: "SND.MIX.no_bgm",
+        layer: "element",
+        dimension: "SND",
+        field: "A.1_bgm",
+        path: ["声音", "混音", "无配乐"],
+        name: { zh: "无背景音乐", en: "No BGM" },
+        prompt: { zh: "无背景音乐", en: "no background music" },
+        prompt_injection_allowed: true,
+        tier: "extended",
+        lifecycle: "active",
+        version: "0.1.0",
+      },
+      {
+        id: "SND.AMB.SNOW_CHIME",
+        layer: "element",
+        dimension: "SND",
+        field: "A.2_sfx",
+        path: ["声音", "环境音", "雪风"],
+        name: { zh: "落雪风铃", en: "Snow & Wind Chimes" },
+        prompt: { zh: "雪落风铃声", en: "soft wind chimes in snow" },
+        prompt_injection_allowed: true,
+        tier: "extended",
+        lifecycle: "active",
+        version: "0.1.0",
+      },
+    ];
+    const p02Ids = new Set(p02Elements.map((item) => item.id));
+    const p02Bundle: LexiconBundleInput = {
+      ...STARTER_LEXICON_BUNDLE,
+      elements: [
+        ...p02Elements,
+        ...STARTER_LEXICON_BUNDLE.elements.filter((item) => !p02Ids.has(item.id)),
+      ],
+    };
+
+    render(<Workbench skipAutoFetch initialBundle={p02Bundle} />);
+
+    // D3.MAT is classified as attachment ("附件" + "插入")
+    const chromeCard = document.querySelector('[data-element-id="D3.MAT.METAL.chrome"]') as HTMLElement;
+    expect(chromeCard.querySelector('[data-role-badge="attachment"]')?.textContent).toBe("附件");
+    expect((chromeCard.querySelector("button[aria-pressed]") as HTMLButtonElement).textContent).toContain("插入");
+
+    // SND.MIX.no_bgm + SND.AMB go into global-audio-group and never light up D3 camera skeleton pill
+    fireEvent.click(
+      document.querySelector('[data-element-id="SND.MIX.no_bgm"] button[aria-pressed]') as HTMLButtonElement,
+    );
+    fireEvent.click(
+      document.querySelector('[data-element-id="SND.AMB.SNOW_CHIME"] button[aria-pressed]') as HTMLButtonElement,
+    );
+    const audioGroup = screen.getByTestId("global-audio-group");
+    expect(audioGroup.textContent).toContain("声音与配乐");
+    expect(audioGroup.textContent).toContain("无背景音乐");
+    expect(audioGroup.textContent).toContain("落雪风铃");
+    const camSkeleton = document.querySelector('[data-skeleton-dim="D3"]') as HTMLElement;
+    expect(camSkeleton.getAttribute("data-skeleton-ready")).toBe("false");
+
+    // D2.SCENE mutex: selecting 古镇 switches 赛博都市 button to "替换"
+    fireEvent.click(
+      document.querySelector('[data-element-id="D2.SCENE.CN.old_town"] button[aria-pressed]') as HTMLButtonElement,
+    );
+    const cyberBtn = document.querySelector(
+      '[data-element-id="D2.SCENE.FUTURE.cyberpunk"] button[aria-pressed]',
+    ) as HTMLButtonElement;
+    expect(cyberBtn.textContent).toContain("替换");
+    fireEvent.click(cyberBtn);
+    expect(screen.getByTestId("compiled-prompt").textContent).toContain("霓虹赛博朋克都市");
+    expect(screen.getByTestId("compiled-prompt").textContent).not.toContain("江南水乡古镇");
+
+    // Ensemble D1.ACT.INTERACT with 2 subjects goes into global-interaction-group and compiles after subjects
+    fireEvent.click(
+      document.querySelector('[data-element-id="D1.ROLE.HUMAN.GENDER.man"] button[aria-pressed]') as HTMLButtonElement,
+    );
+    fireEvent.click(
+      document.querySelector('[data-element-id="D1.ROLE.HUMAN.GENDER.woman"] button[aria-pressed]') as HTMLButtonElement,
+    );
+    fireEvent.click(
+      document.querySelector('[data-element-id="D1.ACT.INTERACT.DUO.AFFECTION.hug"] button[aria-pressed]') as HTMLButtonElement,
+    );
+    const interactGroup = screen.getByTestId("global-interaction-group");
+    expect(interactGroup.textContent).toContain("多主体互动");
+    expect(interactGroup.textContent).toContain("拥抱");
+    const prompt = screen.getByTestId("compiled-prompt").textContent ?? "";
+    expect(prompt).toContain("主体1：一个男人；主体2：一个女人");
+    expect(prompt).toContain("两人张开双臂紧紧拥抱");
   });
 });

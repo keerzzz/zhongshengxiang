@@ -27,7 +27,11 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { MODEL_CATALOG } from "../data/starter-lexicon.js";
 import type { Locale } from "../i18n.js";
-import { getElementAssetRole, type AssetSelectionState } from "../utils/selection-cardinality.js";
+import {
+  getElementAssetRole,
+  isEnsembleInteractionElement,
+  type AssetSelectionState,
+} from "../utils/selection-cardinality.js";
 import {
   DEFAULT_AI_REFINE_SETTINGS,
   MODEL_VERSIONS_BY_MODEL,
@@ -305,12 +309,20 @@ export function CompilerPanel({
   const hasSceneAnchor = selectedElementIds.some(
     (id) => id.startsWith("D2.SCENE.") || id.startsWith("D2.ERA."),
   );
-  const hasCameraAnchor = selectedElementIds.some((id) => id.startsWith("D3."));
+  const hasCameraAnchor = selectedElementIds.some((id) => {
+    const role = getElementAssetRole(id);
+    return role.scope === "camera" && role.role === "anchor";
+  });
 
+  const globalInteractionIds = useMemo(
+    () =>
+      (selectionState?.globalElementIds ?? []).filter((id) => isEnsembleInteractionElement(id)),
+    [selectionState?.globalElementIds],
+  );
   const globalSceneIds = useMemo(
     () =>
       (selectionState?.globalElementIds ?? []).filter(
-        (id) => getElementAssetRole(id).scope === "scene",
+        (id) => !isEnsembleInteractionElement(id) && getElementAssetRole(id).scope === "scene",
       ),
     [selectionState?.globalElementIds],
   );
@@ -318,6 +330,13 @@ export function CompilerPanel({
     () =>
       (selectionState?.globalElementIds ?? []).filter(
         (id) => getElementAssetRole(id).scope === "camera",
+      ),
+    [selectionState?.globalElementIds],
+  );
+  const globalAudioIds = useMemo(
+    () =>
+      (selectionState?.globalElementIds ?? []).filter(
+        (id) => getElementAssetRole(id).scope === "audio",
       ),
     [selectionState?.globalElementIds],
   );
@@ -504,6 +523,20 @@ export function CompilerPanel({
                 );
               })}
 
+              {globalInteractionIds.length > 0 && (
+                <div
+                  data-testid="global-interaction-group"
+                  className="flex flex-col gap-1 rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-2"
+                >
+                  <span className="text-[11px] font-medium text-[var(--zsx-text-secondary)]">
+                    {t("globalInteractionGroupLabel")}
+                  </span>
+                  <div className="flex flex-wrap gap-1">
+                    {globalInteractionIds.map((gid) => renderElementChip(gid))}
+                  </div>
+                </div>
+              )}
+
               {globalSceneIds.length > 0 && (
                 <div className="flex flex-col gap-1 rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-2">
                   <span className="text-[11px] font-medium text-[var(--zsx-text-secondary)]">
@@ -522,6 +555,20 @@ export function CompilerPanel({
                   </span>
                   <div className="flex flex-wrap gap-1">
                     {globalCameraIds.map((gid) => renderElementChip(gid))}
+                  </div>
+                </div>
+              )}
+
+              {globalAudioIds.length > 0 && (
+                <div
+                  data-testid="global-audio-group"
+                  className="flex flex-col gap-1 rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-2"
+                >
+                  <span className="text-[11px] font-medium text-[var(--zsx-text-secondary)]">
+                    {t("globalAudioGroupLabel")}
+                  </span>
+                  <div className="flex flex-wrap gap-1">
+                    {globalAudioIds.map((gid) => renderElementChip(gid))}
                   </div>
                 </div>
               )}

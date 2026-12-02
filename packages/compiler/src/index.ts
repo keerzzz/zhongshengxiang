@@ -22,6 +22,8 @@ export {
   isElementApplicableToModality,
   isElementSelectedInActiveScope,
   isElementSelectedInState,
+  isEnsembleInteractionElement,
+  isGlobalVoiceElement,
   mergeElementSelections,
   toggleElementSelection,
   type ApplyAssetActionResult,
