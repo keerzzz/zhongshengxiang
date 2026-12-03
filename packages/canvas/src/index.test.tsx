@@ -749,5 +749,41 @@ describe("@zsx/canvas <StoryboardCanvas /> jsdom rendering", () => {
     expect(flfNode.textContent).toContain("FLF2V 首尾帧");
     expect(flfNode.querySelector('[aria-label="Port first_frame"]')).toBeTruthy();
     expect(flfNode.querySelector('[aria-label="Port last_frame"]')).toBeTruthy();
+    expect(flfNode.querySelector('[aria-label="Source shot"]')).toBeTruthy();
+
+    // Shot -> Shot continuity connections (canonical_prompt + i2v first_frame) and DAG cycle rejection
+    expect(
+      validateCanvasConnection({
+        sourceId: "shot-t2v",
+        sourceKind: "shot",
+        targetId: "shot-flf",
+        targetKind: "shot",
+        targetShot: flfShot,
+        portType: "canonical_prompt",
+      }).valid,
+    ).toBe(true);
+    expect(
+      validateCanvasConnection({
+        sourceId: "shot-t2v",
+        sourceKind: "shot",
+        targetId: "shot-flf",
+        targetKind: "shot",
+        targetShot: flfShot,
+        portType: "first_frame",
+      }).valid,
+    ).toBe(true);
+    expect(
+      validateCanvasConnection({
+        sourceId: "shot-flf",
+        sourceKind: "shot",
+        targetId: "shot-t2v",
+        targetKind: "shot",
+        targetShot: t2vShot,
+        portType: "canonical_prompt",
+        existingEdges: [
+          { source: "shot-t2v", target: "shot-flf", targetHandle: "canonical_prompt" },
+        ],
+      }).valid,
+    ).toBe(false);
   });
 });

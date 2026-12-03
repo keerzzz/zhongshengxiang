@@ -78,6 +78,8 @@ export const CANVAS_CONNECTION_RULES: readonly CanvasConnectionRule[] = [
   { sourceKind: "prompt", targetKind: "shot", portType: "canonical_prompt" },
   { sourceKind: "recipe", targetKind: "shot", portType: "style" },
   { sourceKind: "recipe", targetKind: "shot", portType: "canonical_prompt" },
+  { sourceKind: "shot", targetKind: "shot", portType: "canonical_prompt" },
+  { sourceKind: "shot", targetKind: "shot", portType: "first_frame" },
 ] as const;
 
 export const SINGLE_SLOT_CANVAS_PORTS: ReadonlySet<CanvasPortType> = new Set<CanvasPortType>([
@@ -191,6 +193,31 @@ export interface CanvasConnectionValidationResult {
   readonly reason?: string | undefined;
 }
 
+function hasDirectedPath(
+  fromId: string,
+  toId: string,
+  edges: readonly CanvasEdgeLike[],
+): boolean {
+  const visited = new Set<string>();
+  const queue: string[] = [fromId];
+  while (queue.length > 0) {
+    const curr = queue.shift()!;
+    if (curr === toId) {
+      return true;
+    }
+    if (visited.has(curr)) {
+      continue;
+    }
+    visited.add(curr);
+    for (const edge of edges) {
+      if (edge.source === curr && !visited.has(edge.target)) {
+        queue.push(edge.target);
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * Validates whether a connection between two storyboard canvas nodes satisfies
  * self-loop, target-kind, duplicate-port, and `CANVAS_CONNECTION_RULES` constraints.
@@ -273,6 +300,13 @@ export function validateCanvasConnection(
       return {
         valid: false,
         reason: `Duplicate connection from "${sourceId}" to "${targetId}" port "${portType}".`,
+      };
+    }
+
+    if (sourceKind === "shot" && targetKind === "shot" && hasDirectedPath(targetId, sourceId, existingEdges)) {
+      return {
+        valid: false,
+        reason: `Cyclic shot connection between "${sourceId}" and "${targetId}" is not allowed.`,
       };
     }
   }

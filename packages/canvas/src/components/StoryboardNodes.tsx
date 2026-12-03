@@ -500,6 +500,21 @@ export function ShotNodeCard({ data, selected }: NodeProps<ShotFlowNode>) {
           ))}
         </div>
       )}
+
+      <Handle
+        id="source"
+        type="source"
+        position={Position.Right}
+        style={{
+          width: 10,
+          height: 10,
+          backgroundColor: "var(--zsx-accent)",
+          borderColor: "var(--zsx-bg-panel)",
+          borderWidth: 1.5,
+        }}
+        title={locale === "en-US" ? "Next shot / continuity" : "续接下一镜头"}
+        aria-label="Source shot"
+      />
     </div>
   );
 }
