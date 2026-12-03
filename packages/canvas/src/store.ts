@@ -3,6 +3,7 @@ import { createStore, type StoreApi } from "zustand/vanilla";
 import type { LexiconRegistry } from "@zsx/lexicon";
 import type { RecipeId, Shot } from "@zsx/spec";
 import {
+  applyCanvasEdgeWithCardinality,
   validateCanvasConnection,
   validateDropElementOnShot,
   type CanvasConnectionValidationResult,
@@ -212,8 +213,10 @@ export function createStoryboardStore(
       const validation = validateCanvasConnection({
         sourceId: input.sourceId,
         sourceKind,
+        ...(sourceAsset?.elementIds ? { sourceElementIds: sourceAsset.elementIds } : {}),
         targetId: input.targetId,
         targetKind,
+        ...(targetShot ? { targetShot } : {}),
         portType: input.portType,
         existingEdges: state.edges.map((e) => ({
           source: e.source,
@@ -242,7 +245,7 @@ export function createStoryboardStore(
       };
 
       set((curr) => ({
-        edges: [...curr.edges, nextEdge],
+        edges: applyCanvasEdgeWithCardinality(curr.edges, nextEdge),
         lastAlert: null,
       }));
       return { valid: true };

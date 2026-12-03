@@ -1,8 +1,15 @@
-import { expandRecipes, validateGuardrails, type CompileInput } from "@zsx/compiler";
+import {
+  expandRecipes,
+  getModelAdapter,
+  validateGuardrails,
+  type CompileInput,
+  type TargetModelId,
+} from "@zsx/compiler";
 import type { LexiconRegistry } from "@zsx/lexicon";
 import type { Element, Shot, Spec } from "@zsx/spec";
 
 export type StoryboardNodeKind = "asset" | "image" | "prompt" | "shot" | "recipe";
+export type AssetDimensionCategory = "subject" | "world" | "style" | "sound" | "mixed";
 
 export type CanvasPortType =
   | "subject"
@@ -47,6 +54,7 @@ export interface StoryboardNodeData extends Record<string, unknown> {
   readonly label: string;
   readonly shot?: Shot | undefined;
   readonly elementIds?: readonly string[] | undefined;
+  readonly connectedPorts?: readonly CanvasPortType[] | undefined;
   readonly recipeId?: string | undefined;
   readonly imageUrl?: string | undefined;
   readonly lockReason?: string | undefined;
@@ -61,6 +69,7 @@ export interface CanvasConnectionRule {
 export const CANVAS_CONNECTION_RULES: readonly CanvasConnectionRule[] = [
   { sourceKind: "asset", targetKind: "shot", portType: "subject" },
   { sourceKind: "asset", targetKind: "shot", portType: "world" },
+  { sourceKind: "asset", targetKind: "shot", portType: "style" },
   { sourceKind: "asset", targetKind: "shot", portType: "sound" },
   { sourceKind: "image", targetKind: "shot", portType: "first_frame" },
   { sourceKind: "image", targetKind: "shot", portType: "last_frame" },
@@ -71,6 +80,95 @@ export const CANVAS_CONNECTION_RULES: readonly CanvasConnectionRule[] = [
   { sourceKind: "recipe", targetKind: "shot", portType: "canonical_prompt" },
 ] as const;
 
+export const SINGLE_SLOT_CANVAS_PORTS: ReadonlySet<CanvasPortType> = new Set<CanvasPortType>([
+  "world",
+  "first_frame",
+  "last_frame",
+]);
+
+/**
+ * Classifies an asset node's `elementIds` into a dominant dimension category.
+ */
+export function resolveAssetDimensionCategory(
+  elementIds?: readonly string[] | undefined,
+): AssetDimensionCategory {
+  if (!elementIds || elementIds.length === 0) {
+    return "mixed";
+  }
+  const categories = new Set<Exclude<AssetDimensionCategory, "mixed">>();
+  for (const id of elementIds) {
+    if (id.startsWith("D1.")) {
+      categories.add("subject");
+    } else if (id.startsWith("D2.")) {
+      categories.add("world");
+    } else if (id.startsWith("D3.")) {
+      categories.add("style");
+    } else if (id.startsWith("SND.")) {
+      categories.add("sound");
+    }
+  }
+  if (categories.size === 1) {
+    return Array.from(categories)[0]!;
+  }
+  return "mixed";
+}
+
+/**
+ * Returns the shot target ports compatible with an `asset` node's internal elements.
+ */
+export function resolveAllowedAssetPorts(
+  elementIds?: readonly string[] | undefined,
+): readonly CanvasPortType[] {
+  const cat = resolveAssetDimensionCategory(elementIds);
+  if (cat === "mixed") {
+    return ["subject", "world", "style", "sound"];
+  }
+  return [cat];
+}
+
+/**
+ * Computes which target ports on a shot are active for its `input_mode` and model modality.
+ */
+export function resolveShotPortAvailability(
+  shot?: Shot | undefined,
+): Readonly<Record<CanvasPortType, boolean>> {
+  const modelId = shot?.targetModel ?? shot?.specs.model_compatibility?.primary_routed_model ?? "kling";
+  const adapter = getModelAdapter(modelId as TargetModelId);
+  const isImageModel = adapter?.modality === "image";
+  const inputMode = shot?.specs.input_mode ?? "t2v";
+
+  return {
+    subject: true,
+    world: true,
+    style: true,
+    sound: !isImageModel,
+    first_frame: inputMode === "i2v" || inputMode === "flf2v" || inputMode === "i2i",
+    last_frame: inputMode === "flf2v",
+    ref_image: inputMode !== "t2v" && inputMode !== "t2i",
+    canonical_prompt: true,
+  };
+}
+
+/**
+ * Replaces any existing edge on a single-slot target port (`world`, `first_frame`, `last_frame`)
+ * before appending `nextEdge`.
+ */
+export function applyCanvasEdgeWithCardinality<T extends CanvasEdgeLike>(
+  edges: readonly T[],
+  nextEdge: T,
+): T[] {
+  const port = nextEdge.targetHandle as CanvasPortType | undefined;
+  if (!port || !SINGLE_SLOT_CANVAS_PORTS.has(port)) {
+    return [...edges, nextEdge];
+  }
+  return [
+    ...edges.filter(
+      (edge) => !(edge.target === nextEdge.target && (edge.targetHandle ?? "") === port),
+    ),
+    nextEdge,
+  ];
+}
+
 export interface CanvasEdgeLike {
   readonly source: string;
   readonly target: string;
@@ -80,8 +178,10 @@ export interface CanvasEdgeLike {
 export interface ValidateCanvasConnectionInput {
   readonly sourceId: string;
   readonly sourceKind: StoryboardNodeKind;
+  readonly sourceElementIds?: readonly string[] | undefined;
   readonly targetId: string;
   readonly targetKind: StoryboardNodeKind;
+  readonly targetShot?: Shot | undefined;
   readonly portType: CanvasPortType | string;
   readonly existingEdges?: readonly CanvasEdgeLike[] | undefined;
 }
@@ -140,6 +240,26 @@ export function validateCanvasConnection(
           ? `Node kind "${sourceKind}" cannot connect to port "${portType}" (allowed: ${allowedPorts.join(", ")}).`
           : `Node kind "${sourceKind}" cannot initiate connections to a shot node.`,
     };
+  }
+
+  if (sourceKind === "asset" && input.sourceElementIds && input.sourceElementIds.length > 0) {
+    const allowedAssetPorts = resolveAllowedAssetPorts(input.sourceElementIds);
+    if (!allowedAssetPorts.includes(portType as CanvasPortType)) {
+      return {
+        valid: false,
+        reason: `Asset node dimension mismatch: cannot connect to "${portType}" (allowed: ${allowedAssetPorts.join(", ")}).`,
+      };
+    }
+  }
+
+  if (input.targetShot) {
+    const portAvailability = resolveShotPortAvailability(input.targetShot);
+    if (portAvailability[portType as CanvasPortType] === false) {
+      return {
+        valid: false,
+        reason: `Port "${portType}" is inactive for shot "${targetId}" under its current input_mode / model modality.`,
+      };
+    }
   }
 
   if (existingEdges) {

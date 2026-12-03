@@ -8,7 +8,11 @@ import {
   CANVAS_PORT_LABELS,
   StoryboardCanvas,
   ZSX_ELEMENT_DRAG_MIME,
+  applyCanvasEdgeWithCardinality,
   createStoryboardStore,
+  resolveAllowedAssetPorts,
+  resolveAssetDimensionCategory,
+  resolveShotPortAvailability,
   validateCanvasConnection,
   validateDropElementOnShot,
   type CanvasEdgeRecord,
@@ -581,5 +585,169 @@ describe("@zsx/canvas <StoryboardCanvas /> jsdom rendering", () => {
     expect(container.querySelector('[aria-label="Port subject"]')?.getAttribute("title")).toBe(
       "Subject",
     );
+  });
+
+  it("enforces asset dimension port matching, shot mode port visibility, and single-slot edge replacement", () => {
+    expect(resolveAssetDimensionCategory(["D1.ROLE.ANIMAL.cat_orange"])).toBe("subject");
+    expect(resolveAssetDimensionCategory(["D2.SCENE.CN.old_town"])).toBe("world");
+    expect(resolveAssetDimensionCategory(["D3.LIGHT.SOURCE.lantern"])).toBe("style");
+    expect(resolveAssetDimensionCategory(["SND.AMB.SNOW_CHIME"])).toBe("sound");
+    expect(resolveAssetDimensionCategory(["D1.ROLE.ANIMAL.cat_orange", "D2.SCENE.CN.old_town"])).toBe(
+      "mixed",
+    );
+    expect(resolveAllowedAssetPorts(["D2.SCENE.CN.old_town"])).toEqual(["world"]);
+
+    const t2vShot: Shot = {
+      id: "shot-t2v",
+      name: { zh: "文生镜头", en: "T2V Shot" },
+      elements: ["D1.ROLE.ANIMAL.cat_orange"],
+      specs: { input_mode: "t2v", aspect_ratio: "16:9", duration_and_fps: { duration_sec: 5 } },
+      durationSec: 5,
+      targetModel: "kling",
+      keyframes: [],
+    };
+    const imgShot: Shot = {
+      id: "shot-img",
+      name: { zh: "静帧镜头", en: "IMG Shot" },
+      elements: ["D1.ROLE.ANIMAL.cat_orange"],
+      specs: { input_mode: "t2v", aspect_ratio: "1:1" },
+      durationSec: 1,
+      targetModel: "midjourney",
+      keyframes: [],
+    };
+    const flfShot: Shot = {
+      id: "shot-flf",
+      name: { zh: "首尾帧镜头", en: "FLF2V Shot" },
+      elements: ["D1.ROLE.ANIMAL.cat_orange"],
+      specs: { input_mode: "flf2v", aspect_ratio: "16:9", duration_and_fps: { duration_sec: 5 } },
+      durationSec: 5,
+      targetModel: "kling",
+      keyframes: [],
+    };
+
+    expect(resolveShotPortAvailability(t2vShot)).toMatchObject({
+      subject: true,
+      world: true,
+      sound: true,
+      first_frame: false,
+      last_frame: false,
+      ref_image: false,
+    });
+    expect(resolveShotPortAvailability(imgShot).sound).toBe(false);
+    expect(resolveShotPortAvailability(flfShot)).toMatchObject({
+      first_frame: true,
+      last_frame: true,
+      ref_image: true,
+    });
+
+    // Reject D2 asset -> subject port & D1 asset -> world port
+    expect(
+      validateCanvasConnection({
+        sourceId: "scene-1",
+        sourceKind: "asset",
+        sourceElementIds: ["D2.SCENE.CN.old_town"],
+        targetId: "shot-t2v",
+        targetKind: "shot",
+        targetShot: t2vShot,
+        portType: "subject",
+      }).valid,
+    ).toBe(false);
+    expect(
+      validateCanvasConnection({
+        sourceId: "cat-1",
+        sourceKind: "asset",
+        sourceElementIds: ["D1.ROLE.ANIMAL.cat_orange"],
+        targetId: "shot-t2v",
+        targetKind: "shot",
+        targetShot: t2vShot,
+        portType: "world",
+      }).valid,
+    ).toBe(false);
+
+    // Reject first_frame on t2v & sound on midjourney image shot
+    expect(
+      validateCanvasConnection({
+        sourceId: "img-1",
+        sourceKind: "image",
+        targetId: "shot-t2v",
+        targetKind: "shot",
+        targetShot: t2vShot,
+        portType: "first_frame",
+      }).valid,
+    ).toBe(false);
+    expect(
+      validateCanvasConnection({
+        sourceId: "snd-1",
+        sourceKind: "asset",
+        sourceElementIds: ["SND.AMB.SNOW_CHIME"],
+        targetId: "shot-img",
+        targetKind: "shot",
+        targetShot: imgShot,
+        portType: "sound",
+      }).valid,
+    ).toBe(false);
+
+    // Single-slot world/first_frame/last_frame replacement vs multi-slot subject stacking
+    const replacedWorld = applyCanvasEdgeWithCardinality(
+      [
+        { source: "world-a", target: "shot-t2v", targetHandle: "world" },
+        { source: "cat-a", target: "shot-t2v", targetHandle: "subject" },
+      ],
+      { source: "world-b", target: "shot-t2v", targetHandle: "world" },
+    );
+    expect(replacedWorld).toEqual([
+      { source: "cat-a", target: "shot-t2v", targetHandle: "subject" },
+      { source: "world-b", target: "shot-t2v", targetHandle: "world" },
+    ]);
+
+    const stackedSubject = applyCanvasEdgeWithCardinality(replacedWorld, {
+      source: "cat-b",
+      target: "shot-t2v",
+      targetHandle: "subject",
+    });
+    expect(stackedSubject).toHaveLength(3);
+
+    // UI verification: dimension category badges & shot mode badges & dynamic handles
+    render(
+      <StoryboardCanvas
+        projectId="proj-modes"
+        shots={[t2vShot, imgShot, flfShot]}
+        sharedAssets={[
+          {
+            id: "asset-cat",
+            kind: "asset",
+            label: "橘猫",
+            elementIds: ["D1.ROLE.ANIMAL.cat_orange"],
+          },
+          {
+            id: "asset-alley",
+            kind: "asset",
+            label: "古镇巷",
+            elementIds: ["D2.SCENE.CN.old_town"],
+          },
+        ]}
+      />,
+    );
+
+    const catAssetNode = screen.getByTestId("asset-node-asset-cat");
+    expect(catAssetNode.getAttribute("data-asset-category")).toBe("subject");
+    expect(catAssetNode.textContent).toContain("共享主体");
+
+    const alleyAssetNode = screen.getByTestId("asset-node-asset-alley");
+    expect(alleyAssetNode.getAttribute("data-asset-category")).toBe("world");
+    expect(alleyAssetNode.textContent).toContain("共享世界");
+
+    const t2vNode = screen.getByTestId("shot-node-shot-t2v");
+    expect(t2vNode.textContent).toContain("T2V 文生");
+    expect(t2vNode.querySelector('[aria-label="Port first_frame"]')).toBeNull();
+
+    const imgNode = screen.getByTestId("shot-node-shot-img");
+    expect(imgNode.textContent).toContain("IMG 静帧");
+    expect(imgNode.querySelector('[aria-label="Port sound"]')).toBeNull();
+
+    const flfNode = screen.getByTestId("shot-node-shot-flf");
+    expect(flfNode.textContent).toContain("FLF2V 首尾帧");
+    expect(flfNode.querySelector('[aria-label="Port first_frame"]')).toBeTruthy();
+    expect(flfNode.querySelector('[aria-label="Port last_frame"]')).toBeTruthy();
   });
 });

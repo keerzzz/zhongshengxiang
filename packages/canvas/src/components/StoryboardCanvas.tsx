@@ -21,6 +21,7 @@ import { useCallback, useMemo, useRef, type CSSProperties } from "react";
 import {
   CANVAS_PORT_LABELS,
   CANVAS_PORT_TYPES,
+  applyCanvasEdgeWithCardinality,
   validateCanvasConnection,
   type CanvasPortType,
   type StoryboardNodeData,
@@ -153,16 +154,34 @@ function StoryboardCanvasInner({
 
   const assetPositionsRef = useRef<Record<string, CanvasPosition>>({});
 
-  const nodeKindMap = useMemo(() => {
-    const map = new Map<string, StoryboardNodeKind>();
+  const { nodeKindMap, assetElementMap, shotById } = useMemo(() => {
+    const kinds = new Map<string, StoryboardNodeKind>();
+    const assetEls = new Map<string, readonly string[]>();
+    const shotsMap = new Map<string, Shot>();
     for (const shot of activeShots) {
-      map.set(shot.id, "shot");
+      kinds.set(shot.id, "shot");
+      shotsMap.set(shot.id, shot);
     }
     for (const asset of activeAssets) {
-      map.set(asset.id, asset.kind);
+      kinds.set(asset.id, asset.kind);
+      if (asset.elementIds) {
+        assetEls.set(asset.id, asset.elementIds);
+      }
+    }
+    return { nodeKindMap: kinds, assetElementMap: assetEls, shotById: shotsMap };
+  }, [activeShots, activeAssets]);
+
+  const connectedPortsByShot = useMemo(() => {
+    const map = new Map<string, CanvasPortType[]>();
+    for (const edge of activeEdges) {
+      const list = map.get(edge.target) ?? [];
+      if (!list.includes(edge.portType)) {
+        list.push(edge.portType);
+      }
+      map.set(edge.target, list);
     }
     return map;
-  }, [activeShots, activeAssets]);
+  }, [activeEdges]);
 
   const flowNodes = useMemo<StoryboardFlowNode[]>(() => {
     const assetNodes: StoryboardFlowNode[] = activeAssets.map((asset, index) => {
@@ -192,12 +211,14 @@ function StoryboardCanvasInner({
         x: 420 + (index % 2) * 380,
         y: 60 + Math.floor(index / 2) * 260,
       };
+      const connectedPorts = connectedPortsByShot.get(shot.id);
       const data: StoryboardNodeData = {
         id: shot.id,
         kind: "shot",
         label: getShotTitle(shot, locale),
         shot,
         elementIds: shot.elements,
+        ...(connectedPorts !== undefined ? { connectedPorts } : {}),
         ...(shot.recipeId !== undefined ? { recipeId: shot.recipeId } : {}),
       };
       return {
@@ -312,11 +333,15 @@ function StoryboardCanvasInner({
       if (!sourceKind || !targetKind || !isCanvasPortType(connection.targetHandle)) {
         return false;
       }
+      const sourceElementIds = assetElementMap.get(connection.source);
+      const targetShot = shotById.get(connection.target);
       const verdict = validateCanvasConnection({
         sourceId: connection.source,
         sourceKind,
+        ...(sourceElementIds ? { sourceElementIds } : {}),
         targetId: connection.target,
         targetKind,
+        ...(targetShot ? { targetShot } : {}),
         portType: connection.targetHandle,
         existingEdges: activeEdges.map((e) => ({
           source: e.source,
@@ -326,7 +351,7 @@ function StoryboardCanvasInner({
       });
       return verdict.valid;
     },
-    [activeEdges, nodeKindMap],
+    [activeEdges, assetElementMap, nodeKindMap, shotById],
   );
 
   const handleConnect = useCallback(
@@ -348,11 +373,15 @@ function StoryboardCanvasInner({
         return;
       }
 
+      const sourceElementIds = assetElementMap.get(connection.source);
+      const targetShot = shotById.get(connection.target);
       const verdict = validateCanvasConnection({
         sourceId: connection.source,
         sourceKind,
+        ...(sourceElementIds ? { sourceElementIds } : {}),
         targetId: connection.target,
         targetKind,
+        ...(targetShot ? { targetShot } : {}),
         portType,
         existingEdges: activeEdges.map((e) => ({
           source: e.source,
@@ -382,20 +411,24 @@ function StoryboardCanvasInner({
 
       activeStore.getState().clearAlert();
       if (controlledEdges === undefined) {
-        activeStore.setState((s) => ({ edges: [...s.edges, nextEdge] }));
+        activeStore.setState((s) => ({
+          edges: applyCanvasEdgeWithCardinality(s.edges, nextEdge),
+        }));
         onEdgesChange?.(activeStore.getState().edges);
       } else {
-        onEdgesChange?.([...activeEdges, nextEdge]);
+        onEdgesChange?.(applyCanvasEdgeWithCardinality(activeEdges, nextEdge));
       }
     },
     [
       activeEdges,
       activeStore,
+      assetElementMap,
       controlledEdges,
       nodeKindMap,
       onEdgesChange,
       onGuardrailBlocked,
       readOnly,
+      shotById,
     ],
   );
 

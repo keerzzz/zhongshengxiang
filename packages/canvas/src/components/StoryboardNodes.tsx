@@ -1,3 +1,4 @@
+import { getModelAdapter, type TargetModelId } from "@zsx/compiler";
 import type { LexiconRegistry } from "@zsx/lexicon";
 import type { Shot } from "@zsx/spec";
 import {
@@ -10,21 +11,27 @@ import {
 import {
   BookMarked,
   Box,
+  Clapperboard,
   Clock,
   Copy,
   CopyPlus,
   Film,
+  Globe,
   Image as ImageIcon,
   Lock,
   Sparkles,
   Trash2,
   UserRound,
+  Volume2,
   X,
 } from "lucide-react";
 import { createContext, useContext, useState, type CSSProperties, type DragEvent } from "react";
 import {
   CANVAS_PORT_LABELS,
   ZSX_ELEMENT_DRAG_MIME,
+  resolveAssetDimensionCategory,
+  resolveShotPortAvailability,
+  type AssetDimensionCategory,
   type CanvasPortType,
   type StoryboardNodeData,
   type StoryboardNodeKind,
@@ -113,6 +120,83 @@ function resolveElementDisplay(
   return locale === "en-US" ? el.name.en : el.name.zh;
 }
 
+const ASSET_DIMENSION_META: Record<
+  AssetDimensionCategory,
+  {
+    readonly labelZh: string;
+    readonly labelEn: string;
+    readonly colorVar: string;
+  }
+> = {
+  subject: { labelZh: "共享主体", labelEn: "Subject", colorVar: "var(--zsx-dim-d1)" },
+  world: { labelZh: "共享世界", labelEn: "World", colorVar: "var(--zsx-dim-d2)" },
+  style: { labelZh: "共享视听", labelEn: "Style", colorVar: "var(--zsx-dim-d3)" },
+  sound: { labelZh: "共享声音", labelEn: "Audio", colorVar: "var(--zsx-dim-snd)" },
+  mixed: { labelZh: "共享资产", labelEn: "Asset", colorVar: "var(--zsx-dim-d1)" },
+};
+
+function renderAssetCategoryIcon(category: AssetDimensionCategory) {
+  switch (category) {
+    case "subject":
+    case "mixed":
+      return <UserRound className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />;
+    case "world":
+      return <Globe className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />;
+    case "style":
+      return <Clapperboard className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />;
+    case "sound":
+      return <Volume2 className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />;
+  }
+}
+
+function getElementDimensionMeta(elId: string): {
+  readonly order: number;
+  readonly colorVar: string;
+} {
+  if (elId.startsWith("D1.")) {
+    return { order: 0, colorVar: "var(--zsx-dim-d1)" };
+  }
+  if (elId.startsWith("D2.")) {
+    return { order: 1, colorVar: "var(--zsx-dim-d2)" };
+  }
+  if (elId.startsWith("D3.")) {
+    return { order: 2, colorVar: "var(--zsx-dim-d3)" };
+  }
+  if (elId.startsWith("SND.")) {
+    return { order: 3, colorVar: "var(--zsx-dim-snd)" };
+  }
+  return { order: 4, colorVar: "var(--zsx-border-strong)" };
+}
+
+function resolveShotModeBadge(
+  shot: Shot | undefined,
+  modelLabel: string,
+  locale: "zh-CN" | "en-US",
+): string {
+  const isImageModel = getModelAdapter(modelLabel as TargetModelId)?.modality === "image";
+  if (isImageModel) {
+    return locale === "en-US" ? "IMG" : "IMG 静帧";
+  }
+  const inputMode = shot?.specs.input_mode ?? "t2v";
+  switch (inputMode) {
+    case "i2v":
+      return locale === "en-US" ? "I2V" : "I2V 首帧";
+    case "flf2v":
+      return locale === "en-US" ? "FLF2V" : "FLF2V 首尾帧";
+    case "r2v":
+      return locale === "en-US" ? "R2V" : "R2V 多图";
+    case "v2v":
+      return locale === "en-US" ? "V2V" : "V2V 视频";
+    case "edit":
+      return locale === "en-US" ? "EDIT" : "EDIT 编辑";
+    case "t2i":
+    case "i2i":
+      return locale === "en-US" ? "IMG" : "IMG 静帧";
+    default:
+      return locale === "en-US" ? "T2V" : "T2V 文生";
+  }
+}
+
 function renderAssetKindIcon(kind: Exclude<StoryboardNodeKind, "shot">) {
   switch (kind) {
     case "asset":
@@ -152,7 +236,16 @@ export function ShotNodeCard({ data, selected }: NodeProps<ShotFlowNode>) {
     shot?.targetModel ?? shot?.specs.model_compatibility?.primary_routed_model ?? "kling";
   const durationSec = shot?.durationSec ?? shot?.specs.duration_and_fps?.duration_sec ?? 5;
   const recipeId = shot?.recipeId ?? data.recipeId;
-  const elementIds = shot?.elements ?? data.elementIds ?? [];
+  const rawElementIds = shot?.elements ?? data.elementIds ?? [];
+  const elementIds = [...rawElementIds].sort(
+    (a, b) => getElementDimensionMeta(a).order - getElementDimensionMeta(b).order,
+  );
+  const portAvailability = resolveShotPortAvailability(shot);
+  const connectedSet = new Set(data.connectedPorts ?? []);
+  const visiblePorts = SHOT_TARGET_PORTS.filter(
+    (port) => portAvailability[port.id] || connectedSet.has(port.id),
+  );
+  const modeBadgeLabel = resolveShotModeBadge(shot, modelLabel, locale);
 
   const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
     if (readOnly) {
@@ -247,16 +340,26 @@ export function ShotNodeCard({ data, selected }: NodeProps<ShotFlowNode>) {
       style={cardStyle}
       className="relative min-h-[224px] w-[300px] rounded-lg border px-3 py-2.5 text-xs transition-colors"
     >
-      {SHOT_TARGET_PORTS.map((port) => {
+      {visiblePorts.map((port, idx) => {
         const portLabels = CANVAS_PORT_LABELS[port.id];
+        const isAvailable = portAvailability[port.id];
+        const isOrphaned = !isAvailable && connectedSet.has(port.id);
+        const topPercent =
+          visiblePorts.length <= 1
+            ? 50
+            : Math.round(18 + (idx * 70) / (visiblePorts.length - 1));
         const handleStyle: CSSProperties = {
-          top: `${port.topPercent}%`,
+          top: `${topPercent}%`,
           width: 9,
           height: 9,
-          backgroundColor: port.colorVar,
+          backgroundColor: isOrphaned ? "var(--zsx-warning)" : port.colorVar,
           borderColor: "var(--zsx-bg-panel)",
           borderWidth: 1.5,
         };
+        const baseLabel = locale === "en-US" ? portLabels.en : portLabels.zh;
+        const portTitle = isOrphaned
+          ? `${baseLabel} (${locale === "en-US" ? "inactive in mode" : "当前模式未使用"})`
+          : baseLabel;
         return (
           <Handle
             key={port.id}
@@ -264,7 +367,8 @@ export function ShotNodeCard({ data, selected }: NodeProps<ShotFlowNode>) {
             type="target"
             position={Position.Left}
             style={handleStyle}
-            title={locale === "en-US" ? portLabels.en : portLabels.zh}
+            data-port-orphaned={isOrphaned ? "true" : undefined}
+            title={portTitle}
             aria-label={`Port ${port.id}`}
           />
         );
@@ -280,6 +384,12 @@ export function ShotNodeCard({ data, selected }: NodeProps<ShotFlowNode>) {
           <span className="truncate font-semibold text-[var(--zsx-text-primary)]">{title}</span>
         </div>
         <div className="flex shrink-0 items-center gap-1">
+          <span
+            data-shot-mode-badge="true"
+            className="zsx-mono rounded bg-[var(--zsx-accent-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--zsx-accent)]"
+          >
+            {modeBadgeLabel}
+          </span>
           <span className="zsx-mono rounded bg-[var(--zsx-bg-muted)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--zsx-text-secondary)]">
             {modelLabel}
           </span>
@@ -322,12 +432,21 @@ export function ShotNodeCard({ data, selected }: NodeProps<ShotFlowNode>) {
           <div className="flex flex-wrap gap-1">
             {elementIds.map((elId) => {
               const label = resolveElementDisplay(elId, registry, locale);
+              const dimMeta = getElementDimensionMeta(elId);
               return (
                 <span
                   key={elId}
                   data-element-tag={elId}
-                  className="inline-flex max-w-full items-center gap-1 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-1.5 py-0.5 text-[11px] text-[var(--zsx-text-primary)]"
+                  style={{
+                    borderColor: `color-mix(in srgb, ${dimMeta.colorVar} 38%, var(--zsx-border-subtle))`,
+                  }}
+                  className="inline-flex max-w-full items-center gap-1 rounded border bg-[var(--zsx-bg-panel)] px-1.5 py-0.5 text-[11px] text-[var(--zsx-text-primary)]"
                 >
+                  <span
+                    aria-hidden="true"
+                    style={{ backgroundColor: dimMeta.colorVar }}
+                    className="h-1.5 w-1.5 shrink-0 rounded-full"
+                  />
                   <span className="truncate" title={elId}>
                     {label}
                   </span>
@@ -392,7 +511,8 @@ export function ShotNodeCard({ data, selected }: NodeProps<ShotFlowNode>) {
 export function SharedAssetNodeCard({ data, selected }: NodeProps<SharedAssetFlowNode>) {
   const { locale, showSemanticIds, registry } = useContext(StoryboardNodeContext);
   const kind = data.kind === "shot" ? "asset" : data.kind;
-  const meta = ASSET_KIND_META[kind];
+  const assetCategory = kind === "asset" ? resolveAssetDimensionCategory(data.elementIds) : null;
+  const meta = assetCategory ? ASSET_DIMENSION_META[assetCategory] : ASSET_KIND_META[kind];
   const elementIds = data.elementIds ?? [];
 
   const cardStyle: CSSProperties = {
@@ -416,6 +536,7 @@ export function SharedAssetNodeCard({ data, selected }: NodeProps<SharedAssetFlo
     <div
       data-testid={`asset-node-${data.id}`}
       data-node-kind={kind}
+      data-asset-category={assetCategory ?? undefined}
       style={cardStyle}
       className="relative w-[220px] rounded-lg border px-3 py-2 text-xs transition-colors"
     >
@@ -427,7 +548,7 @@ export function SharedAssetNodeCard({ data, selected }: NodeProps<SharedAssetFlo
           }}
           className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold"
         >
-          {renderAssetKindIcon(kind)}
+          {assetCategory ? renderAssetCategoryIcon(assetCategory) : renderAssetKindIcon(kind)}
           <span>{locale === "en-US" ? meta.labelEn : meta.labelZh}</span>
         </span>
         {showSemanticIds && (
