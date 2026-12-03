@@ -466,6 +466,7 @@ export function ShotNodeCard({ data, selected }: NodeProps<ShotFlowNode>) {
                         e.stopPropagation();
                         onRemoveElement(shotId, elId);
                       }}
+                      onDoubleClick={(e) => e.stopPropagation()}
                     >
                       <X className="h-2.5 w-2.5" strokeWidth={2} aria-hidden="true" />
                     </button>
@@ -489,6 +490,7 @@ export function ShotNodeCard({ data, selected }: NodeProps<ShotFlowNode>) {
                 e.stopPropagation();
                 action.onClick();
               }}
+              onDoubleClick={(e) => e.stopPropagation()}
               className={
                 action.danger
                   ? "nodrag nopan inline-flex items-center justify-center rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-1 leading-normal text-[var(--zsx-text-muted)] transition-colors hover:border-[var(--zsx-blocked)] hover:text-[var(--zsx-blocked)]"

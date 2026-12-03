@@ -15,6 +15,7 @@ import {
   type IsValidConnection,
   type NodeChange,
   type EdgeChange,
+  type ReactFlowInstance,
 } from "@xyflow/react";
 import { ImagePlus, LayoutGrid, Plus, UserPlus, X } from "lucide-react";
 import { useCallback, useMemo, useRef, type CSSProperties } from "react";
@@ -67,6 +68,7 @@ export interface StoryboardCanvasProps {
   readonly onDuplicateShot?: ((shotId: string) => void) | undefined;
   readonly onDeleteShot?: ((shotId: string) => void) | undefined;
   readonly onOpenShotStage3D?: ((shotId: string) => void) | undefined;
+  readonly onDoubleClickShot?: ((shotId: string) => void) | undefined;
 }
 
 const PORT_STROKE_VAR: Record<CanvasPortType, string> = {
@@ -127,7 +129,9 @@ function StoryboardCanvasInner({
   onDuplicateShot,
   onDeleteShot,
   onOpenShotStage3D,
+  onDoubleClickShot,
 }: StoryboardCanvasProps) {
+  const reactFlowRef = useRef<ReactFlowInstance<StoryboardFlowNode, Edge> | null>(null);
   const fallbackStoreRef = useRef<StoryboardStoreApi | null>(null);
   if (!fallbackStoreRef.current) {
     fallbackStoreRef.current = createStoryboardStore({
@@ -639,6 +643,10 @@ function StoryboardCanvasInner({
           edges={flowEdges}
           nodeTypes={STORYBOARD_NODE_TYPES}
           colorMode={colorMode}
+          onInit={(instance) => {
+            reactFlowRef.current = instance;
+          }}
+          zoomOnDoubleClick={false}
           isValidConnection={isValidConnection}
           onConnect={handleConnect}
           onNodesChange={handleNodesChange}
@@ -653,6 +661,21 @@ function StoryboardCanvasInner({
               onSelectShot?.(null);
               onSelectAsset?.(node.id);
             }
+          }}
+          onNodeDoubleClick={(_event, node) => {
+            if (node.type !== "shot") {
+              return;
+            }
+            activeStore.getState().selectShot(node.id);
+            onSelectAsset?.(null);
+            onSelectShot?.(node.id);
+            void reactFlowRef.current?.fitView({
+              nodes: [{ id: node.id }],
+              duration: 240,
+              padding: 0.45,
+              maxZoom: 1.15,
+            });
+            onDoubleClickShot?.(node.id);
           }}
           onPaneClick={() => {
             activeStore.getState().selectShot(null);

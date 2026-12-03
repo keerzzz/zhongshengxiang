@@ -102,6 +102,7 @@ import {
 import { resolveShotCompileBindings } from "../utils/resolve-shot-assets.js";
 import { MODEL_VERSIONS_BY_MODEL } from "../utils/user-settings.js";
 import { CompilerPanel } from "./CompilerPanel.js";
+import { ShotFocusDialog } from "./ShotFocusDialog.js";
 
 const LazyStage3DViewport = lazy(async () => {
   const mod = await import("@zsx/stage3d/viewport");
@@ -541,6 +542,7 @@ export function StudioView({
   const [durationWarnings, setDurationWarnings] = useState<CompileWarning[]>([]);
   const [saveToast, setSaveToast] = useState<string | null>(null);
   const [cameraSyncToast, setCameraSyncToast] = useState<string | null>(null);
+  const [focusedShotId, setFocusedShotId] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const imageUploadInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -2071,6 +2073,10 @@ export function StudioView({
                 onDuplicateShot={handleDuplicateShot}
                 onDeleteShot={handleDeleteShot}
                 onOpenShotStage3D={handleOpenShotStage3D}
+                onDoubleClickShot={(shotId) => {
+                  handleSelectShot(shotId);
+                  setFocusedShotId(shotId);
+                }}
               />
             </div>
           )}
@@ -2144,6 +2150,10 @@ export function StudioView({
                   onDuplicateShot={handleDuplicateShot}
                   onDeleteShot={handleDeleteShot}
                   onOpenShotStage3D={handleOpenShotStage3D}
+                  onDoubleClickShot={(shotId) => {
+                    handleSelectShot(shotId);
+                    setFocusedShotId(shotId);
+                  }}
                 />
               </div>
 
@@ -2766,6 +2776,54 @@ export function StudioView({
         onAddKeyframe={handleTimelineAddKeyframe}
         onUpdateKeyframe={handleTimelineUpdateKeyframe}
         onRemoveKeyframe={handleTimelineRemoveKeyframe}
+      />
+
+      <ShotFocusDialog
+        open={Boolean(focusedShotId && selectedShot && focusedShotId === selectedShot.id)}
+        shot={selectedShot}
+        locale={locale}
+        registry={registry}
+        targetModel={selectedShotModel}
+        compileResult={effectiveCompileResult}
+        linkedAssetLabels={resolvedBindings?.linkedAssets.map((a) => a.label) ?? []}
+        showSemanticIds={showSemanticIds}
+        onClose={() => setFocusedShotId(null)}
+        onRenameShot={(shotId, nextTitle) => {
+          updateProject((prev) => ({
+            ...prev,
+            shots: prev.shots.map((s) => {
+              if (s.id !== shotId) {
+                return s;
+              }
+              const prevName =
+                typeof s.name === "object" && s.name
+                  ? s.name
+                  : { zh: nextTitle, en: nextTitle };
+              return {
+                ...s,
+                name:
+                  locale === "en-US"
+                    ? { ...prevName, en: nextTitle }
+                    : { ...prevName, zh: nextTitle },
+              };
+            }),
+          }));
+        }}
+        onChangeModel={handleShotModelChange}
+        onPatchSpecs={handleShotSpecsPatch}
+        onResizeDuration={handleTimelineResizeClip}
+        onRemoveElement={(shotId, elementId) => {
+          updateProject((prev) => ({
+            ...prev,
+            shots: prev.shots.map((s) =>
+              s.id === shotId
+                ? { ...s, elements: s.elements.filter((id) => id !== elementId) }
+                : s,
+            ),
+          }));
+        }}
+        onCopyPrompt={(shotId) => void handleCopyShotPrompt(shotId)}
+        onOpenStage3D={handleOpenShotStage3D}
       />
     </div>
   );

@@ -2204,4 +2204,31 @@ describe("@zsx/web Stage 3 cardinality, /settings, interactive AssetDetailDialog
     expect(shot1Node.textContent).toContain("男性");
     expect(shot1Node.textContent).toContain("女性");
   });
+
+  it("opens ShotFocusDialog on double-clicking a shot card and syncs title, elements, and prompt live", () => {
+    render(<Workbench skipAutoFetch initialView="studio" />);
+
+    const shot2 = screen.getByTestId("shot-node-shot-2");
+    fireEvent.doubleClick(shot2);
+
+    const dialogBody = screen.getByTestId("shot-focus-dialog-body");
+    expect(dialogBody).toBeTruthy();
+    expect(screen.getByTestId("shot-focus-group-D1")).toBeTruthy();
+    expect(screen.getByTestId("shot-focus-group-D2")).toBeTruthy();
+    expect(screen.getByTestId("shot-focus-group-D3")).toBeTruthy();
+
+    const titleInput = screen.getByTestId("shot-focus-title-input") as HTMLInputElement;
+    expect(titleInput.value).toBe("镜 2：橘猫特写");
+    fireEvent.change(titleInput, { target: { value: "镜 2：橘猫大特写精修" } });
+    expect(screen.getByTestId("shot-node-shot-2").textContent).toContain("镜 2：橘猫大特写精修");
+
+    const promptPreview = screen.getByTestId("shot-focus-prompt-preview").textContent ?? "";
+    expect(promptPreview.length).toBeGreaterThan(0);
+
+    const dialogEl = dialogBody.closest("dialog") as HTMLDialogElement;
+    expect(dialogEl.hasAttribute("open")).toBe(true);
+
+    fireEvent.click(screen.getByTestId("shot-focus-done-btn"));
+    expect(dialogEl.hasAttribute("open")).toBe(false);
+  });
 });

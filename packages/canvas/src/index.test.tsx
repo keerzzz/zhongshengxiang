@@ -456,6 +456,7 @@ describe("@zsx/canvas <StoryboardCanvas /> jsdom rendering", () => {
     const onDuplicateShot = vi.fn();
     const onDeleteShot = vi.fn();
     const onOpenShotStage3D = vi.fn();
+    const onDoubleClickShot = vi.fn();
 
     const shot = makeShot({
       id: "shot-1",
@@ -501,6 +502,7 @@ describe("@zsx/canvas <StoryboardCanvas /> jsdom rendering", () => {
         onDuplicateShot={onDuplicateShot}
         onDeleteShot={onDeleteShot}
         onOpenShotStage3D={onOpenShotStage3D}
+        onDoubleClickShot={onDoubleClickShot}
       />,
     );
 
@@ -544,6 +546,10 @@ describe("@zsx/canvas <StoryboardCanvas /> jsdom rendering", () => {
     expect(onSelectShot).toHaveBeenLastCalledWith(null);
     expect(onSelectAsset).toHaveBeenLastCalledWith(null);
 
+    // Double-clicking shot node fires onDoubleClickShot
+    fireEvent.doubleClick(screen.getByTestId("shot-node-shot-1"));
+    expect(onDoubleClickShot).toHaveBeenCalledWith("shot-1");
+
     // Quick actions fire with shotId and stop propagation
     const selectShotCallsBeforeActions = onSelectShot.mock.calls.length;
     fireEvent.click(screen.getByRole("button", { name: "复制提示词" }));
@@ -573,6 +579,7 @@ describe("@zsx/canvas <StoryboardCanvas /> jsdom rendering", () => {
         onDuplicateShot={onDuplicateShot}
         onDeleteShot={onDeleteShot}
         onOpenShotStage3D={onOpenShotStage3D}
+        onDoubleClickShot={onDoubleClickShot}
       />,
     );
 
