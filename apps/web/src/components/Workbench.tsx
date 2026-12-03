@@ -279,6 +279,9 @@ function WorkbenchInner({
     () => studioProject.shots[0]?.id ?? null,
   );
   const projectModifiedRef = useRef(false);
+  const [hasEngagedStudio, setHasEngagedStudio] = useState(
+    () => initialView === "studio",
+  );
 
   const [bannerVisible, setBannerVisible] = useState(true);
   const [commandOpen, setCommandOpen] = useState(false);
@@ -404,6 +407,7 @@ function WorkbenchInner({
 
   const handleSaveStudioProject = async () => {
     projectModifiedRef.current = true;
+    setHasEngagedStudio(true);
     setIsSavingStudio(true);
     try {
       await projectStore.saveProject(studioProject);
@@ -415,6 +419,7 @@ function WorkbenchInner({
 
   const handleNewStudioProject = () => {
     projectModifiedRef.current = true;
+    setHasEngagedStudio(true);
     const fresh = createDefaultStudioProject();
     setStudioProject(fresh);
     setStudioSelectedShotId(fresh.shots[0]?.id ?? null);
@@ -710,6 +715,7 @@ function WorkbenchInner({
       initialView !== "studio" &&
       studioProject.id === "proj-cat-snow-night";
     projectModifiedRef.current = true;
+    setHasEngagedStudio(true);
     const requestedDuration = specs.duration_and_fps?.duration_sec ?? 5;
     const hasRef =
       specs.input_mode === "i2v" ||
@@ -797,28 +803,42 @@ function WorkbenchInner({
     switchRoute({ view: "studio", stageMode: "canvas2d" });
   };
 
+  const targetAppendShot =
+    hasEngagedStudio || studioProject.id !== "proj-cat-snow-night"
+      ? (studioProject.shots.find((s) => s.id === studioSelectedShotId) ??
+        studioProject.shots[0] ??
+        null)
+      : null;
+
+  const targetAppendShotLabel = targetAppendShot
+    ? typeof targetAppendShot.name === "string"
+      ? targetAppendShot.name
+      : targetAppendShot.name
+        ? locale === "en-US"
+          ? targetAppendShot.name.en
+          : targetAppendShot.name.zh
+        : targetAppendShot.id
+    : null;
+
+  const hasAppendableAssets =
+    selectedElementIds.some((id) => /^(D1|D2|D3|SND)\./.test(id)) ||
+    activeRecipeIds.some((id) => id.startsWith("RCP."));
+
+  const canAppendToCurrentShot = Boolean(targetAppendShot && hasAppendableAssets);
+
   const handleAppendToCurrentShot = () => {
-    const shouldReplaceUntouchedDemo =
-      !projectModifiedRef.current &&
-      initialView !== "studio" &&
-      studioProject.id === "proj-cat-snow-night";
-    if (shouldReplaceUntouchedDemo) {
-      handleSendToNewShot();
+    if (!targetAppendShot || !hasAppendableAssets) {
       return;
     }
     projectModifiedRef.current = true;
+    setHasEngagedStudio(true);
     const validElements = selectedElementIds.filter((id): id is ElementId =>
       /^(D1|D2|D3|SND)\./.test(id),
     );
     const primaryRecipeId = activeRecipeIds.find((id): id is RecipeId =>
       id.startsWith("RCP."),
     );
-    const targetShotId = studioSelectedShotId ?? studioProject.shots[0]?.id ?? null;
-
-    if (!targetShotId) {
-      handleSendToNewShot();
-      return;
-    }
+    const targetShotId = targetAppendShot.id;
 
     setStudioProject((prev) =>
       alignProjectTimeline({
@@ -827,10 +847,26 @@ function WorkbenchInner({
           if (shot.id !== targetShotId) {
             return shot;
           }
-          const mergedElements = mergeElementsWithCardinality(
-            shot.elements,
-            validElements,
-          ).filter((id): id is ElementId => /^(D1|D2|D3|SND)\./.test(id));
+          // Preserve existing multi-subject characters when appending new D1.ROLE roles,
+          // while letting single-slot scene/camera/audio axes replace cleanly.
+          const subjectRoleIds = validElements.filter(
+            (id) => getElementAssetRole(id).isSubjectEntity,
+          );
+          const nonRoleIds = validElements.filter(
+            (id) => !getElementAssetRole(id).isSubjectEntity,
+          );
+          let nextElements: string[] = [...shot.elements];
+          for (const roleId of subjectRoleIds) {
+            if (!nextElements.includes(roleId)) {
+              nextElements.push(roleId);
+            }
+          }
+          if (nonRoleIds.length > 0) {
+            nextElements = mergeElementsWithCardinality(nextElements, nonRoleIds);
+          }
+          const mergedElements = nextElements.filter((id): id is ElementId =>
+            /^(D1|D2|D3|SND)\./.test(id),
+          );
           return {
             ...shot,
             elements: mergedElements,
@@ -1231,12 +1267,24 @@ function WorkbenchInner({
                 <Button
                   variant="outline"
                   size="sm"
+                  disabled={!canAppendToCurrentShot}
+                  title={
+                    !targetAppendShotLabel
+                      ? t("appendNeedShotTooltip")
+                      : !hasAppendableAssets
+                        ? t("appendNeedSelectionTooltip")
+                        : t("appendToNamedShot", { name: targetAppendShotLabel })
+                  }
                   data-testid="append-to-studio-btn"
                   onClick={handleAppendToCurrentShot}
                   className="w-full"
                 >
                   <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{t("appendToCurrentShot")}</span>
+                  <span className="truncate">
+                    {targetAppendShotLabel
+                      ? t("appendToNamedShot", { name: targetAppendShotLabel })
+                      : t("appendToCurrentShot")}
+                  </span>
                 </Button>
               </div>
             </div>
@@ -1254,6 +1302,7 @@ function WorkbenchInner({
             project={studioProject}
             onProjectChange={(next) => {
               projectModifiedRef.current = true;
+              setHasEngagedStudio(true);
               setStudioProject(next);
             }}
             selectedShotId={studioSelectedShotId}

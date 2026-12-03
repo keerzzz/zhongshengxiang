@@ -2130,4 +2130,78 @@ describe("@zsx/web Stage 3 cardinality, /settings, interactive AssetDetailDialog
     expect(screen.getByTestId("shot-node-shot-1")).toBeTruthy();
     expect(screen.getByTestId("shot-node-shot-2")).toBeTruthy();
   });
+
+  it("disables append-to-studio-btn until a shot & selection exist, and appends D1.ROLE without clobbering existing characters", () => {
+    const customElements: LexiconBundleInput["elements"] = [
+      {
+        id: "D1.ROLE.HUMAN.GENDER.man",
+        layer: "element",
+        dimension: "D1",
+        field: "1.1_role",
+        path: ["人物", "角色", "人类", "性别"],
+        name: { zh: "男性", en: "Man" },
+        prompt: { zh: "一个男人", en: "a man" },
+        prompt_injection_allowed: true,
+        tier: "core",
+        lifecycle: "active",
+        version: "0.1.0",
+      },
+      {
+        id: "D1.ROLE.HUMAN.GENDER.woman",
+        layer: "element",
+        dimension: "D1",
+        field: "1.1_role",
+        path: ["人物", "角色", "人类", "性别"],
+        name: { zh: "女性", en: "Woman" },
+        prompt: { zh: "一个女人", en: "a woman" },
+        prompt_injection_allowed: true,
+        tier: "core",
+        lifecycle: "active",
+        version: "0.1.0",
+      },
+    ];
+    const customIds = new Set(customElements.map((e) => e.id));
+    render(
+      <Workbench
+        skipAutoFetch
+        initialBundle={{
+          ...STARTER_LEXICON_BUNDLE,
+          elements: [
+            ...customElements,
+            ...STARTER_LEXICON_BUNDLE.elements.filter((e) => !customIds.has(e.id)),
+          ],
+        }}
+      />,
+    );
+
+    const appendBefore = screen.getByTestId("append-to-studio-btn") as HTMLButtonElement;
+    expect(appendBefore.disabled).toBe(true);
+
+    // Send 男性 as shot-1
+    fireEvent.click(
+      document.querySelector('[data-element-id="D1.ROLE.HUMAN.GENDER.man"] button[aria-pressed]') as HTMLButtonElement,
+    );
+    fireEvent.click(screen.getByTestId("send-to-studio-btn"));
+    expect(screen.getByTestId("shot-node-shot-1")).toBeTruthy();
+
+    // Return to library, switch selection to 女性, and append to 镜 1
+    fireEvent.click(screen.getByTestId("view-tab-library"));
+    fireEvent.click(screen.getAllByRole("button", { name: "清空" })[0]!);
+    const appendEmpty = screen.getByTestId("append-to-studio-btn") as HTMLButtonElement;
+    expect(appendEmpty.disabled).toBe(true);
+
+    fireEvent.click(
+      document.querySelector('[data-element-id="D1.ROLE.HUMAN.GENDER.woman"] button[aria-pressed]') as HTMLButtonElement,
+    );
+    const appendReady = screen.getByTestId("append-to-studio-btn") as HTMLButtonElement;
+    expect(appendReady.disabled).toBe(false);
+    expect(appendReady.textContent).toContain("镜 1：编译台导入");
+
+    fireEvent.click(appendReady);
+    expect(screen.getByTestId("studio-view")).toBeTruthy();
+    expect(screen.queryByTestId("shot-node-shot-2")).toBeNull();
+    const shot1Node = screen.getByTestId("shot-node-shot-1");
+    expect(shot1Node.textContent).toContain("男性");
+    expect(shot1Node.textContent).toContain("女性");
+  });
 });
