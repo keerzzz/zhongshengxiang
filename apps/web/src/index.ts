@@ -132,6 +132,28 @@ export {
   type ToggleCardinalityResult,
 } from "./utils/selection-cardinality.js";
 export {
+  ExportView,
+  type ExportViewProps,
+} from "./components/ExportView.js";
+export {
+  ProjectBibleBar,
+  type ProjectBibleBarProps,
+  type ProjectPackMode,
+  type SaveCharacterPackInput,
+  type SaveScenePackInput,
+} from "./components/ProjectBibleBar.js";
+export {
+  CUSTOM_CATEGORIES_STORAGE_KEY,
+  addElementsToCustomCategory,
+  createCustomCategory,
+  deleteCustomCategory,
+  readCustomCategories,
+  removeElementFromCustomCategory,
+  renameCustomCategory,
+  saveCustomCategories,
+  type CustomCategory,
+} from "./utils/custom-categories.js";
+export {
   LOCALE_STORAGE_KEY,
   readStoredLocale,
   setAppLocale,

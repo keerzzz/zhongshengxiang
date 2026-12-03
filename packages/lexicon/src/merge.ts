@@ -1377,6 +1377,132 @@ export function mergeLexiconSources(sources: LexiconRawSources): MergedLexiconBu
     recipes.push(RecipeSchema.parse(candidate));
   }
 
+  // Built-in narrative short-drama recipes (Phase 1C) using verified element IDs
+  const narrativeRecipes: Array<{
+    readonly id: string;
+    readonly nameZh: string;
+    readonly nameEn: string;
+    readonly slots: Record<string, readonly string[]>;
+    readonly inputTypes: string[];
+    readonly conflictRules: NonNullable<Recipe["conflict_rules"]>;
+    readonly fallbackPrompt: { readonly zh: string; readonly en: string };
+  }> = [
+    {
+      id: "RCP.establishing_wide",
+      nameZh: "定场建立镜",
+      nameEn: "Establishing Wide Shot",
+      slots: {
+        framing: ["D3.SHOT.STD.extreme_long"],
+        lens: ["D3.LENS.FOCAL.wide"],
+        camera_move: ["D3.MOVE.VERT.crane_up"],
+      },
+      inputTypes: ["t2v", "i2v"],
+      conflictRules: {
+        FORCE_LOCK: { framing: "D3.SHOT.STD.extreme_long" },
+        FORBID: ["D3.SHOT.STD.extreme_close", "D3.SHOT.STD.close_up"],
+      },
+      fallbackPrompt: {
+        zh: "大远景广角定场建立镜头，摇臂缓缓升起展现宏大环境全貌，{subject}置于广阔空间格局之中，交代清晰的空间关系与氛围基调",
+        en: "Extreme long establishing wide shot with a slow crane-up reveal, placing {subject} within the expansive environment to establish spatial geography and mood",
+      },
+    },
+    {
+      id: "RCP.two_shot_dialogue",
+      nameZh: "双人对话正反打",
+      nameEn: "Two-Shot Dialogue & Shot-Reverse-Shot",
+      slots: {
+        framing: ["D3.SHOT.FRAMING.ots"],
+        edit: ["D3.EDIT.CUT.shot_reverse"],
+        action: ["D1.ACT.VOICE.SPEAK.two_conversation"],
+        sound: ["SND.VOICE.dialogue"],
+      },
+      inputTypes: ["t2v", "i2v", "r2v"],
+      conflictRules: {
+        FORCE_LOCK: { framing: "D3.SHOT.STD.medium" },
+        FORBID: ["D3.SHOT.STD.extreme_long", "D3.MOVE.ROTATE.whip_pan"],
+      },
+      fallbackPrompt: {
+        zh: "中景过肩正反打对话镜头，{subject}与对手角色面对面自然交流，口型与情绪清晰可辨，视线轴线稳定连贯",
+        en: "Medium over-the-shoulder shot-reverse-shot dialogue framing, {subject} conversing naturally with clear facial expressions, crisp lip-sync, and consistent eyeline",
+      },
+    },
+    {
+      id: "RCP.character_reveal_push",
+      nameZh: "角色登场推镜",
+      nameEn: "Character Reveal Push-In",
+      slots: {
+        framing: ["D3.SHOT.STD.medium_close"],
+        camera_move: ["D3.MOVE.DOLLY.push_in"],
+        angle: ["D3.ANGLE.VERT.eye_level"],
+      },
+      inputTypes: ["t2v", "i2v"],
+      conflictRules: {
+        FORCE_LOCK: { camera_move: "D3.MOVE.DOLLY.push_in" },
+        FORBID: ["D3.MOVE.DOLLY.pull_out", "D3.MOVE.STATIC.locked"],
+      },
+      fallbackPrompt: {
+        zh: "平视中近景缓慢推进镜头，稳定推近至{subject}面部与神情，逐步聚焦角色气场与情绪张力完成戏剧性登场",
+        en: "Eye-level medium close-up with a smooth dolly push-in toward {subject}, gradually tightening focus on facial expression and presence for a dramatic character reveal",
+      },
+    },
+    {
+      id: "RCP.flashback_transition",
+      nameZh: "回忆闪回转场",
+      nameEn: "Flashback Transition",
+      slots: {
+        edit: ["D3.EDIT.MONTAGE.flashback", "D3.EDIT.TRANS.dissolve"],
+        color: ["D3.COLOR.TONE.sepia"],
+      },
+      inputTypes: ["t2v", "i2v", "flf2v"],
+      conflictRules: {
+        FORCE_LOCK: { edit: "D3.EDIT.MONTAGE.flashback" },
+        FORBID: ["D3.EDIT.CUT.hard_cut"],
+      },
+      fallbackPrompt: {
+        zh: "柔和叠化溶解转场进入棕褐怀旧色调的回忆闪回段落，{subject}置身于记忆滤镜般的柔光氛围中，画面呈现细腻的时间回溯质感",
+        en: "Soft dissolve transition into a warm sepia-toned nostalgic flashback sequence, {subject} bathed in dreamlike memory lighting with gentle temporal drift",
+      },
+    },
+  ];
+
+  for (const spec of narrativeRecipes) {
+    if (usedIds.has(spec.id)) {
+      continue;
+    }
+    usedIds.add(spec.id);
+    const resolvedBindings: Record<string, string[]> = {};
+    for (const [slotKey, ids] of Object.entries(spec.slots)) {
+      const presentIds = ids.filter((id) => usedIds.has(id));
+      if (presentIds.length > 0) {
+        resolvedBindings[slotKey] = presentIds;
+      }
+    }
+    recipes.push(
+      RecipeSchema.parse({
+        id: spec.id,
+        layer: "recipe",
+        dimension: "RCP",
+        field: "R.1_narrative_macro",
+        path: ["配方层", "短剧叙事配方", spec.nameZh],
+        name: { zh: spec.nameZh, en: spec.nameEn },
+        prompt_injection_allowed: false,
+        conflict_rules: spec.conflictRules,
+        tier: "core",
+        lifecycle: "active",
+        sources: ["zsx-phase-1c"],
+        version: DEFAULT_VERSION,
+        elements: Object.keys(resolvedBindings).length > 0 ? resolvedBindings : [],
+        input_types: spec.inputTypes,
+        native_templates: {
+          default: {
+            mode: "prompt",
+            fallback_prompt: spec.fallbackPrompt,
+          },
+        },
+      }),
+    );
+  }
+
   // Parse 10 video model profiles
   const { models, rowCount: modelProfileRows } = sources.modelProfilesCsv
     ? parseModelProfiles(sources.modelProfilesCsv)

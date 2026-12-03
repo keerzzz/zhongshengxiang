@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import "@react-three/fiber";
 import { useFrame, useThree } from "@react-three/fiber";
-import { Grid, Line, OrbitControls } from "@react-three/drei";
+import { Grid, Line, OrbitControls, TransformControls } from "@react-three/drei";
 import type { VRM } from "@pixiv/three-vrm";
 import {
   computeCameraBasis,
@@ -13,6 +13,7 @@ import {
   type Vec3,
 } from "@zsx/camera";
 import * as THREE from "three";
+import { parseAspectRatio } from "../control-pack.js";
 import { disposeObject3D } from "../dispose.js";
 import { loadVrmFromUrl } from "../vrm-loader.js";
 import {
@@ -21,23 +22,114 @@ import {
   type StageActor,
 } from "../vrm.js";
 
+export type Stage3DCameraMode = "observer" | "director";
+export type Stage3DTransformMode = "translate" | "rotate";
+
 export interface Stage3DSceneProps {
   readonly actors: readonly StageActor[];
   readonly cameraPath: readonly CameraKeyframe[];
   readonly previewTimeSec: number;
   readonly selectedActorId?: string | null | undefined;
   readonly onSelectActor?: ((actorId: string) => void) | undefined;
+  readonly aspectRatio?: string | undefined;
+  readonly cameraMode?: Stage3DCameraMode | undefined;
+  readonly transformMode?: Stage3DTransformMode | undefined;
+  readonly onActorTransformChange?:
+    | ((
+        actorId: string,
+        patch: { readonly position?: Vec3; readonly rotationYDeg?: number },
+      ) => void)
+    | undefined;
+  readonly onVrmLoadError?: ((actorId: string, error: string | null) => void) | undefined;
+  readonly ghostActors?: readonly StageActor[] | undefined;
+  readonly ghostCamera?: CameraKeyframe | undefined;
+  readonly observerCameraSnapshotRef?: MutableRefObject<(() => CameraKeyframe | null) | null> | undefined;
 }
 
 const COLOR_ACCENT = new THREE.Color(0.357, 0.424, 1.0);
 const COLOR_ACCENT_LIGHT = new THREE.Color(0.22, 0.74, 0.97);
 const COLOR_ACTOR_BODY = new THREE.Color(0.45, 0.52, 0.68);
 const COLOR_ACTOR_SELECTED = new THREE.Color(0.357, 0.424, 1.0);
+const COLOR_ACTOR_GHOST = new THREE.Color(0.55, 0.65, 0.85);
 const COLOR_ACTOR_JOINT = new THREE.Color(0.95, 0.65, 0.25);
 const COLOR_GRID_CELL = new THREE.Color(0.18, 0.22, 0.3);
 const COLOR_GRID_SECTION = new THREE.Color(0.28, 0.33, 0.45);
 const COLOR_FRUSTUM = new THREE.Color(0.655, 0.545, 0.98);
+const COLOR_GHOST_CAM = new THREE.Color(0.45, 0.85, 0.75);
 const COLOR_BG = new THREE.Color(0.043, 0.051, 0.067);
+
+type HumanBoneName = Parameters<NonNullable<VRM["humanoid"]>["getNormalizedBoneNode"]>[0];
+
+const POSE_BONE_NAMES: readonly HumanBoneName[] = [
+  "hips",
+  "spine",
+  "chest",
+  "leftUpperArm",
+  "leftLowerArm",
+  "rightUpperArm",
+  "rightLowerArm",
+  "leftUpperLeg",
+  "leftLowerLeg",
+  "rightUpperLeg",
+  "rightLowerLeg",
+];
+
+function applyPoseToVrm(vrm: VRM, poseId: string | undefined): void {
+  const humanoid = vrm.humanoid;
+  if (!humanoid) return;
+
+  for (const boneName of POSE_BONE_NAMES) {
+    const node = humanoid.getNormalizedBoneNode(boneName);
+    if (node) {
+      node.rotation.set(0, 0, 0);
+      if (boneName === "hips") {
+        node.position.y = 0;
+      }
+    }
+  }
+
+  const setBoneRot = (bone: HumanBoneName, x: number, y: number, z: number) => {
+    const node = humanoid.getNormalizedBoneNode(bone);
+    if (node) {
+      node.rotation.set(x, y, z);
+    }
+  };
+
+  if (poseId === "walk") {
+    setBoneRot("spine", 0.08, 0, 0);
+    setBoneRot("leftUpperArm", 0.42, 0, 1.15);
+    setBoneRot("leftLowerArm", -0.35, 0, 0);
+    setBoneRot("rightUpperArm", -0.45, 0, -1.15);
+    setBoneRot("rightLowerArm", -0.25, 0, 0);
+    setBoneRot("leftUpperLeg", -0.38, 0, 0);
+    setBoneRot("leftLowerLeg", 0.3, 0, 0);
+    setBoneRot("rightUpperLeg", 0.42, 0, 0);
+    setBoneRot("rightLowerLeg", 0.15, 0, 0);
+  } else if (poseId === "sit") {
+    const hips = humanoid.getNormalizedBoneNode("hips");
+    if (hips) hips.position.y = -0.36;
+    setBoneRot("leftUpperArm", 0.15, 0, 1.15);
+    setBoneRot("leftLowerArm", -0.55, 0, 0);
+    setBoneRot("rightUpperArm", 0.15, 0, -1.15);
+    setBoneRot("rightLowerArm", -0.55, 0, 0);
+    setBoneRot("leftUpperLeg", -1.35, 0, 0);
+    setBoneRot("leftLowerLeg", 1.35, 0, 0);
+    setBoneRot("rightUpperLeg", -1.35, 0, 0);
+    setBoneRot("rightLowerLeg", 1.35, 0, 0);
+  } else if (poseId === "reach") {
+    setBoneRot("spine", 0.12, -0.1, 0);
+    setBoneRot("rightUpperArm", -1.35, 0, -0.2);
+    setBoneRot("rightLowerArm", -0.25, 0, 0);
+    setBoneRot("leftUpperArm", 0.15, 0, 1.15);
+    setBoneRot("leftLowerArm", -0.3, 0, 0);
+  } else {
+    // idle
+    setBoneRot("leftUpperArm", 0, 0, 1.22);
+    setBoneRot("rightUpperArm", 0, 0, -1.22);
+  }
+
+  vrm.update(0);
+}
 
 function midPoint(a: Vec3, b: Vec3): Vec3 {
   return [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, (a[2] + b[2]) * 0.5];
@@ -62,11 +154,33 @@ function segmentLength(a: Vec3, b: Vec3): number {
 interface ProceduralActorMeshProps {
   readonly actor: StageActor;
   readonly selected: boolean;
+  readonly ghost?: boolean | undefined;
+  readonly transformMode?: Stage3DTransformMode | undefined;
+  readonly enableGizmo?: boolean | undefined;
   readonly onSelect?: ((actorId: string) => void) | undefined;
+  readonly onDragStateChange?: ((dragging: boolean) => void) | undefined;
+  readonly onTransformChange?:
+    | ((
+        actorId: string,
+        patch: { readonly position?: Vec3; readonly rotationYDeg?: number },
+      ) => void)
+    | undefined;
+  readonly onVrmLoadError?: ((actorId: string, error: string | null) => void) | undefined;
 }
 
-function ProceduralActorMesh({ actor, selected, onSelect }: ProceduralActorMeshProps) {
+function ProceduralActorMesh({
+  actor,
+  selected,
+  ghost = false,
+  transformMode = "translate",
+  enableGizmo = false,
+  onSelect,
+  onDragStateChange,
+  onTransformChange,
+  onVrmLoadError,
+}: ProceduralActorMeshProps) {
   const [loadedVrm, setLoadedVrm] = useState<VRM | null>(null);
+  const groupRef = useRef<THREE.Group | null>(null);
   const scales = useMemo(() => computeVrmBoneScales(actor.bodyParams), [actor.bodyParams]);
 
   // Compute local-space OpenPose joints by passing zeroed world transform so the group handles placement
@@ -81,11 +195,13 @@ function ProceduralActorMesh({ actor, selected, onSelect }: ProceduralActorMeshP
   );
 
   useEffect(() => {
+    if (ghost) return;
     let active = true;
     let currentVrm: VRM | null = null;
     setLoadedVrm(null);
 
     if (!actor.vrmUrl || actor.vrmUrl.trim().length === 0) {
+      onVrmLoadError?.(actor.id, null);
       return;
     }
 
@@ -98,9 +214,12 @@ function ProceduralActorMesh({ actor, selected, onSelect }: ProceduralActorMeshP
       }
       if (res.ok) {
         currentVrm = res.vrm;
+        applyPoseToVrm(res.vrm, actor.poseId);
         setLoadedVrm(res.vrm);
+        onVrmLoadError?.(actor.id, null);
       } else {
         setLoadedVrm(null);
+        onVrmLoadError?.(actor.id, res.error);
       }
     });
 
@@ -111,7 +230,13 @@ function ProceduralActorMesh({ actor, selected, onSelect }: ProceduralActorMeshP
         currentVrm = null;
       }
     };
-  }, [actor.vrmUrl]);
+  }, [actor.id, actor.vrmUrl, ghost, onVrmLoadError]);
+
+  useEffect(() => {
+    if (loadedVrm) {
+      applyPoseToVrm(loadedVrm, actor.poseId);
+    }
+  }, [loadedVrm, actor.poseId]);
 
   useFrame((_, delta) => {
     if (loadedVrm) {
@@ -121,7 +246,11 @@ function ProceduralActorMesh({ actor, selected, onSelect }: ProceduralActorMeshP
 
   const pos = sanitizeVec3(actor.position);
   const rotY = degToRad(sanitizeFinite(actor.rotationYDeg, 0));
-  const bodyColor = selected ? COLOR_ACTOR_SELECTED : COLOR_ACTOR_BODY;
+  const bodyColor = ghost
+    ? COLOR_ACTOR_GHOST
+    : selected
+      ? COLOR_ACTOR_SELECTED
+      : COLOR_ACTOR_BODY;
 
   const neck = localJoints[1]?.position ?? [0, scales.legLength + scales.torsoHeight, 0];
   const rShoulder = localJoints[2]?.position ?? [-scales.shoulderWidth * 0.5, neck[1], 0];
@@ -154,26 +283,33 @@ function ProceduralActorMesh({ actor, selected, onSelect }: ProceduralActorMeshP
     [lKnee, lAnkle, scales.limbThickness * 0.92],
   ];
 
-  return (
+  const actorGroup = (
     <group
+      ref={groupRef}
       position={pos}
       rotation={[0, rotY, 0]}
-      onClick={(e) => {
-        e.stopPropagation();
-        onSelect?.(actor.id);
-      }}
+      {...(!ghost && onSelect
+        ? {
+            onClick: (e: { stopPropagation: () => void }) => {
+              e.stopPropagation();
+              onSelect(actor.id);
+            },
+          }
+        : {})}
     >
       {/* Selection ring on floor */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.008, 0]}>
-        <ringGeometry args={[0.28, 0.34, 32]} />
-        <meshBasicMaterial
-          color={selected ? COLOR_ACCENT_LIGHT : COLOR_GRID_SECTION}
-          transparent
-          opacity={selected ? 0.95 : 0.35}
-        />
-      </mesh>
+      {!ghost && (
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.008, 0]}>
+          <ringGeometry args={[0.28, 0.34, 32]} />
+          <meshBasicMaterial
+            color={selected ? COLOR_ACCENT_LIGHT : COLOR_GRID_SECTION}
+            transparent
+            opacity={selected ? 0.95 : 0.35}
+          />
+        </mesh>
+      )}
 
-      {loadedVrm ? (
+      {loadedVrm && !ghost ? (
         <group
           scale={[
             scales.overallScale * scales.shoulderWidthScale,
@@ -188,7 +324,14 @@ function ProceduralActorMesh({ actor, selected, onSelect }: ProceduralActorMeshP
           {/* Head */}
           <mesh position={[0, headY, 0]}>
             <sphereGeometry args={[scales.headRadius, 20, 16]} />
-            <meshStandardMaterial color={bodyColor} roughness={0.45} metalness={0.1} />
+            <meshStandardMaterial
+              color={bodyColor}
+              roughness={0.45}
+              metalness={0.1}
+              transparent={ghost}
+              opacity={ghost ? 0.32 : 1}
+              wireframe={ghost}
+            />
           </mesh>
 
           {/* Neck */}
@@ -196,13 +339,26 @@ function ProceduralActorMesh({ actor, selected, onSelect }: ProceduralActorMeshP
             <cylinderGeometry
               args={[scales.limbThickness * 0.75, scales.limbThickness * 0.85, scales.neckLength, 12]}
             />
-            <meshStandardMaterial color={bodyColor} roughness={0.5} />
+            <meshStandardMaterial
+              color={bodyColor}
+              roughness={0.5}
+              transparent={ghost}
+              opacity={ghost ? 0.32 : 1}
+              wireframe={ghost}
+            />
           </mesh>
 
           {/* Torso */}
           <mesh position={torsoCenter}>
             <boxGeometry args={[scales.torsoWidth, scales.torsoHeight, scales.torsoDepth]} />
-            <meshStandardMaterial color={bodyColor} roughness={0.5} metalness={0.08} />
+            <meshStandardMaterial
+              color={bodyColor}
+              roughness={0.5}
+              metalness={0.08}
+              transparent={ghost}
+              opacity={ghost ? 0.32 : 1}
+              wireframe={ghost}
+            />
           </mesh>
 
           {/* Articulated limbs */}
@@ -213,30 +369,75 @@ function ProceduralActorMesh({ actor, selected, onSelect }: ProceduralActorMeshP
             return (
               <mesh key={idx} position={center} quaternion={quat}>
                 <cylinderGeometry args={[radius, radius * 0.88, len, 10]} />
-                <meshStandardMaterial color={bodyColor} roughness={0.55} />
+                <meshStandardMaterial
+                  color={bodyColor}
+                  roughness={0.55}
+                  transparent={ghost}
+                  opacity={ghost ? 0.32 : 1}
+                  wireframe={ghost}
+                />
               </mesh>
             );
           })}
 
           {/* Joint markers */}
-          {[rShoulder, lShoulder, rElbow, lElbow, rKnee, lKnee].map((pt, idx) => (
-            <mesh key={`joint-${idx}`} position={pt}>
-              <sphereGeometry args={[scales.limbThickness * 0.9, 10, 10]} />
-              <meshStandardMaterial color={COLOR_ACTOR_JOINT} roughness={0.4} />
-            </mesh>
-          ))}
+          {!ghost &&
+            [rShoulder, lShoulder, rElbow, lElbow, rKnee, lKnee].map((pt, idx) => (
+              <mesh key={`joint-${idx}`} position={pt}>
+                <sphereGeometry args={[scales.limbThickness * 0.9, 10, 10]} />
+                <meshStandardMaterial color={COLOR_ACTOR_JOINT} roughness={0.4} />
+              </mesh>
+            ))}
         </group>
       )}
     </group>
   );
+
+  if (enableGizmo && selected && !ghost && onTransformChange) {
+    return (
+      <TransformControls
+        mode={transformMode}
+        showX={transformMode === "translate"}
+        showY={transformMode === "rotate"}
+        showZ={transformMode === "translate"}
+        onMouseDown={() => onDragStateChange?.(true)}
+        onMouseUp={() => onDragStateChange?.(false)}
+        onObjectChange={() => {
+          const obj = groupRef.current;
+          if (!obj) return;
+          obj.position.y = 0;
+          const x = Number(obj.position.x.toFixed(2));
+          const z = Number(obj.position.z.toFixed(2));
+          const deg = Number(((obj.rotation.y * 180) / Math.PI).toFixed(1));
+          onTransformChange(actor.id, {
+            position: [x, 0, z],
+            rotationYDeg: deg,
+          });
+        }}
+      >
+        {actorGroup}
+      </TransformControls>
+    );
+  }
+
+  return actorGroup;
 }
 
 interface CameraRigPreviewProps {
   readonly cameraPath: readonly CameraKeyframe[];
   readonly previewTimeSec: number;
+  readonly aspectRatio?: string | undefined;
+  readonly visible?: boolean | undefined;
+  readonly ghostCamera?: CameraKeyframe | undefined;
 }
 
-function CameraRigPreview({ cameraPath, previewTimeSec }: CameraRigPreviewProps) {
+function CameraRigPreview({
+  cameraPath,
+  previewTimeSec,
+  aspectRatio,
+  visible = true,
+  ghostCamera,
+}: CameraRigPreviewProps) {
   const pathPoints = useMemo(() => {
     if (cameraPath.length === 0) return [] as Vec3[];
     const sorted = [...cameraPath].sort((a, b) => a.timeSec - b.timeSec);
@@ -256,13 +457,29 @@ function CameraRigPreview({ cameraPath, previewTimeSec }: CameraRigPreviewProps)
     [cameraPath, previewTimeSec],
   );
 
+  const aspectValue = useMemo(() => parseAspectRatio(aspectRatio), [aspectRatio]);
+
   const frustumSegments = useMemo(() => {
     const pos = activeFrame.position;
     const basis = computeCameraBasis(pos, activeFrame.target);
+    const rollRad = degToRad(sanitizeFinite(activeFrame.rollDeg ?? 0, 0));
+    const cosR = Math.cos(rollRad);
+    const sinR = Math.sin(rollRad);
+    const rightRolled: Vec3 = [
+      basis.right[0] * cosR + basis.up[0] * sinR,
+      basis.right[1] * cosR + basis.up[1] * sinR,
+      basis.right[2] * cosR + basis.up[2] * sinR,
+    ];
+    const upRolled: Vec3 = [
+      basis.up[0] * cosR - basis.right[0] * sinR,
+      basis.up[1] * cosR - basis.right[1] * sinR,
+      basis.up[2] * cosR - basis.right[2] * sinR,
+    ];
+
     const halfFovRad = degToRad(activeFrame.fovDeg) * 0.5;
     const depth = 0.65;
     const halfH = Math.tan(halfFovRad) * depth;
-    const halfW = halfH * (16 / 9);
+    const halfW = halfH * aspectValue;
 
     const centerFar: Vec3 = [
       pos[0] + basis.forward[0] * depth,
@@ -270,9 +487,9 @@ function CameraRigPreview({ cameraPath, previewTimeSec }: CameraRigPreviewProps)
       pos[2] + basis.forward[2] * depth,
     ];
     const corner = (sx: number, sy: number): Vec3 => [
-      centerFar[0] + basis.right[0] * halfW * sx + basis.up[0] * halfH * sy,
-      centerFar[1] + basis.right[1] * halfW * sx + basis.up[1] * halfH * sy,
-      centerFar[2] + basis.right[2] * halfW * sx + basis.up[2] * halfH * sy,
+      centerFar[0] + rightRolled[0] * halfW * sx + upRolled[0] * halfH * sy,
+      centerFar[1] + rightRolled[1] * halfW * sx + upRolled[1] * halfH * sy,
+      centerFar[2] + rightRolled[2] * halfW * sx + upRolled[2] * halfH * sy,
     ];
     const tl = corner(-1, 1);
     const tr = corner(1, 1);
@@ -289,28 +506,112 @@ function CameraRigPreview({ cameraPath, previewTimeSec }: CameraRigPreviewProps)
       [br, bl],
       [bl, tl],
     ] as const;
-  }, [activeFrame]);
+  }, [activeFrame, aspectValue]);
 
   return (
     <group>
-      {pathPoints.length >= 2 && (
+      {visible && pathPoints.length >= 2 && (
         <Line points={[...pathPoints]} color={COLOR_ACCENT} lineWidth={2} />
       )}
-      <mesh position={activeFrame.position}>
-        <boxGeometry args={[0.16, 0.12, 0.22]} />
-        <meshStandardMaterial color={COLOR_FRUSTUM} roughness={0.35} />
-      </mesh>
-      <Line
-        points={[activeFrame.position, activeFrame.target]}
-        color={COLOR_ACCENT_LIGHT}
-        lineWidth={1.2}
-        dashed
-      />
-      {frustumSegments.map((seg, idx) => (
-        <Line key={idx} points={[seg[0], seg[1]]} color={COLOR_FRUSTUM} lineWidth={1.2} />
-      ))}
+      {visible && (
+        <>
+          <mesh position={activeFrame.position}>
+            <boxGeometry args={[0.16, 0.12, 0.22]} />
+            <meshStandardMaterial color={COLOR_FRUSTUM} roughness={0.35} />
+          </mesh>
+          <Line
+            points={[activeFrame.position, activeFrame.target]}
+            color={COLOR_ACCENT_LIGHT}
+            lineWidth={1.2}
+            dashed
+          />
+          {frustumSegments.map((seg, idx) => (
+            <Line key={idx} points={[seg[0], seg[1]]} color={COLOR_FRUSTUM} lineWidth={1.2} />
+          ))}
+        </>
+      )}
+      {ghostCamera && (
+        <group>
+          <mesh position={ghostCamera.position}>
+            <boxGeometry args={[0.14, 0.1, 0.18]} />
+            <meshStandardMaterial color={COLOR_GHOST_CAM} transparent opacity={0.45} wireframe />
+          </mesh>
+          <Line
+            points={[ghostCamera.position, ghostCamera.target]}
+            color={COLOR_GHOST_CAM}
+            lineWidth={1}
+            dashed
+          />
+        </group>
+      )}
     </group>
   );
+}
+
+interface DirectorCameraControllerProps {
+  readonly cameraMode: Stage3DCameraMode;
+  readonly cameraPath: readonly CameraKeyframe[];
+  readonly previewTimeSec: number;
+  readonly orbitTargetRef: MutableRefObject<THREE.Vector3>;
+  readonly observerCameraSnapshotRef?:
+    | MutableRefObject<(() => CameraKeyframe | null) | null>
+    | undefined;
+}
+
+function DirectorCameraController({
+  cameraMode,
+  cameraPath,
+  previewTimeSec,
+  orbitTargetRef,
+  observerCameraSnapshotRef,
+}: DirectorCameraControllerProps) {
+  const camera = useThree((s) => s.camera);
+
+  useEffect(() => {
+    if (!observerCameraSnapshotRef) return;
+    observerCameraSnapshotRef.current = () => {
+      const fov = camera instanceof THREE.PerspectiveCamera ? camera.fov : 45;
+      const t = orbitTargetRef.current;
+      return {
+        timeSec: 0,
+        position: [
+          Number(camera.position.x.toFixed(2)),
+          Number(camera.position.y.toFixed(2)),
+          Number(camera.position.z.toFixed(2)),
+        ],
+        target: [
+          Number(t.x.toFixed(2)),
+          Number(t.y.toFixed(2)),
+          Number(t.z.toFixed(2)),
+        ],
+        fovDeg: Number(fov.toFixed(1)),
+        rollDeg: 0,
+      };
+    };
+    return () => {
+      observerCameraSnapshotRef.current = null;
+    };
+  }, [camera, observerCameraSnapshotRef, orbitTargetRef]);
+
+  useFrame(() => {
+    if (cameraMode !== "director") return;
+    const active = interpolateCameraPath(cameraPath, previewTimeSec);
+    camera.position.set(active.position[0], active.position[1], active.position[2]);
+    camera.up.set(0, 1, 0);
+    camera.lookAt(active.target[0], active.target[1], active.target[2]);
+    if (active.rollDeg) {
+      camera.rotateZ(-degToRad(sanitizeFinite(active.rollDeg, 0)));
+    }
+    if (camera instanceof THREE.PerspectiveCamera) {
+      const nextFov = sanitizeFinite(active.fovDeg, 50);
+      if (Math.abs(camera.fov - nextFov) > 1e-3) {
+        camera.fov = nextFov;
+        camera.updateProjectionMatrix();
+      }
+    }
+  });
+
+  return null;
 }
 
 function Stage3DLifecycleGuard() {
@@ -329,7 +630,8 @@ function Stage3DLifecycleGuard() {
 
 /**
  * Three.js / React Three Fiber 3D director scene displaying multi-age VRM/procedural
- * avatars, studio grid, camera motion trajectory, and active camera frustum.
+ * avatars, TransformControls spatial blocking, studio grid, camera motion trajectory,
+ * and active camera frustum.
  */
 export function Stage3DScene({
   actors,
@@ -337,10 +639,28 @@ export function Stage3DScene({
   previewTimeSec,
   selectedActorId,
   onSelectActor,
+  aspectRatio = "16:9",
+  cameraMode = "observer",
+  transformMode = "translate",
+  onActorTransformChange,
+  onVrmLoadError,
+  ghostActors,
+  ghostCamera,
+  observerCameraSnapshotRef,
 }: Stage3DSceneProps) {
+  const [isDraggingActor, setIsDraggingActor] = useState(false);
+  const orbitTargetRef = useRef(new THREE.Vector3(0, 1.0, 0));
+
   return (
     <>
       <Stage3DLifecycleGuard />
+      <DirectorCameraController
+        cameraMode={cameraMode}
+        cameraPath={cameraPath}
+        previewTimeSec={previewTimeSec}
+        orbitTargetRef={orbitTargetRef}
+        observerCameraSnapshotRef={observerCameraSnapshotRef}
+      />
       <color attach="background" args={[COLOR_BG]} />
       <ambientLight intensity={0.65} />
       <directionalLight position={[4, 7, 5]} intensity={1.15} />
@@ -358,17 +678,48 @@ export function Stage3DScene({
         infiniteGrid
       />
 
+      {ghostActors?.map((ghostActor) => (
+        <ProceduralActorMesh
+          key={`ghost-${ghostActor.id}`}
+          actor={ghostActor}
+          selected={false}
+          ghost
+        />
+      ))}
+
       {actors.map((actor) => (
         <ProceduralActorMesh
           key={actor.id}
           actor={actor}
           selected={actor.id === selectedActorId}
+          transformMode={transformMode}
+          enableGizmo={cameraMode === "observer"}
           onSelect={onSelectActor}
+          onDragStateChange={setIsDraggingActor}
+          onTransformChange={onActorTransformChange}
+          onVrmLoadError={onVrmLoadError}
         />
       ))}
 
-      <CameraRigPreview cameraPath={cameraPath} previewTimeSec={previewTimeSec} />
-      <OrbitControls makeDefault enableDamping dampingFactor={0.08} />
+      <CameraRigPreview
+        cameraPath={cameraPath}
+        previewTimeSec={previewTimeSec}
+        aspectRatio={aspectRatio}
+        visible={cameraMode === "observer"}
+        ghostCamera={ghostCamera}
+      />
+      <OrbitControls
+        makeDefault
+        enabled={!isDraggingActor && cameraMode === "observer"}
+        enableDamping
+        dampingFactor={0.08}
+        onChange={(e?: { target?: unknown }) => {
+          const ctrl = e?.target as { target?: THREE.Vector3 } | undefined;
+          if (ctrl?.target) {
+            orbitTargetRef.current.copy(ctrl.target);
+          }
+        }}
+      />
     </>
   );
 }

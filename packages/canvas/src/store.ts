@@ -89,6 +89,20 @@ export interface StoryboardStoreState {
 
 export type StoryboardStoreApi = StoreApi<StoryboardStoreState>;
 
+export function computeSwimlaneShotPosition(index: number): CanvasPosition {
+  return {
+    x: 360 + index * 360,
+    y: 80,
+  };
+}
+
+export function computeSwimlaneAssetPosition(index: number): CanvasPosition {
+  return {
+    x: 48,
+    y: 60 + index * 180,
+  };
+}
+
 function buildDefaultShotPositions(
   shots: readonly Shot[],
   existing?: Readonly<Record<string, CanvasPosition>>,
@@ -96,10 +110,7 @@ function buildDefaultShotPositions(
   const positions: Record<string, CanvasPosition> = {};
   shots.forEach((shot, index) => {
     const preset = existing?.[shot.id];
-    positions[shot.id] = preset ?? {
-      x: 420 + (index % 2) * 380,
-      y: 60 + Math.floor(index / 2) * 260,
-    };
+    positions[shot.id] = preset ?? computeSwimlaneShotPosition(index);
   });
   return positions;
 }
@@ -136,10 +147,7 @@ export function createStoryboardStore(
           return state;
         }
         const index = state.shots.length;
-        const nextPosition = position ?? {
-          x: 420 + (index % 2) * 380,
-          y: 60 + Math.floor(index / 2) * 260,
-        };
+        const nextPosition = position ?? computeSwimlaneShotPosition(index);
         return {
           shots: [...state.shots, shot],
           shotPositions: {
@@ -343,14 +351,11 @@ export function createStoryboardStore(
       set((state) => {
         const nextAssets = state.sharedAssets.map((asset, index) => ({
           ...asset,
-          position: { x: 48, y: 60 + index * 180 },
+          position: computeSwimlaneAssetPosition(index),
         }));
         const nextShotPositions: Record<string, CanvasPosition> = {};
         state.shots.forEach((shot, index) => {
-          nextShotPositions[shot.id] = {
-            x: 420 + (index % 2) * 380,
-            y: 60 + Math.floor(index / 2) * 260,
-          };
+          nextShotPositions[shot.id] = computeSwimlaneShotPosition(index);
         });
         return {
           sharedAssets: nextAssets,

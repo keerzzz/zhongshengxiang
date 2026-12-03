@@ -33,6 +33,7 @@ export const ReferenceAssetSchema = z.object({
   role: z
     .enum(["front", "side", "three_quarter", "full_body", "expression", "voice_sample", "other"])
     .optional(),
+  angle: z.enum(["front", "side", "back", "three_quarter"]).optional(),
   license_verified: z.boolean().optional(),
   notes: z.string().optional(),
 });
@@ -54,6 +55,7 @@ export const CharacterPackSchema = z.object({
   refs: z.array(ReferenceAssetSchema),
   vrmParams: VrmBodyParamsSchema.optional(),
   voiceProfileId: z.string().trim().min(1).optional(),
+  defaultVoiceId: ElementIdSchema.optional(),
   specs: SpecMetadataSchema.optional(),
   safety: SafetySchema.optional(),
   version: SemverSchema.optional(),
@@ -62,6 +64,9 @@ export type CharacterPack = z.infer<typeof CharacterPackSchema>;
 
 export const Vec3TupleSchema = z.tuple([z.number(), z.number(), z.number()]);
 export type Vec3Tuple = z.infer<typeof Vec3TupleSchema>;
+
+export const Vec3Schema = Vec3TupleSchema;
+export type Vec3 = Vec3Tuple;
 
 export const CameraKeyframeSchema = z.object({
   timeSec: z.number().nonnegative(),
@@ -100,6 +105,38 @@ export const DialogueLineSchema = z.object({
 });
 export type DialogueLine = z.infer<typeof DialogueLineSchema>;
 
+export const StageBlockingActorSchema = z.object({
+  actorId: z.string().trim().min(1),
+  characterPackId: z.string().trim().min(1).optional(),
+  position: Vec3Schema,
+  rotationYDeg: z.number(),
+  poseId: z.string().trim().min(1).optional(),
+  vrmUrl: z.string().trim().optional(),
+});
+export type StageBlockingActor = z.infer<typeof StageBlockingActorSchema>;
+
+export const ShotControlPackRefSchema = z.object({
+  firstFrameUri: z.string().trim().min(1).optional(),
+  lastFrameUri: z.string().trim().min(1).optional(),
+  openPoseUri: z.string().trim().min(1).optional(),
+  depthMapUri: z.string().trim().min(1).optional(),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+  aspectRatio: z.string().trim().min(1),
+});
+export type ShotControlPackRef = z.infer<typeof ShotControlPackRefSchema>;
+
+export const ShotRetakeSnapshotSchema = z.object({
+  id: z.string().trim().min(1),
+  label: z.string().trim().min(1),
+  createdAt: z.string().trim().min(1),
+  elements: z.array(ElementIdSchema),
+  targetModel: TargetModelIdSchema.optional(),
+  specs: SpecMetadataSchema,
+  compiledPromptPreview: z.string().optional(),
+});
+export type ShotRetakeSnapshot = z.infer<typeof ShotRetakeSnapshotSchema>;
+
 export const ShotSchema = z.object({
   id: z.string().trim().min(1),
   name: z.union([z.string().trim().min(1), BilingualTextSchema]).optional(),
@@ -112,6 +149,9 @@ export const ShotSchema = z.object({
   keyframes: z.array(ShotKeyframeSchema),
   cameraPath: CameraPathSchema.optional(),
   dialogue: z.array(DialogueLineSchema).optional(),
+  stageBlocking: z.array(StageBlockingActorSchema).optional(),
+  controlPack: ShotControlPackRefSchema.optional(),
+  retakes: z.array(ShotRetakeSnapshotSchema).optional(),
 });
 export type Shot = z.infer<typeof ShotSchema>;
 
@@ -150,6 +190,42 @@ export const TimelineSchema = z.object({
 });
 export type Timeline = z.infer<typeof TimelineSchema>;
 
+export const CanvasAssetSpecSchema = z.object({
+  id: z.string().trim().min(1),
+  kind: z.enum(["asset", "image", "prompt", "recipe"]),
+  label: z.string().trim().min(1),
+  elementIds: z.array(ElementIdSchema).optional(),
+  recipeId: RecipeIdSchema.optional(),
+  imageUri: z.string().trim().min(1).optional(),
+  promptText: z.string().optional(),
+  characterPackId: z.string().trim().min(1).optional(),
+  sceneSpecId: z.string().trim().min(1).optional(),
+});
+export type CanvasAssetSpec = z.infer<typeof CanvasAssetSpecSchema>;
+
+export const CanvasEdgeSpecSchema = z.object({
+  id: z.string().trim().min(1),
+  source: z.string().trim().min(1),
+  target: z.string().trim().min(1),
+  portType: z.enum([
+    "subject",
+    "world",
+    "style",
+    "sound",
+    "first_frame",
+    "last_frame",
+    "ref_image",
+    "canonical_prompt",
+  ]),
+});
+export type CanvasEdgeSpec = z.infer<typeof CanvasEdgeSpecSchema>;
+
+export const CanvasBindingsSchema = z.object({
+  assets: z.array(CanvasAssetSpecSchema),
+  edges: z.array(CanvasEdgeSpecSchema),
+});
+export type CanvasBindings = z.infer<typeof CanvasBindingsSchema>;
+
 export const ProjectSchema = z.object({
   id: z.string().trim().min(1),
   name: z.union([z.string().trim().min(1), BilingualTextSchema]),
@@ -159,6 +235,8 @@ export const ProjectSchema = z.object({
   shots: z.array(ShotSchema),
   timeline: TimelineSchema,
   defaultSpecs: SpecMetadataSchema.optional(),
+  styleBibleIds: z.array(ElementIdSchema).optional(),
+  canvasBindings: CanvasBindingsSchema.optional(),
 });
 export type Project = z.infer<typeof ProjectSchema>;
 

@@ -1,4 +1,4 @@
-import type { CameraKeyframe, Vec3 } from "./types.js";
+import type { CameraKeyframe, InterpolateCameraPathOptions, Vec3 } from "./types.js";
 
 const DEG_PER_RAD = 180 / Math.PI;
 const RAD_PER_DEG = Math.PI / 180;
@@ -138,6 +138,65 @@ export function lerp3(
   ];
 }
 
+/**
+ * Evaluates a uniform Catmull-Rom spline at `t` in `[0, 1]` between `p1` and `p2`
+ * using neighboring control points `p0` and `p3`.
+ */
+export function catmullRom3(
+  p0: readonly [number, number, number],
+  p1: readonly [number, number, number],
+  p2: readonly [number, number, number],
+  p3: readonly [number, number, number],
+  t: number,
+): Vec3 {
+  const s0 = sanitizeVec3(p0);
+  const s1 = sanitizeVec3(p1);
+  const s2 = sanitizeVec3(p2);
+  const s3 = sanitizeVec3(p3);
+  const u = clamp(t, 0, 1);
+  const u2 = u * u;
+  const u3 = u2 * u;
+
+  const evalAxis = (c0: number, c1: number, c2: number, c3: number): number =>
+    0.5 *
+    (2 * c1 +
+      (-c0 + c2) * u +
+      (2 * c0 - 5 * c1 + 4 * c2 - c3) * u2 +
+      (-c0 + 3 * c1 - 3 * c2 + c3) * u3);
+
+  return sanitizeVec3([
+    evalAxis(s0[0], s1[0], s2[0], s3[0]),
+    evalAxis(s0[1], s1[1], s2[1], s3[1]),
+    evalAxis(s0[2], s1[2], s2[2], s3[2]),
+  ]);
+}
+
+/** Evaluates a cubic Bézier curve at `t` in `[0, 1]` with control points `b0..b3`. */
+export function cubicBezier3(
+  b0: readonly [number, number, number],
+  b1: readonly [number, number, number],
+  b2: readonly [number, number, number],
+  b3: readonly [number, number, number],
+  t: number,
+): Vec3 {
+  const s0 = sanitizeVec3(b0);
+  const s1 = sanitizeVec3(b1);
+  const s2 = sanitizeVec3(b2);
+  const s3 = sanitizeVec3(b3);
+  const u = clamp(t, 0, 1);
+  const inv = 1 - u;
+  const w0 = inv * inv * inv;
+  const w1 = 3 * inv * inv * u;
+  const w2 = 3 * inv * u * u;
+  const w3 = u * u * u;
+
+  return sanitizeVec3([
+    w0 * s0[0] + w1 * s1[0] + w2 * s2[0] + w3 * s3[0],
+    w0 * s0[1] + w1 * s1[1] + w2 * s2[1] + w3 * s3[1],
+    w0 * s0[2] + w1 * s1[2] + w2 * s2[2] + w3 * s3[2],
+  ]);
+}
+
 /** Euclidean distance between `a` and `b`. */
 export function distance3(
   a: readonly [number, number, number],
@@ -188,13 +247,108 @@ export function sortKeyframes(keyframes: readonly CameraKeyframe[]): CameraKeyfr
     .map((entry) => entry.kf);
 }
 
+function cloneKeyframeAtTime(kf: CameraKeyframe, timeSec: number): CameraKeyframe {
+  return {
+    timeSec,
+    position: [...kf.position],
+    target: [...kf.target],
+    fovDeg: kf.fovDeg,
+    rollDeg: sanitizeFinite(kf.rollDeg ?? 0, 0),
+  };
+}
+
+function areKeyframesCoincident(a: CameraKeyframe, b: CameraKeyframe): boolean {
+  const tol = 1e-5;
+  return (
+    distance3(a.position, b.position) <= tol &&
+    distance3(a.target, b.target) <= tol &&
+    Math.abs(a.fovDeg - b.fovDeg) <= tol &&
+    Math.abs(sanitizeFinite(a.rollDeg ?? 0, 0) - sanitizeFinite(b.rollDeg ?? 0, 0)) <= tol
+  );
+}
+
+function interpolateVec3Segment(
+  p0: Vec3,
+  p1: Vec3,
+  p2: Vec3,
+  p3: Vec3,
+  alpha: number,
+  mode: "linear" | "catmull_rom" | "bezier",
+  frameCount: number,
+): Vec3 {
+  if (mode === "catmull_rom" && frameCount >= 3) {
+    return catmullRom3(p0, p1, p2, p3, alpha);
+  }
+  if (mode === "bezier") {
+    if (frameCount >= 3) {
+      const b1 = add3(p1, scale3(sub3(p2, p0), 1 / 6));
+      const b2 = sub3(p2, scale3(sub3(p3, p1), 1 / 6));
+      return cubicBezier3(p1, b1, b2, p2, alpha);
+    }
+    return cubicBezier3(p1, p1, p2, p2, alpha);
+  }
+  return lerp3(p1, p2, alpha);
+}
+
+function interpolateSegmentPose(
+  frames: readonly CameraKeyframe[],
+  segIndex: number,
+  alpha: number,
+  queryTime: number,
+  mode: "linear" | "catmull_rom" | "bezier",
+  closed: boolean,
+): CameraKeyframe {
+  const n = frames.length;
+  const p1 = frames[segIndex]!;
+  const p2 = frames[(segIndex + 1) % n]!;
+  const p0 = closed
+    ? frames[(segIndex - 1 + n) % n]!
+    : segIndex > 0
+      ? frames[segIndex - 1]!
+      : p1;
+  const p3 = closed
+    ? frames[(segIndex + 2) % n]!
+    : segIndex + 2 < n
+      ? frames[segIndex + 2]!
+      : p2;
+
+  const r1 = sanitizeFinite(p1.rollDeg ?? 0, 0);
+  const r2 = sanitizeFinite(p2.rollDeg ?? 0, 0);
+  return {
+    timeSec: queryTime,
+    position: interpolateVec3Segment(
+      p0.position,
+      p1.position,
+      p2.position,
+      p3.position,
+      alpha,
+      mode,
+      n,
+    ),
+    target: interpolateVec3Segment(
+      p0.target,
+      p1.target,
+      p2.target,
+      p3.target,
+      alpha,
+      mode,
+      n,
+    ),
+    fovDeg: clamp(sanitizeFinite(p1.fovDeg + (p2.fovDeg - p1.fovDeg) * alpha, p1.fovDeg), 1, 179),
+    rollDeg: sanitizeFinite(r1 + (r2 - r1) * alpha, r1),
+  };
+}
+
 /**
- * Linearly interpolates camera pose (`position`, `target`, `fovDeg`, `rollDeg`) at `timeSec`.
+ * Interpolates camera pose (`position`, `target`, `fovDeg`, `rollDeg`) at `timeSec`.
+ * Supports `"linear"` (default), `"catmull_rom"` (with 2-keyframe linear fallback), and `"bezier"`
+ * interpolation, plus optional `closed` loop wraparound.
  * Guards against empty arrays, single frames, unsorted keyframes, duplicate timestamps, and `NaN`.
  */
 export function interpolateCameraPath(
   keyframes: readonly CameraKeyframe[],
   timeSec: number,
+  options?: InterpolateCameraPathOptions,
 ): CameraKeyframe {
   const queryTime = sanitizeFinite(timeSec, 0);
   if (keyframes.length === 0) {
@@ -207,27 +361,54 @@ export function interpolateCameraPath(
     };
   }
 
+  const mode = options?.interpolation ?? "linear";
+  const closed = options?.closed ?? false;
   const sorted = sortKeyframes(keyframes);
   const first = sorted[0]!;
-  if (sorted.length === 1 || queryTime <= first.timeSec) {
-    return {
-      timeSec: queryTime,
-      position: [...first.position],
-      target: [...first.target],
-      fovDeg: first.fovDeg,
-      rollDeg: sanitizeFinite(first.rollDeg ?? 0, 0),
-    };
+  if (sorted.length === 1) {
+    return cloneKeyframeAtTime(first, queryTime);
   }
 
   const last = sorted[sorted.length - 1]!;
+  if (closed) {
+    const span = last.timeSec - first.timeSec;
+    if (span <= 1e-9) {
+      return cloneKeyframeAtTime(first, queryTime);
+    }
+
+    const hasCoincidentEnd = sorted.length >= 3 && areKeyframesCoincident(first, last);
+    const loopFrames = hasCoincidentEnd ? sorted.slice(0, -1) : sorted;
+    const n = loopFrames.length;
+    const closeDt = hasCoincidentEnd ? 0 : span / Math.max(1, sorted.length - 1);
+    const period = span + closeDt;
+    const wrappedTime = first.timeSec + ((((queryTime - first.timeSec) % period) + period) % period);
+
+    for (let i = 0; i < n; i += 1) {
+      const startTime = loopFrames[i]!.timeSec;
+      const endTime =
+        i < n - 1
+          ? loopFrames[i + 1]!.timeSec
+          : hasCoincidentEnd
+            ? last.timeSec
+            : last.timeSec + closeDt;
+
+      if (wrappedTime <= endTime || i === n - 1) {
+        const dt = endTime - startTime;
+        if (dt <= 1e-9) {
+          return cloneKeyframeAtTime(loopFrames[(i + 1) % n]!, queryTime);
+        }
+        const alpha = clamp((wrappedTime - startTime) / dt, 0, 1);
+        return interpolateSegmentPose(loopFrames, i, alpha, queryTime, mode, true);
+      }
+    }
+    return cloneKeyframeAtTime(first, queryTime);
+  }
+
+  if (queryTime <= first.timeSec) {
+    return cloneKeyframeAtTime(first, queryTime);
+  }
   if (queryTime >= last.timeSec) {
-    return {
-      timeSec: queryTime,
-      position: [...last.position],
-      target: [...last.target],
-      fovDeg: last.fovDeg,
-      rollDeg: sanitizeFinite(last.rollDeg ?? 0, 0),
-    };
+    return cloneKeyframeAtTime(last, queryTime);
   }
 
   for (let i = 1; i < sorted.length; i += 1) {
@@ -236,32 +417,12 @@ export function interpolateCameraPath(
     if (queryTime <= curr.timeSec) {
       const dt = curr.timeSec - prev.timeSec;
       if (dt <= 1e-9) {
-        return {
-          timeSec: queryTime,
-          position: [...curr.position],
-          target: [...curr.target],
-          fovDeg: curr.fovDeg,
-          rollDeg: sanitizeFinite(curr.rollDeg ?? 0, 0),
-        };
+        return cloneKeyframeAtTime(curr, queryTime);
       }
       const alpha = clamp((queryTime - prev.timeSec) / dt, 0, 1);
-      const prevRoll = sanitizeFinite(prev.rollDeg ?? 0, 0);
-      const currRoll = sanitizeFinite(curr.rollDeg ?? 0, 0);
-      return {
-        timeSec: queryTime,
-        position: lerp3(prev.position, curr.position, alpha),
-        target: lerp3(prev.target, curr.target, alpha),
-        fovDeg: sanitizeFinite(prev.fovDeg + (curr.fovDeg - prev.fovDeg) * alpha, prev.fovDeg),
-        rollDeg: sanitizeFinite(prevRoll + (currRoll - prevRoll) * alpha, prevRoll),
-      };
+      return interpolateSegmentPose(sorted, i - 1, alpha, queryTime, mode, false);
     }
   }
 
-  return {
-    timeSec: queryTime,
-    position: [...last.position],
-    target: [...last.target],
-    fovDeg: last.fovDeg,
-    rollDeg: sanitizeFinite(last.rollDeg ?? 0, 0),
-  };
+  return cloneKeyframeAtTime(last, queryTime);
 }

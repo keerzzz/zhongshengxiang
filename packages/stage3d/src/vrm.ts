@@ -289,6 +289,28 @@ function normalizePoseId(poseId: string | undefined): StageActorPose {
   return "idle";
 }
 
+const SIT_ACTION_RE = /\b(sit|sitting|seat|seated|chair|bench|kneel|crouch|squat)\b/;
+const REACH_ACTION_RE = /\b(reach|grab|hold|point|wave|hug|touch|pick|lift|extend|raise|hand)\b/;
+const WALK_ACTION_RE = /\b(walk|run|trot|jog|stride|march|step|pace|locomotion|stroll|sprint|move)\b/;
+
+/**
+ * Heuristically maps D1 action element IDs (e.g. `D1.ACT.LOCOMOTION.trot_and_look_back`)
+ * to the closest built-in `StageActorPose`.
+ */
+export function mapD1ActionToStagePose(elementIds: readonly string[]): StageActorPose {
+  const ordered = [
+    ...elementIds.filter((id) => id.startsWith("D1.ACT.")),
+    ...elementIds.filter((id) => id.startsWith("D1.") && !id.startsWith("D1.ACT.")),
+  ];
+  for (const id of ordered) {
+    const normalized = id.toLowerCase().replace(/[._-]+/g, " ");
+    if (SIT_ACTION_RE.test(normalized)) return "sit";
+    if (REACH_ACTION_RE.test(normalized)) return "reach";
+    if (WALK_ACTION_RE.test(normalized)) return "walk";
+  }
+  return "idle";
+}
+
 function rotateLocalToWorld(local: Vec3, origin: Vec3, rotationYDeg: number): Vec3 {
   const rad = degToRad(sanitizeFinite(rotationYDeg, 0));
   const cos = Math.cos(rad);

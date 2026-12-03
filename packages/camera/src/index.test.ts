@@ -129,6 +129,103 @@ describe("@zsx/camera math & path interpolation", () => {
     expect(atDuplicate.position).toEqual([2, 1.6, 4]);
     expect(Number.isFinite(atDuplicate.fovDeg)).toBe(true);
   });
+
+  it("supports catmull_rom and bezier interpolation with 2-keyframe fallback to linear", () => {
+    const twoFrames: CameraKeyframe[] = [
+      { timeSec: 0, position: [0, 0, 4], target: [0, 0, 0], fovDeg: 50 },
+      { timeSec: 2, position: [4, 2, 4], target: [2, 0, 0], fovDeg: 40 },
+    ];
+    const catmullTwo = interpolateCameraPath(twoFrames, 1, { interpolation: "catmull_rom" });
+    const linearTwo = interpolateCameraPath(twoFrames, 1, { interpolation: "linear" });
+    expect(catmullTwo.position).toEqual(linearTwo.position);
+    expect(catmullTwo.target).toEqual(linearTwo.target);
+
+    // 4-keyframe L/arc corner path where Catmull-Rom smoothly curves past the linear chord
+    const fourFrames: CameraKeyframe[] = [
+      { timeSec: 0, position: [0, 0, 4], target: [0, 0, 0], fovDeg: 50 },
+      { timeSec: 1, position: [2, 0, 4], target: [1, 0, 0], fovDeg: 50 },
+      { timeSec: 2, position: [2, 0, 0], target: [1, 0, -1], fovDeg: 45 },
+      { timeSec: 3, position: [0, 0, 0], target: [0, 0, -1], fovDeg: 40 },
+    ];
+
+    // Exact keyframe hits
+    const atK1 = interpolateCameraPath(fourFrames, 1, { interpolation: "catmull_rom" });
+    expect(atK1.position[0]).toBeCloseTo(2, 6);
+    expect(atK1.position[2]).toBeCloseTo(4, 6);
+    expect(atK1.target[0]).toBeCloseTo(1, 6);
+
+    // Midpoint between k1 (2,0,4) and k2 (2,0,0) bows outward (+X > 2) due to Catmull-Rom tangents
+    const midSpline = interpolateCameraPath(fourFrames, 1.5, { interpolation: "catmull_rom" });
+    const midLinear = interpolateCameraPath(fourFrames, 1.5, { interpolation: "linear" });
+    expect(midLinear.position[0]).toBeCloseTo(2, 6);
+    expect(midSpline.position[0]).toBeGreaterThan(2.1);
+    expect(midSpline.position[2]).toBeCloseTo(2, 6);
+    expect(midSpline.target[0]).toBeGreaterThan(1.05);
+    expect(midSpline.target[2]).toBeCloseTo(-0.5, 6);
+
+    // Bezier mode evaluates smoothly and hits endpoints
+    const midBezier = interpolateCameraPath(fourFrames, 1.5, { interpolation: "bezier" });
+    expect(midBezier.position[0]).toBeGreaterThan(2.1);
+    expect(Number.isFinite(midBezier.fovDeg)).toBe(true);
+    const bezierTwo = interpolateCameraPath(twoFrames, 0.5, { interpolation: "bezier" });
+    expect(bezierTwo.position[0]).toBeGreaterThan(0);
+    expect(bezierTwo.position[0]).toBeLessThan(2);
+  });
+
+  it("supports closed: true loop wraparound for linear and catmull_rom paths", () => {
+    // 4-point square loop at t=0,1,2,3 -> closing segment [3,4] wraps back to k0
+    const squareLoop: CameraKeyframe[] = [
+      { timeSec: 0, position: [2, 1.6, 2], target: [0, 1.6, 0], fovDeg: 50 },
+      { timeSec: 1, position: [-2, 1.6, 2], target: [0, 1.6, 0], fovDeg: 50 },
+      { timeSec: 2, position: [-2, 1.6, -2], target: [0, 1.6, 0], fovDeg: 50 },
+      { timeSec: 3, position: [2, 1.6, -2], target: [0, 1.6, 0], fovDeg: 50 },
+    ];
+
+    // Halfway along closing segment (t = 3.5) should be between [2, 1.6, -2] and [2, 1.6, 2]
+    const closingLinear = interpolateCameraPath(squareLoop, 3.5, {
+      interpolation: "linear",
+      closed: true,
+    });
+    expect(closingLinear.position[0]).toBeCloseTo(2, 6);
+    expect(closingLinear.position[2]).toBeCloseTo(0, 6);
+
+    // Wraparound at t = 4.0 and negative t = -0.5
+    const atLoopEnd = interpolateCameraPath(squareLoop, 4, {
+      interpolation: "catmull_rom",
+      closed: true,
+    });
+    expect(atLoopEnd.position[0]).toBeCloseTo(2, 6);
+    expect(atLoopEnd.position[2]).toBeCloseTo(2, 6);
+
+    const beforeStart = interpolateCameraPath(squareLoop, -0.5, {
+      interpolation: "catmull_rom",
+      closed: true,
+    });
+    expect(beforeStart.position[0]).toBeGreaterThan(2); // bows outward on closed catmull_rom loop
+    expect(beforeStart.position[2]).toBeCloseTo(0, 6);
+
+    // Closed Catmull-Rom bows symmetrically on segment 0..1 (with wraparound P0 = k3)
+    const seg0Mid = interpolateCameraPath(squareLoop, 0.5, {
+      interpolation: "catmull_rom",
+      closed: true,
+    });
+    expect(seg0Mid.position[0]).toBeCloseTo(0, 6);
+    expect(seg0Mid.position[2]).toBeGreaterThan(2.2);
+
+    // Explicit coincident closing keyframe (kLast === k0) wraps over period = 3
+    const coincidentLoop: CameraKeyframe[] = [
+      { timeSec: 0, position: [1, 0, 0], target: [0, 0, 0], fovDeg: 50 },
+      { timeSec: 1, position: [0, 0, 1], target: [0, 0, 0], fovDeg: 50 },
+      { timeSec: 2, position: [-1, 0, 0], target: [0, 0, 0], fovDeg: 50 },
+      { timeSec: 3, position: [1, 0, 0], target: [0, 0, 0], fovDeg: 50 },
+    ];
+    const wrappedCoincident = interpolateCameraPath(coincidentLoop, 3.5, {
+      interpolation: "linear",
+      closed: true,
+    });
+    expect(wrappedCoincident.position[0]).toBeCloseTo(0.5, 6);
+    expect(wrappedCoincident.position[2]).toBeCloseTo(0.5, 6);
+  });
 });
 
 describe("@zsx/camera trajectory classification (all moves)", () => {
@@ -345,12 +442,14 @@ describe("@zsx/camera shot sizes, angles, and edge-case resilience", () => {
       DEFAULT_SUBJECT,
     );
     expect(high.angleElementId).toBe("D3.ANGLE.VERT.high");
+    expect(high.angleElementIds).toEqual(["D3.ANGLE.VERT.high"]);
 
     const eyeLevel = analyzeCameraPath(
       [{ timeSec: 0, position: [0, 1.6, 3.0], target: [0, 1.6, 0], fovDeg: 50 }],
       DEFAULT_SUBJECT,
     );
     expect(eyeLevel.angleElementId).toBe("D3.ANGLE.VERT.eye_level");
+    expect(eyeLevel.angleElementIds).toEqual(["D3.ANGLE.VERT.eye_level"]);
 
     const low = analyzeCameraPath(
       [{ timeSec: 0, position: [0, 0.5, 3.0], target: [0, 1.6, 0], fovDeg: 50 }],
@@ -369,7 +468,17 @@ describe("@zsx/camera shot sizes, angles, and edge-case resilience", () => {
       DEFAULT_SUBJECT,
     );
     expect(dutch.angleElementId).toBe("D3.ANGLE.TILT.dutch");
-    expect(dutch.angleElementIds).toContain("D3.ANGLE.TILT.dutch");
+    expect(dutch.angleElementIds).toEqual(["D3.ANGLE.TILT.dutch", "D3.ANGLE.VERT.eye_level"]);
+
+    const highDutch = analyzeCameraPath(
+      [
+        { timeSec: 0, position: [0, 3.0, 3.0], target: [0, 1.6, 0], fovDeg: 50, rollDeg: 0 },
+        { timeSec: 2, position: [0, 3.0, 2.5], target: [0, 1.6, 0], fovDeg: 50, rollDeg: -15 },
+      ],
+      DEFAULT_SUBJECT,
+    );
+    expect(highDutch.angleElementId).toBe("D3.ANGLE.VERT.high");
+    expect(highDutch.angleElementIds).toEqual(["D3.ANGLE.VERT.high", "D3.ANGLE.TILT.dutch"]);
   });
 
   it("guards against empty array, single frame, zero duration, NaN coordinates, and overlapping points", () => {

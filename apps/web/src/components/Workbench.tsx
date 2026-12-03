@@ -1,14 +1,18 @@
 import { createCompiler } from "@zsx/compiler";
 import { createLexiconRegistry, type LexiconBundleInput } from "@zsx/lexicon";
-import type {
-  ElementId,
-  Project,
-  RecipeId,
-  Shot,
-  Spec,
-  SupportLevel,
-  TargetModelId,
-  Tier,
+import {
+  ProjectSchema,
+  type CharacterPack,
+  type ElementId,
+  type Project,
+  type RecipeId,
+  type SceneSpec,
+  type Shot,
+  type Spec,
+  type SupportLevel,
+  type TargetModelId,
+  type Tier,
+  type VrmBodyParams,
 } from "@zsx/spec";
 import { clampClipDuration } from "@zsx/timeline";
 import {
@@ -21,11 +25,13 @@ import {
   TooltipTrigger,
 } from "@zsx/ui";
 import {
+  ArrowLeft,
   Box,
   Check,
   Clapperboard,
   Columns2,
   Command,
+  Download,
   FolderPlus,
   Layers,
   PanelLeft,
@@ -71,6 +77,15 @@ import {
   type AssetActionKind,
   type AssetSelectionState,
 } from "../utils/selection-cardinality.js";
+import {
+  addElementsToCustomCategory,
+  createCustomCategory,
+  deleteCustomCategory,
+  readCustomCategories,
+  renameCustomCategory,
+  saveCustomCategories,
+  type CustomCategory,
+} from "../utils/custom-categories.js";
 import { computeLibraryFacets, type LibraryScope } from "../utils/taxonomy.js";
 import {
   readUserSettings,
@@ -82,14 +97,20 @@ import { AssetDetailDialog, type InspectableAsset } from "./AssetDetailDialog.js
 import { CommandDialog } from "./CommandDialog.js";
 import { CompilerPanel } from "./CompilerPanel.js";
 import { ElementGrid, resolveElementForbiddenReason } from "./ElementGrid.js";
+import { ExportView } from "./ExportView.js";
 import { FilterSidebar } from "./FilterSidebar.js";
 import { LibraryFilterHeader, type LibraryViewDensity } from "./LibraryFilterHeader.js";
+import {
+  ProjectBibleBar,
+  type SaveCharacterPackInput,
+  type SaveScenePackInput,
+} from "./ProjectBibleBar.js";
 import { RecipeGrid } from "./RecipeGrid.js";
 import { SelectionDock } from "./SelectionDock.js";
 import { SettingsView } from "./SettingsView.js";
 import { alignProjectTimeline, StudioView, type StudioStageMode } from "./StudioView.js";
 
-export type WorkbenchViewMode = "library" | "studio" | "settings";
+export type WorkbenchViewMode = "library" | "studio" | "export" | "settings";
 
 export interface WorkbenchProps {
   readonly defaultLocale?: Locale | undefined;
@@ -126,6 +147,9 @@ function getTargetPathForRoute(route: WorkbenchRouteState): string {
   if (route.view === "library") {
     return "/";
   }
+  if (route.view === "export") {
+    return "/export";
+  }
   if (route.view === "settings") {
     return "/settings";
   }
@@ -140,6 +164,7 @@ function readRouteFromLocation(): WorkbenchRouteState {
   if (
     hash === "#/studio" ||
     hash === "#/stage3d" ||
+    hash === "#/export" ||
     hash === "#/library" ||
     hash === "#/settings"
   ) {
@@ -148,9 +173,11 @@ function readRouteFromLocation(): WorkbenchRouteState {
         ? "/stage3d"
         : hash === "#/studio"
           ? "/studio"
-          : hash === "#/settings"
-            ? "/settings"
-            : "/";
+          : hash === "#/export"
+            ? "/export"
+            : hash === "#/settings"
+              ? "/settings"
+              : "/";
     try {
       window.history.replaceState(null, "", migratedPath);
     } catch {
@@ -160,6 +187,9 @@ function readRouteFromLocation(): WorkbenchRouteState {
   const pathname = window.location.pathname;
   if (pathname.startsWith("/settings")) {
     return { view: "settings", stageMode: "canvas2d" };
+  }
+  if (pathname.startsWith("/export")) {
+    return { view: "export", stageMode: "canvas2d" };
   }
   if (pathname.startsWith("/stage3d")) {
     return { view: "studio", stageMode: "stage3d" };
@@ -228,6 +258,11 @@ function WorkbenchInner({
   const [studioStageMode, setStudioStageMode] = useState<StudioStageMode>(
     () => initialStageMode ?? readRouteFromLocation().stageMode,
   );
+  const [routeHistory, setRouteHistory] = useState<WorkbenchRouteState[]>([]);
+  const [customCategories, setCustomCategories] = useState<CustomCategory[]>(() =>
+    readCustomCategories(),
+  );
+  const [activeCustomCategoryId, setActiveCustomCategoryId] = useState<string | null>(null);
   const [studioResetNonce, setStudioResetNonce] = useState(0);
   const [isSavingStudio, setIsSavingStudio] = useState(false);
   const [studioSaveToast, setStudioSaveToast] = useState<string | null>(null);
@@ -395,12 +430,29 @@ function WorkbenchInner({
   }, []);
 
   const switchRoute = (next: WorkbenchRouteState) => {
+    if (next.view !== viewMode || next.stageMode !== studioStageMode) {
+      setRouteHistory((prev) => [...prev, { view: viewMode, stageMode: studioStageMode }]);
+    }
     setViewMode(next.view);
     setStudioStageMode(next.stageMode);
     writePathForRoute(next);
   };
 
+  const handleStepBack = () => {
+    const prevRoute = routeHistory[routeHistory.length - 1];
+    if (!prevRoute) {
+      return;
+    }
+    setRouteHistory((prev) => prev.slice(0, -1));
+    setViewMode(prevRoute.view);
+    setStudioStageMode(prevRoute.stageMode);
+    writePathForRoute(prevRoute);
+  };
+
   const handleStudioStageModeChange = (nextMode: StudioStageMode) => {
+    if (nextMode !== studioStageMode) {
+      setRouteHistory((prev) => [...prev, { view: viewMode, stageMode: studioStageMode }]);
+    }
     setStudioStageMode(nextMode);
     writePathForRoute({ view: "studio", stageMode: nextMode });
   };
@@ -462,13 +514,26 @@ function WorkbenchInner({
     ],
   );
 
+  const activeCustomCategory = useMemo(
+    () =>
+      activeCustomCategoryId
+        ? customCategories.find((cat) => cat.id === activeCustomCategoryId) ?? null
+        : null,
+    [activeCustomCategoryId, customCategories],
+  );
+
   const targetModality = MODEL_CATALOG.find((m) => m.id === targetModel)?.group ?? "video";
   const displayedElements = useMemo(() => {
-    if (targetModality !== "image" || !imageApplicableOnly) {
-      return facets.filteredElements;
+    let base = facets.filteredElements;
+    if (activeCustomCategory) {
+      const allowed = new Set(activeCustomCategory.elementIds);
+      base = base.filter((el) => allowed.has(el.id));
     }
-    return facets.filteredElements.filter((el) => isElementApplicableToModality(el, "image"));
-  }, [facets.filteredElements, imageApplicableOnly, targetModality]);
+    if (targetModality !== "image" || !imageApplicableOnly) {
+      return base;
+    }
+    return base.filter((el) => isElementApplicableToModality(el, "image"));
+  }, [activeCustomCategory, facets.filteredElements, imageApplicableOnly, targetModality]);
 
   const activeRecipes = useMemo(
     () =>
@@ -602,11 +667,165 @@ function WorkbenchInner({
 
   const handleClearAllFilters = () => {
     handleClearDirectory();
+    setActiveCustomCategoryId(null);
     setTierFilter("ALL");
     setSupportFilter("ALL");
     setImageApplicableOnly(false);
     setSearchText("");
   };
+
+  const updateCustomCategoriesState = useCallback((next: CustomCategory[]) => {
+    setCustomCategories(next);
+    saveCustomCategories(next);
+  }, []);
+
+  const handleCreateCustomCategory = useCallback(
+    (name: string) => {
+      const { next } = createCustomCategory(customCategories, name);
+      updateCustomCategoriesState(next);
+    },
+    [customCategories, updateCustomCategoriesState],
+  );
+
+  const handleRenameCustomCategory = useCallback(
+    (id: string, nextName: string) => {
+      updateCustomCategoriesState(renameCustomCategory(customCategories, id, nextName));
+    },
+    [customCategories, updateCustomCategoriesState],
+  );
+
+  const handleDeleteCustomCategory = useCallback(
+    (id: string) => {
+      updateCustomCategoriesState(deleteCustomCategory(customCategories, id));
+      if (activeCustomCategoryId === id) {
+        setActiveCustomCategoryId(null);
+      }
+    },
+    [activeCustomCategoryId, customCategories, updateCustomCategoriesState],
+  );
+
+  const handleAddSelectedToCustomCategory = useCallback(
+    (categoryId: string) => {
+      if (selectedElementIds.length === 0) {
+        return;
+      }
+      updateCustomCategoriesState(
+        addElementsToCustomCategory(customCategories, categoryId, selectedElementIds),
+      );
+    },
+    [customCategories, selectedElementIds, updateCustomCategoriesState],
+  );
+
+  const updateAndPersistProject = useCallback(
+    (updater: (prev: Project) => Project) => {
+      projectModifiedRef.current = true;
+      setStudioProject((prev) => {
+        const next = ProjectSchema.parse(updater(prev));
+        void projectStore.saveProject(next);
+        return next;
+      });
+    },
+    [projectStore],
+  );
+
+  const AGE_HEIGHT_MAP: Record<VrmBodyParams["ageStage"], number> = {
+    child: 1.25,
+    teen: 1.58,
+    adult: 1.72,
+    elder: 1.66,
+  };
+
+  const handleSaveCharacterPack = useCallback(
+    (input: SaveCharacterPackInput) => {
+      updateAndPersistProject((prev) => {
+        const id = `char-${Date.now().toString(36)}-${prev.characters.length + 1}`;
+        const pack: CharacterPack = {
+          id,
+          name: { zh: input.name, en: input.name },
+          elements: input.elementIds,
+          refs: input.refImageUri
+            ? [
+                {
+                  id: `ref-${id}`,
+                  kind: "image",
+                  uri: input.refImageUri,
+                  role: "front",
+                },
+              ]
+            : [],
+          vrmParams: {
+            ageStage: input.ageStage,
+            heightMeters: AGE_HEIGHT_MAP[input.ageStage],
+          },
+        };
+        return {
+          ...prev,
+          characters: [...prev.characters, pack],
+        };
+      });
+    },
+    [updateAndPersistProject],
+  );
+
+  const handleSaveScenePack = useCallback(
+    (input: SaveScenePackInput) => {
+      updateAndPersistProject((prev) => {
+        const id = `scene-${Date.now().toString(36)}-${prev.scenes.length + 1}`;
+        const scene: SceneSpec = {
+          id,
+          name: { zh: input.name, en: input.name },
+          elements: input.elementIds,
+          ...(input.refImageUri
+            ? {
+                refs: [
+                  {
+                    id: `ref-${id}`,
+                    kind: "image" as const,
+                    uri: input.refImageUri,
+                    role: "front" as const,
+                  },
+                ],
+              }
+            : {}),
+        };
+        return {
+          ...prev,
+          scenes: [...prev.scenes, scene],
+        };
+      });
+    },
+    [updateAndPersistProject],
+  );
+
+  const handleSaveStyleBible = useCallback(
+    (elementIds: ElementId[]) => {
+      updateAndPersistProject((prev) => ({
+        ...prev,
+        styleBibleIds: Array.from(new Set([...(prev.styleBibleIds ?? []), ...elementIds])),
+      }));
+    },
+    [updateAndPersistProject],
+  );
+
+  const handleRemoveCharacterPack = useCallback(
+    (id: string) => {
+      updateAndPersistProject((prev) => ({
+        ...prev,
+        characters: prev.characters.filter((c) => c.id !== id),
+      }));
+    },
+    [updateAndPersistProject],
+  );
+
+  const handleRemoveScenePack = useCallback(
+    (id: string) => {
+      updateAndPersistProject((prev) => ({
+        ...prev,
+        scenes: prev.scenes.filter((s) => s.id !== id),
+      }));
+    },
+    [updateAndPersistProject],
+  );
 
   const handleAssetAction = useCallback(
     (id: string, action: AssetActionKind, subjectId?: string) => {
@@ -924,6 +1143,8 @@ function WorkbenchInner({
   const isLibraryRoute = viewMode === "library";
   const isStudio2DRoute = viewMode === "studio" && studioStageMode !== "stage3d";
   const isStage3DRoute = viewMode === "studio" && studioStageMode === "stage3d";
+  const isExportRoute = viewMode === "export";
+  const isSettingsRoute = viewMode === "settings";
 
   const railItemClass = (active: boolean) =>
     `flex h-auto w-full flex-col items-center gap-0.5 rounded-lg px-1 py-1.5 text-[10px] font-medium ${
@@ -931,8 +1152,6 @@ function WorkbenchInner({
         ? "bg-[var(--zsx-accent-soft)] text-[var(--zsx-accent)] hover:bg-[var(--zsx-accent-soft)] hover:text-[var(--zsx-accent)]"
         : "text-[var(--zsx-text-secondary)] hover:bg-[var(--zsx-bg-muted)] hover:text-[var(--zsx-text-primary)]"
     }`;
-
-  const isSettingsRoute = viewMode === "settings";
 
   const activityRail = (
     <>
@@ -977,6 +1196,20 @@ function WorkbenchInner({
         >
           <Box className="h-4 w-4" aria-hidden="true" />
           <span className="truncate">{t("railStage3D")}</span>
+        </Button>
+
+        <Button
+          variant="ghost"
+          size="sm"
+          data-testid="view-tab-export"
+          aria-pressed={isExportRoute}
+          aria-current={isExportRoute ? "page" : undefined}
+          title={t("viewExport")}
+          onClick={() => switchRoute({ view: "export", stageMode: "canvas2d" })}
+          className={railItemClass(isExportRoute)}
+        >
+          <Download className="h-4 w-4" aria-hidden="true" />
+          <span className="truncate">{t("railExport")}</span>
         </Button>
       </div>
 
@@ -1025,6 +1258,19 @@ function WorkbenchInner({
           </Button>
         )}
 
+        {routeHistory.length > 0 && (
+          <Button
+            variant="outline"
+            size="sm"
+            data-testid="step-back-btn"
+            onClick={handleStepBack}
+            className="gap-1 text-xs"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{t("stepBackBtn")}</span>
+          </Button>
+        )}
+
         <span className="shrink-0 text-sm font-bold tracking-tight text-[var(--zsx-text-primary)]">
           {t("brandTitle")}
         </span>
@@ -1043,6 +1289,12 @@ function WorkbenchInner({
             >
               {sourceBadgeLabel} · {bundle.elements.length}
             </Badge>
+          </div>
+        ) : viewMode === "export" ? (
+          <div className="flex min-w-0 items-center gap-2">
+            <h1 className="truncate text-xs font-semibold text-[var(--zsx-text-primary)]">
+              {t("viewExport")}
+            </h1>
           </div>
         ) : viewMode === "settings" ? (
           <div className="flex min-w-0 items-center gap-2">
@@ -1204,10 +1456,18 @@ function WorkbenchInner({
               dimensionCounts={facets.dimensionCounts}
               l1Tree={facets.l1Tree}
               recipeGroups={facets.recipeGroups}
+              customCategories={customCategories}
+              activeCustomCategoryId={activeCustomCategoryId}
+              selectedElementIds={selectedElementIds}
               onSelectScope={handleSelectScope}
               onSelectL1={handleSelectL1}
               onSelectL2={handleSelectL2}
               onSelectRecipeGroup={setRecipeGroupKey}
+              onSelectCustomCategory={setActiveCustomCategoryId}
+              onCreateCustomCategory={handleCreateCustomCategory}
+              onRenameCustomCategory={handleRenameCustomCategory}
+              onDeleteCustomCategory={handleDeleteCustomCategory}
+              onAddSelectedToCustomCategory={handleAddSelectedToCustomCategory}
             />
           ) : undefined
         }
@@ -1313,6 +1573,27 @@ function WorkbenchInner({
             modelVersions={userSettings.modelVersions}
             onModelVersionChange={handleStudioModelVersionChange}
           />
+        ) : viewMode === "export" ? (
+          <ExportView
+            locale={locale}
+            project={studioProject}
+            registry={registry}
+            modelVersions={userSettings.modelVersions}
+            onBackToStudio={() => switchRoute({ view: "studio", stageMode: "canvas2d" })}
+            onJumpToShot={(shotId, stageMode) => {
+              setStudioSelectedShotId(shotId);
+              switchRoute({ view: "studio", stageMode });
+            }}
+            onImportProject={async (imported) => {
+              const validated = ProjectSchema.parse(imported);
+              projectModifiedRef.current = true;
+              setHasEngagedStudio(true);
+              setStudioProject(validated);
+              setStudioSelectedShotId(validated.shots[0]?.id ?? null);
+              setStudioResetNonce((n) => n + 1);
+              await projectStore.saveProject(validated);
+            }}
+          />
         ) : viewMode === "settings" ? (
           <SettingsView
             locale={locale}
@@ -1400,6 +1681,18 @@ function WorkbenchInner({
               </div>
             )}
 
+            <ProjectBibleBar
+              locale={locale}
+              project={studioProject}
+              registry={registry}
+              selectedElementIds={selectedElementIds}
+              onSaveCharacterPack={handleSaveCharacterPack}
+              onSaveScenePack={handleSaveScenePack}
+              onSaveStyleBible={handleSaveStyleBible}
+              onRemoveCharacterPack={handleRemoveCharacterPack}
+              onRemoveScenePack={handleRemoveScenePack}
+            />
+
             <LibraryFilterHeader
               locale={locale}
               scope={scope}
@@ -1411,6 +1704,7 @@ function WorkbenchInner({
               supportFilter={supportFilter}
               targetModality={targetModality}
               imageApplicableOnly={imageApplicableOnly}
+              activeCustomCategory={activeCustomCategory}
               searchText={searchText}
               density={density}
               specs={specs}
@@ -1433,6 +1727,7 @@ function WorkbenchInner({
               onTierFilterChange={setTierFilter}
               onSupportFilterChange={setSupportFilter}
               onImageApplicableOnlyChange={setImageApplicableOnly}
+              onClearCustomCategory={() => setActiveCustomCategoryId(null)}
               onDensityChange={setDensity}
               onClearDirectory={handleClearDirectory}
               onClearAllFilters={handleClearAllFilters}

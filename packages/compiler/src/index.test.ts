@@ -7,13 +7,16 @@ import {
   type LexiconBundleInput,
   type LexiconRegistry,
 } from "@zsx/lexicon";
-import type { Element, ModelProfile, Recipe, Spec, SpecItem } from "@zsx/spec";
+import type { Element, ModelProfile, Project, Recipe, Spec, SpecItem } from "@zsx/spec";
 import {
   EMPTY_ASSET_SELECTION_STATE,
   applyAssetAction,
+  buildProductionManifest,
+  compileProjectSequence,
   composeSubjectIdentity,
   createCompiler,
   flattenSelectionStateToIds,
+  formatSequenceExports,
   getElementAssetRole,
   getElementSelectionMode,
   getExclusiveSlotGroup,
@@ -23,6 +26,11 @@ import {
   isGlobalVoiceElement,
   listModelAdapters,
   mergeElementSelections,
+  toBasicFcpxml,
+  toBatchPromptsText,
+  toDirectorShotSheetCsv,
+  toDirectorShotSheetMarkdown,
+  toProductionManifestJson,
   toggleElementSelection,
   type CompileInput,
   type TargetModelId,
@@ -2192,5 +2200,264 @@ describe("@zsx/compiler cardinality & modality applicability", () => {
     expect(ensembleResult.prompt).toContain("主体1：一个男人；主体2：一个女人");
     expect(ensembleResult.prompt).toContain("两人张开双臂紧紧拥抱");
     expect(ensembleResult.prompt).toContain("金色火星在夜空中缓缓飘散");
+  });
+});
+
+describe("@zsx/compiler Phase 1C sequence compiler & exporters", () => {
+  it("compiles a multi-shot project with styleBibleIds, canvasBindings, defaultSpecs fallback, controlPack isolation, and exports MD/CSV/FCPXML/Manifest", () => {
+    const registry = buildTestRegistry();
+
+    const project: Project = {
+      id: "proj_snowy_alley",
+      name: { zh: "古镇雪夜短剧", en: "Snowy Alley Short Drama" },
+      version: "1.0.0",
+      characters: [
+        {
+          id: "char_cat",
+          name: { zh: "红围巾橘猫", en: "Red-Scarf Orange Cat" },
+          elements: ["D1.ROLE.ANIMAL.cat_orange"],
+          refs: [],
+        },
+      ],
+      scenes: [
+        {
+          id: "scene_alley",
+          name: { zh: "古镇小巷", en: "Old Town Alley" },
+          elements: ["D2.SCENE.CN_OLD_TOWN.stone_alley_lanterns", "D2.TIME.NIGHT.light_snow"],
+        },
+      ],
+      styleBibleIds: ["D3.LIGHT.PRACTICAL.lantern_warm"],
+      defaultSpecs: {
+        input_mode: "t2v",
+        aspect_ratio: "16:9",
+        duration_and_fps: { duration_sec: 5, fps: 24 },
+        resolution_and_quality: { resolution: "1080p", quality_tier: "high" },
+        rights_and_compliance: { commercial_license_tier: "commercial" },
+        seed: 987654321,
+      },
+      shots: [
+        {
+          id: "shot_1",
+          name: { zh: "开场跟拍", en: "Opening Follow" },
+          characterPackIds: ["char_cat"],
+          elements: ["D1.ACT.LOCOMOTION.trot_and_look_back", "D3.SHOT.STD.medium"],
+          specs: {},
+          durationSec: 5,
+          targetModel: "kling",
+          keyframes: [],
+          controlPack: {
+            firstFrameUri: "https://cdn.example.com/shot1_first.png",
+            width: 1920,
+            height: 1080,
+            aspectRatio: "16:9",
+          },
+        },
+        {
+          id: "shot_2",
+          name: { zh: "对白近景", en: "Dialogue Close" },
+          characterPackIds: ["char_cat"],
+          elements: ["D3.SHOT.STD.medium"],
+          specs: { input_mode: "i2v" },
+          durationSec: 4,
+          targetModel: "kling",
+          keyframes: [],
+          dialogue: [
+            {
+              speaker: "橘猫",
+              emotion: "curious",
+              text: "今晚的雪真安静。",
+              language: "zh",
+            },
+          ],
+        },
+      ],
+      timeline: {
+        fps: 24,
+        aspectRatio: "16:9",
+        clips: [
+          { shotId: "shot_1", startSec: 0, durationSec: 5, transitionOut: "dissolve" },
+          { shotId: "shot_2", startSec: 5, durationSec: 4, transitionIn: "dissolve" },
+        ],
+      },
+      canvasBindings: {
+        assets: [
+          {
+            id: "node_scene",
+            kind: "asset",
+            label: "Alley Scene",
+            sceneSpecId: "scene_alley",
+          },
+          {
+            id: "node_orphaned_last_frame",
+            kind: "image",
+            label: "Orphaned Last Frame",
+            imageUri: "https://cdn.example.com/orphan_last.png",
+          },
+          {
+            id: "node_valid_first_frame",
+            kind: "image",
+            label: "Shot 2 First Frame",
+            imageUri: "https://cdn.example.com/shot2_first.png",
+          },
+          {
+            id: "node_prompt_note",
+            kind: "prompt",
+            label: "Mood Note",
+            promptText: "电影级细腻雪花质感",
+          },
+        ],
+        edges: [
+          { id: "e1", source: "node_scene", target: "shot_1", portType: "world" },
+          { id: "e2", source: "node_scene", target: "shot_2", portType: "world" },
+          // Orphaned last_frame on shot_1 (t2v) and shot_2 (i2v) must be ignored
+          { id: "e3", source: "node_orphaned_last_frame", target: "shot_1", portType: "last_frame" },
+          { id: "e4", source: "node_orphaned_last_frame", target: "shot_2", portType: "last_frame" },
+          // Valid first_frame on shot_2 (i2v)
+          { id: "e5", source: "node_valid_first_frame", target: "shot_2", portType: "first_frame" },
+          // Continuity edge shot_1 -> shot_2
+          { id: "e6", source: "shot_1", target: "shot_2", portType: "canonical_prompt" },
+          { id: "e7", source: "node_prompt_note", target: "shot_1", portType: "canonical_prompt" },
+        ],
+      },
+    };
+
+    const seq = compileProjectSequence(project, registry);
+    expect(seq.diagnostics.shotCount).toBe(2);
+    expect(seq.diagnostics.readyCount).toBe(2);
+    expect(seq.diagnostics.blockedShotCount).toBe(0);
+    expect(seq.diagnostics.totalDurationSec).toBe(9);
+    expect(seq.diagnostics.aspectRatioDrift).toBe(false);
+    expect(seq.diagnostics.canExport).toBe(true);
+
+    const s1 = seq.shots[0]!;
+    const s2 = seq.shots[1]!;
+    expect(s1.startSec).toBe(0);
+    expect(s1.endSec).toBe(5);
+    expect(s1.transitionOut).toBe("dissolve");
+    expect(s1.completeness.hasSubject).toBe(true);
+    expect(s1.completeness.hasWorld).toBe(true);
+    expect(s1.completeness.hasCamera).toBe(true);
+    expect(s1.references).toEqual([]);
+    expect(s1.controlPack?.width).toBe(1920);
+    // Zero D4 / controlPack leakage in compiled prompt
+    expect(s1.compileResult.prompt).not.toMatch(/1080p|987654321|1920|shot1_first\.png|16:9/);
+
+    expect(s2.startSec).toBe(5);
+    expect(s2.endSec).toBe(9);
+    expect(s2.transitionIn).toBe("dissolve");
+    expect(s2.continuityDependencies).toEqual(["shot_1"]);
+    expect(s2.references).toEqual([
+      {
+        role: "first_frame",
+        uri: "https://cdn.example.com/shot2_first.png",
+        label: "Shot 2 First Frame",
+      },
+    ]);
+    expect(s2.compileResult.prompt).toContain("今晚的雪真安静");
+
+    // Exporters
+    const bundle = formatSequenceExports(seq, project);
+    expect(bundle.manifest.ok).toBe(true);
+    const manifestJson = toProductionManifestJson(seq, project);
+    const parsedManifest = JSON.parse(manifestJson) as { schemaVersion: string; shots: unknown[] };
+    expect(parsedManifest.schemaVersion).toBe("1.0.0");
+    expect(parsedManifest.shots).toHaveLength(2);
+
+    const md = toDirectorShotSheetMarkdown(seq, project);
+    expect(md).toContain("古镇雪夜短剧");
+    expect(md).toContain("00:00.0 - 00:05.0");
+    expect(md).toContain("今晚的雪真安静");
+
+    const csv = toDirectorShotSheetCsv(seq, project);
+    expect(csv.startsWith("index,shotId,name,startSec,endSec,durationSec,targetModel,inputMode,aspectRatio,status,dialogue,prompt,negative\n")).toBe(true);
+    expect(csv).toContain('"');
+    expect(csv).toContain("shot_1");
+    expect(csv).toContain("shot_2");
+
+    const fcpxml = toBasicFcpxml(seq, project);
+    expect(fcpxml).toContain('<fcpxml version="1.9">');
+    expect(fcpxml).toContain('duration="216/24s"');
+    expect(fcpxml).toContain('<asset-clip ref="r_asset_2" offset="120/24s"');
+
+    const batchText = toBatchPromptsText(seq);
+    expect(batchText).toContain("[#1 shot_1 | 0s-5s | kling]");
+    expect(batchText).toContain("[#2 shot_2 | 5s-9s | kling]");
+  });
+
+  it("enforces shot->shot I2V_SHOT_BOUNDARY_EXCEEDED, dialogue LIP_SYNC_SHOT_PROTECTED, and fail-closed export refusal", () => {
+    const registry = buildTestRegistry();
+
+    const blockedProject: Project = {
+      id: "proj_blocked",
+      name: "Blocked Sequence",
+      version: "1.0.0",
+      characters: [],
+      scenes: [],
+      defaultSpecs: {
+        aspect_ratio: "16:9",
+        duration_and_fps: { duration_sec: 5 },
+      },
+      shots: [
+        {
+          id: "shot_cu",
+          name: "Close-up Source",
+          elements: ["D1.ROLE.ANIMAL.cat_orange", "D3.SHOT.STD.close_up"],
+          specs: { input_mode: "t2v" },
+          durationSec: 5,
+          targetModel: "runway",
+          keyframes: [],
+        },
+        {
+          id: "shot_wide_i2v",
+          name: "Wide Jump I2V",
+          elements: ["D1.ROLE.ANIMAL.cat_orange", "D3.SHOT.STD.extreme_long"],
+          specs: { input_mode: "i2v" },
+          durationSec: 5,
+          targetModel: "runway",
+          keyframes: [],
+        },
+        {
+          id: "shot_dialogue_extreme_long",
+          name: "Dialogue Extreme Long",
+          elements: ["D1.ROLE.ANIMAL.cat_orange", "D3.SHOT.STD.extreme_long"],
+          specs: { input_mode: "t2v" },
+          durationSec: 5,
+          targetModel: "kling",
+          keyframes: [],
+          dialogue: [{ speaker: "猫", text: "你好" }],
+        },
+      ],
+      timeline: {
+        fps: 24,
+        clips: [
+          { shotId: "shot_cu", startSec: 0, durationSec: 5 },
+          { shotId: "shot_wide_i2v", startSec: 5, durationSec: 5 },
+          { shotId: "shot_dialogue_extreme_long", startSec: 10, durationSec: 5 },
+        ],
+      },
+      canvasBindings: {
+        assets: [],
+        edges: [
+          { id: "edge_cu_to_wide", source: "shot_cu", target: "shot_wide_i2v", portType: "first_frame" },
+        ],
+      },
+    };
+
+    const seq = compileProjectSequence(blockedProject, registry);
+    expect(seq.diagnostics.shotCount).toBe(3);
+    expect(seq.diagnostics.readyCount).toBe(1);
+    expect(seq.diagnostics.blockedShotCount).toBe(2);
+    expect(seq.diagnostics.canExport).toBe(false);
+
+    expect(seq.shots[1]!.compileResult.blocked.some((b) => b.ruleId === "I2V_SHOT_BOUNDARY_EXCEEDED")).toBe(true);
+    expect(seq.shots[2]!.compileResult.blocked.some((b) => b.ruleId === "LIP_SYNC_SHOT_PROTECTED")).toBe(true);
+
+    const manifestRes = buildProductionManifest(seq, blockedProject);
+    expect(manifestRes.ok).toBe(false);
+    if (!manifestRes.ok) {
+      expect(manifestRes.blockedShotIds).toEqual(["shot_wide_i2v", "shot_dialogue_extreme_long"]);
+    }
+    expect(() => toProductionManifestJson(seq, blockedProject)).toThrow(/Fail-closed export blocked/);
+    expect(() => toBatchPromptsText(seq)).toThrow(/Fail-closed batch prompt export blocked/);
   });
 });

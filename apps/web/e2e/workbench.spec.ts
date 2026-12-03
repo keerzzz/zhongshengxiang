@@ -563,7 +563,7 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     await searchInput.fill("D3.SHOT.STD");
     const closeUpBtn = page.locator('[data-element-id="D3.SHOT.STD.close_up"] button[aria-pressed]');
     const mediumBtn = page.locator('[data-element-id="D3.SHOT.STD.medium"] button[aria-pressed]');
-    await expect(closeUpBtn).toContainText("单选");
+    await expect(closeUpBtn).toContainText("选择");
     await closeUpBtn.click();
     await expect(closeUpBtn).toHaveAttribute("aria-pressed", "true");
     await expect(mediumBtn).toContainText("替换");
@@ -665,6 +665,57 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
 
     await page.getByTestId("shot-node-shot-1").click();
     await expect(page.getByTestId("compiled-prompt")).toContainText("小跑");
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("4-step creator flow S1 -> S2 -> S3 -> S4 /export director overview & batch copy", async ({
+    page,
+  }) => {
+    const pageErrors = attachErrorCollector(page);
+    await page.goto("/");
+    await expect(page.getByText(/本地全量词库|公开基础词库/)).toBeVisible();
+
+    // S1: Select Orange Cat and verify ProjectBibleBar is visible
+    await page.locator("#zsx-element-search").fill("D1.ROLE.ANIMAL.cat_orange");
+    const catCard = page.locator('[data-element-id="D1.ROLE.ANIMAL.cat_orange"]');
+    await expect(catCard).toBeVisible();
+    await catCard.locator("button[aria-pressed]").click();
+
+    // S2: Navigate to /studio and select shot-1
+    await page.getByTestId("view-tab-studio").click();
+    await expect(page.getByTestId("studio-view")).toBeVisible();
+    await page.getByTestId("shot-node-shot-1").click();
+    await expect(page.getByTestId("studio-inspector")).toBeVisible();
+
+    // S3: Navigate to 3D Stage
+    await page.getByTestId("view-tab-stage3d").click();
+    await expect(page.getByTestId("studio-view")).toBeVisible();
+
+    // S4: Navigate to /export Director Overview
+    await page.getByTestId("view-tab-export").click();
+    await expect(page.getByTestId("export-view")).toBeVisible();
+    await expect(page.getByTestId("export-shot-matrix")).toBeVisible();
+    await expect(page.getByTestId("export-shot-row-shot-1")).toBeVisible();
+    await expect(page.getByTestId("export-shot-row-shot-2")).toBeVisible();
+
+    // Gate is open and deliverables are enabled
+    await expect(page.getByTestId("export-gate-status")).toContainText(/门禁放行|Gate Open/);
+    await expect(page.getByTestId("export-download-manifest")).toBeEnabled();
+    await expect(page.getByTestId("export-copy-batch-prompts")).toBeEnabled();
+
+    // Batch copy prompts and verify clipboard contains both shots without D4 leakage
+    await page.getByTestId("export-copy-batch-prompts").click();
+    await expect(page.getByTestId("export-status-notice")).toBeVisible();
+    const batchClipboard = await page.evaluate(() => navigator.clipboard.readText());
+    expect(batchClipboard).toContain("[#1 shot-1");
+    expect(batchClipboard).toContain("[#2 shot-2");
+    expect(batchClipboard).not.toContain("16:9");
+
+    // Jump back from shot-2 row to S2 Studio
+    await page.getByTestId("export-shot-jump-studio-shot-2").click();
+    await expect(page.getByTestId("studio-view")).toBeVisible();
+    await expect(page.getByTestId("studio-inspector")).toContainText("镜 2");
 
     expect(pageErrors).toEqual([]);
   });

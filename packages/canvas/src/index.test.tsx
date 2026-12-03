@@ -9,6 +9,8 @@ import {
   StoryboardCanvas,
   ZSX_ELEMENT_DRAG_MIME,
   applyCanvasEdgeWithCardinality,
+  computeSwimlaneAssetPosition,
+  computeSwimlaneShotPosition,
   createStoryboardStore,
   resolveAllowedAssetPorts,
   resolveAssetDimensionCategory,
@@ -792,5 +794,111 @@ describe("@zsx/canvas <StoryboardCanvas /> jsdom rendering", () => {
         ],
       }).valid,
     ).toBe(false);
+  });
+
+  it("lays out shots left-to-right in a horizontal swimlane and renders sequence, timecode, readiness, and playing highlight", () => {
+    const shots: Shot[] = [
+      {
+        id: "shot-1",
+        name: { zh: "第一镜", en: "Shot 1" },
+        elements: ["D1.ROLE.ANIMAL.cat_orange"],
+        specs: { input_mode: "t2v", aspect_ratio: "16:9", duration_and_fps: { duration_sec: 5 } },
+        durationSec: 5,
+        targetModel: "kling",
+        keyframes: [],
+      },
+      {
+        id: "shot-2",
+        name: { zh: "第二镜", en: "Shot 2" },
+        elements: ["D1.ROLE.ANIMAL.cat_orange"],
+        specs: { input_mode: "i2v", aspect_ratio: "16:9", duration_and_fps: { duration_sec: 4 } },
+        durationSec: 4,
+        targetModel: "kling",
+        keyframes: [],
+      },
+      {
+        id: "shot-3",
+        name: { zh: "第三镜", en: "Shot 3" },
+        elements: ["D1.ROLE.ANIMAL.cat_orange"],
+        specs: { input_mode: "flf2v", aspect_ratio: "16:9", duration_and_fps: { duration_sec: 3 } },
+        durationSec: 3,
+        targetModel: "kling",
+        keyframes: [],
+      },
+    ];
+
+    const store = createStoryboardStore({
+      shots,
+      sharedAssets: [
+        {
+          id: "asset-1",
+          kind: "asset",
+          label: "共享主角",
+          elementIds: ["D1.ROLE.ANIMAL.cat_orange"],
+          position: { x: 200, y: 300 },
+        },
+      ],
+    });
+
+    const initialPositions = store.getState().shotPositions;
+    expect(initialPositions["shot-1"]).toEqual(computeSwimlaneShotPosition(0));
+    expect(initialPositions["shot-2"]).toEqual(computeSwimlaneShotPosition(1));
+    expect(initialPositions["shot-3"]).toEqual(computeSwimlaneShotPosition(2));
+    expect(initialPositions["shot-1"]!.y).toBe(initialPositions["shot-2"]!.y);
+    expect(initialPositions["shot-2"]!.x).toBeGreaterThan(initialPositions["shot-1"]!.x);
+    expect(initialPositions["shot-3"]!.x).toBeGreaterThan(initialPositions["shot-2"]!.x);
+
+    store.getState().setShotPosition("shot-1", { x: 999, y: 999 });
+    store.getState().autoLayout();
+    expect(store.getState().shotPositions["shot-1"]).toEqual(computeSwimlaneShotPosition(0));
+    expect(store.getState().sharedAssets[0]?.position).toEqual(computeSwimlaneAssetPosition(0));
+
+    // Shot -> Shot continuity rules: first_frame allowed for i2v, rejected for t2v
+    expect(
+      validateCanvasConnection({
+        sourceId: "shot-1",
+        sourceKind: "shot",
+        targetId: "shot-2",
+        targetKind: "shot",
+        targetShot: shots[1],
+        portType: "first_frame",
+      }).valid,
+    ).toBe(true);
+    expect(
+      validateCanvasConnection({
+        sourceId: "shot-2",
+        sourceKind: "shot",
+        targetId: "shot-1",
+        targetKind: "shot",
+        targetShot: shots[0],
+        portType: "first_frame",
+      }).valid,
+    ).toBe(false);
+
+    render(
+      <StoryboardCanvas
+        projectId="proj-swimlane"
+        shots={shots}
+        playingShotId="shot-2"
+        shotReadinessById={{
+          "shot-1": "ready",
+          "shot-2": "missing_frame",
+          "shot-3": "blocked",
+        }}
+      />,
+    );
+
+    expect(screen.getByTestId("shot-seq-shot-1").textContent).toBe("#1 · 0.0s–5.0s");
+    expect(screen.getByTestId("shot-seq-shot-2").textContent).toBe("#2 · 5.0s–9.0s");
+    expect(screen.getByTestId("shot-seq-shot-3").textContent).toBe("#3 · 9.0s–12.0s");
+
+    const node1 = screen.getByTestId("shot-node-shot-1");
+    const node2 = screen.getByTestId("shot-node-shot-2");
+    const node3 = screen.getByTestId("shot-node-shot-3");
+    expect(node1.querySelector('[data-shot-readiness="ready"]')?.textContent).toBe("就绪");
+    expect(node2.querySelector('[data-shot-readiness="missing_frame"]')?.textContent).toBe("缺帧");
+    expect(node3.querySelector('[data-shot-readiness="blocked"]')?.textContent).toBe("阻断");
+    expect(node2.getAttribute("data-playing")).toBe("true");
+    expect(node1.getAttribute("data-playing")).toBeNull();
   });
 });

@@ -16,9 +16,23 @@ import {
   type ControlPackExportSpec,
 } from "@zsx/camera";
 import { cn } from "@zsx/ui";
-import { Camera, Download, Plus, Sparkles, Trash2, Video } from "lucide-react";
+import {
+  Camera,
+  Download,
+  Eye,
+  FolderOpen,
+  Ghost,
+  Link2,
+  Move,
+  Plus,
+  RotateCw,
+  Sparkles,
+  Trash2,
+  Video,
+} from "lucide-react";
 import {
   exportControlPack,
+  parseAspectRatio,
   projectPointToScreen,
   type StageExportResult,
 } from "../control-pack.js";
@@ -35,7 +49,17 @@ import {
   type VrmAgeStage,
   type VrmBodyParams,
 } from "../vrm.js";
-import { Stage3DScene } from "./Stage3DScene.js";
+import {
+  Stage3DScene,
+  type Stage3DCameraMode,
+  type Stage3DTransformMode,
+} from "./Stage3DScene.js";
+
+/** Previous shot end-state snapshot used for 3D shot-to-shot continuity. */
+export interface PreviousShotEndState {
+  readonly camera?: CameraKeyframe | undefined;
+  readonly actors?: readonly StageActor[] | undefined;
+}
 
 /** Props for the interactive `Stage3DViewport` component. */
 export interface Stage3DViewportProps {
@@ -48,9 +72,12 @@ export interface Stage3DViewportProps {
   readonly aspectRatio?: string | undefined;
   readonly locale?: "zh" | "en" | undefined;
   readonly selectedPresetId?: string | undefined;
+  readonly previousShotEndState?: PreviousShotEndState | undefined;
   readonly onActorsChange?: ((actors: StageActor[]) => void) | undefined;
   readonly onCameraPathChange?: ((cameraPath: CameraKeyframe[]) => void) | undefined;
+  readonly onPreviewTimeChange?: ((timeSec: number) => void) | undefined;
   readonly onApplyCameraElements?: ((analysis: CameraAnalysisResult) => void) | undefined;
+  readonly onBindControlPackToShot?: ((result: StageExportResult) => void) | undefined;
   readonly readOnly?: boolean | undefined;
   readonly className?: string | undefined;
 }
@@ -74,6 +101,8 @@ const ASPECT_RATIO_DIMENSIONS: Record<string, { readonly width: number; readonly
   "9:16": { width: 720, height: 1280 },
   "1:1": { width: 1024, height: 1024 },
   "4:3": { width: 1024, height: 768 },
+  "3:4": { width: 768, height: 1024 },
+  "21:9": { width: 1680, height: 720 },
 };
 
 function detectWebGLAvailability(): boolean {
@@ -127,6 +156,9 @@ interface SvgFallbackViewportProps {
   readonly selectedActorId: string | null;
   readonly onSelectActor: (actorId: string) => void;
   readonly locale: "zh" | "en";
+  readonly aspectRatio?: string | undefined;
+  readonly ghostActors?: readonly StageActor[] | undefined;
+  readonly ghostCamera?: CameraKeyframe | undefined;
   readonly contextLost?: boolean | undefined;
   readonly onRetryWebGL?: (() => void) | undefined;
 }
@@ -138,11 +170,15 @@ function SvgDirectorFallbackViewport({
   selectedActorId,
   onSelectActor,
   locale,
+  aspectRatio = "16:9",
+  ghostActors,
+  ghostCamera,
   contextLost = false,
   onRetryWebGL,
 }: SvgFallbackViewportProps) {
+  const ratio = parseAspectRatio(aspectRatio);
   const width = 640;
-  const height = 360;
+  const height = Math.max(240, Math.round(width / ratio));
   const activeCam = useMemo(
     () => interpolateCameraPath(cameraPath, previewTimeSec),
     [cameraPath, previewTimeSec],
@@ -207,6 +243,35 @@ function SvgDirectorFallbackViewport({
             strokeOpacity={0.5}
           />
         ))}
+
+        {ghostActors?.map((actor) => {
+          const joints = computeActorOpenPoseJoints(actor).map((joint) => ({
+            ...joint,
+            proj: projectPointToScreen(joint.position, activeCam, width, height),
+          }));
+          return (
+            <g key={`ghost-${actor.id}`} opacity={0.35}>
+              {OPENPOSE_LIMBS.map(([ia, ib], limbIdx) => {
+                const ja = joints[ia];
+                const jb = joints[ib];
+                if (!ja || !jb || (ja.proj.depth <= 0.05 && jb.proj.depth <= 0.05)) return null;
+                return (
+                  <line
+                    key={`ghost-${actor.id}-limb-${limbIdx}`}
+                    x1={ja.proj.x}
+                    y1={ja.proj.y}
+                    x2={jb.proj.x}
+                    y2={jb.proj.y}
+                    stroke="var(--zsx-text-muted)"
+                    strokeWidth={2}
+                    strokeDasharray="4 3"
+                    strokeLinecap="round"
+                  />
+                );
+              })}
+            </g>
+          );
+        })}
 
         {actors.map((actor) => {
           const joints = computeActorOpenPoseJoints(actor).map((joint) => ({
@@ -288,6 +353,20 @@ function SvgDirectorFallbackViewport({
             strokeWidth={1.5}
           />
           <circle cx={camMini.mx} cy={camMini.my} r={4} fill="var(--zsx-dim-d3)" />
+          {ghostCamera && (() => {
+            const gCam = toMiniMap(ghostCamera.position[0], ghostCamera.position[2]);
+            return (
+              <circle
+                cx={gCam.mx}
+                cy={gCam.my}
+                r={3.5}
+                fill="none"
+                stroke="var(--zsx-text-muted)"
+                strokeWidth={1.5}
+                strokeDasharray="2 2"
+              />
+            );
+          })()}
           {actors.map((actor) => {
             const p = toMiniMap(actor.position[0], actor.position[2]);
             const isSelected = actor.id === selectedActorId;
@@ -350,9 +429,12 @@ export function Stage3DViewport({
   aspectRatio: propAspectRatio = "16:9",
   locale = "zh",
   selectedPresetId,
+  previousShotEndState,
   onActorsChange,
   onCameraPathChange,
+  onPreviewTimeChange,
   onApplyCameraElements,
+  onBindControlPackToShot,
   readOnly = false,
   className,
 }: Stage3DViewportProps) {
@@ -386,12 +468,25 @@ export function Stage3DViewport({
   const [exportError, setExportError] = useState<string | null>(null);
   const [contextLost, setContextLost] = useState<boolean>(false);
   const [canvasResetKey, setCanvasResetKey] = useState<number>(0);
+  const [cameraMode, setCameraMode] = useState<Stage3DCameraMode>("observer");
+  const [transformMode, setTransformMode] = useState<Stage3DTransformMode>("translate");
+  const [showGhostPrevShot, setShowGhostPrevShot] = useState<boolean>(false);
+  const [vrmErrors, setVrmErrors] = useState<Record<string, string>>({});
   const contextCleanupRef = useRef<(() => void) | null>(null);
+  const blobUrlsRef = useRef<Set<string>>(new Set());
+  const observerCameraSnapshotRef = useRef<(() => CameraKeyframe | null) | null>(null);
 
   useEffect(() => {
+    const blobSet = blobUrlsRef.current;
     return () => {
       contextCleanupRef.current?.();
       contextCleanupRef.current = null;
+      for (const url of blobSet) {
+        if (typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+          URL.revokeObjectURL(url);
+        }
+      }
+      blobSet.clear();
     };
   }, []);
 
@@ -483,6 +578,127 @@ export function Stage3DViewport({
     commitActors(store.getState().actors);
   };
 
+  const handleUpdateActorTransform = (
+    actorId: string,
+    patch: { readonly position?: [number, number, number]; readonly rotationYDeg?: number; readonly vrmUrl?: string },
+  ) => {
+    if (readOnly) return;
+    store.getState().updateActorTransform(actorId, patch);
+    commitActors(store.getState().actors);
+  };
+
+  const handleVrmFilePick = (file: File | undefined) => {
+    if (readOnly || !selectedActor || !file) return;
+    if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function") return;
+    const prevUrl = selectedActor.vrmUrl;
+    if (prevUrl && blobUrlsRef.current.has(prevUrl)) {
+      URL.revokeObjectURL(prevUrl);
+      blobUrlsRef.current.delete(prevUrl);
+    }
+    const nextUrl = URL.createObjectURL(file);
+    blobUrlsRef.current.add(nextUrl);
+    handleUpdateActorTransform(selectedActor.id, { vrmUrl: nextUrl });
+  };
+
+  const handleVrmLoadError = (actorId: string, error: string | null) => {
+    setVrmErrors((prev) => {
+      if (!error) {
+        if (!(actorId in prev)) return prev;
+        const { [actorId]: _removed, ...rest } = prev;
+        return rest;
+      }
+      if (prev[actorId] === error) return prev;
+      return { ...prev, [actorId]: error };
+    });
+  };
+
+  const commitCameraPath = (nextPath: readonly CameraKeyframe[], presetId: string | null = null) => {
+    store.getState().setCameraPath(nextPath, presetId);
+    setActivePresetId(presetId);
+    setCameraPathState(nextPath);
+    onCameraPathChange?.([...nextPath]);
+  };
+
+  const activeCameraFrame = useMemo(
+    () => interpolateCameraPath(cameraPath, previewTimeSec),
+    [cameraPath, previewTimeSec],
+  );
+
+  const handleUpdateCameraOptics = (patch: { readonly fovDeg?: number; readonly rollDeg?: number }) => {
+    if (readOnly || cameraPath.length === 0) return;
+    let nearestIdx = 0;
+    let bestDist = Infinity;
+    cameraPath.forEach((kf, idx) => {
+      const dist = Math.abs(kf.timeSec - previewTimeSec);
+      if (dist < bestDist) {
+        bestDist = dist;
+        nearestIdx = idx;
+      }
+    });
+    const nextPath = cameraPath.map((kf, idx) =>
+      idx === nearestIdx
+        ? {
+            ...kf,
+            ...(patch.fovDeg !== undefined ? { fovDeg: patch.fovDeg } : {}),
+            ...(patch.rollDeg !== undefined ? { rollDeg: patch.rollDeg } : {}),
+          }
+        : kf,
+    );
+    commitCameraPath(nextPath, null);
+  };
+
+  const handleSetKeyframeFromView = (slot: "first" | "last") => {
+    if (readOnly) return;
+    const observerSnap = cameraMode === "observer" ? observerCameraSnapshotRef.current?.() : null;
+    const source = observerSnap ?? activeCameraFrame;
+    const baseSorted = [...cameraPath].sort((a, b) => a.timeSec - b.timeSec);
+    if (baseSorted.length === 0) {
+      commitCameraPath([
+        { ...source, timeSec: 0 },
+        { ...source, timeSec: 3 },
+      ]);
+      return;
+    }
+    const targetIdx = slot === "first" ? 0 : baseSorted.length - 1;
+    const nextPath = baseSorted.map((kf, idx) =>
+      idx === targetIdx
+        ? {
+            ...source,
+            timeSec: kf.timeSec,
+            fovDeg: activeCameraFrame.fovDeg,
+            rollDeg: activeCameraFrame.rollDeg ?? 0,
+          }
+        : kf,
+    );
+    commitCameraPath(nextPath, null);
+  };
+
+  const handleInheritPreviousShot = () => {
+    if (readOnly || !previousShotEndState) return;
+    if (previousShotEndState.actors && previousShotEndState.actors.length > 0) {
+      const clonedActors = previousShotEndState.actors.map((a) => ({
+        ...a,
+        position: [...a.position] as [number, number, number],
+      }));
+      store.getState().setActors(clonedActors);
+      commitActors(clonedActors);
+    }
+    if (previousShotEndState.camera) {
+      const baseSorted = [...cameraPath].sort((a, b) => a.timeSec - b.timeSec);
+      const inheritedFirst: CameraKeyframe = {
+        ...previousShotEndState.camera,
+        position: [...previousShotEndState.camera.position] as [number, number, number],
+        target: [...previousShotEndState.camera.target] as [number, number, number],
+        timeSec: 0,
+      };
+      const nextPath =
+        baseSorted.length >= 2
+          ? [inheritedFirst, ...baseSorted.slice(1)]
+          : [inheritedFirst, { ...inheritedFirst, timeSec: 3 }];
+      commitCameraPath(nextPath, null);
+    }
+  };
+
   const handleSelectPreset = (presetId: string) => {
     if (readOnly) return;
     const nextPath = store.getState().applyPreset(presetId);
@@ -523,6 +739,9 @@ export function Stage3DViewport({
     setCanvasResetKey((prev) => prev + 1);
   };
 
+  const ghostActors = showGhostPrevShot ? previousShotEndState?.actors : undefined;
+  const ghostCamera = showGhostPrevShot ? previousShotEndState?.camera : undefined;
+
   const fallbackView = (
     <SvgDirectorFallbackViewport
       actors={actors}
@@ -531,6 +750,9 @@ export function Stage3DViewport({
       selectedActorId={selectedActor?.id ?? null}
       onSelectActor={setSelectedActorId}
       locale={locale}
+      aspectRatio={exportAspect}
+      ghostActors={ghostActors}
+      ghostCamera={ghostCamera}
       contextLost={contextLost}
       onRetryWebGL={handleRetryWebGL}
     />
@@ -545,12 +767,12 @@ export function Stage3DViewport({
       data-testid="stage3d-viewport"
       aria-label={locale === "zh" ? "3D 导演预演台" : "3D Director Stage"}
       className={cn(
-        "flex flex-col gap-3 rounded-xl border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-3 text-[var(--zsx-text-primary)]",
+        "flex h-full min-h-0 flex-col gap-2.5 rounded-xl border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-2.5 text-[var(--zsx-text-primary)]",
         className,
       )}
     >
       {/* Top Camera Preset Bar & Scrubbing */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--zsx-border-subtle)] pb-2.5">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--zsx-border-subtle)] pb-2">
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--zsx-text-secondary)]">
             <Video className="h-3.5 w-3.5 text-[var(--zsx-dim-d3)]" />
@@ -578,30 +800,104 @@ export function Stage3DViewport({
           })}
         </div>
 
-        <label className="flex items-center gap-2 text-xs text-[var(--zsx-text-secondary)]">
-          <span>{locale === "zh" ? "预演时间" : "Preview"}</span>
-          <input
-            type="range"
-            min={0}
-            max={maxDurationSec}
-            step={0.05}
-            value={previewTimeSec}
-            aria-label={locale === "zh" ? "预演时间轴" : "Preview time"}
-            onChange={(e) => {
-              const t = Number(e.target.value);
-              store.getState().setPreviewTimeSec(t);
-              setPreviewTimeSecState(t);
-            }}
-          />
-          <span className="zsx-mono w-10 text-right">{previewTimeSec.toFixed(2)}s</span>
-        </label>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid="stage3d-camera-mode-toggle"
+            aria-pressed={cameraMode === "director"}
+            onClick={() => setCameraMode((prev) => (prev === "observer" ? "director" : "observer"))}
+            className={cn(
+              "inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors",
+              cameraMode === "director"
+                ? "border-[var(--zsx-dim-d3)] bg-[var(--zsx-accent-soft)] text-[var(--zsx-text-primary)]"
+                : "border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] text-[var(--zsx-text-secondary)] hover:border-[var(--zsx-border-strong)]",
+            )}
+          >
+            <Eye className="h-3.5 w-3.5" />
+            {cameraMode === "director"
+              ? locale === "zh"
+                ? "导演视角"
+                : "Director POV"
+              : locale === "zh"
+                ? "观察视角"
+                : "Observer POV"}
+          </button>
+
+          {previousShotEndState && (
+            <>
+              <button
+                type="button"
+                data-testid="inherit-prev-shot-btn"
+                disabled={readOnly}
+                onClick={handleInheritPreviousShot}
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-2 py-1 text-xs font-medium text-[var(--zsx-text-secondary)] hover:border-[var(--zsx-accent)] hover:text-[var(--zsx-text-primary)]"
+              >
+                <Link2 className="h-3.5 w-3.5" />
+                {locale === "zh" ? "继承上一镜机位与站位" : "Inherit Prev Shot"}
+              </button>
+              <button
+                type="button"
+                data-testid="toggle-ghost-prev-shot-btn"
+                aria-pressed={showGhostPrevShot}
+                onClick={() => setShowGhostPrevShot((prev) => !prev)}
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium",
+                  showGhostPrevShot
+                    ? "border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)] text-[var(--zsx-text-primary)]"
+                    : "border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] text-[var(--zsx-text-secondary)]",
+                )}
+              >
+                <Ghost className="h-3.5 w-3.5" />
+                {locale === "zh" ? "幽灵参考" : "Ghost Ref"}
+              </button>
+            </>
+          )}
+
+          <label className="flex items-center gap-2 text-xs text-[var(--zsx-text-secondary)]">
+            <span>{locale === "zh" ? "预演时间" : "Preview"}</span>
+            <input
+              type="range"
+              min={0}
+              max={maxDurationSec}
+              step={0.05}
+              value={previewTimeSec}
+              aria-label={locale === "zh" ? "预演时间轴" : "Preview time"}
+              onChange={(e) => {
+                const t = Number(e.target.value);
+                store.getState().setPreviewTimeSec(t);
+                setPreviewTimeSecState(t);
+                onPreviewTimeChange?.(t);
+              }}
+            />
+            <span className="zsx-mono w-10 text-right">{previewTimeSec.toFixed(2)}s</span>
+          </label>
+        </div>
       </div>
 
-      {/* Main Viewport + Inspector Grid */}
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-[1fr_300px]">
-        <div className="flex flex-col gap-2">
+      {/* Main Full-Canvas 3D Stage + Docked Actor/Export Column */}
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-2.5 lg:grid-cols-[1fr_290px]">
+        <div className="relative flex min-h-[360px] min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-[var(--zsx-border-subtle)] bg-[#0e1116]">
+          {/* Active Frame Ratio Overlay Pill */}
+          <div className="pointer-events-none absolute left-2.5 top-2.5 z-10 inline-flex items-center gap-1.5 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)]/85 px-2 py-0.5 text-[11px] font-medium text-[var(--zsx-text-secondary)] backdrop-blur-sm">
+            <span>{locale === "zh" ? "画幅安全框" : "Frame"}</span>
+            <code className="zsx-mono text-[var(--zsx-text-primary)]">{exportAspect}</code>
+          </div>
+
+          {/* Director POV Accurate Safe-Frame Overlay */}
+          {cameraMode === "director" && (
+            <div
+              data-testid="stage3d-director-safeframe"
+              className="pointer-events-none absolute inset-4 z-10 flex items-center justify-center"
+            >
+              <div
+                style={{ aspectRatio: String(parseAspectRatio(exportAspect)) }}
+                className="max-h-full max-w-full border-2 border-dashed border-[var(--zsx-accent)]/75 shadow-[0_0_0_9999px_rgba(0,0,0,0.35)]"
+              />
+            </div>
+          )}
+
           {/* 3D Canvas or SVG Dual-View Fallback */}
-          <div className="h-[320px] w-full">
+          <div className="h-full min-h-0 w-full flex-1">
             {webglAvailable && !contextLost ? (
               <CanvasErrorBoundary fallback={fallbackView}>
                 <Canvas
@@ -614,7 +910,7 @@ export function Stage3DViewport({
                       onContextRestored: () => setContextLost(false),
                     });
                   }}
-                  className="h-full w-full rounded-lg border border-[var(--zsx-border-subtle)]"
+                  className="h-full w-full"
                 >
                   <Stage3DScene
                     actors={actors}
@@ -622,6 +918,14 @@ export function Stage3DViewport({
                     previewTimeSec={previewTimeSec}
                     selectedActorId={selectedActor?.id ?? null}
                     onSelectActor={setSelectedActorId}
+                    aspectRatio={exportAspect}
+                    cameraMode={cameraMode}
+                    transformMode={transformMode}
+                    onActorTransformChange={handleUpdateActorTransform}
+                    onVrmLoadError={handleVrmLoadError}
+                    ghostActors={ghostActors}
+                    ghostCamera={ghostCamera}
+                    observerCameraSnapshotRef={observerCameraSnapshotRef}
                   />
                 </Canvas>
               </CanvasErrorBoundary>
@@ -630,10 +934,10 @@ export function Stage3DViewport({
             )}
           </div>
 
-          {/* @zsx/camera Live Analysis HUD */}
+          {/* @zsx/camera Live Analysis Floating HUD */}
           <div
             data-testid="camera-analysis-hud"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-3 py-2 text-xs"
+            className="absolute inset-x-2.5 bottom-2.5 z-10 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)]/90 px-3 py-2 text-xs shadow-lg backdrop-blur-md"
           >
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1 font-semibold text-[var(--zsx-dim-d3)]">
@@ -683,7 +987,7 @@ export function Stage3DViewport({
         </div>
 
         {/* Right Panel: Parametric All-Age VRM Actors & Control Pack Export */}
-        <div className="flex flex-col gap-3 rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-2.5">
+        <div className="zsx-scroll flex min-h-0 flex-col gap-3 overflow-y-auto rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-2.5">
           {/* Actor List Header */}
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-[var(--zsx-text-secondary)]">
@@ -826,8 +1130,214 @@ export function Stage3DViewport({
                   </button>
                 ))}
               </div>
+
+              {/* Spatial Blocking: Gizmo Mode & Numeric X / Z / Heading */}
+              <div className="flex flex-col gap-1.5 border-t border-[var(--zsx-border-subtle)] pt-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-medium text-[var(--zsx-text-secondary)]">
+                    {locale === "zh" ? "空间站位 (X / Z / 朝向)" : "Spatial Blocking"}
+                  </span>
+                  <div className="inline-flex gap-1">
+                    <button
+                      type="button"
+                      disabled={readOnly}
+                      onClick={() => setTransformMode("translate")}
+                      className={cn(
+                        "inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 text-[10px]",
+                        transformMode === "translate"
+                          ? "border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)] font-medium"
+                          : "border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] text-[var(--zsx-text-secondary)]",
+                      )}
+                    >
+                      <Move className="h-2.5 w-2.5" />
+                      {locale === "zh" ? "移动 XZ" : "Move XZ"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={readOnly}
+                      onClick={() => setTransformMode("rotate")}
+                      className={cn(
+                        "inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 text-[10px]",
+                        transformMode === "rotate"
+                          ? "border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)] font-medium"
+                          : "border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] text-[var(--zsx-text-secondary)]",
+                      )}
+                    >
+                      <RotateCw className="h-2.5 w-2.5" />
+                      {locale === "zh" ? "旋转 Y" : "Rotate Y"}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-1.5">
+                  <label className="flex flex-col gap-0.5 text-[10px] text-[var(--zsx-text-muted)]">
+                    <span>X (m)</span>
+                    <input
+                      type="number"
+                      step={0.1}
+                      disabled={readOnly}
+                      data-testid="actor-pos-x-input"
+                      aria-label={locale === "zh" ? "替身 X 坐标" : "Actor X (m)"}
+                      value={selectedActor.position[0]}
+                      onChange={(e) => {
+                        const x = Number(e.target.value);
+                        if (!Number.isFinite(x)) return;
+                        handleUpdateActorTransform(selectedActor.id, {
+                          position: [x, selectedActor.position[1], selectedActor.position[2]],
+                        });
+                      }}
+                      className="zsx-mono rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-1.5 py-0.5 text-[11px] text-[var(--zsx-text-primary)]"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-0.5 text-[10px] text-[var(--zsx-text-muted)]">
+                    <span>Z (m)</span>
+                    <input
+                      type="number"
+                      step={0.1}
+                      disabled={readOnly}
+                      data-testid="actor-pos-z-input"
+                      aria-label={locale === "zh" ? "替身 Z 坐标" : "Actor Z (m)"}
+                      value={selectedActor.position[2]}
+                      onChange={(e) => {
+                        const z = Number(e.target.value);
+                        if (!Number.isFinite(z)) return;
+                        handleUpdateActorTransform(selectedActor.id, {
+                          position: [selectedActor.position[0], selectedActor.position[1], z],
+                        });
+                      }}
+                      className="zsx-mono rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-1.5 py-0.5 text-[11px] text-[var(--zsx-text-primary)]"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-0.5 text-[10px] text-[var(--zsx-text-muted)]">
+                    <span>{locale === "zh" ? "朝向角(°)" : "Yaw (°)"}</span>
+                    <input
+                      type="number"
+                      step={5}
+                      disabled={readOnly}
+                      data-testid="actor-rot-y-input"
+                      aria-label={locale === "zh" ? "替身朝向角" : "Actor Heading (°)"}
+                      value={selectedActor.rotationYDeg}
+                      onChange={(e) => {
+                        const deg = Number(e.target.value);
+                        if (!Number.isFinite(deg)) return;
+                        handleUpdateActorTransform(selectedActor.id, { rotationYDeg: deg });
+                      }}
+                      className="zsx-mono rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-1.5 py-0.5 text-[11px] text-[var(--zsx-text-primary)]"
+                    />
+                  </label>
+                </div>
+
+                {/* VRM 1.0 URL / Local File Picker */}
+                <div className="flex flex-col gap-1 pt-0.5">
+                  <span className="text-[10px] text-[var(--zsx-text-muted)]">
+                    {locale === "zh" ? "VRM 1.0 资产 (URL / 本地 .vrm)" : "VRM 1.0 Asset"}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="text"
+                      disabled={readOnly}
+                      data-testid="actor-vrm-url-input"
+                      placeholder="https://.../avatar.vrm"
+                      aria-label={locale === "zh" ? "VRM 模型 URL" : "VRM Model URL"}
+                      value={selectedActor.vrmUrl}
+                      onChange={(e) =>
+                        handleUpdateActorTransform(selectedActor.id, { vrmUrl: e.target.value })
+                      }
+                      className="min-w-0 flex-1 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-1.5 py-0.5 text-[11px] text-[var(--zsx-text-primary)]"
+                    />
+                    <label
+                      className={cn(
+                        "inline-flex cursor-pointer items-center gap-0.5 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-1.5 py-0.5 text-[10px] text-[var(--zsx-text-secondary)] hover:border-[var(--zsx-border-strong)]",
+                        readOnly && "pointer-events-none opacity-50",
+                      )}
+                    >
+                      <FolderOpen className="h-3 w-3" />
+                      <span>.vrm</span>
+                      <input
+                        type="file"
+                        accept=".vrm,.glb"
+                        disabled={readOnly}
+                        className="sr-only"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = "";
+                          handleVrmFilePick(file);
+                        }}
+                      />
+                    </label>
+                  </div>
+                  {vrmErrors[selectedActor.id] && (
+                    <div
+                      role="alert"
+                      data-testid="vrm-load-error"
+                      className="rounded bg-[var(--zsx-blocked-soft)] px-1.5 py-1 text-[10px] text-[var(--zsx-blocked)]"
+                    >
+                      {vrmErrors[selectedActor.id]}
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
           )}
+
+          {/* Custom Camera Keyframe Optics & First/Last Capture */}
+          <div className="flex flex-col gap-1.5 border-t border-[var(--zsx-border-subtle)] pt-2">
+            <div className="text-[11px] font-medium text-[var(--zsx-text-secondary)]">
+              {locale === "zh" ? "机位光学与关键帧" : "Camera Optics & Keyframes"}
+            </div>
+            <label className="flex flex-col gap-0.5 text-[11px]">
+              <span className="flex justify-between text-[var(--zsx-text-secondary)]">
+                <span>{locale === "zh" ? "视场角 (FOV)" : "FOV (°)"}</span>
+                <span className="zsx-mono">{Math.round(activeCameraFrame.fovDeg)}°</span>
+              </span>
+              <input
+                type="range"
+                disabled={readOnly}
+                min={15}
+                max={120}
+                step={1}
+                aria-label={locale === "zh" ? "镜头视场角 FOV" : "Camera FOV"}
+                value={activeCameraFrame.fovDeg}
+                onChange={(e) => handleUpdateCameraOptics({ fovDeg: Number(e.target.value) })}
+              />
+            </label>
+            <label className="flex flex-col gap-0.5 text-[11px]">
+              <span className="flex justify-between text-[var(--zsx-text-secondary)]">
+                <span>{locale === "zh" ? "滚转角 (Dutch Roll)" : "Roll (°)"}</span>
+                <span className="zsx-mono">{Math.round(activeCameraFrame.rollDeg ?? 0)}°</span>
+              </span>
+              <input
+                type="range"
+                disabled={readOnly}
+                min={-45}
+                max={45}
+                step={1}
+                aria-label={locale === "zh" ? "镜头滚转角 Roll" : "Camera Roll"}
+                value={activeCameraFrame.rollDeg ?? 0}
+                onChange={(e) => handleUpdateCameraOptics({ rollDeg: Number(e.target.value) })}
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+              <button
+                type="button"
+                disabled={readOnly}
+                data-testid="set-first-keyframe-btn"
+                onClick={() => handleSetKeyframeFromView("first")}
+                className="rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-2 py-1 text-[11px] hover:border-[var(--zsx-accent)]"
+              >
+                {locale === "zh" ? "设为首帧机位" : "Set First Frame"}
+              </button>
+              <button
+                type="button"
+                disabled={readOnly}
+                data-testid="set-last-keyframe-btn"
+                onClick={() => handleSetKeyframeFromView("last")}
+                className="rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-2 py-1 text-[11px] hover:border-[var(--zsx-accent)]"
+              >
+                {locale === "zh" ? "设为尾帧机位" : "Set Last Frame"}
+              </button>
+            </div>
+          </div>
 
           {/* Control Pack Export Section */}
           <div className="flex flex-col gap-2 border-t border-[var(--zsx-border-subtle)] pt-2">
@@ -842,6 +1352,8 @@ export function Stage3DViewport({
                 <option value="9:16">9:16 (720×1280)</option>
                 <option value="1:1">1:1 (1024×1024)</option>
                 <option value="4:3">4:3 (1024×768)</option>
+                <option value="3:4">3:4 (768×1024)</option>
+                <option value="21:9">21:9 (1680×720)</option>
               </select>
 
               <button
@@ -868,36 +1380,61 @@ export function Stage3DViewport({
             )}
 
             {exportResult && (
-              <div
-                data-testid="control-pack-preview"
-                className="grid grid-cols-2 gap-1.5 pt-1"
-              >
-                {(
-                  [
-                    ["firstFrameDataUrl", locale === "zh" ? "首帧" : "First"],
-                    ["lastFrameDataUrl", locale === "zh" ? "尾帧" : "Last"],
-                    ["openPoseDataUrl", "OpenPose"],
-                    ["depthMapDataUrl", locale === "zh" ? "深度图" : "Depth"],
-                  ] as const
-                ).map(([key, label]) => {
-                  const src = exportResult[key];
-                  if (!src) return null;
-                  return (
-                    <figure
-                      key={key}
-                      className="flex flex-col gap-0.5 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-1"
-                    >
-                      <img
-                        src={src}
-                        alt={label}
-                        className="h-14 w-full rounded object-contain"
-                      />
-                      <figcaption className="text-center text-[10px] text-[var(--zsx-text-muted)]">
-                        {label} ({exportResult.manifest.width}×{exportResult.manifest.height})
-                      </figcaption>
-                    </figure>
-                  );
-                })}
+              <div className="flex flex-col gap-2 pt-1">
+                <div
+                  data-testid="control-pack-preview"
+                  className="grid grid-cols-2 gap-1.5"
+                >
+                  {(
+                    [
+                      ["firstFrameDataUrl", locale === "zh" ? "首帧" : "First", "first-frame"],
+                      ["lastFrameDataUrl", locale === "zh" ? "尾帧" : "Last", "last-frame"],
+                      ["openPoseDataUrl", "OpenPose", "openpose"],
+                      ["depthMapDataUrl", locale === "zh" ? "深度图" : "Depth", "depth-map"],
+                    ] as const
+                  ).map(([key, label, slug]) => {
+                    const src = exportResult[key];
+                    if (!src) return null;
+                    const ext = src.startsWith("data:image/svg+xml") ? "svg" : "png";
+                    return (
+                      <figure
+                        key={key}
+                        className="flex flex-col gap-0.5 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-1"
+                      >
+                        <img
+                          src={src}
+                          alt={label}
+                          className="h-14 w-full rounded object-contain"
+                        />
+                        <figcaption className="flex items-center justify-between gap-1 text-[10px] text-[var(--zsx-text-muted)]">
+                          <span>
+                            {label} ({exportResult.manifest.width}×{exportResult.manifest.height})
+                          </span>
+                          <a
+                            href={src}
+                            download={`zsx-${slug}.${ext}`}
+                            aria-label={`${locale === "zh" ? "下载" : "Download"} ${label}`}
+                            className="inline-flex items-center text-[var(--zsx-accent)] hover:underline"
+                          >
+                            <Download className="h-2.5 w-2.5" />
+                          </a>
+                        </figcaption>
+                      </figure>
+                    );
+                  })}
+                </div>
+                {onBindControlPackToShot && (
+                  <button
+                    type="button"
+                    data-testid="bind-control-pack-btn"
+                    disabled={readOnly}
+                    onClick={() => onBindControlPackToShot(exportResult)}
+                    className="inline-flex w-full items-center justify-center gap-1 rounded border border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)] px-2.5 py-1 text-xs font-medium text-[var(--zsx-text-primary)] hover:bg-[var(--zsx-accent)] hover:text-[var(--zsx-accent-fg)] disabled:opacity-50"
+                  >
+                    <Link2 className="h-3.5 w-3.5" />
+                    {locale === "zh" ? "绑定到当前镜头 I2V" : "Bind to Shot I2V"}
+                  </button>
+                )}
               </div>
             )}
           </div>

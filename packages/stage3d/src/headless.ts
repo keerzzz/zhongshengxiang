@@ -6,6 +6,7 @@ export {
   computeActorOpenPoseJoints,
   computeActorSubjectBounds,
   computeVrmBoneScales,
+  mapD1ActionToStagePose,
   type OpenPoseJoint2DOr3D,
   type StageActor,
   type StageActorPose,
@@ -17,6 +18,7 @@ export {
 export {
   decodeDataUrlDimensions,
   exportControlPack,
+  parseAspectRatio,
   projectPointToScreen,
   type ProjectedPoint,
   type StageExportResult,

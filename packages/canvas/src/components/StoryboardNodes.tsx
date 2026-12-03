@@ -33,6 +33,7 @@ import {
   resolveShotPortAvailability,
   type AssetDimensionCategory,
   type CanvasPortType,
+  type ShotReadinessStatus,
   type StoryboardNodeData,
   type StoryboardNodeKind,
 } from "../rules.js";
@@ -246,6 +247,17 @@ export function ShotNodeCard({ data, selected }: NodeProps<ShotFlowNode>) {
     (port) => portAvailability[port.id] || connectedSet.has(port.id),
   );
   const modeBadgeLabel = resolveShotModeBadge(shot, modelLabel, locale);
+  const isPlaying = Boolean(data.isPlaying);
+  const readiness = data.readiness;
+  const readinessMeta: Record<
+    ShotReadinessStatus,
+    { readonly zh: string; readonly en: string; readonly colorVar: string }
+  > = {
+    ready: { zh: "就绪", en: "Ready", colorVar: "var(--zsx-support-native)" },
+    warnings: { zh: "告警", en: "Warn", colorVar: "var(--zsx-warning)" },
+    blocked: { zh: "阻断", en: "Blocked", colorVar: "var(--zsx-blocked)" },
+    missing_frame: { zh: "缺帧", en: "No Frame", colorVar: "var(--zsx-warning)" },
+  };
 
   const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
     if (readOnly) {
@@ -283,10 +295,13 @@ export function ShotNodeCard({ data, selected }: NodeProps<ShotFlowNode>) {
   const cardStyle: CSSProperties = {
     backgroundColor: "var(--zsx-bg-elevated)",
     color: "var(--zsx-text-primary)",
-    borderColor: isDragOver || selected ? "var(--zsx-accent)" : "var(--zsx-border-strong)",
-    boxShadow: selected
-      ? "0 0 0 1px var(--zsx-accent)"
-      : "inset 0 1px 0 0 var(--zsx-highlight-top)",
+    borderColor:
+      isDragOver || selected || isPlaying ? "var(--zsx-accent)" : "var(--zsx-border-strong)",
+    boxShadow: isPlaying
+      ? "0 0 0 2px var(--zsx-accent)"
+      : selected
+        ? "0 0 0 1px var(--zsx-accent)"
+        : "inset 0 1px 0 0 var(--zsx-highlight-top)",
   };
 
   const quickActions = [
@@ -333,6 +348,7 @@ export function ShotNodeCard({ data, selected }: NodeProps<ShotFlowNode>) {
       data-testid={`shot-node-${shotId}`}
       data-shot-id={shotId}
       data-selected={selected ? "true" : "false"}
+      data-playing={isPlaying ? "true" : undefined}
       data-drag-over={isDragOver ? "true" : "false"}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
@@ -373,6 +389,34 @@ export function ShotNodeCard({ data, selected }: NodeProps<ShotFlowNode>) {
           />
         );
       })}
+
+      {(data.sequenceIndex !== undefined || readiness !== undefined) && (
+        <div className="mb-1 flex items-center justify-between gap-1.5 pl-1 text-[10px]">
+          {data.sequenceIndex !== undefined ? (
+            <span
+              data-testid={`shot-seq-${shotId}`}
+              className="zsx-mono text-[var(--zsx-text-muted)]"
+            >
+              #{data.sequenceIndex} · {(data.startSec ?? 0).toFixed(1)}s–
+              {(data.endSec ?? durationSec).toFixed(1)}s
+            </span>
+          ) : (
+            <span />
+          )}
+          {readiness !== undefined && (
+            <span
+              data-shot-readiness={readiness}
+              style={{
+                color: readinessMeta[readiness].colorVar,
+                backgroundColor: `color-mix(in srgb, ${readinessMeta[readiness].colorVar} 14%, transparent)`,
+              }}
+              className="rounded px-1.5 py-0.5 font-semibold"
+            >
+              {locale === "en-US" ? readinessMeta[readiness].en : readinessMeta[readiness].zh}
+            </span>
+          )}
+        </div>
+      )}
 
       <div className="mb-2 flex items-center justify-between gap-2 border-b border-[var(--zsx-border-subtle)] pb-1.5 pl-1">
         <div className="flex min-w-0 items-center gap-1.5">

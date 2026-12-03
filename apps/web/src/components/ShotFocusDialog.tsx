@@ -1,6 +1,6 @@
 import type { CompileResult, TargetModelId } from "@zsx/compiler";
 import type { LexiconRegistry } from "@zsx/lexicon";
-import type { DimensionKind, InputMode, Shot } from "@zsx/spec";
+import type { DialogueLine, DimensionKind, InputMode, Shot } from "@zsx/spec";
 import {
   Badge,
   Button,
@@ -18,6 +18,8 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { MODEL_CATALOG } from "../data/starter-lexicon.js";
 import type { Locale } from "../i18n.js";
+import type { LinkedAssetSummary } from "../utils/resolve-shot-assets.js";
+import { ShotDirectorControls, type ShotSpecsPatch } from "./ShotDirectorControls.js";
 
 const ASPECT_RATIO_OPTIONS = ["16:9", "9:16", "1:1", "21:9", "4:3", "3:4", "adaptive"] as const;
 const INPUT_MODE_OPTIONS: readonly InputMode[] = [
@@ -37,13 +39,25 @@ export interface ShotFocusDialogProps {
   readonly targetModel: TargetModelId;
   readonly compileResult: CompileResult | null;
   readonly linkedAssetLabels?: readonly string[] | undefined;
+  readonly linkedAssets?: readonly LinkedAssetSummary[] | undefined;
+  readonly canInheritPrevFrame?: boolean | undefined;
+  readonly transitionIn?: string | undefined;
   readonly showSemanticIds?: boolean | undefined;
   readonly onClose: () => void;
   readonly onRenameShot: (shotId: string, nextTitle: string) => void;
   readonly onChangeModel: (model: TargetModelId) => void;
-  readonly onPatchSpecs: (patch: { aspect_ratio?: string; input_mode?: InputMode }) => void;
+  readonly onPatchSpecs: (patch: ShotSpecsPatch) => void;
   readonly onResizeDuration: (shotId: string, nextDurationSec: number) => void;
   readonly onRemoveElement: (shotId: string, elementId: string) => void;
+  readonly onBindFrameSlot?:
+    | ((portType: "first_frame" | "last_frame" | "ref_image", label?: string, imageUri?: string) => void)
+    | undefined;
+  readonly onInheritPrevShotFrame?: (() => void) | undefined;
+  readonly onUpdateDialogue?: ((dialogue: DialogueLine[]) => void) | undefined;
+  readonly onChangeTransitionIn?: ((transitionIn: string | undefined) => void) | undefined;
+  readonly onSaveRetake?: (() => void) | undefined;
+  readonly onRestoreRetake?: ((retakeId: string) => void) | undefined;
+  readonly onDeleteRetake?: ((retakeId: string) => void) | undefined;
   readonly onCopyPrompt: (shotId: string) => void;
   readonly onOpenStage3D: (shotId: string) => void;
 }
@@ -79,6 +93,9 @@ export function ShotFocusDialog({
   targetModel,
   compileResult,
   linkedAssetLabels = [],
+  linkedAssets = [],
+  canInheritPrevFrame = false,
+  transitionIn,
   showSemanticIds = false,
   onClose,
   onRenameShot,
@@ -86,6 +103,13 @@ export function ShotFocusDialog({
   onPatchSpecs,
   onResizeDuration,
   onRemoveElement,
+  onBindFrameSlot,
+  onInheritPrevShotFrame,
+  onUpdateDialogue,
+  onChangeTransitionIn,
+  onSaveRetake,
+  onRestoreRetake,
+  onDeleteRetake,
   onCopyPrompt,
   onOpenStage3D,
 }: ShotFocusDialogProps) {
@@ -369,6 +393,24 @@ export function ShotFocusDialog({
             </div>
           )}
         </div>
+
+        {/* Director Controls: Inline Frame Slots, Dialogue, Transition, D4 Drawer & Retakes */}
+        <ShotDirectorControls
+          shot={shot}
+          currentMode={currentMode}
+          linkedAssets={linkedAssets}
+          canInheritPrevFrame={canInheritPrevFrame}
+          transitionIn={transitionIn}
+          onPatchSpecs={onPatchSpecs}
+          onBindFrameSlot={onBindFrameSlot}
+          onInheritPrevShotFrame={onInheritPrevShotFrame}
+          onUpdateDialogue={onUpdateDialogue}
+          onChangeTransitionIn={onChangeTransitionIn}
+          onSaveRetake={onSaveRetake}
+          onRestoreRetake={onRestoreRetake}
+          onDeleteRetake={onDeleteRetake}
+          testIdPrefix="focus"
+        />
 
         {/* Live Compiled Prompt Preview */}
         <div className="flex flex-col gap-1.5">

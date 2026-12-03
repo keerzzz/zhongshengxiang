@@ -23,6 +23,15 @@ export interface SubjectBounds {
 /** R2 speed tier classification for camera motion. */
 export type CameraSpeedTier = "very_slow" | "slow" | "medium" | "fast" | "crash";
 
+/** Supported trajectory interpolation modes for `interpolateCameraPath`. */
+export type CameraPathInterpolation = "linear" | "catmull_rom" | "bezier";
+
+/** Options for `interpolateCameraPath`. */
+export interface InterpolateCameraPathOptions {
+  readonly interpolation?: CameraPathInterpolation;
+  readonly closed?: boolean;
+}
+
 /** Pure geometric analysis result mapped to registered D3 element IDs. */
 export interface CameraAnalysisResult {
   readonly moveElementIds: string[];

@@ -17,12 +17,15 @@ export {
   type CanvasEdgeLike,
   type CanvasPortType,
   type DropElementValidationResult,
+  type ShotReadinessStatus,
   type StoryboardNodeData,
   type StoryboardNodeKind,
   type ValidateCanvasConnectionInput,
 } from "./rules.js";
 
 export {
+  computeSwimlaneAssetPosition,
+  computeSwimlaneShotPosition,
   createStoryboardStore,
   useStoryboardStore,
   type CanvasEdgeRecord,

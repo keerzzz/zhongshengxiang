@@ -10,6 +10,7 @@ import type { Element, Shot, Spec } from "@zsx/spec";
 
 export type StoryboardNodeKind = "asset" | "image" | "prompt" | "shot" | "recipe";
 export type AssetDimensionCategory = "subject" | "world" | "style" | "sound" | "mixed";
+export type ShotReadinessStatus = "ready" | "warnings" | "blocked" | "missing_frame";
 
 export type CanvasPortType =
   | "subject"
@@ -58,6 +59,11 @@ export interface StoryboardNodeData extends Record<string, unknown> {
   readonly recipeId?: string | undefined;
   readonly imageUrl?: string | undefined;
   readonly lockReason?: string | undefined;
+  readonly sequenceIndex?: number | undefined;
+  readonly startSec?: number | undefined;
+  readonly endSec?: number | undefined;
+  readonly readiness?: ShotReadinessStatus | undefined;
+  readonly isPlaying?: boolean | undefined;
 }
 
 export interface CanvasConnectionRule {

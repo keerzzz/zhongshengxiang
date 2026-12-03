@@ -4,29 +4,39 @@ import { validateDropElementOnShot, ZSX_ELEMENT_DRAG_MIME } from "@zsx/canvas";
 import { createLexiconRegistry, validateLexiconIntegrity, type LexiconBundleInput } from "@zsx/lexicon";
 import { ProjectSchema } from "@zsx/spec";
 import { decodeDataUrlDimensions } from "@zsx/stage3d/headless";
+import { TooltipProvider } from "@zsx/ui";
 import type { Element, Recipe } from "@zsx/spec";
+import { useState } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_AI_REFINE_SETTINGS,
+  ExportView,
   LOCALE_STORAGE_KEY,
   STARTER_LEXICON_BUNDLE,
+  StudioView,
   USER_SETTINGS_STORAGE_KEY,
   Workbench,
   auditRefinedPrompt,
   buildDirectorRefineMessages,
   buildRecipeTaxonomy,
   computeLibraryFacets,
+  createCustomCategory,
   createDefaultStudioProject,
   createLocalProjectStore,
+  deleteCustomCategory,
   getElementSelectionMode,
   getElementTaxonomy,
   getExclusiveSlotGroup,
   getExclusiveSlotPrefix,
+  getRecipeGroupInfo,
   isElementApplicableToModality,
   mergeElementSelections,
   mergeElementsWithCardinality,
   parseOpenAiSseLines,
+  readCustomCategories,
+  renameCustomCategory,
   resolveShotCompileBindings,
+  saveCustomCategories,
   streamPromptRefine,
   stripLeakedD4Tokens,
   toggleElementSelection,
@@ -515,6 +525,34 @@ describe("@zsx/web v0.3 2D/3D director stage & camera-to-D3 sync", () => {
     expect(promptText).not.toContain("9:16");
     expect(promptText).not.toContain("1280");
     expect(promptText).not.toContain("720");
+  });
+
+  it("persists stageBlocking across route switches and binds exported control pack to shot I2V/FLF2V", async () => {
+    render(<Workbench skipAutoFetch initialView="studio" />);
+    fireEvent.click(screen.getByTestId("view-tab-stage3d"));
+    expect(await screen.findByTestId("stage3d-svg-fallback", {}, { timeout: 5000 })).toBeTruthy();
+
+    // Update actor X and Yaw
+    const xInput = screen.getByTestId("actor-pos-x-input") as HTMLInputElement;
+    const yawInput = screen.getByTestId("actor-rot-y-input") as HTMLInputElement;
+    fireEvent.change(xInput, { target: { value: "1.4" } });
+    fireEvent.change(yawInput, { target: { value: "35" } });
+
+    // Switch away to 2D canvas and back to 3D stage -> stageBlocking must persist
+    fireEvent.click(screen.getByTestId("view-tab-studio"));
+    expect(screen.getByTestId("storyboard-canvas")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("view-tab-stage3d"));
+    expect(await screen.findByTestId("stage3d-svg-fallback", {}, { timeout: 5000 })).toBeTruthy();
+
+    expect((screen.getByTestId("actor-pos-x-input") as HTMLInputElement).value).toBe("1.4");
+    expect((screen.getByTestId("actor-rot-y-input") as HTMLInputElement).value).toBe("35");
+
+    // Export control pack and bind to current shot
+    fireEvent.click(screen.getByRole("button", { name: "导出控制包" }));
+    const bindBtn = await screen.findByTestId("bind-control-pack-btn", {}, { timeout: 5000 });
+    fireEvent.click(bindBtn);
+
+    expect(screen.getByTestId("studio-camera-sync-toast").textContent).toContain("FLF2V");
   });
 });
 
@@ -2230,5 +2268,579 @@ describe("@zsx/web Stage 3 cardinality, /settings, interactive AssetDetailDialog
 
     fireEvent.click(screen.getByTestId("shot-focus-done-btn"));
     expect(dialogEl.hasAttribute("open")).toBe(false);
+  });
+});
+
+describe("@zsx/web Phase 2: creator taxonomy, custom categories CRUD, project asset packing & 4-step rail", () => {
+  beforeEach(() => {
+    document.head.innerHTML = '<meta name="color-scheme" content="light dark" />';
+    window.localStorage.clear();
+    window.history.replaceState(null, "", "/");
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("maps creator-centric 6 L1 element categories and dedicated narrative recipe group", () => {
+    const baseEl = STARTER_LEXICON_BUNDLE.elements[0]!;
+    const lookEl: Element = { ...baseEl, id: "D1.LOOK.COSTUME.hanfu", dimension: "D1" };
+    const actEl: Element = { ...baseEl, id: "D1.ACT.DAILY.walk", dimension: "D1" };
+    const eraEl: Element = { ...baseEl, id: "D2.ERA.DYNASTY.tang", dimension: "D2" };
+    const lightEl: Element = { ...baseEl, id: "D3.LIGHT.SUN.golden", dimension: "D3" };
+    const editEl: Element = { ...baseEl, id: "D3.EDIT.CUT.match", dimension: "D3" };
+    const sndEl: Element = { ...baseEl, id: "SND.MUSIC.guzheng", dimension: "SND" };
+
+    expect(getElementTaxonomy(lookEl).l1.labelZh).toBe("人物与造型");
+    expect(getElementTaxonomy(actEl).l1.labelZh).toBe("动作与表演");
+    expect(getElementTaxonomy(eraEl).l1.labelZh).toBe("场景与时空");
+    expect(getElementTaxonomy(lightEl).l1.labelZh).toBe("美术与光影");
+    expect(getElementTaxonomy(editEl).l1.labelZh).toBe("镜头与视听");
+    expect(getElementTaxonomy(sndEl).l1.labelZh).toBe("声音与对白");
+
+    const baseRcp = STARTER_LEXICON_BUNDLE.recipes[0]!;
+    const narrativeIds = [
+      "RCP.establishing_wide",
+      "RCP.two_shot_dialogue",
+      "RCP.character_reveal_push",
+      "RCP.flashback_transition",
+    ];
+    for (const id of narrativeIds) {
+      const group = getRecipeGroupInfo({ ...baseRcp, id });
+      expect(group).toEqual({
+        key: "narrative",
+        labelZh: "剧情叙事",
+        labelEn: "Narrative Drama",
+      });
+    }
+  });
+
+  it("supports custom category create, add selected elements, filter, rename, and delete", () => {
+    // Unit-level persistence check
+    const { next: afterCreate, created } = createCustomCategory([], "武侠常用", [
+      "D1.ROLE.ANIMAL.cat_orange",
+    ]);
+    saveCustomCategories(afterCreate);
+    expect(readCustomCategories()).toHaveLength(1);
+    const renamed = renameCustomCategory(afterCreate, created.id, "古装角色");
+    expect(renamed[0]?.name).toBe("古装角色");
+    expect(deleteCustomCategory(renamed, created.id)).toHaveLength(0);
+
+    window.localStorage.clear();
+    render(
+      <Workbench
+        skipAutoFetch
+        initialSelectedElementIds={["D1.ROLE.ANIMAL.cat_orange"]}
+      />,
+    );
+
+    // Create custom category in FilterSidebar
+    fireEvent.click(screen.getByTestId("custom-category-create-btn"));
+    fireEvent.change(screen.getByTestId("custom-category-new-input"), {
+      target: { value: "我的主角池" },
+    });
+    fireEvent.click(screen.getByTestId("custom-category-confirm-create-btn"));
+
+    const createdItem = screen.getByRole("button", { name: /我的主角池/ });
+    const catId = createdItem
+      .getAttribute("data-testid")!
+      .replace("custom-category-item-", "");
+
+    // Add selected element to the category
+    fireEvent.click(screen.getByTestId(`custom-category-add-selected-${catId}`));
+    expect(screen.getByTestId(`custom-category-item-${catId}`).textContent).toContain("1");
+
+    // Filter S1 by custom category
+    fireEvent.click(screen.getByTestId(`custom-category-item-${catId}`));
+    expect(screen.getByTestId("active-chip-custom-category")).toBeTruthy();
+    expect(document.querySelector('[data-element-id="D1.ROLE.ANIMAL.cat_orange"]')).toBeTruthy();
+    expect(document.querySelector('[data-element-id="D3.MOVE.DOLLY.push_in"]')).toBeNull();
+
+    // Rename custom category
+    fireEvent.click(screen.getByTestId(`custom-category-rename-${catId}`));
+    fireEvent.change(screen.getByTestId(`custom-category-rename-input-${catId}`), {
+      target: { value: "古镇主角组" },
+    });
+    fireEvent.click(screen.getByTestId(`custom-category-rename-save-${catId}`));
+    expect(screen.getByTestId(`custom-category-item-${catId}`).textContent).toContain("古镇主角组");
+
+    // Delete custom category
+    fireEvent.click(screen.getByTestId(`custom-category-delete-${catId}`));
+    expect(screen.queryByTestId(`custom-category-item-${catId}`)).toBeNull();
+    expect(screen.queryByTestId("active-chip-custom-category")).toBeNull();
+  });
+
+  it("packs selected elements in S1 ProjectBibleBar into project.characters and persists across S2/S3", () => {
+    render(
+      <Workbench
+        skipAutoFetch
+        initialSelectedElementIds={["D1.ROLE.ANIMAL.cat_orange"]}
+      />,
+    );
+
+    const bibleBar = screen.getByTestId("project-bible-bar");
+    expect(bibleBar).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("save-character-pack-btn"));
+    expect(screen.getByTestId("project-bible-pack-form")).toBeTruthy();
+
+    fireEvent.change(screen.getByTestId("pack-name-input"), {
+      target: { value: "雪夜灵猫" },
+    });
+    fireEvent.change(screen.getByTestId("pack-age-stage-select"), {
+      target: { value: "teen" },
+    });
+    fireEvent.change(screen.getByTestId("pack-ref-uri-input"), {
+      target: { value: "https://example.com/cat.png" },
+    });
+    fireEvent.click(screen.getByTestId("pack-confirm-btn"));
+
+    // Pill appears in S1 ProjectBibleBar
+    expect(bibleBar.textContent).toContain("雪夜灵猫");
+
+    // Switching to S4 Export reflects the updated character count (default 1 + 1 = 2)
+    fireEvent.click(screen.getByTestId("view-tab-export"));
+    expect(screen.getByTestId("export-view").textContent).toContain("角色 2");
+  });
+
+  it("supports 4-step rail navigation including /export and step-back-btn memory return", () => {
+    render(<Workbench skipAutoFetch />);
+
+    // Step numbers on 4-step rail
+    expect(screen.getByTestId("view-tab-library").textContent).toContain("1 资产");
+    expect(screen.getByTestId("view-tab-studio").textContent).toContain("2 分镜");
+    expect(screen.getByTestId("view-tab-stage3d").textContent).toContain("3 3D");
+    expect(screen.getByTestId("view-tab-export").textContent).toContain("4 导出");
+
+    // Initially no step-back-btn
+    expect(screen.queryByTestId("step-back-btn")).toBeNull();
+
+    // Navigate S1 -> S2 (/studio) and select shot-2
+    fireEvent.click(screen.getByTestId("view-tab-studio"));
+    expect(window.location.pathname).toBe("/studio");
+    expect(screen.getByTestId("step-back-btn")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("shot-node-shot-2"));
+
+    // Navigate S2 -> S4 (/export)
+    fireEvent.click(screen.getByTestId("view-tab-export"));
+    expect(window.location.pathname).toBe("/export");
+    expect(screen.getByTestId("export-view")).toBeTruthy();
+
+    // Return via step-back-btn -> S2 (/studio) with selectedShotId preserved on shot-2
+    fireEvent.click(screen.getByTestId("step-back-btn"));
+    expect(window.location.pathname).toBe("/studio");
+    expect(screen.getByTestId("studio-view")).toBeTruthy();
+    expect(screen.getByTestId("studio-inspector").textContent).toContain("镜 2：橘猫特写");
+
+    // Return again -> S1 (/) and step-back-btn disappears
+    fireEvent.click(screen.getByTestId("step-back-btn"));
+    expect(window.location.pathname).toBe("/");
+    expect(screen.queryByTestId("step-back-btn")).toBeNull();
+  });
+});
+
+describe("@zsx/web Phase 3: S2 continuity, canvasBindings persistence, dialogue & retakes", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("preserves shot->shot continuity edges, derives firstFrameShotHint, and triggers I2V_SHOT_BOUNDARY_EXCEEDED", () => {
+    const baseProject = createDefaultStudioProject();
+    const projectWithWideI2V = {
+      ...baseProject,
+      shots: [
+        {
+          ...baseProject.shots[0]!,
+          id: "shot-1",
+          elements: ["D1.ROLE.ANIMAL.cat_orange", "D3.SHOT.STD.close_up"],
+        },
+        {
+          ...baseProject.shots[1]!,
+          id: "shot-2",
+          targetModel: "runway" as const,
+          elements: ["D1.ROLE.ANIMAL.cat_orange", "D3.SHOT.STD.extreme_long"],
+          specs: {
+            ...baseProject.shots[1]!.specs,
+            input_mode: "i2v" as const,
+          },
+        },
+      ],
+    };
+
+    const registry = createLexiconRegistry(STARTER_LEXICON_BUNDLE);
+    const bindings = resolveShotCompileBindings(
+      projectWithWideI2V.shots[1]!,
+      [],
+      [
+        {
+          id: "edge:shot-1->shot-2:first_frame",
+          source: "shot-1",
+          target: "shot-2",
+          portType: "first_frame",
+          sourceHandle: "source",
+          targetHandle: "first_frame",
+        },
+      ],
+      {
+        shots: projectWithWideI2V.shots,
+        styleBibleIds: ["D3.LIGHT.PRACTICAL.lantern_warm"],
+        registry,
+      },
+    );
+
+    expect(bindings.firstFrameShotHint).toContain("D3.SHOT.STD.close_up");
+    expect(bindings.mergedElementIds).toContain("D3.LIGHT.PRACTICAL.lantern_warm");
+    expect(bindings.references).toHaveLength(1);
+    expect(bindings.references[0]?.role).toBe("first_frame");
+
+    const onProjectChange = vi.fn();
+    render(
+      <TooltipProvider>
+        <StudioView
+          project={projectWithWideI2V}
+          selectedShotId="shot-2"
+          onProjectChange={onProjectChange}
+        />
+      </TooltipProvider>,
+    );
+
+    // Click "Inherit Prev Shot Last Frame" -> creates shot-1 -> shot-2 first_frame edge
+    fireEvent.click(screen.getByTestId("studio-inherit-prev-frame-btn"));
+
+    // Shot -> Shot edge must survive and trigger I2V_SHOT_BOUNDARY_EXCEEDED in Studio
+    expect(screen.getByTestId("studio-linked-assets").textContent).toContain("镜 1");
+    expect(document.querySelector('[data-compiler-blocked="true"]')).toBeTruthy();
+    const lastCall = onProjectChange.mock.calls.at(-1)?.[0] as typeof projectWithWideI2V | undefined;
+    expect(
+      lastCall?.canvasBindings?.edges.some(
+        (e) => e.source === "shot-1" && e.target === "shot-2" && e.portType === "first_frame",
+      ),
+    ).toBe(true);
+  });
+
+  it("persists canvasBindings in Project and filters orphaned frame ports when switching flf2v -> t2v", () => {
+    const baseProject = createDefaultStudioProject();
+    const flfProject = {
+      ...baseProject,
+      shots: [
+        {
+          ...baseProject.shots[0]!,
+          specs: {
+            ...baseProject.shots[0]!.specs,
+            input_mode: "flf2v" as const,
+          },
+        },
+        ...baseProject.shots.slice(1),
+      ],
+    };
+
+    const flfBindings = resolveShotCompileBindings(
+      flfProject.shots[0]!,
+      [
+        {
+          id: "img-first",
+          kind: "image",
+          label: "首帧图",
+          imageUri: "zsx://first.png",
+          position: { x: 48, y: 60 },
+        },
+        {
+          id: "img-last",
+          kind: "image",
+          label: "尾帧图",
+          imageUri: "zsx://last.png",
+          position: { x: 48, y: 240 },
+        },
+      ],
+      [
+        {
+          id: "edge:img-first->shot-1:first_frame",
+          source: "img-first",
+          target: "shot-1",
+          portType: "first_frame",
+        },
+        {
+          id: "edge:img-last->shot-1:last_frame",
+          source: "img-last",
+          target: "shot-1",
+          portType: "last_frame",
+        },
+      ],
+    );
+    expect(flfBindings.references).toHaveLength(2);
+    expect(flfBindings.hasReferenceAssets).toBe(true);
+
+    const t2vShot = {
+      ...flfProject.shots[0]!,
+      specs: { ...flfProject.shots[0]!.specs, input_mode: "t2v" as const },
+    };
+    const t2vBindings = resolveShotCompileBindings(
+      t2vShot,
+      [
+        {
+          id: "img-first",
+          kind: "image",
+          label: "首帧图",
+          imageUri: "zsx://first.png",
+          position: { x: 48, y: 60 },
+        },
+      ],
+      [
+        {
+          id: "edge:img-first->shot-1:first_frame",
+          source: "img-first",
+          target: "shot-1",
+          portType: "first_frame",
+        },
+      ],
+    );
+    expect(t2vBindings.references).toHaveLength(0);
+    expect(t2vBindings.hasReferenceAssets).toBe(false);
+
+    const onProjectChange = vi.fn();
+    render(
+      <TooltipProvider>
+        <StudioView project={flfProject} onProjectChange={onProjectChange} />
+      </TooltipProvider>,
+    );
+
+    // Bind first frame inline -> persists canvasBindings in ProjectSchema-valid shape
+    fireEvent.click(screen.getByTestId("studio-bind-first-frame-btn"));
+    const savedProject = onProjectChange.mock.calls.at(-1)?.[0];
+    expect(savedProject?.canvasBindings?.assets.some((a: { id: string }) => a.id.startsWith("first_frame-"))).toBe(true);
+    expect(() => ProjectSchema.parse(savedProject)).not.toThrow();
+  });
+
+  it("supports dialogue editing triggering LIP_SYNC_SHOT_PROTECTED and retake snapshot save/restore", () => {
+    const baseProject = createDefaultStudioProject();
+    const wideShotProject = {
+      ...baseProject,
+      shots: [
+        {
+          ...baseProject.shots[0]!,
+          elements: ["D1.ROLE.ANIMAL.cat_orange", "D3.SHOT.STD.extreme_long"],
+        },
+        ...baseProject.shots.slice(1),
+      ],
+    };
+
+    function StatefulStudio() {
+      const [proj, setProj] = useState(wideShotProject);
+      return (
+        <TooltipProvider>
+          <StudioView project={proj} onProjectChange={setProj} />
+        </TooltipProvider>
+      );
+    }
+
+    render(<StatefulStudio />);
+
+    // Save initial retake snapshot
+    fireEvent.click(screen.getByTestId("studio-save-retake-btn"));
+    expect(screen.getByTestId("studio-retake-item-0")).toBeTruthy();
+
+    // Add dialogue on extreme_long shot -> triggers LIP_SYNC_SHOT_PROTECTED
+    fireEvent.change(screen.getByTestId("studio-dialogue-speaker-input"), {
+      target: { value: "橘猫" },
+    });
+    fireEvent.change(screen.getByTestId("studio-dialogue-text-input"), {
+      target: { value: "下雪了" },
+    });
+    fireEvent.click(screen.getByTestId("studio-dialogue-add-btn"));
+    expect(screen.getByTestId("studio-dialogue-item-0").textContent).toContain("下雪了");
+    expect(document.querySelector('[data-compiler-blocked="true"]')).toBeTruthy();
+
+    // Remove dialogue to clear lip-sync block, switch to hailuo, then restore retake snapshot -> reverts to kling
+    fireEvent.click(screen.getByTestId("studio-dialogue-remove-0"));
+    expect(document.querySelector('[data-compiler-blocked="true"]')).toBeNull();
+
+    const hailuoBtn = document.querySelector('button[data-model-id="hailuo"]') as HTMLButtonElement;
+    expect(hailuoBtn).toBeTruthy();
+    fireEvent.click(hailuoBtn);
+    expect(screen.getByTestId("studio-retake-item-0").textContent).toContain("kling");
+
+    fireEvent.click(screen.getByTestId("studio-restore-retake-btn-0"));
+    const parsedParams = JSON.parse(screen.getByTestId("compiled-params").textContent ?? "{}") as {
+      model?: string;
+    };
+    expect(parsedParams.model).toBe("kling-4.0");
+  });
+});
+
+describe("@zsx/web Phase 5: S4 /export director overview, fail-closed gate & archive import/export", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("renders /export director shot matrix with timeline order, completeness pills, and per-shot copy", async () => {
+    const registry = createLexiconRegistry(STARTER_LEXICON_BUNDLE);
+    const project = createDefaultStudioProject();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+
+    render(
+      <ExportView
+        locale="zh-CN"
+        project={project}
+        registry={registry}
+        onBackToStudio={vi.fn()}
+        onJumpToShot={vi.fn()}
+        onImportProject={vi.fn()}
+      />,
+    );
+
+    const matrix = screen.getByTestId("export-shot-matrix");
+    expect(matrix).toBeTruthy();
+    expect(screen.getByTestId("export-gate-status").textContent).toContain("门禁放行");
+    expect(screen.queryByTestId("export-fail-closed-banner")).toBeNull();
+
+    const shot1Row = screen.getByTestId("export-shot-row-shot-1");
+    const shot2Row = screen.getByTestId("export-shot-row-shot-2");
+    expect(shot1Row.textContent).toContain("#1");
+    expect(shot1Row.textContent).toContain("0.0s–5.0s");
+    expect(shot1Row.textContent).toContain("D1");
+    expect(shot2Row.textContent).toContain("#2");
+    expect(shot2Row.textContent).toContain("5.0s–11.0s");
+
+    const manifestBtn = screen.getByTestId("export-download-manifest") as HTMLButtonElement;
+    const batchPromptsBtn = screen.getByTestId("export-copy-batch-prompts") as HTMLButtonElement;
+    expect(manifestBtn.disabled).toBe(false);
+    expect(batchPromptsBtn.disabled).toBe(false);
+
+    fireEvent.click(screen.getByTestId("export-shot-copy-prompt-shot-1"));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledTimes(1);
+    });
+    expect(writeText.mock.calls[0]?.[0]).toContain("橘猫");
+    expect(writeText.mock.calls[0]?.[0]).not.toContain("16:9");
+
+    fireEvent.click(batchPromptsBtn);
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledTimes(2);
+    });
+    expect(writeText.mock.calls[1]?.[0]).toContain("[#1 shot-1");
+    expect(writeText.mock.calls[1]?.[0]).toContain("[#2 shot-2");
+  });
+
+  it("enforces fail-closed manifest & batch-prompt lock when a shot is blocked and supports jump-back to studio", () => {
+    const registry = createLexiconRegistry(STARTER_LEXICON_BUNDLE);
+    const baseProject = createDefaultStudioProject();
+    const blockedProject = {
+      ...baseProject,
+      shots: baseProject.shots.map((s, idx) =>
+        idx === 1
+          ? {
+              ...s,
+              elements: [...s.elements, "D3.SHOT.STD.extreme_long"],
+              dialogue: [{ speaker: "橘猫", text: "下雪了" }],
+            }
+          : s,
+      ),
+    };
+
+    const onJumpToShot = vi.fn();
+    render(
+      <ExportView
+        locale="zh-CN"
+        project={blockedProject}
+        registry={registry}
+        onBackToStudio={vi.fn()}
+        onJumpToShot={onJumpToShot}
+        onImportProject={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("export-gate-status").textContent).toContain("门禁锁定");
+    const banner = screen.getByTestId("export-fail-closed-banner");
+    expect(banner).toBeTruthy();
+    expect(banner.textContent).toContain("shot-2");
+
+    const manifestBtn = screen.getByTestId("export-download-manifest") as HTMLButtonElement;
+    const batchPromptsBtn = screen.getByTestId("export-copy-batch-prompts") as HTMLButtonElement;
+    expect(manifestBtn.disabled).toBe(true);
+    expect(batchPromptsBtn.disabled).toBe(true);
+
+    // Markdown / CSV / Archive export remain available
+    expect((screen.getByTestId("export-download-md") as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByTestId("export-download-csv") as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByTestId("export-download-archive") as HTMLButtonElement).disabled).toBe(false);
+
+    fireEvent.click(screen.getByTestId("export-jump-studio-shot-2"));
+    expect(onJumpToShot).toHaveBeenCalledWith("shot-2", "canvas2d");
+
+    fireEvent.click(screen.getByTestId("export-jump-stage3d-shot-2"));
+    expect(onJumpToShot).toHaveBeenCalledWith("shot-2", "stage3d");
+  });
+
+  it("imports a valid .zsx.json project archive in Workbench /export and restores shots & jump-back", async () => {
+    render(<Workbench skipAutoFetch initialView="export" />);
+    expect(screen.getByTestId("export-view")).toBeTruthy();
+
+    const importedProject = ProjectSchema.parse({
+      ...createDefaultStudioProject(),
+      id: "proj-imported-phase5",
+      name: { zh: "导入测试短剧", en: "Imported Test Drama" },
+      shots: [
+        {
+          id: "shot-imported-1",
+          name: { zh: "导入镜 1", en: "Imported Shot 1" },
+          durationSec: 6,
+          elements: [
+            "D1.ROLE.ANIMAL.cat_orange",
+            "D2.ENV.REAL.ancient_town_alley",
+            "D3.MOVE.DOLLY.push_in",
+          ],
+          targetModel: "kling",
+          specs: {
+            input_mode: "t2v",
+            aspect_ratio: "16:9",
+            duration_and_fps: { duration_sec: 6 },
+            rights_and_compliance: { commercial_license_tier: "commercial" },
+          },
+          keyframes: [],
+        },
+      ],
+      timeline: {
+        fps: 24,
+        aspectRatio: "16:9",
+        tracks: [{ index: 0, kind: "video", label: "Video Track" }],
+        clips: [{ shotId: "shot-imported-1", startSec: 0, durationSec: 6, trackIndex: 0 }],
+      },
+    });
+
+    const fileInput = screen.getByTestId("export-import-archive-input") as HTMLInputElement;
+    const archiveFile = new File(
+      [JSON.stringify(importedProject)],
+      "proj-imported-phase5.zsx.json",
+      { type: "application/json" },
+    );
+    Object.defineProperty(archiveFile, "text", {
+      value: () => Promise.resolve(JSON.stringify(importedProject)),
+    });
+    fireEvent.change(fileInput, { target: { files: [archiveFile] } });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("export-shot-row-shot-imported-1")).toBeTruthy();
+    });
+    expect(screen.getByTestId("export-view").textContent).toContain("导入测试短剧");
+
+    // Jump from imported shot row to S2 Studio and confirm studio selects shot-imported-1
+    fireEvent.click(screen.getByTestId("export-shot-jump-studio-shot-imported-1"));
+    expect(screen.getByTestId("studio-view")).toBeTruthy();
+    expect(screen.getByTestId("studio-inspector").textContent).toContain("导入镜 1");
   });
 });

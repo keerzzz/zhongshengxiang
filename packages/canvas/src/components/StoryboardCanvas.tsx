@@ -25,10 +25,13 @@ import {
   applyCanvasEdgeWithCardinality,
   validateCanvasConnection,
   type CanvasPortType,
+  type ShotReadinessStatus,
   type StoryboardNodeData,
   type StoryboardNodeKind,
 } from "../rules.js";
 import {
+  computeSwimlaneAssetPosition,
+  computeSwimlaneShotPosition,
   createStoryboardStore,
   useStoryboardStore,
   type CanvasEdgeRecord,
@@ -48,6 +51,9 @@ export interface StoryboardCanvasProps {
   readonly shots?: readonly Shot[] | undefined;
   readonly sharedAssets?: readonly SharedCanvasAsset[] | undefined;
   readonly edges?: readonly CanvasEdgeRecord[] | undefined;
+  readonly shotPositions?: Readonly<Record<string, CanvasPosition>> | undefined;
+  readonly shotReadinessById?: Readonly<Record<string, ShotReadinessStatus>> | undefined;
+  readonly playingShotId?: string | null | undefined;
   readonly selectedShotId?: string | null | undefined;
   readonly selectedAssetId?: string | null | undefined;
   readonly registry?: LexiconRegistry | undefined;
@@ -62,6 +68,7 @@ export interface StoryboardCanvasProps {
   readonly onShotsChange?: ((shots: Shot[]) => void) | undefined;
   readonly onSharedAssetsChange?: ((assets: SharedCanvasAsset[]) => void) | undefined;
   readonly onEdgesChange?: ((edges: CanvasEdgeRecord[]) => void) | undefined;
+  readonly onShotPositionsChange?: ((positions: Record<string, CanvasPosition>) => void) | undefined;
   readonly onAddElementToShot?: ((shotId: string, elementId: string) => void) | undefined;
   readonly onGuardrailBlocked?: ((issue: CanvasGuardrailAlert) => void) | undefined;
   readonly onCopyShotPrompt?: ((shotId: string) => void) | undefined;
@@ -109,6 +116,9 @@ function StoryboardCanvasInner({
   shots: controlledShots,
   sharedAssets: controlledAssets,
   edges: controlledEdges,
+  shotPositions: controlledShotPositions,
+  shotReadinessById,
+  playingShotId,
   selectedShotId: controlledSelectedShotId,
   selectedAssetId,
   registry,
@@ -123,6 +133,7 @@ function StoryboardCanvasInner({
   onShotsChange,
   onSharedAssetsChange,
   onEdgesChange,
+  onShotPositionsChange,
   onAddElementToShot,
   onGuardrailBlocked,
   onCopyShotPrompt,
@@ -190,7 +201,7 @@ function StoryboardCanvasInner({
   const flowNodes = useMemo<StoryboardFlowNode[]>(() => {
     const assetNodes: StoryboardFlowNode[] = activeAssets.map((asset, index) => {
       const overridePos = assetPositionsRef.current[asset.id];
-      const position = overridePos ?? asset.position ?? { x: 48, y: 60 + index * 180 };
+      const position = overridePos ?? asset.position ?? computeSwimlaneAssetPosition(index);
       const data: StoryboardNodeData = {
         id: asset.id,
         kind: asset.kind,
@@ -210,18 +221,29 @@ function StoryboardCanvasInner({
       };
     });
 
+    let timeCursorSec = 0;
     const shotNodes: StoryboardFlowNode[] = activeShots.map((shot, index) => {
-      const position = storeShotPositions[shot.id] ?? {
-        x: 420 + (index % 2) * 380,
-        y: 60 + Math.floor(index / 2) * 260,
-      };
+      const startSec = Math.round(timeCursorSec * 100) / 100;
+      const durationSec = shot.durationSec ?? shot.specs.duration_and_fps?.duration_sec ?? 5;
+      const endSec = Math.round((startSec + durationSec) * 100) / 100;
+      timeCursorSec = endSec;
+      const position =
+        controlledShotPositions?.[shot.id] ??
+        storeShotPositions[shot.id] ??
+        computeSwimlaneShotPosition(index);
       const connectedPorts = connectedPortsByShot.get(shot.id);
+      const readiness = shotReadinessById?.[shot.id];
       const data: StoryboardNodeData = {
         id: shot.id,
         kind: "shot",
         label: getShotTitle(shot, locale),
         shot,
         elementIds: shot.elements,
+        sequenceIndex: index + 1,
+        startSec,
+        endSec,
+        isPlaying: playingShotId === shot.id,
+        ...(readiness !== undefined ? { readiness } : {}),
         ...(connectedPorts !== undefined ? { connectedPorts } : {}),
         ...(shot.recipeId !== undefined ? { recipeId: shot.recipeId } : {}),
       };
@@ -237,7 +259,18 @@ function StoryboardCanvasInner({
     });
 
     return [...assetNodes, ...shotNodes];
-  }, [activeAssets, activeShots, activeSelectedShotId, locale, selectedAssetId, storeShotPositions]);
+  }, [
+    activeAssets,
+    activeShots,
+    activeSelectedShotId,
+    connectedPortsByShot,
+    controlledShotPositions,
+    locale,
+    playingShotId,
+    selectedAssetId,
+    shotReadinessById,
+    storeShotPositions,
+  ]);
 
   const flowEdges = useMemo<Edge[]>(() => {
     return activeEdges.map((edge) => {
@@ -443,6 +476,12 @@ function StoryboardCanvasInner({
           const kind = nodeKindMap.get(change.id);
           if (kind === "shot") {
             activeStore.getState().setShotPosition(change.id, change.position);
+            if (onShotPositionsChange) {
+              onShotPositionsChange({
+                ...(controlledShotPositions ?? activeStore.getState().shotPositions),
+                [change.id]: change.position,
+              });
+            }
           } else if (kind) {
             assetPositionsRef.current[change.id] = change.position;
             if (controlledAssets === undefined) {
@@ -457,7 +496,15 @@ function StoryboardCanvasInner({
         }
       }
     },
-    [activeAssets, activeStore, controlledAssets, nodeKindMap, onSharedAssetsChange],
+    [
+      activeAssets,
+      activeStore,
+      controlledAssets,
+      controlledShotPositions,
+      nodeKindMap,
+      onSharedAssetsChange,
+      onShotPositionsChange,
+    ],
   );
 
   const handleEdgesChange = useCallback(
@@ -509,12 +556,15 @@ function StoryboardCanvasInner({
       targetModel: "kling",
       keyframes: [],
     };
-    const pos: CanvasPosition = {
-      x: 420 + (index % 2) * 380,
-      y: 60 + Math.floor(index / 2) * 260,
-    };
+    const pos: CanvasPosition = computeSwimlaneShotPosition(index);
 
     activeStore.getState().setShotPosition(newId, pos);
+    if (onShotPositionsChange) {
+      onShotPositionsChange({
+        ...(controlledShotPositions ?? activeStore.getState().shotPositions),
+        [newId]: pos,
+      });
+    }
     if (controlledShots === undefined) {
       activeStore.getState().addShot(newShot, pos);
       onShotsChange?.(activeStore.getState().shots);
@@ -527,9 +577,11 @@ function StoryboardCanvasInner({
   }, [
     activeShots,
     activeStore,
+    controlledShotPositions,
     controlledShots,
     onSelectAsset,
     onSelectShot,
+    onShotPositionsChange,
     onShotsChange,
     readOnly,
   ]);
@@ -573,16 +625,14 @@ function StoryboardCanvasInner({
     }
     const nextPositions: Record<string, CanvasPosition> = {};
     activeShots.forEach((shot, index) => {
-      const pos = {
-        x: 420 + (index % 2) * 380,
-        y: 60 + Math.floor(index / 2) * 260,
-      };
+      const pos = computeSwimlaneShotPosition(index);
       nextPositions[shot.id] = pos;
       activeStore.getState().setShotPosition(shot.id, pos);
     });
+    onShotPositionsChange?.(nextPositions);
 
     const nextAssets = activeAssets.map((asset, index) => {
-      const pos = { x: 48, y: 60 + index * 180 };
+      const pos = computeSwimlaneAssetPosition(index);
       assetPositionsRef.current[asset.id] = pos;
       return { ...asset, position: pos };
     });
@@ -594,7 +644,15 @@ function StoryboardCanvasInner({
     } else {
       onSharedAssetsChange?.(nextAssets);
     }
-  }, [activeAssets, activeShots, activeStore, controlledAssets, onSharedAssetsChange, readOnly]);
+  }, [
+    activeAssets,
+    activeShots,
+    activeStore,
+    controlledAssets,
+    onSharedAssetsChange,
+    onShotPositionsChange,
+    readOnly,
+  ]);
 
   const nodeContextValue = useMemo(
     () => ({

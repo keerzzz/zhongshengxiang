@@ -41,6 +41,7 @@ export interface LibraryFilterHeaderProps {
   readonly supportFilter: SupportLevel | "ALL";
   readonly targetModality?: "video" | "image" | undefined;
   readonly imageApplicableOnly?: boolean | undefined;
+  readonly activeCustomCategory?: { readonly id: string; readonly name: string } | null | undefined;
   readonly searchText: string;
   readonly density: LibraryViewDensity;
   readonly specs: Spec;
@@ -59,6 +60,7 @@ export interface LibraryFilterHeaderProps {
   readonly onTierFilterChange: (tier: Tier | "ALL") => void;
   readonly onSupportFilterChange: (support: SupportLevel | "ALL") => void;
   readonly onImageApplicableOnlyChange?: ((next: boolean) => void) | undefined;
+  readonly onClearCustomCategory?: (() => void) | undefined;
   readonly onDensityChange: (density: LibraryViewDensity) => void;
   readonly onClearDirectory: () => void;
   readonly onClearAllFilters: () => void;
@@ -88,6 +90,7 @@ export function LibraryFilterHeader({
   supportFilter,
   targetModality = "video",
   imageApplicableOnly = false,
+  activeCustomCategory = null,
   searchText,
   density,
   specs,
@@ -106,6 +109,7 @@ export function LibraryFilterHeader({
   onTierFilterChange,
   onSupportFilterChange,
   onImageApplicableOnlyChange,
+  onClearCustomCategory,
   onDensityChange,
   onClearDirectory,
   onClearAllFilters,
@@ -176,7 +180,8 @@ export function LibraryFilterHeader({
     tierFilter !== "ALL" ||
     supportFilter !== "ALL" ||
     hasSearch ||
-    isImageApplicableActive;
+    isImageApplicableActive ||
+    Boolean(activeCustomCategory);
 
   const l3TotalCount = l3Options.reduce((sum, opt) => sum + opt.count, 0);
   const totalSupportCount =
@@ -665,6 +670,26 @@ export function LibraryFilterHeader({
                   type="button"
                   onClick={() => onImageApplicableOnlyChange(false)}
                   aria-label={t("activeChipRemoveAria", { label: t("filterImageApplicable") })}
+                  className="rounded-sm p-0.5 hover:bg-[var(--zsx-bg-muted)]"
+                >
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </Badge>
+            )}
+
+            {activeCustomCategory && onClearCustomCategory && (
+              <Badge
+                variant="accent"
+                data-testid="active-chip-custom-category"
+                className="gap-1 py-0.5 pr-1 text-[11px]"
+              >
+                <span className="max-w-44 truncate">
+                  {t("activeChipCustomCategory", { name: activeCustomCategory.name })}
+                </span>
+                <button
+                  type="button"
+                  onClick={onClearCustomCategory}
+                  aria-label={t("activeChipRemoveAria", { label: activeCustomCategory.name })}
                   className="rounded-sm p-0.5 hover:bg-[var(--zsx-bg-muted)]"
                 >
                   <X className="h-3 w-3" aria-hidden="true" />

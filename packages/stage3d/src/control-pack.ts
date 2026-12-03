@@ -43,6 +43,22 @@ const NEAR_CLIP_METERS = 0.05;
 const DEPTH_NEAR_METERS = 0.5;
 const DEPTH_FAR_METERS = 10.0;
 
+/**
+ * Parses an aspect ratio string like `"16:9"`, `"21:9"`, or `"3:4"` into a numeric width/height ratio.
+ * Falls back to `16 / 9` when missing or invalid.
+ */
+export function parseAspectRatio(aspectRatio?: string): number {
+  if (!aspectRatio) return 16 / 9;
+  const match = /^(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)$/.exec(aspectRatio.trim());
+  if (!match?.[1] || !match?.[2]) return 16 / 9;
+  const w = Number(match[1]);
+  const h = Number(match[2]);
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) {
+    return 16 / 9;
+  }
+  return w / h;
+}
+
 // RGB color tuples (never literal hex codes) for OpenPose joints/limbs and stage rendering
 const OPENPOSE_LIMB_RGB: readonly (readonly [number, number, number])[] = [
   [255, 85, 0], // RShoulder

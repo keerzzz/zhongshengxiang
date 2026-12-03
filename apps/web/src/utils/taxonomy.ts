@@ -63,121 +63,91 @@ interface L1Definition extends TaxonomyLabel {
 }
 
 const L1_DEFS: Record<string, L1Definition> = {
-  "D1.ROLE": { key: "D1.ROLE", dimension: "D1", labelZh: "角色", labelEn: "Characters" },
-  "D1.LOOK": { key: "D1.LOOK", dimension: "D1", labelZh: "造型", labelEn: "Styling & Props" },
+  "D1.ROLE": {
+    key: "D1.ROLE",
+    dimension: "D1",
+    labelZh: "人物与造型",
+    labelEn: "Characters & Look",
+  },
   "D1.ACT": {
     key: "D1.ACT",
     dimension: "D1",
-    labelZh: "动作表演",
-    labelEn: "Actions & Performance",
+    labelZh: "动作与表演",
+    labelEn: "Action & Acting",
   },
-  "D2.SCENE": { key: "D2.SCENE", dimension: "D2", labelZh: "场景空间", labelEn: "Environments" },
-  "D2.FX": { key: "D2.FX", dimension: "D2", labelZh: "物理特效", labelEn: "Physics & FX" },
-  "D2.TIME": { key: "D2.TIME", dimension: "D2", labelZh: "时间天气", labelEn: "Time & Weather" },
-  "D2.ERA": { key: "D2.ERA", dimension: "D2", labelZh: "时代背景", labelEn: "Eras & History" },
-  D3_STYLE: { key: "D3_STYLE", dimension: "D3", labelZh: "美术与题材", labelEn: "Art & Genre" },
-  D3_LIGHT_COLOR: {
-    key: "D3_LIGHT_COLOR",
+  "D2.SCENE": {
+    key: "D2.SCENE",
+    dimension: "D2",
+    labelZh: "场景与时空",
+    labelEn: "World & Atmosphere",
+  },
+  D3_STYLE: {
+    key: "D3_STYLE",
     dimension: "D3",
-    labelZh: "光影与色彩",
-    labelEn: "Lighting & Color",
+    labelZh: "美术与光影",
+    labelEn: "Art & Lighting",
   },
   D3_CAMERA: {
     key: "D3_CAMERA",
     dimension: "D3",
-    labelZh: "摄影与运镜",
-    labelEn: "Camera & Lenses",
+    labelZh: "镜头与视听",
+    labelEn: "Camera & Edit",
   },
-  D3_TIME_EDIT: {
-    key: "D3_TIME_EDIT",
-    dimension: "D3",
-    labelZh: "剪辑与变速",
-    labelEn: "Editing & Speed",
-  },
-  D3_QUALITY_MAT: {
-    key: "D3_QUALITY_MAT",
-    dimension: "D3",
-    labelZh: "画质与材质",
-    labelEn: "Quality & Material",
-  },
-  SND_MUSIC: { key: "SND_MUSIC", dimension: "SND", labelZh: "背景音乐", labelEn: "Music & Mood" },
-  SND_SFX_AMB: {
-    key: "SND_SFX_AMB",
+  SND_SOUND: {
+    key: "SND_SOUND",
     dimension: "SND",
-    labelZh: "环境音与音效",
-    labelEn: "SFX & Ambience",
-  },
-  SND_VOICE: {
-    key: "SND_VOICE",
-    dimension: "SND",
-    labelZh: "人声与对白",
-    labelEn: "Voice & Dialogue",
-  },
-  SND_ASMR_MIX: {
-    key: "SND_ASMR_MIX",
-    dimension: "SND",
-    labelZh: "ASMR 与混音",
-    labelEn: "ASMR & Mix",
+    labelZh: "声音与对白",
+    labelEn: "Sound & Voice",
   },
 };
 
 const L1_ORDERED_KEYS: readonly string[] = [
   "D1.ROLE",
-  "D1.LOOK",
   "D1.ACT",
   "D2.SCENE",
-  "D2.FX",
-  "D2.TIME",
-  "D2.ERA",
   "D3_STYLE",
-  "D3_LIGHT_COLOR",
   "D3_CAMERA",
-  "D3_TIME_EDIT",
-  "D3_QUALITY_MAT",
-  "SND_MUSIC",
-  "SND_SFX_AMB",
-  "SND_VOICE",
-  "SND_ASMR_MIX",
+  "SND_SOUND",
 ];
 
 const PREFIX_TO_L1_KEY: Record<string, string> = {
   "D1.ROLE": "D1.ROLE",
-  "D1.LOOK": "D1.LOOK",
+  "D1.LOOK": "D1.ROLE",
   "D1.ACT": "D1.ACT",
   "D2.SCENE": "D2.SCENE",
-  "D2.FX": "D2.FX",
-  "D2.TIME": "D2.TIME",
-  "D2.ERA": "D2.ERA",
+  "D2.FX": "D2.SCENE",
+  "D2.TIME": "D2.SCENE",
+  "D2.ERA": "D2.SCENE",
   "D3.ART": "D3_STYLE",
   "D3.GENRE": "D3_STYLE",
   "D3.STYLE": "D3_STYLE",
-  "D3.LIGHT": "D3_LIGHT_COLOR",
-  "D3.COLOR": "D3_LIGHT_COLOR",
+  "D3.LIGHT": "D3_STYLE",
+  "D3.COLOR": "D3_STYLE",
+  "D3.MAT": "D3_STYLE",
+  "D3.LOOK": "D3_STYLE",
   "D3.MOVE": "D3_CAMERA",
   "D3.SHOT": "D3_CAMERA",
   "D3.ANGLE": "D3_CAMERA",
   "D3.LENS": "D3_CAMERA",
   "D3.COMP": "D3_CAMERA",
   "D3.CAM": "D3_CAMERA",
-  "D3.EDIT": "D3_TIME_EDIT",
-  "D3.SPEED": "D3_TIME_EDIT",
-  "D3.LOOK": "D3_QUALITY_MAT",
-  "D3.MAT": "D3_QUALITY_MAT",
-  "SND.MUSIC": "SND_MUSIC",
-  "SND.MOOD": "SND_MUSIC",
-  "SND.SFX": "SND_SFX_AMB",
-  "SND.AMB": "SND_SFX_AMB",
-  "SND.VOICE": "SND_VOICE",
-  "SND.SYNTAX": "SND_VOICE",
-  "SND.ASMR": "SND_ASMR_MIX",
-  "SND.MIX": "SND_ASMR_MIX",
+  "D3.EDIT": "D3_CAMERA",
+  "D3.SPEED": "D3_CAMERA",
+  "SND.MUSIC": "SND_SOUND",
+  "SND.MOOD": "SND_SOUND",
+  "SND.SFX": "SND_SOUND",
+  "SND.AMB": "SND_SOUND",
+  "SND.VOICE": "SND_SOUND",
+  "SND.SYNTAX": "SND_SOUND",
+  "SND.ASMR": "SND_SOUND",
+  "SND.MIX": "SND_SOUND",
 };
 
 const DIMENSION_FALLBACK_L1: Record<ElementDimension, string> = {
   D1: "D1.ROLE",
   D2: "D2.SCENE",
   D3: "D3_CAMERA",
-  SND: "SND_SFX_AMB",
+  SND: "SND_SOUND",
 };
 
 /**
@@ -700,12 +670,33 @@ export function getElementTaxonomy(el: Element): ElementTaxonomyInfo {
   };
 }
 
+const NARRATIVE_RECIPE_IDS = new Set<string>([
+  "RCP.establishing_wide",
+  "RCP.two_shot_dialogue",
+  "RCP.character_reveal_push",
+  "RCP.flashback_transition",
+]);
+
 /**
  * Extracts normalized theme group metadata for a recipe from `recipe.path`.
  */
 export function getRecipeGroupInfo(recipe: Recipe): TaxonomyLabel {
+  if (NARRATIVE_RECIPE_IDS.has(recipe.id)) {
+    return {
+      key: "narrative",
+      labelZh: "剧情叙事",
+      labelEn: "Narrative Drama",
+    };
+  }
   const raw = recipe.path[1] ?? recipe.path[0] ?? "其他配方";
   const stripped = raw.replace(/^\d+\s*/, "").trim() || raw;
+  if (stripped === "短剧叙事配方") {
+    return {
+      key: "narrative",
+      labelZh: "剧情叙事",
+      labelEn: "Narrative Drama",
+    };
+  }
   const mappedEn = RECIPE_GROUP_EN_MAP[stripped];
   const labelEn =
     mappedEn ?? (isPureAscii(stripped) ? stripped : humanizeIdSegment(recipe.id.split(".")[1] ?? "Recipes"));

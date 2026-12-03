@@ -67,6 +67,15 @@
               "other"
             ]
           },
+          "angle": {
+            "type": "string",
+            "enum": [
+              "front",
+              "side",
+              "back",
+              "three_quarter"
+            ]
+          },
           "license_verified": {
             "type": "boolean"
           },
@@ -123,6 +132,10 @@
     "voiceProfileId": {
       "type": "string",
       "minLength": 1
+    },
+    "defaultVoiceId": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]*(?:\\.[A-Za-z0-9_]+)+$"
     },
     "specs": {
       "type": "object",

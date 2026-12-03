@@ -9,5 +9,14 @@ export {
   type WebGLContextHandlers,
 } from "./dispose.js";
 
-export { Stage3DScene, type Stage3DSceneProps } from "./components/Stage3DScene.js";
-export { Stage3DViewport, type Stage3DViewportProps } from "./components/Stage3DViewport.js";
+export {
+  Stage3DScene,
+  type Stage3DCameraMode,
+  type Stage3DSceneProps,
+  type Stage3DTransformMode,
+} from "./components/Stage3DScene.js";
+export {
+  Stage3DViewport,
+  type PreviousShotEndState,
+  type Stage3DViewportProps,
+} from "./components/Stage3DViewport.js";

@@ -6,6 +6,9 @@ import {
   AssetSchema,
   BilingualTextSchema,
   CanonicalPromptSchema,
+  CanvasAssetSpecSchema,
+  CanvasBindingsSchema,
+  CanvasEdgeSpecSchema,
   CharacterPackSchema,
   ConflictRulesSchema,
   DimensionKindSchema,
@@ -15,26 +18,37 @@ import {
   ModelProfileSchema,
   ProjectSchema,
   RecipeSchema,
+  ReferenceAssetSchema,
   SafetySchema,
   SemanticIdSchema,
   SemverSchema,
+  ShotControlPackRefSchema,
+  ShotRetakeSnapshotSchema,
   ShotSchema,
   SpecItemSchema,
   SpecMetadataSchema,
   SpecSchema,
+  StageBlockingActorSchema,
   SupportLevelSchema,
   TierSchema,
   validateLayerIsolation,
   type CanonicalPrompt,
+  type CanvasAssetSpec,
+  type CanvasBindings,
+  type CanvasEdgeSpec,
   type CharacterPack,
   type Element,
   type ModelProfile,
   type Project,
   type Recipe,
+  type ReferenceAsset,
   type Shot,
+  type ShotControlPackRef,
+  type ShotRetakeSnapshot,
   type Spec,
   type SpecItem,
   type SpecMetadata,
+  type StageBlockingActor,
 } from "./index.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -612,5 +626,234 @@ describe("@zsx/spec exported JSON Schema artifacts", () => {
         0,
       );
     }
+  });
+});
+
+describe("@zsx/spec RFC-0001 closed-loop project schema extensions", () => {
+  it("validates ReferenceAssetSchema.angle and CharacterPackSchema.defaultVoiceId", () => {
+    const refWithAngle: ReferenceAsset = {
+      id: "REF.cat_back",
+      kind: "image",
+      uri: "assets/cat_back.png",
+      angle: "back",
+      license_verified: true,
+    };
+    expect(ReferenceAssetSchema.parse(refWithAngle)).toEqual(refWithAngle);
+    expect(
+      ReferenceAssetSchema.safeParse({
+        ...refWithAngle,
+        angle: "top_down",
+      }).success,
+    ).toBe(false);
+
+    const charWithVoice: CharacterPack = {
+      id: "CHR.orange_cat_02",
+      name: { zh: "雪夜橘猫", en: "Snow Orange Cat" },
+      elements: ["D1.ROLE.ANIMAL.PET_CAT.orange_tabby"],
+      refs: [refWithAngle],
+      defaultVoiceId: "SND.VOICE.warm_narrator",
+    };
+    expect(CharacterPackSchema.parse(charWithVoice)).toEqual(charWithVoice);
+    expect(
+      CharacterPackSchema.safeParse({
+        ...charWithVoice,
+        defaultVoiceId: "SPC.AUDIO.stereo",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("validates StageBlockingActorSchema, ShotControlPackRefSchema, and ShotRetakeSnapshotSchema", () => {
+    const actor: StageBlockingActor = {
+      actorId: "ACT.01",
+      characterPackId: "CHR.orange_cat_02",
+      position: [1.2, 0, -0.5],
+      rotationYDeg: 45,
+      poseId: "walk",
+      vrmUrl: "assets/cat_vrm.vrm",
+    };
+    expect(StageBlockingActorSchema.parse(actor)).toEqual(actor);
+    expect(StageBlockingActorSchema.safeParse({ ...actor, actorId: " " }).success).toBe(false);
+    expect(StageBlockingActorSchema.safeParse({ ...actor, position: [1, 2] }).success).toBe(false);
+
+    const controlPack: ShotControlPackRef = {
+      firstFrameUri: "data:image/png;base64,abc",
+      lastFrameUri: "assets/last.png",
+      openPoseUri: "assets/pose.png",
+      depthMapUri: "assets/depth.png",
+      width: 1920,
+      height: 1080,
+      aspectRatio: "16:9",
+    };
+    expect(ShotControlPackRefSchema.parse(controlPack)).toEqual(controlPack);
+    expect(ShotControlPackRefSchema.safeParse({ ...controlPack, width: 0 }).success).toBe(false);
+    expect(ShotControlPackRefSchema.safeParse({ ...controlPack, height: 1080.5 }).success).toBe(
+      false,
+    );
+    expect(ShotControlPackRefSchema.safeParse({ ...controlPack, aspectRatio: " " }).success).toBe(
+      false,
+    );
+
+    const retake: ShotRetakeSnapshot = {
+      id: "RET.001",
+      label: "Take 1 - Kling",
+      createdAt: "2026-12-03T04:00:00Z",
+      elements: ["D1.ROLE.ANIMAL.PET_CAT.orange_tabby", "D3.MOVE.DOLLY.push_in"],
+      targetModel: "kling",
+      specs: validSpecMetadata,
+      compiledPromptPreview: "camera slowly pushes in toward the orange tabby cat",
+    };
+    expect(ShotRetakeSnapshotSchema.parse(retake)).toEqual(retake);
+    expect(
+      ShotRetakeSnapshotSchema.safeParse({
+        ...retake,
+        elements: ["SPC.RATIO.16_9"],
+      }).success,
+    ).toBe(false);
+    expect(
+      ShotRetakeSnapshotSchema.safeParse({
+        ...retake,
+        specs: { ...validSpecMetadata, layer: "spec", prompt_injection_allowed: true },
+      }).success,
+    ).toBe(false);
+
+    const shotWithExtensions: Shot = {
+      id: "SHOT.closed_loop_01",
+      elements: ["D1.ROLE.ANIMAL.PET_CAT.orange_tabby"],
+      specs: validSpecMetadata,
+      durationSec: 5,
+      keyframes: [{ timeSec: 0 }],
+      stageBlocking: [actor],
+      controlPack,
+      retakes: [retake],
+    };
+    expect(ShotSchema.parse(shotWithExtensions)).toEqual(shotWithExtensions);
+  });
+
+  it("validates CanvasAssetSpecSchema, CanvasEdgeSpecSchema, and ProjectSchema extensions", () => {
+    const asset: CanvasAssetSpec = {
+      id: "CNV.ASSET.01",
+      kind: "recipe",
+      label: "Squish Recipe",
+      elementIds: ["D3.SHOT.close_up"],
+      recipeId: "RCP.squish_it",
+      imageUri: "assets/ref.png",
+      promptText: "soft elastic deformation",
+      characterPackId: "CHR.orange_cat_02",
+      sceneSpecId: "SCN.old_town",
+    };
+    expect(CanvasAssetSpecSchema.parse(asset)).toEqual(asset);
+    expect(CanvasAssetSpecSchema.safeParse({ ...asset, kind: "video" }).success).toBe(false);
+    expect(
+      CanvasAssetSpecSchema.safeParse({ ...asset, elementIds: ["SPC.RATIO.16_9"] }).success,
+    ).toBe(false);
+    expect(
+      CanvasAssetSpecSchema.safeParse({ ...asset, recipeId: "D1.ROLE.cat" }).success,
+    ).toBe(false);
+
+    const edge: CanvasEdgeSpec = {
+      id: "CNV.EDGE.01",
+      source: "CNV.ASSET.01",
+      target: "SHOT.closed_loop_01",
+      portType: "canonical_prompt",
+    };
+    expect(CanvasEdgeSpecSchema.parse(edge)).toEqual(edge);
+    expect(
+      CanvasEdgeSpecSchema.safeParse({ ...edge, portType: "invalid_port" }).success,
+    ).toBe(false);
+
+    const bindings: CanvasBindings = {
+      assets: [asset],
+      edges: [edge],
+    };
+    expect(CanvasBindingsSchema.parse(bindings)).toEqual(bindings);
+
+    const projectWithExtensions: Project = {
+      id: "PRJ.closed_loop",
+      name: "Closed Loop Project",
+      version: "0.1.0",
+      characters: [
+        {
+          id: "CHR.orange_cat_02",
+          name: { zh: "橘猫", en: "Orange Cat" },
+          elements: ["D1.ROLE.ANIMAL.PET_CAT.orange_tabby"],
+          refs: [],
+          defaultVoiceId: "SND.VOICE.warm_narrator",
+        },
+      ],
+      scenes: [
+        {
+          id: "SCN.old_town",
+          name: "古镇",
+          elements: ["D2.SCENE.ARCH.ancient_town"],
+        },
+      ],
+      shots: [
+        {
+          id: "SHOT.closed_loop_01",
+          elements: ["D1.ROLE.ANIMAL.PET_CAT.orange_tabby"],
+          specs: validSpecMetadata,
+          durationSec: 5,
+          keyframes: [{ timeSec: 0 }],
+        },
+      ],
+      timeline: {
+        clips: [{ shotId: "SHOT.closed_loop_01", startSec: 0, durationSec: 5 }],
+      },
+      styleBibleIds: ["D3.STYLE.ink_wash", "D3.LIGHT.moonlight"],
+      canvasBindings: bindings,
+    };
+
+    expect(ProjectSchema.parse(projectWithExtensions)).toEqual(projectWithExtensions);
+    expect(
+      ProjectSchema.safeParse({
+        ...projectWithExtensions,
+        styleBibleIds: ["SPC.RATIO.16_9"],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("maintains backward compatibility with legacy Project JSON lacking RFC-0001 fields", () => {
+    const legacyProjectJson = {
+      id: "PRJ.legacy_01",
+      name: "Legacy Project",
+      version: "0.1.0",
+      characters: [
+        {
+          id: "CHR.legacy",
+          name: { zh: "旧角色", en: "Legacy Char" },
+          elements: ["D1.ROLE.ANIMAL.PET_CAT.orange_tabby"],
+          refs: [
+            {
+              id: "REF.legacy",
+              kind: "image",
+              uri: "assets/legacy.png",
+              role: "front",
+            },
+          ],
+        },
+      ],
+      scenes: [],
+      shots: [
+        {
+          id: "SHOT.legacy",
+          elements: ["D1.ROLE.ANIMAL.PET_CAT.orange_tabby"],
+          specs: validSpecMetadata,
+          durationSec: 4,
+          keyframes: [{ timeSec: 0 }],
+        },
+      ],
+      timeline: {
+        clips: [{ shotId: "SHOT.legacy", startSec: 0, durationSec: 4 }],
+      },
+    };
+
+    const parsed = ProjectSchema.parse(legacyProjectJson);
+    expect(parsed.styleBibleIds).toBeUndefined();
+    expect(parsed.canvasBindings).toBeUndefined();
+    expect(parsed.characters[0]?.defaultVoiceId).toBeUndefined();
+    expect(parsed.characters[0]?.refs[0]?.angle).toBeUndefined();
+    expect(parsed.shots[0]?.stageBlocking).toBeUndefined();
+    expect(parsed.shots[0]?.controlPack).toBeUndefined();
+    expect(parsed.shots[0]?.retakes).toBeUndefined();
   });
 });

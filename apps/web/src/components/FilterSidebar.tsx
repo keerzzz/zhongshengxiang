@@ -1,16 +1,19 @@
 import {
   Badge,
+  Button,
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
+  Input,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@zsx/ui";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, FolderPlus, Pencil, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Locale } from "../i18n.js";
+import type { CustomCategory } from "../utils/custom-categories.js";
 import type {
   LibraryScope,
   RecipeGroupNode,
@@ -26,10 +29,18 @@ export interface FilterSidebarProps {
   readonly dimensionCounts: Record<LibraryScope, number>;
   readonly l1Tree: readonly TaxonomyL1Node[];
   readonly recipeGroups: readonly RecipeGroupNode[];
+  readonly customCategories?: readonly CustomCategory[] | undefined;
+  readonly activeCustomCategoryId?: string | null | undefined;
+  readonly selectedElementIds?: readonly string[] | undefined;
   readonly onSelectScope: (scope: LibraryScope) => void;
   readonly onSelectL1: (l1Key: string) => void;
   readonly onSelectL2: (l1Key: string, l2Key: string) => void;
   readonly onSelectRecipeGroup: (groupKey: string | null) => void;
+  readonly onSelectCustomCategory?: ((id: string | null) => void) | undefined;
+  readonly onCreateCustomCategory?: ((name: string) => void) | undefined;
+  readonly onRenameCustomCategory?: ((id: string, nextName: string) => void) | undefined;
+  readonly onDeleteCustomCategory?: ((id: string) => void) | undefined;
+  readonly onAddSelectedToCustomCategory?: ((categoryId: string) => void) | undefined;
 }
 
 const SCOPE_DIM_ACCENT: Record<LibraryScope, string | undefined> = {
@@ -53,13 +64,25 @@ export function FilterSidebar({
   dimensionCounts,
   l1Tree,
   recipeGroups,
+  customCategories = [],
+  activeCustomCategoryId = null,
+  selectedElementIds = [],
   onSelectScope,
   onSelectL1,
   onSelectL2,
   onSelectRecipeGroup,
+  onSelectCustomCategory,
+  onCreateCustomCategory,
+  onRenameCustomCategory,
+  onDeleteCustomCategory,
+  onAddSelectedToCustomCategory,
 }: FilterSidebarProps) {
   const { t } = useTranslation();
   const [expandedL1, setExpandedL1] = useState<Record<string, boolean>>({});
+  const [creatingCategory, setCreatingCategory] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState("");
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
 
   useEffect(() => {
     if (l1Key) {
@@ -270,6 +293,191 @@ export function FilterSidebar({
                 </Collapsible>
               );
             })}
+          </section>
+        )}
+
+        {/* Custom Categories CRUD Section */}
+        {onSelectCustomCategory && (
+          <section
+            data-testid="custom-categories-section"
+            aria-label={t("customCategoriesTitle")}
+            className="flex flex-col gap-1.5 border-t border-[var(--zsx-border-subtle)] pt-2.5"
+          >
+            <div className="flex items-center justify-between gap-1">
+              <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[var(--zsx-text-secondary)]">
+                {t("customCategoriesTitle")}
+              </h2>
+              {onCreateCustomCategory && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  data-testid="custom-category-create-btn"
+                  aria-label={t("customCategoryCreateAria")}
+                  title={t("customCategoryCreateAria")}
+                  onClick={() => {
+                    setCreatingCategory((v) => !v);
+                    setNewCategoryName("");
+                  }}
+                  className="h-5 w-5"
+                >
+                  <FolderPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                </Button>
+              )}
+            </div>
+
+            {creatingCategory && onCreateCustomCategory && (
+              <div className="flex items-center gap-1">
+                <Input
+                  data-testid="custom-category-new-input"
+                  value={newCategoryName}
+                  onChange={(e) => setNewCategoryName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && newCategoryName.trim()) {
+                      onCreateCustomCategory(newCategoryName.trim());
+                      setNewCategoryName("");
+                      setCreatingCategory(false);
+                    }
+                  }}
+                  placeholder={t("customCategoryNamePlaceholder")}
+                  className="h-6 flex-1 px-2 text-xs"
+                />
+                <Button
+                  variant="default"
+                  size="icon"
+                  data-testid="custom-category-confirm-create-btn"
+                  aria-label={t("customCategoryConfirmCreate")}
+                  disabled={!newCategoryName.trim()}
+                  onClick={() => {
+                    if (newCategoryName.trim()) {
+                      onCreateCustomCategory(newCategoryName.trim());
+                      setNewCategoryName("");
+                      setCreatingCategory(false);
+                    }
+                  }}
+                  className="h-6 w-6 shrink-0"
+                >
+                  <Check className="h-3 w-3" aria-hidden="true" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label={t("closeLabel")}
+                  onClick={() => setCreatingCategory(false)}
+                  className="h-6 w-6 shrink-0"
+                >
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </Button>
+              </div>
+            )}
+
+            {customCategories.length === 0 ? (
+              <p className="text-[11px] text-[var(--zsx-text-muted)]">
+                {t("customCategoryEmpty")}
+              </p>
+            ) : (
+              <div className="flex flex-col gap-1">
+                {customCategories.map((cat) => {
+                  const isActive = activeCustomCategoryId === cat.id;
+                  const isRenaming = renamingId === cat.id;
+                  return (
+                    <div key={cat.id} className="flex items-center gap-1">
+                      {isRenaming && onRenameCustomCategory ? (
+                        <div className="flex flex-1 items-center gap-1">
+                          <Input
+                            data-testid={`custom-category-rename-input-${cat.id}`}
+                            value={renameDraft}
+                            onChange={(e) => setRenameDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" && renameDraft.trim()) {
+                                onRenameCustomCategory(cat.id, renameDraft.trim());
+                                setRenamingId(null);
+                              }
+                            }}
+                            className="h-6 flex-1 px-2 text-xs"
+                          />
+                          <Button
+                            variant="default"
+                            size="icon"
+                            data-testid={`custom-category-rename-save-${cat.id}`}
+                            aria-label={t("customCategorySaveRename")}
+                            onClick={() => {
+                              if (renameDraft.trim()) {
+                                onRenameCustomCategory(cat.id, renameDraft.trim());
+                              }
+                              setRenamingId(null);
+                            }}
+                            className="h-6 w-6 shrink-0"
+                          >
+                            <Check className="h-3 w-3" aria-hidden="true" />
+                          </Button>
+                        </div>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            data-testid={`custom-category-item-${cat.id}`}
+                            aria-pressed={isActive}
+                            onClick={() => onSelectCustomCategory(isActive ? null : cat.id)}
+                            className={`flex min-w-0 flex-1 items-center justify-between gap-1.5 rounded-md px-2 py-1 text-left text-xs transition-colors ${
+                              isActive
+                                ? "bg-[var(--zsx-accent-soft)] font-semibold text-[var(--zsx-text-primary)]"
+                                : "text-[var(--zsx-text-secondary)] hover:bg-[var(--zsx-bg-muted)] hover:text-[var(--zsx-text-primary)]"
+                            }`}
+                          >
+                            <span className="truncate">{cat.name}</span>
+                            <span className="zsx-mono shrink-0 text-[10px] tabular-nums text-[var(--zsx-text-muted)]">
+                              {cat.elementIds.length}
+                            </span>
+                          </button>
+                          {selectedElementIds.length > 0 && onAddSelectedToCustomCategory && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              data-testid={`custom-category-add-selected-${cat.id}`}
+                              title={t("customCategoryAddSelected")}
+                              aria-label={t("customCategoryAddSelected")}
+                              onClick={() => onAddSelectedToCustomCategory(cat.id)}
+                              className="h-6 w-6 shrink-0 text-[var(--zsx-accent)]"
+                            >
+                              <Plus className="h-3 w-3" aria-hidden="true" />
+                            </Button>
+                          )}
+                          {onRenameCustomCategory && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              data-testid={`custom-category-rename-${cat.id}`}
+                              title={t("customCategoryRenameAria")}
+                              aria-label={t("customCategoryRenameAria")}
+                              onClick={() => {
+                                setRenamingId(cat.id);
+                                setRenameDraft(cat.name);
+                              }}
+                              className="h-6 w-6 shrink-0"
+                            >
+                              <Pencil className="h-3 w-3" aria-hidden="true" />
+                            </Button>
+                          )}
+                          {onDeleteCustomCategory && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              data-testid={`custom-category-delete-${cat.id}`}
+                              title={t("customCategoryDeleteAria")}
+                              aria-label={t("customCategoryDeleteAria")}
+                              onClick={() => onDeleteCustomCategory(cat.id)}
+                              className="h-6 w-6 shrink-0 text-[var(--zsx-text-muted)] hover:text-[var(--zsx-danger)]"
+                            >
+                              <Trash2 className="h-3 w-3" aria-hidden="true" />
+                            </Button>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </section>
         )}
     </div>

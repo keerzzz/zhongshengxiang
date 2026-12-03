@@ -22,6 +22,8 @@ import {
   disposeObject3D,
   exportControlPack,
   loadVrmFromUrl,
+  mapD1ActionToStagePose,
+  parseAspectRatio,
   projectPointToScreen,
   type StageActor,
 } from "./index.js";
@@ -91,6 +93,14 @@ describe("@zsx/stage3d VRM parametric body & bounds", () => {
 
     const reachJoints = computeActorOpenPoseJoints({ ...actorIdle, poseId: "reach" });
     expect(reachJoints[4]!.position[1]).toBeGreaterThan(idleJoints[4]!.position[1]);
+  });
+
+  it("maps D1 action element IDs to StageActorPose via mapD1ActionToStagePose", () => {
+    expect(mapD1ActionToStagePose(["D1.ACT.LOCOMOTION.trot_and_look_back"])).toBe("walk");
+    expect(mapD1ActionToStagePose(["D1.ACT.POSTURE.sit_on_chair"])).toBe("sit");
+    expect(mapD1ActionToStagePose(["D1.ACT.HAND.reach_for_cup"])).toBe("reach");
+    expect(mapD1ActionToStagePose(["D1.EXPR.SMILE.soft", "D2.SCENE.room"])).toBe("idle");
+    expect(mapD1ActionToStagePose([])).toBe("idle");
   });
 
   it("rejects empty or unsafe VRM URLs cleanly without throwing", async () => {
@@ -167,6 +177,23 @@ describe("@zsx/stage3d control pack & camera projection", () => {
       expect(dims).toEqual({ width: 720, height: 1280 });
       expect(dims!.width / dims!.height).toBeCloseTo(9 / 16, 4);
     }
+
+    expect(parseAspectRatio("21:9")).toBeCloseTo(21 / 9, 4);
+    expect(parseAspectRatio("3:4")).toBeCloseTo(3 / 4, 4);
+
+    const res21x9 = await exportControlPack(actors, pushInPath, {
+      includeFirstFrame: true,
+      includeLastFrame: false,
+      includeOpenPose: false,
+      includeDepthMap: false,
+      width: 1680,
+      height: 720,
+    });
+    expect(res21x9.manifest.width).toBe(1680);
+    expect(res21x9.manifest.height).toBe(720);
+    const dims21x9 = decodeDataUrlDimensions(res21x9.firstFrameDataUrl!);
+    expect(dims21x9).toEqual({ width: 1680, height: 720 });
+    expect(dims21x9!.width / dims21x9!.height).toBeCloseTo(21 / 9, 4);
   });
 
   it("aligns built-in camera presets with @zsx/camera registered D3 IDs", () => {
@@ -242,6 +269,75 @@ describe("@zsx/stage3d Stage3DViewport UI & jsdom fallback", () => {
     });
     const preview = screen.getByTestId("control-pack-preview");
     expect(preview.querySelectorAll("img").length).toBe(4);
+    expect(preview.querySelectorAll("a[download]").length).toBe(4);
+  });
+
+  it("supports director POV toggle, 21:9 aspect, previous-shot inherit, preview time sync, and bind callback", async () => {
+    const store = createStage3DStore();
+    const initialActors = [...store.getState().actors];
+    const initialPath = [...store.getState().cameraPath];
+    const prevActor: StageActor = {
+      id: "actor-prev",
+      name: "Prev Actor",
+      vrmUrl: "",
+      bodyParams: AGE_STAGE_PRESETS.teen,
+      position: [1.5, 0, -0.5],
+      rotationYDeg: 45,
+      poseId: "walk",
+    };
+    const prevCamera = {
+      timeSec: 3,
+      position: [1, 1.5, 2.5] as [number, number, number],
+      target: [0, 1.2, 0] as [number, number, number],
+      fovDeg: 42,
+      rollDeg: 0,
+    };
+
+    const onActorsChange = vi.fn();
+    const onCameraPathChange = vi.fn();
+    const onPreviewTimeChange = vi.fn();
+    const onBindControlPackToShot = vi.fn();
+
+    render(
+      <Stage3DViewport
+        actors={initialActors}
+        cameraPath={initialPath}
+        previewTimeSec={0}
+        aspectRatio="21:9"
+        locale="zh"
+        previousShotEndState={{ actors: [prevActor], camera: prevCamera }}
+        onActorsChange={onActorsChange}
+        onCameraPathChange={onCameraPathChange}
+        onPreviewTimeChange={onPreviewTimeChange}
+        onBindControlPackToShot={onBindControlPackToShot}
+      />,
+    );
+
+    // Camera mode toggle shows director safe-frame overlay
+    const camToggle = screen.getByTestId("stage3d-camera-mode-toggle");
+    fireEvent.click(camToggle);
+    expect(screen.getByTestId("stage3d-director-safeframe")).toBeTruthy();
+
+    // Preview time slider calls onPreviewTimeChange
+    const timeSlider = screen.getByLabelText("预演时间轴") as HTMLInputElement;
+    fireEvent.change(timeSlider, { target: { value: "1.5" } });
+    expect(onPreviewTimeChange).toHaveBeenCalledWith(1.5);
+
+    // Inherit previous shot camera & actors
+    fireEvent.click(screen.getByTestId("inherit-prev-shot-btn"));
+    expect(onActorsChange).toHaveBeenCalledWith([expect.objectContaining({ id: "actor-prev", rotationYDeg: 45 })]);
+    expect(onCameraPathChange).toHaveBeenCalled();
+
+    // Export control pack and bind to shot
+    fireEvent.click(screen.getByRole("button", { name: "导出控制包" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("bind-control-pack-btn")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("bind-control-pack-btn"));
+    expect(onBindControlPackToShot).toHaveBeenCalledTimes(1);
+    const bound = onBindControlPackToShot.mock.calls[0]![0];
+    expect(bound.manifest.width).toBe(1680);
+    expect(bound.manifest.height).toBe(720);
   });
 });
 
@@ -319,6 +415,8 @@ describe("@zsx/stage3d engineering guardrails: GPU dispose, WebGL context listen
     expect(headlessExports.AGE_STAGE_PRESETS).toBe(AGE_STAGE_PRESETS);
     expect(headlessExports.CAMERA_PATH_PRESETS).toBe(CAMERA_PATH_PRESETS);
     expect(headlessExports.clampVrmBodyParams).toBe(clampVrmBodyParams);
+    expect(headlessExports.mapD1ActionToStagePose).toBe(mapD1ActionToStagePose);
+    expect(headlessExports.parseAspectRatio).toBe(parseAspectRatio);
     expect(headlessExports.exportControlPack).toBe(exportControlPack);
     expect(headlessExports.decodeDataUrlDimensions).toBe(decodeDataUrlDimensions);
 

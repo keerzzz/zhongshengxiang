@@ -1,0 +1,915 @@
+import {
+  compileProjectSequence,
+  formatSequenceExports,
+  toBatchPromptsText,
+  type CompiledSequenceShot,
+} from "@zsx/compiler";
+import type { LexiconRegistry } from "@zsx/lexicon";
+import { ProjectSchema, type Project } from "@zsx/spec";
+import { Badge, Button } from "@zsx/ui";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Box,
+  CheckCircle2,
+  Clapperboard,
+  Copy,
+  Download,
+  FileCode2,
+  FileJson,
+  FileSpreadsheet,
+  FileText,
+  Film,
+  FolderHeart,
+  Layers,
+  Lock,
+  ShieldAlert,
+  Upload,
+} from "lucide-react";
+import { useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useTranslation } from "react-i18next";
+import type { Locale } from "../i18n.js";
+
+export interface ExportViewProps {
+  readonly locale: Locale;
+  readonly project: Project;
+  readonly registry: LexiconRegistry;
+  readonly modelVersions?: Record<string, string> | undefined;
+  readonly onBackToStudio: () => void;
+  readonly onJumpToShot: (shotId: string, stageMode: "canvas2d" | "stage3d") => void;
+  readonly onImportProject: (project: Project) => void | Promise<void>;
+}
+
+interface ComfyUiControlPackBundle {
+  readonly schemaVersion: "1.0.0";
+  readonly projectId: string;
+  readonly projectName: string;
+  readonly generatedAt: string;
+  readonly shots: ReadonlyArray<{
+    readonly shotId: string;
+    readonly index: number;
+    readonly name: string;
+    readonly targetModel: string;
+    readonly modelVersion?: string | undefined;
+    readonly inputMode: string;
+    readonly aspectRatio?: string | undefined;
+    readonly assets: {
+      readonly first_frame: string | null;
+      readonly last_frame: string | null;
+      readonly openpose: string | null;
+      readonly depth: string | null;
+      readonly manifest: {
+        readonly width: number | null;
+        readonly height: number | null;
+        readonly aspectRatio: string | null;
+        readonly prompt: string;
+        readonly negative: string | null;
+        readonly params: Record<string, unknown>;
+      };
+    };
+  }>;
+}
+
+function buildComfyUiControlPackBundle(
+  projectId: string,
+  projectName: string,
+  shots: readonly CompiledSequenceShot[],
+): ComfyUiControlPackBundle {
+  return {
+    schemaVersion: "1.0.0",
+    projectId,
+    projectName,
+    generatedAt: new Date().toISOString(),
+    shots: shots.map((shot) => {
+      const firstFrame =
+        shot.controlPack?.firstFrameUri ??
+        shot.references.find((r) => r.role === "first_frame")?.uri ??
+        null;
+      const lastFrame =
+        shot.controlPack?.lastFrameUri ??
+        shot.references.find((r) => r.role === "last_frame")?.uri ??
+        null;
+      const openpose = shot.controlPack?.openPoseUri ?? null;
+      const depth = shot.controlPack?.depthMapUri ?? null;
+
+      const effectiveRatio = shot.aspectRatio ?? shot.controlPack?.aspectRatio;
+      return {
+        shotId: shot.shotId,
+        index: shot.index,
+        name: shot.name,
+        targetModel: shot.targetModel,
+        ...(shot.modelVersion !== undefined ? { modelVersion: shot.modelVersion } : {}),
+        inputMode: shot.inputMode,
+        ...(effectiveRatio !== undefined ? { aspectRatio: effectiveRatio } : {}),
+        assets: {
+          first_frame: firstFrame,
+          last_frame: lastFrame,
+          openpose,
+          depth,
+          manifest: {
+            width: shot.controlPack?.width ?? null,
+            height: shot.controlPack?.height ?? null,
+            aspectRatio: shot.aspectRatio ?? shot.controlPack?.aspectRatio ?? null,
+            prompt: shot.compileResult.prompt,
+            negative: shot.compileResult.negative ?? null,
+            params: shot.compileResult.params,
+          },
+        },
+      };
+    }),
+  };
+}
+
+function triggerFileDownload(filename: string, content: string, mimeType: string): void {
+  if (typeof document === "undefined" || typeof URL === "undefined" || !URL.createObjectURL) {
+    return;
+  }
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.style.display = "none";
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  URL.revokeObjectURL(url);
+}
+
+function sanitizeFilenameSlug(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9\u4e00-\u9fa5_-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return cleaned || "zhongshengxiang-project";
+}
+
+function formatTimeRange(startSec: number, endSec: number): string {
+  return `${startSec.toFixed(1)}s–${endSec.toFixed(1)}s`;
+}
+
+/**
+ * Step 4 Director Overview & Export View (`/export`).
+ * Compiles the full project sequence via `@zsx/compiler`, enforces fail-closed
+ * director gates when any shot is blocked, and provides whole-film deliverables
+ * plus editable `.zsx.json` archive export/import.
+ */
+export function ExportView({
+  locale,
+  project,
+  registry,
+  modelVersions,
+  onBackToStudio,
+  onJumpToShot,
+  onImportProject,
+}: ExportViewProps) {
+  const { t } = useTranslation();
+  const archiveInputRef = useRef<HTMLInputElement | null>(null);
+  const [statusNotice, setStatusNotice] = useState<{
+    readonly kind: "success" | "error";
+    readonly text: string;
+  } | null>(null);
+
+  const projectTitle =
+    typeof project.name === "string"
+      ? project.name
+      : locale === "en-US"
+        ? project.name.en
+        : project.name.zh;
+  const fileSlug = sanitizeFilenameSlug(project.id || projectTitle);
+
+  const sequence = useMemo(
+    () =>
+      compileProjectSequence(project, registry, {
+        ...(modelVersions ? { modelVersions } : {}),
+        language: locale === "en-US" ? "en" : "zh",
+      }),
+    [locale, modelVersions, project, registry],
+  );
+
+  const exportsBundle = useMemo(
+    () => formatSequenceExports(sequence, project),
+    [project, sequence],
+  );
+
+  const blockedShots = useMemo(
+    () => sequence.shots.filter((s) => s.compileResult.blocked.length > 0),
+    [sequence.shots],
+  );
+
+  const canExport = sequence.diagnostics.canExport;
+
+  const showToast = (kind: "success" | "error", text: string) => {
+    setStatusNotice({ kind, text });
+  };
+
+  const handleCopyText = async (text: string) => {
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      }
+      showToast("success", t("exportCopiedToast"));
+    } catch (err) {
+      showToast(
+        "error",
+        err instanceof Error ? err.message : "Clipboard write failed",
+      );
+    }
+  };
+
+  const handleDownloadManifest = () => {
+    if (!canExport || !exportsBundle.manifest.ok) {
+      return;
+    }
+    const filename = `${fileSlug}.zsx-manifest.json`;
+    triggerFileDownload(
+      filename,
+      JSON.stringify(exportsBundle.manifest.manifest, null, 2),
+      "application/json;charset=utf-8",
+    );
+    showToast("success", t("exportDownloadedToast", { file: filename }));
+  };
+
+  const handleDownloadMarkdown = () => {
+    const filename = `${fileSlug}.md`;
+    triggerFileDownload(filename, exportsBundle.markdown, "text/markdown;charset=utf-8");
+    showToast("success", t("exportDownloadedToast", { file: filename }));
+  };
+
+  const handleDownloadCsv = () => {
+    const filename = `${fileSlug}.csv`;
+    triggerFileDownload(filename, exportsBundle.csv, "text/csv;charset=utf-8");
+    showToast("success", t("exportDownloadedToast", { file: filename }));
+  };
+
+  const handleDownloadControlPack = () => {
+    const filename = `${fileSlug}.comfyui-control-pack.json`;
+    const pack = buildComfyUiControlPackBundle(
+      project.id,
+      sequence.projectName,
+      sequence.shots,
+    );
+    triggerFileDownload(
+      filename,
+      JSON.stringify(pack, null, 2),
+      "application/json;charset=utf-8",
+    );
+    showToast("success", t("exportDownloadedToast", { file: filename }));
+  };
+
+  const handleDownloadFcpxml = () => {
+    const filename = `${fileSlug}.fcpxml`;
+    triggerFileDownload(filename, exportsBundle.fcpxml, "application/xml;charset=utf-8");
+    showToast("success", t("exportDownloadedToast", { file: filename }));
+  };
+
+  const handleBatchCopyPrompts = async () => {
+    if (!canExport) {
+      return;
+    }
+    const text = toBatchPromptsText(sequence);
+    await handleCopyText(text);
+  };
+
+  const handleDownloadArchive = () => {
+    const filename = `${fileSlug}.zsx.json`;
+    const validated = ProjectSchema.parse(project);
+    triggerFileDownload(
+      filename,
+      JSON.stringify(validated, null, 2),
+      "application/json;charset=utf-8",
+    );
+    showToast("success", t("exportDownloadedToast", { file: filename }));
+  };
+
+  const handleArchiveFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) {
+      return;
+    }
+    try {
+      const text = await file.text();
+      const raw: unknown = JSON.parse(text);
+      const parsed = ProjectSchema.parse(raw);
+      await onImportProject(parsed);
+      const importedTitle =
+        typeof parsed.name === "string"
+          ? parsed.name
+          : locale === "en-US"
+            ? parsed.name.en
+            : parsed.name.zh;
+      showToast(
+        "success",
+        t("exportImportSuccess", { title: importedTitle, shots: parsed.shots.length }),
+      );
+    } catch (err) {
+      showToast(
+        "error",
+        t("exportImportFailed", {
+          reason: err instanceof Error ? err.message : "Invalid project JSON",
+        }),
+      );
+    }
+  };
+
+  const hasDiagnostics =
+    sequence.diagnostics.aspectRatioDrift ||
+    sequence.diagnostics.unresolvedReferenceUris.length > 0 ||
+    sequence.diagnostics.retiredModelFallbacks.length > 0;
+
+  return (
+    <div
+      data-testid="export-view"
+      className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-4 overflow-y-auto p-6"
+    >
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-5">
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center gap-2">
+            <Download className="h-4 w-4 text-[var(--zsx-accent)]" aria-hidden="true" />
+            <h2 className="text-base font-semibold text-[var(--zsx-text-primary)]">
+              {t("viewExport")}
+            </h2>
+            <Badge variant="muted" className="zsx-mono text-[10px]">
+              {project.version}
+            </Badge>
+            <Badge
+              data-testid="export-gate-status"
+              variant={canExport ? "default" : "danger"}
+              className="gap-1 text-[10px]"
+            >
+              {canExport ? (
+                <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+              ) : (
+                <Lock className="h-3 w-3" aria-hidden="true" />
+              )}
+              <span>{canExport ? t("exportGateReady") : t("exportGateBlocked")}</span>
+            </Badge>
+          </div>
+          <p className="text-xs text-[var(--zsx-text-secondary)]">
+            {t("exportSubtitle", { title: projectTitle })}
+          </p>
+        </div>
+
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={onBackToStudio}
+          className="gap-1.5"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>{t("exportBackToStudio")}</span>
+        </Button>
+      </div>
+
+      {/* Top Summary Cards */}
+      <div className="grid gap-3 sm:grid-cols-3">
+        <div className="flex flex-col gap-1 rounded-xl border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-4">
+          <div className="flex items-center gap-1.5 text-xs text-[var(--zsx-text-secondary)]">
+            <Film className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{t("exportShotsCardTitle")}</span>
+          </div>
+          <div className="zsx-mono text-lg font-semibold text-[var(--zsx-text-primary)]">
+            {t("studioShotsSummary", {
+              count: sequence.diagnostics.shotCount,
+              totalSec: sequence.diagnostics.totalDurationSec,
+            })}
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-1 rounded-xl border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-4">
+          <div className="flex items-center gap-1.5 text-xs text-[var(--zsx-text-secondary)]">
+            <FolderHeart className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{t("exportBibleCardTitle")}</span>
+          </div>
+          <div className="zsx-mono text-lg font-semibold text-[var(--zsx-text-primary)]">
+            {t("projectBibleSummary", {
+              chars: project.characters.length,
+              scenes: project.scenes.length,
+              styles: project.styleBibleIds?.length ?? 0,
+            })}
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-1.5 rounded-xl border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-4">
+          <div className="flex items-center gap-1.5 text-xs text-[var(--zsx-text-secondary)]">
+            <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{t("exportStatusCardTitle")}</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Badge variant="default" className="zsx-mono text-[11px]">
+              {t("exportReadyCount", { count: sequence.diagnostics.readyCount })}
+            </Badge>
+            <Badge
+              variant={sequence.diagnostics.warningShotCount > 0 ? "warning" : "muted"}
+              className="zsx-mono text-[11px]"
+            >
+              {t("exportWarnCount", { count: sequence.diagnostics.warningShotCount })}
+            </Badge>
+            <Badge
+              variant={sequence.diagnostics.blockedShotCount > 0 ? "danger" : "muted"}
+              className="zsx-mono text-[11px]"
+            >
+              {t("exportBlockedCount", { count: sequence.diagnostics.blockedShotCount })}
+            </Badge>
+          </div>
+        </div>
+      </div>
+
+      {/* Cross-Shot Diagnostics */}
+      {hasDiagnostics && (
+        <div
+          data-testid="export-cross-shot-diagnostics"
+          className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--zsx-warning)]/40 bg-[var(--zsx-warning)]/10 px-4 py-2.5 text-xs text-[var(--zsx-text-primary)]"
+        >
+          <AlertTriangle className="h-4 w-4 shrink-0 text-[var(--zsx-warning)]" aria-hidden="true" />
+          {sequence.diagnostics.aspectRatioDrift && (
+            <Badge variant="warning" className="text-[11px]">
+              {t("exportDiagAspectDrift", {
+                ratios: sequence.diagnostics.distinctAspectRatios.join(" / "),
+              })}
+            </Badge>
+          )}
+          {sequence.diagnostics.unresolvedReferenceUris.length > 0 && (
+            <Badge variant="warning" className="text-[11px]">
+              {t("exportDiagUnresolvedRefs", {
+                count: sequence.diagnostics.unresolvedReferenceUris.length,
+              })}
+            </Badge>
+          )}
+          {sequence.diagnostics.retiredModelFallbacks.length > 0 && (
+            <Badge variant="muted" className="text-[11px]">
+              {t("exportDiagRetiredModels", {
+                items: sequence.diagnostics.retiredModelFallbacks.join(", "),
+              })}
+            </Badge>
+          )}
+        </div>
+      )}
+
+      {/* Fail-Closed Director Gate Banner */}
+      {!canExport && (
+        <div
+          data-testid="export-fail-closed-banner"
+          role="alert"
+          className="flex flex-col gap-3 rounded-xl border border-[var(--zsx-danger)]/60 bg-[var(--zsx-danger)]/10 p-4"
+        >
+          <div className="flex items-start gap-2.5">
+            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[var(--zsx-danger)]" aria-hidden="true" />
+            <div className="flex flex-col gap-1">
+              <div className="text-sm font-semibold text-[var(--zsx-danger)]">
+                {t("exportFailClosedTitle")}
+              </div>
+              <p className="text-xs text-[var(--zsx-text-secondary)]">
+                {sequence.shots.length === 0
+                  ? t("exportFailClosedEmpty")
+                  : t("exportFailClosedDesc", { count: blockedShots.length })}
+              </p>
+            </div>
+          </div>
+
+          {blockedShots.length > 0 && (
+            <div className="flex flex-col gap-2 pl-6">
+              {blockedShots.map((shot) => (
+                <div
+                  key={shot.shotId}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--zsx-danger)]/30 bg-[var(--zsx-bg-panel)] px-3 py-2 text-xs"
+                >
+                  <div className="flex flex-col gap-0.5">
+                    <span className="font-medium text-[var(--zsx-text-primary)]">
+                      #{shot.index + 1} {shot.name} ({shot.shotId})
+                    </span>
+                    <span className="text-[11px] text-[var(--zsx-danger)]">
+                      {shot.compileResult.blocked
+                        .map((b) => `${b.ruleId}: ${b.message}`)
+                        .join(" · ")}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      data-testid={`export-jump-studio-${shot.shotId}`}
+                      onClick={() => onJumpToShot(shot.shotId, "canvas2d")}
+                      className="h-7 gap-1 px-2.5 text-[11px]"
+                    >
+                      <Clapperboard className="h-3 w-3" aria-hidden="true" />
+                      <span>{t("exportJumpStudio")}</span>
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      data-testid={`export-jump-stage3d-${shot.shotId}`}
+                      onClick={() => onJumpToShot(shot.shotId, "stage3d")}
+                      className="h-7 gap-1 px-2.5 text-[11px]"
+                    >
+                      <Box className="h-3 w-3" aria-hidden="true" />
+                      <span>{t("exportJumpStage3d")}</span>
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Status Notice */}
+      {statusNotice && (
+        <div
+          role="status"
+          data-testid="export-status-notice"
+          className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs ${
+            statusNotice.kind === "error"
+              ? "border-[var(--zsx-danger)]/60 bg-[var(--zsx-danger)]/10 text-[var(--zsx-danger)]"
+              : "border-[var(--zsx-accent)]/50 bg-[var(--zsx-accent-soft)] text-[var(--zsx-text-primary)]"
+          }`}
+        >
+          <span>{statusNotice.text}</span>
+          <button
+            type="button"
+            onClick={() => setStatusNotice(null)}
+            className="text-[11px] underline opacity-80 hover:opacity-100"
+          >
+            {t("closeLabel")}
+          </button>
+        </div>
+      )}
+
+      {/* 5 Whole-Film Deliverables + Project Archive Import */}
+      <div
+        data-testid="export-deliverables-bar"
+        className="flex flex-col gap-3 rounded-xl border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-4"
+      >
+        <div className="text-xs font-semibold uppercase tracking-wider text-[var(--zsx-text-secondary)]">
+          {t("exportDeliverablesTitle")}
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <Button
+            size="sm"
+            variant="default"
+            disabled={!canExport}
+            data-testid="export-download-manifest"
+            onClick={handleDownloadManifest}
+            className="gap-1.5"
+          >
+            <FileJson className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{t("exportBtnManifest")}</span>
+          </Button>
+
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!canExport}
+            data-testid="export-copy-batch-prompts"
+            onClick={() => void handleBatchCopyPrompts()}
+            className="gap-1.5"
+          >
+            <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{t("exportBtnBatchPrompts")}</span>
+          </Button>
+
+          <Button
+            size="sm"
+            variant="outline"
+            data-testid="export-download-md"
+            onClick={handleDownloadMarkdown}
+            className="gap-1.5"
+          >
+            <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{t("exportBtnMarkdown")}</span>
+          </Button>
+
+          <Button
+            size="sm"
+            variant="outline"
+            data-testid="export-download-csv"
+            onClick={handleDownloadCsv}
+            className="gap-1.5"
+          >
+            <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{t("exportBtnCsv")}</span>
+          </Button>
+
+          <Button
+            size="sm"
+            variant="outline"
+            data-testid="export-download-control-pack"
+            onClick={handleDownloadControlPack}
+            className="gap-1.5"
+          >
+            <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{t("exportBtnControlPack")}</span>
+          </Button>
+
+          <Button
+            size="sm"
+            variant="outline"
+            data-testid="export-download-fcpxml"
+            onClick={handleDownloadFcpxml}
+            className="gap-1.5"
+          >
+            <FileCode2 className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{t("exportBtnFcpxml")}</span>
+          </Button>
+
+          <Button
+            size="sm"
+            variant="outline"
+            data-testid="export-download-archive"
+            onClick={handleDownloadArchive}
+            className="gap-1.5"
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{t("exportBtnArchiveExport")}</span>
+          </Button>
+
+          <Button
+            size="sm"
+            variant="outline"
+            data-testid="export-import-archive-btn"
+            onClick={() => archiveInputRef.current?.click()}
+            className="gap-1.5"
+          >
+            <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{t("exportBtnArchiveImport")}</span>
+          </Button>
+
+          <input
+            ref={archiveInputRef}
+            type="file"
+            accept=".json,.zsx.json,application/json"
+            data-testid="export-import-archive-input"
+            onChange={(e) => void handleArchiveFileChange(e)}
+            className="hidden"
+          />
+        </div>
+      </div>
+
+      {/* Director Shot Matrix */}
+      <div
+        data-testid="export-shot-matrix"
+        className="flex flex-col gap-3 rounded-xl border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-[var(--zsx-text-primary)]">
+            {t("exportMatrixTitle")}
+          </h3>
+          <span className="zsx-mono text-xs text-[var(--zsx-text-secondary)]">
+            {t("exportMatrixCount", { count: sequence.shots.length })}
+          </span>
+        </div>
+
+        {sequence.shots.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-[var(--zsx-border-subtle)] p-6 text-center text-xs text-[var(--zsx-text-secondary)]">
+            {t("exportEmptyShots")}
+          </div>
+        ) : (
+          <div className="flex flex-col gap-3">
+            {sequence.shots.map((shot) => {
+              const isBlocked = shot.compileResult.blocked.length > 0;
+              const hasWarnings = shot.compileResult.warnings.length > 0;
+              const hasControlPack = Boolean(shot.controlPack);
+              const completenessPills = [
+                { key: "D1", ok: shot.completeness.hasSubject },
+                { key: "D2", ok: shot.completeness.hasWorld },
+                { key: "D3", ok: shot.completeness.hasCamera },
+                { key: "SND", ok: shot.completeness.hasSound },
+              ];
+
+              return (
+                <div
+                  key={shot.shotId}
+                  data-testid={`export-shot-row-${shot.shotId}`}
+                  className={`flex flex-col gap-3 rounded-xl border p-4 ${
+                    isBlocked
+                      ? "border-[var(--zsx-danger)]/60 bg-[var(--zsx-danger)]/5"
+                      : "border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)]"
+                  }`}
+                >
+                  {/* Row Top Metadata */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge variant="muted" className="zsx-mono text-[11px]">
+                        #{shot.index + 1}
+                      </Badge>
+                      <span className="zsx-mono text-xs text-[var(--zsx-text-secondary)]">
+                        {formatTimeRange(shot.startSec, shot.endSec)} ({shot.durationSec}s)
+                      </span>
+                      <span className="text-sm font-semibold text-[var(--zsx-text-primary)]">
+                        {shot.name}
+                      </span>
+                      <span className="zsx-mono text-[11px] text-[var(--zsx-text-muted)]">
+                        {shot.shotId}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge variant="muted" className="zsx-mono text-[10px]">
+                        {shot.targetModel}
+                        {shot.modelVersion ? ` @ ${shot.modelVersion}` : ""}
+                      </Badge>
+                      <Badge variant="muted" className="zsx-mono text-[10px]">
+                        {shot.inputMode}
+                      </Badge>
+                      {shot.aspectRatio && (
+                        <Badge variant="muted" className="zsx-mono text-[10px]">
+                          {shot.aspectRatio}
+                        </Badge>
+                      )}
+                      {isBlocked ? (
+                        <Badge variant="danger" className="text-[10px]">
+                          {t("exportStatusBlocked", { count: shot.compileResult.blocked.length })}
+                        </Badge>
+                      ) : hasWarnings ? (
+                        <Badge variant="warning" className="text-[10px]">
+                          {t("exportStatusWarn", { count: shot.compileResult.warnings.length })}
+                        </Badge>
+                      ) : (
+                        <Badge variant="default" className="text-[10px]">
+                          {t("exportStatusReady")}
+                        </Badge>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Completeness, ControlPack/Refs, Dialogue */}
+                  <div className="flex flex-wrap items-center gap-4 text-[11px] text-[var(--zsx-text-secondary)]">
+                    <div className="flex items-center gap-1">
+                      <span className="mr-1 font-medium">{t("exportColCompleteness")}:</span>
+                      {completenessPills.map((pill) => (
+                        <Badge
+                          key={pill.key}
+                          variant={pill.ok ? "default" : "muted"}
+                          className="zsx-mono px-1.5 py-0 text-[10px]"
+                        >
+                          {pill.key}
+                        </Badge>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-medium">{t("exportColControlPack")}:</span>
+                      <Badge variant={hasControlPack ? "default" : "muted"} className="text-[10px]">
+                        {shot.controlPack
+                          ? t("exportControlPackPresent", {
+                              width: shot.controlPack.width,
+                              height: shot.controlPack.height,
+                            })
+                          : t("exportNoControlPack")}
+                      </Badge>
+                      {shot.references.length > 0 && (
+                        <Badge variant="muted" className="text-[10px]">
+                          {t("exportRefsCount", { count: shot.references.length })}
+                        </Badge>
+                      )}
+                    </div>
+
+                    {shot.dialogue.length > 0 && (
+                      <div className="flex items-center gap-1">
+                        <span className="font-medium">{t("exportColDialogue")}:</span>
+                        <span className="text-[var(--zsx-text-primary)]">
+                          {shot.dialogue
+                            .map((d) => `${d.speaker ? `${d.speaker}: ` : ""}${d.text}`)
+                            .join(" / ")}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Prompt & Params */}
+                  <div className="grid gap-3 md:grid-cols-2">
+                    <div className="flex flex-col gap-1">
+                      <span className="text-[11px] font-medium text-[var(--zsx-text-secondary)]">
+                        {t("exportColPrompt")}
+                      </span>
+                      <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-2.5 text-xs text-[var(--zsx-text-primary)]">
+                        {isBlocked
+                          ? t("exportPromptBlockedPlaceholder")
+                          : shot.compileResult.prompt || "-"}
+                      </pre>
+                    </div>
+
+                    <div className="flex flex-col gap-1">
+                      <span className="text-[11px] font-medium text-[var(--zsx-text-secondary)]">
+                        {t("exportColParams")}
+                      </span>
+                      <pre className="zsx-mono max-h-36 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-2.5 text-[11px] text-[var(--zsx-text-secondary)]">
+                        {JSON.stringify(shot.compileResult.params, null, 2)}
+                      </pre>
+                    </div>
+                  </div>
+
+                  {/* Per-Shot Warnings / Blocked Details */}
+                  {(isBlocked || hasWarnings) && (
+                    <div className="flex flex-wrap gap-1.5 text-[11px]">
+                      {shot.compileResult.blocked.map((b) => (
+                        <Badge key={b.ruleId} variant="danger" className="text-[10px]">
+                          {b.ruleId}: {b.message}
+                        </Badge>
+                      ))}
+                      {shot.compileResult.warnings.map((w, wIdx) => (
+                        <Badge key={`${w.code}-${wIdx}`} variant="warning" className="text-[10px]">
+                          {w.code}: {w.message}
+                        </Badge>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Row Actions */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--zsx-border-subtle)] pt-2.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={isBlocked}
+                        data-testid={`export-shot-copy-prompt-${shot.shotId}`}
+                        onClick={() => void handleCopyText(shot.compileResult.prompt)}
+                        className="h-7 gap-1 px-2 text-[11px]"
+                      >
+                        <Copy className="h-3 w-3" aria-hidden="true" />
+                        <span>{t("exportCopyPrompt")}</span>
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        data-testid={`export-shot-copy-params-${shot.shotId}`}
+                        onClick={() =>
+                          void handleCopyText(JSON.stringify(shot.compileResult.params, null, 2))
+                        }
+                        className="h-7 gap-1 px-2 text-[11px]"
+                      >
+                        <Copy className="h-3 w-3" aria-hidden="true" />
+                        <span>{t("exportCopyParams")}</span>
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        data-testid={`export-shot-copy-json-${shot.shotId}`}
+                        onClick={() =>
+                          void handleCopyText(
+                            JSON.stringify(
+                              {
+                                shotId: shot.shotId,
+                                index: shot.index,
+                                name: shot.name,
+                                startSec: shot.startSec,
+                                endSec: shot.endSec,
+                                durationSec: shot.durationSec,
+                                targetModel: shot.targetModel,
+                                modelVersion: shot.modelVersion,
+                                inputMode: shot.inputMode,
+                                aspectRatio: shot.aspectRatio,
+                                prompt: shot.compileResult.prompt,
+                                params: shot.compileResult.params,
+                                references: shot.references,
+                                controlPack: shot.controlPack,
+                                dialogue: shot.dialogue,
+                              },
+                              null,
+                              2,
+                            ),
+                          )
+                        }
+                        className="h-7 gap-1 px-2 text-[11px]"
+                      >
+                        <Copy className="h-3 w-3" aria-hidden="true" />
+                        <span>{t("exportCopyFullJson")}</span>
+                      </Button>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        data-testid={`export-shot-jump-studio-${shot.shotId}`}
+                        onClick={() => onJumpToShot(shot.shotId, "canvas2d")}
+                        className="h-7 gap-1 px-2 text-[11px]"
+                      >
+                        <Clapperboard className="h-3 w-3" aria-hidden="true" />
+                        <span>{t("exportJumpStudio")}</span>
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        data-testid={`export-shot-jump-stage3d-${shot.shotId}`}
+                        onClick={() => onJumpToShot(shot.shotId, "stage3d")}
+                        className="h-7 gap-1 px-2 text-[11px]"
+                      >
+                        <Box className="h-3 w-3" aria-hidden="true" />
+                        <span>{t("exportJumpStage3d")}</span>
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

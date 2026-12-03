@@ -1,0 +1,935 @@
+import type { LexiconRegistry } from "@zsx/lexicon";
+import type {
+  BilingualText,
+  CanonicalPrompt,
+  CanonicalReference,
+  CanvasAssetSpec,
+  CanvasEdgeSpec,
+  DialogueLine,
+  InputMode,
+  Project,
+  Shot,
+  ShotControlPackRef,
+  Spec,
+  TargetModelId,
+} from "@zsx/spec";
+import { createCompiler } from "./compile.js";
+import type { CompileResult } from "./types.js";
+
+export interface CompileProjectSequenceOptions {
+  readonly defaultTargetModel?: TargetModelId;
+  readonly modelVersions?: Record<string, string>;
+  readonly language?: "zh" | "en" | "bilingual";
+}
+
+export interface ShotCompleteness {
+  readonly hasSubject: boolean;
+  readonly hasWorld: boolean;
+  readonly hasCamera: boolean;
+  readonly hasSound: boolean;
+}
+
+export interface CompiledSequenceShot {
+  readonly shotId: string;
+  readonly index: number;
+  readonly name: string;
+  readonly startSec: number;
+  readonly endSec: number;
+  readonly durationSec: number;
+  readonly transitionIn?: string;
+  readonly transitionOut?: string;
+  readonly targetModel: TargetModelId;
+  readonly modelVersion?: string;
+  readonly inputMode: InputMode;
+  readonly aspectRatio?: string;
+  readonly completeness: ShotCompleteness;
+  readonly references: CanonicalReference[];
+  readonly continuityDependencies: string[];
+  readonly controlPack?: ShotControlPackRef;
+  readonly dialogue: DialogueLine[];
+  readonly compileResult: CompileResult;
+}
+
+export interface ProjectSequenceDiagnostics {
+  readonly totalDurationSec: number;
+  readonly shotCount: number;
+  readonly readyCount: number;
+  readonly warningShotCount: number;
+  readonly blockedShotCount: number;
+  readonly aspectRatioDrift: boolean;
+  readonly distinctAspectRatios: string[];
+  readonly unresolvedReferenceUris: string[];
+  readonly retiredModelFallbacks: string[];
+  readonly canExport: boolean;
+}
+
+export interface ProjectSequenceCompileResult {
+  readonly projectId: string;
+  readonly projectName: string;
+  readonly shots: CompiledSequenceShot[];
+  readonly diagnostics: ProjectSequenceDiagnostics;
+}
+
+export interface ProductionManifestShot {
+  readonly shotId: string;
+  readonly index: number;
+  readonly name: string;
+  readonly startSec: number;
+  readonly endSec: number;
+  readonly durationSec: number;
+  readonly transitionIn?: string;
+  readonly transitionOut?: string;
+  readonly targetModel: TargetModelId;
+  readonly routedFromModel?: string;
+  readonly modelVersion?: string;
+  readonly inputMode: InputMode;
+  readonly aspectRatio?: string;
+  readonly prompt: string;
+  readonly negative?: string;
+  readonly params: Record<string, unknown>;
+  readonly references: CanonicalReference[];
+  readonly continuityDependencies: string[];
+  readonly controlPack?: ShotControlPackRef;
+  readonly dialogue: DialogueLine[];
+  readonly warnings: CompileResult["warnings"];
+}
+
+export interface ProductionManifest {
+  readonly schemaVersion: "1.0.0";
+  readonly projectId: string;
+  readonly projectName: string;
+  readonly totalDurationSec: number;
+  readonly canExport: true;
+  readonly diagnostics: ProjectSequenceDiagnostics;
+  readonly shots: ProductionManifestShot[];
+}
+
+export type ProductionManifestBuildResult =
+  | { readonly ok: true; readonly manifest: ProductionManifest }
+  | { readonly ok: false; readonly blockedShotIds: string[]; readonly reason: string };
+
+export interface SequenceExportsBundle {
+  readonly manifest: ProductionManifestBuildResult;
+  readonly markdown: string;
+  readonly csv: string;
+  readonly fcpxml: string;
+}
+
+interface AlignedShotClip {
+  readonly shot: Shot;
+  readonly startSec: number;
+  readonly endSec: number;
+  readonly durationSec: number;
+  readonly transitionIn?: string;
+  readonly transitionOut?: string;
+}
+
+function roundSec(value: number): number {
+  return Number(value.toFixed(3));
+}
+
+function resolveBilingualLabel(
+  value: string | BilingualText | undefined,
+  fallback: string,
+  preferEn = false,
+): string {
+  if (typeof value === "string") {
+    return value.trim() || fallback;
+  }
+  if (value) {
+    const primary = preferEn ? value.en : value.zh;
+    const secondary = preferEn ? value.zh : value.en;
+    return primary.trim() || secondary.trim() || fallback;
+  }
+  return fallback;
+}
+
+function pushUnique(target: string[], items: readonly string[] | undefined): void {
+  if (!items) {
+    return;
+  }
+  for (const item of items) {
+    if (item && !target.includes(item)) {
+      target.push(item);
+    }
+  }
+}
+
+function alignTimelineShots(project: Project): AlignedShotClip[] {
+  const shotsById = new Map(project.shots.map((shot) => [shot.id, shot]));
+
+  if (project.timeline.clips.length > 0) {
+    const sortedClips = [...project.timeline.clips].sort((a, b) => a.startSec - b.startSec);
+    const aligned: AlignedShotClip[] = [];
+    for (const clip of sortedClips) {
+      const shot = shotsById.get(clip.shotId);
+      if (!shot) {
+        continue;
+      }
+      const durationSec = clip.durationSec ?? shot.durationSec;
+      aligned.push({
+        shot,
+        startSec: roundSec(clip.startSec),
+        durationSec: roundSec(durationSec),
+        endSec: roundSec(clip.startSec + durationSec),
+        ...(clip.transitionIn !== undefined ? { transitionIn: clip.transitionIn } : {}),
+        ...(clip.transitionOut !== undefined ? { transitionOut: clip.transitionOut } : {}),
+      });
+    }
+    return aligned;
+  }
+
+  let cursor = 0;
+  return project.shots.map((shot) => {
+    const startSec = roundSec(cursor);
+    const durationSec = roundSec(shot.durationSec);
+    const endSec = roundSec(startSec + durationSec);
+    cursor = endSec;
+    return { shot, startSec, endSec, durationSec };
+  });
+}
+
+function mergeShotSpecs(
+  project: Project,
+  shot: Shot,
+  alignedDurationSec: number,
+): { specs: Spec; inputMode: InputMode } {
+  const def = project.defaultSpecs ?? {};
+  const cur = shot.specs ?? {};
+  const inputMode: InputMode = cur.input_mode ?? def.input_mode ?? "t2v";
+  const aspectRatio = cur.aspect_ratio ?? def.aspect_ratio ?? project.timeline.aspectRatio;
+  const fps = cur.duration_and_fps?.fps ?? def.duration_and_fps?.fps ?? project.timeline.fps;
+  const durationSec =
+    cur.duration_and_fps?.duration_sec ?? def.duration_and_fps?.duration_sec ?? alignedDurationSec;
+
+  const mergedDurationAndFps = {
+    ...def.duration_and_fps,
+    ...cur.duration_and_fps,
+    duration_sec: durationSec,
+    ...(fps !== undefined ? { fps } : {}),
+  };
+
+  const merged: Spec = {
+    ...def,
+    ...cur,
+    id: cur.id ?? def.id ?? `SPC.SHOT.${shot.id}`,
+    layer: "spec",
+    prompt_injection_allowed: false,
+    input_mode: inputMode,
+    ...(aspectRatio !== undefined ? { aspect_ratio: aspectRatio } : {}),
+    duration_and_fps: mergedDurationAndFps,
+    ...(def.model_compatibility || cur.model_compatibility
+      ? {
+          model_compatibility: {
+            primary_routed_model:
+              cur.model_compatibility?.primary_routed_model ??
+              def.model_compatibility?.primary_routed_model ??
+              shot.targetModel ??
+              "kling",
+            compatible_models:
+              cur.model_compatibility?.compatible_models ??
+              def.model_compatibility?.compatible_models ??
+              [],
+            ...(def.model_compatibility?.retired_fallback_map ||
+            cur.model_compatibility?.retired_fallback_map
+              ? {
+                  retired_fallback_map: {
+                    ...def.model_compatibility?.retired_fallback_map,
+                    ...cur.model_compatibility?.retired_fallback_map,
+                  },
+                }
+              : {}),
+            ...(cur.model_compatibility?.support_tier ?? def.model_compatibility?.support_tier
+              ? {
+                  support_tier:
+                    cur.model_compatibility?.support_tier ?? def.model_compatibility?.support_tier,
+                }
+              : {}),
+            ...(def.model_compatibility?.api_feature_bindings ||
+            cur.model_compatibility?.api_feature_bindings
+              ? {
+                  api_feature_bindings: {
+                    ...def.model_compatibility?.api_feature_bindings,
+                    ...cur.model_compatibility?.api_feature_bindings,
+                  },
+                }
+              : {}),
+          },
+        }
+      : {}),
+    ...(def.resolution_and_quality || cur.resolution_and_quality
+      ? {
+          resolution_and_quality: {
+            ...def.resolution_and_quality,
+            ...cur.resolution_and_quality,
+          },
+        }
+      : {}),
+    ...(def.ai_reusability || cur.ai_reusability
+      ? {
+          ai_reusability: {
+            ...def.ai_reusability,
+            ...cur.ai_reusability,
+          },
+        }
+      : {}),
+    ...(def.audio_track_spec || cur.audio_track_spec
+      ? {
+          audio_track_spec: {
+            enabled:
+              cur.audio_track_spec?.enabled ?? def.audio_track_spec?.enabled ?? false,
+            ...def.audio_track_spec,
+            ...cur.audio_track_spec,
+          },
+        }
+      : {}),
+    ...(def.rights_and_compliance || cur.rights_and_compliance
+      ? {
+          rights_and_compliance: {
+            commercial_license_tier:
+              cur.rights_and_compliance?.commercial_license_tier ??
+              def.rights_and_compliance?.commercial_license_tier ??
+              "commercial",
+            ...def.rights_and_compliance,
+            ...cur.rights_and_compliance,
+          },
+        }
+      : {}),
+  };
+
+  return { specs: merged, inputMode };
+}
+
+function isCanvasPortSupported(
+  portType: CanvasEdgeSpec["portType"],
+  inputMode: InputMode,
+): boolean {
+  switch (portType) {
+    case "first_frame":
+      return (
+        inputMode === "i2v" ||
+        inputMode === "flf2v" ||
+        inputMode === "i2i" ||
+        inputMode === "edit"
+      );
+    case "last_frame":
+      return inputMode === "flf2v";
+    case "ref_image":
+      return inputMode !== "t2v" && inputMode !== "t2i";
+    default:
+      return true;
+  }
+}
+
+function deriveFirstFrameShotHint(
+  sourceShot: Shot,
+  registry: LexiconRegistry,
+): string | undefined {
+  const shotSizeId = sourceShot.elements.find((id) => id.startsWith("D3.SHOT."));
+  if (!shotSizeId) {
+    return undefined;
+  }
+  const el = registry.getElement(shotSizeId);
+  if (!el) {
+    return shotSizeId;
+  }
+  return `${el.id} ${el.name.zh} ${el.name.en}`;
+}
+
+function evaluateShotCompleteness(
+  elementIds: readonly string[],
+  dialogue: readonly DialogueLine[],
+  specs: Spec,
+  registry: LexiconRegistry,
+): ShotCompleteness {
+  let hasSubject = false;
+  let hasWorld = false;
+  let hasCamera = false;
+  let hasSound = dialogue.length > 0 || specs.audio_track_spec?.enabled === true;
+
+  for (const id of elementIds) {
+    const el = registry.getElement(id);
+    const dim = el?.dimension;
+    const field = el?.field ?? "";
+
+    if (dim === "D1" || field.startsWith("1.") || id.startsWith("D1.")) {
+      hasSubject = true;
+    }
+    if (dim === "D2" || field.startsWith("2.") || id.startsWith("D2.")) {
+      hasWorld = true;
+    }
+    if (
+      field === "3.5_camera" ||
+      id.startsWith("D3.SHOT.") ||
+      id.startsWith("D3.MOVE.") ||
+      id.startsWith("D3.ANGLE.") ||
+      id.startsWith("D3.LENS.") ||
+      id.startsWith("D3.CAM.")
+    ) {
+      hasCamera = true;
+    }
+    if (dim === "SND" || field.startsWith("A.") || id.startsWith("SND.")) {
+      hasSound = true;
+    }
+  }
+
+  return { hasSubject, hasWorld, hasCamera, hasSound };
+}
+
+function formatTimecode(sec: number): string {
+  const mins = Math.floor(sec / 60);
+  const remSec = sec - mins * 60;
+  const mm = String(mins).padStart(2, "0");
+  const ss = remSec.toFixed(1).padStart(4, "0");
+  return `${mm}:${ss}`;
+}
+
+function formatDialogueSummary(dialogue: readonly DialogueLine[]): string {
+  if (dialogue.length === 0) {
+    return "-";
+  }
+  return dialogue
+    .map((line) => {
+      const speaker = line.speaker ? `${line.speaker}: ` : "";
+      return `${speaker}${line.text}`;
+    })
+    .join(" / ");
+}
+
+function escapeMarkdownCell(value: string): string {
+  return value.replaceAll("|", "\\|").replaceAll("\r?\n", "<br/>").replaceAll("\n", "<br/>");
+}
+
+function escapeCsvCell(value: string): string {
+  if (/[",\r\n]/.test(value)) {
+    return `"${value.replaceAll('"', '""')}"`;
+  }
+  return value;
+}
+
+function escapeXml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&apos;");
+}
+
+function toFcpxmlRationalTime(seconds: number, fps: number): string {
+  const frames = Math.round(seconds * fps);
+  if (frames <= 0) {
+    return "0s";
+  }
+  return `${frames}/${fps}s`;
+}
+
+/**
+ * Compiles all timeline-aligned shots of a `Project` through `@zsx/compiler`,
+ * resolving `styleBibleIds`, `canvasBindings` (asset/image/prompt/recipe & shot->shot continuity),
+ * `dialogue` lip-sync guardrails, `defaultSpecs` fallback, and `controlPack` isolation.
+ */
+export function compileProjectSequence(
+  project: Project,
+  registry: LexiconRegistry,
+  options?: CompileProjectSequenceOptions,
+): ProjectSequenceCompileResult {
+  const compiler = createCompiler(registry);
+  const preferEn = options?.language === "en";
+  const projectName = resolveBilingualLabel(project.name, project.id, preferEn);
+
+  const shotsById = new Map(project.shots.map((s) => [s.id, s]));
+  const charactersById = new Map(project.characters.map((c) => [c.id, c]));
+  const scenesById = new Map(project.scenes.map((sc) => [sc.id, sc]));
+  const assetsById = new Map<string, CanvasAssetSpec>(
+    (project.canvasBindings?.assets ?? []).map((asset) => [asset.id, asset]),
+  );
+  const allEdges = project.canvasBindings?.edges ?? [];
+
+  const alignedClips = alignTimelineShots(project);
+  const compiledShots: CompiledSequenceShot[] = [];
+  const unresolvedReferenceUris: string[] = [];
+  const retiredModelFallbacks: string[] = [];
+  const distinctAspectRatios: string[] = [];
+
+  for (let index = 0; index < alignedClips.length; index++) {
+    const clip = alignedClips[index]!;
+    const { shot, startSec, endSec, durationSec, transitionIn, transitionOut } = clip;
+
+    const { specs, inputMode } = mergeShotSpecs(project, shot, durationSec);
+    const targetModel = (shot.targetModel ??
+      options?.defaultTargetModel ??
+      (specs.model_compatibility?.primary_routed_model as TargetModelId | undefined) ??
+      "kling") as TargetModelId;
+    const modelVersion = options?.modelVersions?.[targetModel];
+
+    const elementIds: string[] = [];
+    const recipeIds: string[] = [];
+    const references: CanonicalReference[] = [];
+    const freeTextParts: string[] = [];
+    const continuityDependencies: string[] = [];
+    let firstFrameShotHint: string | undefined;
+
+    // 1. Project-wide style bible & shot elements / character packs
+    pushUnique(elementIds, project.styleBibleIds);
+    for (const charId of shot.characterPackIds ?? []) {
+      const charPack = charactersById.get(charId);
+      if (charPack) {
+        pushUnique(elementIds, charPack.elements);
+        if (charPack.defaultVoiceId) {
+          pushUnique(elementIds, [charPack.defaultVoiceId]);
+        }
+      }
+    }
+    pushUnique(elementIds, shot.elements);
+    if (shot.recipeId) {
+      pushUnique(recipeIds, [shot.recipeId]);
+    }
+
+    // 2. Canvas bindings targeting this shot
+    const incomingEdges = allEdges.filter((edge) => edge.target === shot.id);
+    for (const edge of incomingEdges) {
+      const asset = assetsById.get(edge.source);
+      if (asset) {
+        if (asset.kind === "image") {
+          if (!isCanvasPortSupported(edge.portType, inputMode)) {
+            // Ignore orphaned frame/reference edges not supported by the shot's input_mode
+            continue;
+          }
+          const uri = asset.imageUri?.trim() ?? "";
+          if (!uri || uri.startsWith("unresolved://")) {
+            pushUnique(unresolvedReferenceUris, [uri || `canvas:${asset.id}`]);
+            continue;
+          }
+          const role: CanonicalReference["role"] =
+            edge.portType === "first_frame"
+              ? "first_frame"
+              : edge.portType === "last_frame"
+                ? "last_frame"
+                : "reference_image";
+          references.push({
+            role,
+            uri,
+            label: asset.label,
+          });
+          continue;
+        }
+
+        // asset / prompt / recipe nodes
+        pushUnique(elementIds, asset.elementIds);
+        if (asset.recipeId) {
+          pushUnique(recipeIds, [asset.recipeId]);
+        }
+        if (asset.characterPackId) {
+          const charPack = charactersById.get(asset.characterPackId);
+          if (charPack) {
+            pushUnique(elementIds, charPack.elements);
+            if (charPack.defaultVoiceId) {
+              pushUnique(elementIds, [charPack.defaultVoiceId]);
+            }
+          }
+        }
+        if (asset.sceneSpecId) {
+          const sceneSpec = scenesById.get(asset.sceneSpecId);
+          if (sceneSpec) {
+            pushUnique(elementIds, sceneSpec.elements);
+          }
+        }
+        if (asset.kind === "prompt" && asset.promptText?.trim()) {
+          freeTextParts.push(asset.promptText.trim());
+        }
+        continue;
+      }
+
+      // Shot -> Shot continuity edges
+      const sourceShot = shotsById.get(edge.source);
+      if (sourceShot) {
+        if (edge.portType === "first_frame") {
+          const derivedHint = deriveFirstFrameShotHint(sourceShot, registry);
+          if (derivedHint) {
+            firstFrameShotHint = derivedHint;
+          }
+          if (isCanvasPortSupported("first_frame", inputMode)) {
+            const continuityUri =
+              sourceShot.controlPack?.lastFrameUri ??
+              sourceShot.controlPack?.firstFrameUri ??
+              sourceShot.keyframes.at(-1)?.imageUri;
+            if (continuityUri && !references.some((r) => r.role === "first_frame")) {
+              references.push({
+                role: "first_frame",
+                uri: continuityUri,
+                label: `continuity:${sourceShot.id}`,
+              });
+            }
+          }
+        } else if (edge.portType === "canonical_prompt") {
+          pushUnique(continuityDependencies, [sourceShot.id]);
+        }
+      }
+    }
+
+    const dialogue = shot.dialogue ?? [];
+    const canonicalOverrides: Partial<CanonicalPrompt> = {};
+    if (dialogue.length > 0) {
+      canonicalOverrides.dialogue = dialogue;
+    }
+    if (references.length > 0) {
+      canonicalOverrides.references = references;
+    }
+    if (freeTextParts.length > 0) {
+      canonicalOverrides.freeText = {
+        zh: freeTextParts.join("；"),
+        en: freeTextParts.join("; "),
+      };
+    }
+
+    const hasReferenceAssets = references.some(
+      (r) =>
+        r.role === "reference_image" ||
+        r.role === "reference_video" ||
+        r.role === "feature_video" ||
+        r.role === "base_video" ||
+        r.role === "element",
+    );
+
+    const compileResult = compiler.compile({
+      elementIds,
+      ...(recipeIds.length > 0 ? { recipeIds } : {}),
+      specs,
+      targetModel,
+      ...(modelVersion !== undefined ? { modelVersion } : {}),
+      ...(Object.keys(canonicalOverrides).length > 0 ? { canonicalOverrides } : {}),
+      ...(firstFrameShotHint !== undefined ? { firstFrameShotHint } : {}),
+      ...(hasReferenceAssets ? { hasReferenceAssets: true } : {}),
+      ...(options?.language !== undefined ? { language: options.language } : {}),
+    });
+
+    if (compileResult.routedFromModel) {
+      pushUnique(retiredModelFallbacks, [
+        `${compileResult.routedFromModel} -> ${compileResult.model}`,
+      ]);
+    }
+
+    const effectiveAspectRatio =
+      (typeof compileResult.lockedSlots?.["aspect_ratio"] === "string"
+        ? compileResult.lockedSlots["aspect_ratio"]
+        : undefined) ??
+      specs.aspect_ratio ??
+      shot.controlPack?.aspectRatio;
+    if (effectiveAspectRatio) {
+      pushUnique(distinctAspectRatios, [effectiveAspectRatio]);
+    }
+
+    const completeness = evaluateShotCompleteness(elementIds, dialogue, specs, registry);
+    const shotName = resolveBilingualLabel(shot.name, shot.id, preferEn);
+
+    compiledShots.push({
+      shotId: shot.id,
+      index,
+      name: shotName,
+      startSec,
+      endSec,
+      durationSec,
+      ...(transitionIn !== undefined ? { transitionIn } : {}),
+      ...(transitionOut !== undefined ? { transitionOut } : {}),
+      targetModel: compileResult.model,
+      ...(modelVersion !== undefined ? { modelVersion } : {}),
+      inputMode,
+      ...(effectiveAspectRatio !== undefined ? { aspectRatio: effectiveAspectRatio } : {}),
+      completeness,
+      references,
+      continuityDependencies,
+      ...(shot.controlPack !== undefined ? { controlPack: shot.controlPack } : {}),
+      dialogue,
+      compileResult,
+    });
+  }
+
+  const totalDurationSec = roundSec(
+    compiledShots.reduce((maxEnd, shot) => Math.max(maxEnd, shot.endSec), 0),
+  );
+  const shotCount = compiledShots.length;
+  const blockedShotCount = compiledShots.filter(
+    (s) => s.compileResult.blocked.length > 0,
+  ).length;
+  const warningShotCount = compiledShots.filter(
+    (s) => s.compileResult.warnings.length > 0,
+  ).length;
+  const readyCount = shotCount - blockedShotCount;
+
+  return {
+    projectId: project.id,
+    projectName,
+    shots: compiledShots,
+    diagnostics: {
+      totalDurationSec,
+      shotCount,
+      readyCount,
+      warningShotCount,
+      blockedShotCount,
+      aspectRatioDrift: distinctAspectRatios.length > 1,
+      distinctAspectRatios,
+      unresolvedReferenceUris,
+      retiredModelFallbacks,
+      canExport: shotCount > 0 && blockedShotCount === 0,
+    },
+  };
+}
+
+/**
+ * Builds a production manifest with strict fail-closed enforcement:
+ * refuses export (`ok: false`) whenever any shot in the sequence is blocked or empty.
+ */
+export function buildProductionManifest(
+  sequence: ProjectSequenceCompileResult,
+  project: Project,
+): ProductionManifestBuildResult {
+  const blockedShotIds = sequence.shots
+    .filter((s) => s.compileResult.blocked.length > 0)
+    .map((s) => s.shotId);
+
+  if (!sequence.diagnostics.canExport || blockedShotIds.length > 0) {
+    const reason =
+      sequence.shots.length === 0
+        ? "Cannot export empty sequence (0 shots)."
+        : `Fail-closed export blocked: ${blockedShotIds.length} shot(s) have guardrail blocks [${blockedShotIds.join(", ")}].`;
+    return { ok: false, blockedShotIds, reason };
+  }
+
+  const manifest: ProductionManifest = {
+    schemaVersion: "1.0.0",
+    projectId: project.id,
+    projectName: sequence.projectName,
+    totalDurationSec: sequence.diagnostics.totalDurationSec,
+    canExport: true,
+    diagnostics: sequence.diagnostics,
+    shots: sequence.shots.map((shot) => ({
+      shotId: shot.shotId,
+      index: shot.index,
+      name: shot.name,
+      startSec: shot.startSec,
+      endSec: shot.endSec,
+      durationSec: shot.durationSec,
+      ...(shot.transitionIn !== undefined ? { transitionIn: shot.transitionIn } : {}),
+      ...(shot.transitionOut !== undefined ? { transitionOut: shot.transitionOut } : {}),
+      targetModel: shot.targetModel,
+      ...(shot.compileResult.routedFromModel !== undefined
+        ? { routedFromModel: shot.compileResult.routedFromModel }
+        : {}),
+      ...(shot.modelVersion !== undefined ? { modelVersion: shot.modelVersion } : {}),
+      inputMode: shot.inputMode,
+      ...(shot.aspectRatio !== undefined ? { aspectRatio: shot.aspectRatio } : {}),
+      prompt: shot.compileResult.prompt,
+      ...(shot.compileResult.negative !== undefined
+        ? { negative: shot.compileResult.negative }
+        : {}),
+      params: shot.compileResult.params,
+      references: shot.references,
+      continuityDependencies: shot.continuityDependencies,
+      ...(shot.controlPack !== undefined ? { controlPack: shot.controlPack } : {}),
+      dialogue: shot.dialogue,
+      warnings: shot.compileResult.warnings,
+    })),
+  };
+
+  return { ok: true, manifest };
+}
+
+/**
+ * Serializes the production manifest as JSON; throws if `!sequence.diagnostics.canExport`.
+ */
+export function toProductionManifestJson(
+  sequence: ProjectSequenceCompileResult,
+  project: Project,
+): string {
+  const result = buildProductionManifest(sequence, project);
+  if (!result.ok) {
+    throw new Error(result.reason);
+  }
+  return JSON.stringify(result.manifest, null, 2);
+}
+
+/**
+ * Formats a bilingual Director Shot Sheet in Markdown with timecodes, D4 metadata columns,
+ * dialogue, status, and compiled prompt (zero D4 inside prompt).
+ */
+export function toDirectorShotSheetMarkdown(
+  sequence: ProjectSequenceCompileResult,
+  project: Project,
+): string {
+  const { diagnostics } = sequence;
+  const lines: string[] = [
+    `# 导演分镜表 / Director Shot Sheet — ${sequence.projectName} (${project.id})`,
+    "",
+    `- **总时长 / Total Duration**: ${diagnostics.totalDurationSec}s`,
+    `- **镜头数 / Shots**: ${diagnostics.shotCount} (就绪 Ready: ${diagnostics.readyCount}, 警告 Warn: ${diagnostics.warningShotCount}, 拦截 Blocked: ${diagnostics.blockedShotCount})`,
+    `- **画幅漂移 / Aspect Ratio Drift**: ${diagnostics.aspectRatioDrift ? `是 Yes (${diagnostics.distinctAspectRatios.join(", ")})` : `否 No (${diagnostics.distinctAspectRatios[0] ?? "N/A"})`}`,
+    "",
+    "| # | 时间码 (Timecode) | 镜头 (Shot) | 模型 / 模式 (Model / Mode) | 画幅 / 时长 (Ratio / Dur) | 对白 (Dialogue) | 状态 (Status) | 提示词 (Prompt) |",
+    "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+  ];
+
+  for (const shot of sequence.shots) {
+    const status =
+      shot.compileResult.blocked.length > 0
+        ? `BLOCKED (${shot.compileResult.blocked.map((b) => b.ruleId).join(", ")})`
+        : shot.compileResult.warnings.length > 0
+          ? `WARN (${shot.compileResult.warnings.length})`
+          : "READY";
+    const timecode = `${formatTimecode(shot.startSec)} - ${formatTimecode(shot.endSec)}`;
+    const modelMode = `${shot.targetModel} / ${shot.inputMode}`;
+    const ratioDur = `${shot.aspectRatio ?? "-"} / ${shot.durationSec}s`;
+    const dialogue = formatDialogueSummary(shot.dialogue);
+    const promptText =
+      shot.compileResult.blocked.length > 0
+        ? "(blocked — empty prompt)"
+        : shot.compileResult.prompt || "-";
+
+    lines.push(
+      `| ${shot.index + 1} | ${escapeMarkdownCell(timecode)} | ${escapeMarkdownCell(`${shot.name} (${shot.shotId})`)} | ${escapeMarkdownCell(modelMode)} | ${escapeMarkdownCell(ratioDur)} | ${escapeMarkdownCell(dialogue)} | ${escapeMarkdownCell(status)} | ${escapeMarkdownCell(promptText)} |`,
+    );
+  }
+
+  return lines.join("\n");
+}
+
+/**
+ * Formats an RFC-4180 escaped CSV Director Shot Sheet.
+ */
+export function toDirectorShotSheetCsv(
+  sequence: ProjectSequenceCompileResult,
+  _project: Project,
+): string {
+  const header = [
+    "index",
+    "shotId",
+    "name",
+    "startSec",
+    "endSec",
+    "durationSec",
+    "targetModel",
+    "inputMode",
+    "aspectRatio",
+    "status",
+    "dialogue",
+    "prompt",
+    "negative",
+  ].join(",");
+
+  const rows = sequence.shots.map((shot) => {
+    const status =
+      shot.compileResult.blocked.length > 0
+        ? "BLOCKED"
+        : shot.compileResult.warnings.length > 0
+          ? "WARN"
+          : "READY";
+    const cells = [
+      String(shot.index + 1),
+      shot.shotId,
+      shot.name,
+      String(shot.startSec),
+      String(shot.endSec),
+      String(shot.durationSec),
+      shot.targetModel,
+      shot.inputMode,
+      shot.aspectRatio ?? "",
+      status,
+      formatDialogueSummary(shot.dialogue),
+      shot.compileResult.prompt,
+      shot.compileResult.negative ?? "",
+    ];
+    return cells.map(escapeCsvCell).join(",");
+  });
+
+  return [header, ...rows].join("\n");
+}
+
+/**
+ * Generates a valid FCPXML v1.9 timeline skeleton with rational-second offsets and durations.
+ */
+export function toBasicFcpxml(
+  sequence: ProjectSequenceCompileResult,
+  project: Project,
+): string {
+  const fps = project.timeline.fps ?? 24;
+  const totalDuration = toFcpxmlRationalTime(sequence.diagnostics.totalDurationSec, fps);
+  const firstPack = sequence.shots.find((s) => s.controlPack)?.controlPack;
+  const width = firstPack?.width ?? 1920;
+  const height = firstPack?.height ?? 1080;
+
+  const assetLines = sequence.shots.map((shot, idx) => {
+    const assetId = `r_asset_${idx + 1}`;
+    const dur = toFcpxmlRationalTime(shot.durationSec, fps);
+    const src =
+      shot.controlPack?.firstFrameUri ??
+      shot.references[0]?.uri ??
+      `zsx://shot/${shot.shotId}`;
+    return `    <asset id="${escapeXml(assetId)}" name="${escapeXml(shot.name)}" start="0s" duration="${dur}" hasVideo="1" format="r1">\n      <media-rep kind="original-media" src="${escapeXml(src)}"/>\n    </asset>`;
+  });
+
+  const clipLines = sequence.shots.map((shot, idx) => {
+    const assetId = `r_asset_${idx + 1}`;
+    const offset = toFcpxmlRationalTime(shot.startSec, fps);
+    const dur = toFcpxmlRationalTime(shot.durationSec, fps);
+    return `            <asset-clip ref="${escapeXml(assetId)}" offset="${offset}" name="${escapeXml(shot.name)}" start="0s" duration="${dur}"/>`;
+  });
+
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    "<!DOCTYPE fcpxml>",
+    '<fcpxml version="1.9">',
+    "  <resources>",
+    `    <format id="r1" name="FFVideoFormat${height}p${fps}" frameDuration="1/${fps}s" width="${width}" height="${height}"/>`,
+    ...assetLines,
+    "  </resources>",
+    "  <library>",
+    `    <event name="${escapeXml(sequence.projectName)}">`,
+    `      <project name="${escapeXml(sequence.projectName)}">`,
+    `        <sequence format="r1" duration="${totalDuration}" tcStart="0s" tcFormat="NDF">`,
+    "          <spine>",
+    ...clipLines,
+    "          </spine>",
+    "        </sequence>",
+    "      </project>",
+    "    </event>",
+    "  </library>",
+    "</fcpxml>",
+  ].join("\n");
+}
+
+/**
+ * Concatenates compiled prompts for all shots in the sequence.
+ * Fail-closed: throws if any shot in the sequence is blocked.
+ */
+export function toBatchPromptsText(sequence: ProjectSequenceCompileResult): string {
+  if (!sequence.diagnostics.canExport) {
+    const blockedIds = sequence.shots
+      .filter((s) => s.compileResult.blocked.length > 0)
+      .map((s) => s.shotId);
+    throw new Error(
+      `Fail-closed batch prompt export blocked: ${blockedIds.length} shot(s) blocked [${blockedIds.join(", ")}].`,
+    );
+  }
+
+  return sequence.shots
+    .map(
+      (shot) =>
+        `[#${shot.index + 1} ${shot.shotId} | ${shot.startSec}s-${shot.endSec}s | ${shot.targetModel}]\n${shot.compileResult.prompt}`,
+    )
+    .join("\n\n");
+}
+
+/**
+ * Convenience aggregator returning all sequence export formats.
+ */
+export function formatSequenceExports(
+  sequence: ProjectSequenceCompileResult,
+  project: Project,
+): SequenceExportsBundle {
+  return {
+    manifest: buildProductionManifest(sequence, project),
+    markdown: toDirectorShotSheetMarkdown(sequence, project),
+    csv: toDirectorShotSheetCsv(sequence, project),
+    fcpxml: toBasicFcpxml(sequence, project),
+  };
+}
