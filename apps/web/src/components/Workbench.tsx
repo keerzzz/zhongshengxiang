@@ -403,6 +403,7 @@ function WorkbenchInner({
   };
 
   const handleSaveStudioProject = async () => {
+    projectModifiedRef.current = true;
     setIsSavingStudio(true);
     try {
       await projectStore.saveProject(studioProject);
@@ -704,6 +705,10 @@ function WorkbenchInner({
   };
 
   const handleSendToNewShot = () => {
+    const shouldReplaceUntouchedDemo =
+      !projectModifiedRef.current &&
+      initialView !== "studio" &&
+      studioProject.id === "proj-cat-snow-night";
     projectModifiedRef.current = true;
     const requestedDuration = specs.duration_and_fps?.duration_sec ?? 5;
     const hasRef =
@@ -721,37 +726,68 @@ function WorkbenchInner({
       id.startsWith("RCP."),
     );
 
+    const buildShot = (idx: number): Shot => ({
+      id: `shot-${idx}`,
+      name: {
+        zh: `镜 ${idx}：编译台导入`,
+        en: `Shot ${idx}: From Workbench`,
+      },
+      elements: validElements,
+      ...(primaryRecipeId !== undefined ? { recipeId: primaryRecipeId } : {}),
+      specs: {
+        ...(specs.input_mode !== undefined ? { input_mode: specs.input_mode } : {}),
+        ...(specs.aspect_ratio !== undefined ? { aspect_ratio: specs.aspect_ratio } : {}),
+        duration_and_fps: {
+          ...specs.duration_and_fps,
+          duration_sec: clamped.durationSec,
+        },
+        ...(specs.rights_and_compliance !== undefined
+          ? { rights_and_compliance: specs.rights_and_compliance }
+          : {}),
+      },
+      durationSec: clamped.durationSec,
+      targetModel,
+      keyframes: [],
+    });
+
+    if (shouldReplaceUntouchedDemo) {
+      const firstShot = buildShot(1);
+      const nextAspect =
+        specs.aspect_ratio && specs.aspect_ratio !== "adaptive"
+          ? specs.aspect_ratio
+          : studioProject.timeline.aspectRatio;
+      setStudioSelectedShotId(firstShot.id);
+      setStudioResetNonce((n) => n + 1);
+      setStudioProject((prev) =>
+        alignProjectTimeline({
+          ...prev,
+          id: "proj-workbench-studio",
+          name: {
+            zh: "编译台分镜工程",
+            en: "Workbench Studio Project",
+          },
+          characters: [],
+          scenes: [],
+          shots: [firstShot],
+          timeline: {
+            ...prev.timeline,
+            aspectRatio: nextAspect,
+            clips: [],
+          },
+        }),
+      );
+      switchRoute({ view: "studio", stageMode: "canvas2d" });
+      return;
+    }
+
     setStudioProject((prev) => {
       const existingIds = new Set(prev.shots.map((s) => s.id));
       let idx = prev.shots.length + 1;
       while (existingIds.has(`shot-${idx}`)) {
         idx += 1;
       }
-      const newShotId = `shot-${idx}`;
-      const newShot: Shot = {
-        id: newShotId,
-        name: {
-          zh: `镜 ${idx}：编译台导入`,
-          en: `Shot ${idx}: From Workbench`,
-        },
-        elements: validElements,
-        ...(primaryRecipeId !== undefined ? { recipeId: primaryRecipeId } : {}),
-        specs: {
-          ...(specs.input_mode !== undefined ? { input_mode: specs.input_mode } : {}),
-          ...(specs.aspect_ratio !== undefined ? { aspect_ratio: specs.aspect_ratio } : {}),
-          duration_and_fps: {
-            ...specs.duration_and_fps,
-            duration_sec: clamped.durationSec,
-          },
-          ...(specs.rights_and_compliance !== undefined
-            ? { rights_and_compliance: specs.rights_and_compliance }
-            : {}),
-        },
-        durationSec: clamped.durationSec,
-        targetModel,
-        keyframes: [],
-      };
-      setStudioSelectedShotId(newShotId);
+      const newShot = buildShot(idx);
+      setStudioSelectedShotId(newShot.id);
       return alignProjectTimeline({
         ...prev,
         shots: [...prev.shots, newShot],
@@ -762,6 +798,14 @@ function WorkbenchInner({
   };
 
   const handleAppendToCurrentShot = () => {
+    const shouldReplaceUntouchedDemo =
+      !projectModifiedRef.current &&
+      initialView !== "studio" &&
+      studioProject.id === "proj-cat-snow-night";
+    if (shouldReplaceUntouchedDemo) {
+      handleSendToNewShot();
+      return;
+    }
     projectModifiedRef.current = true;
     const validElements = selectedElementIds.filter((id): id is ElementId =>
       /^(D1|D2|D3|SND)\./.test(id),

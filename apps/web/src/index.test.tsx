@@ -2108,4 +2108,26 @@ describe("@zsx/web Stage 3 cardinality, /settings, interactive AssetDetailDialog
     expect(prompt).toContain("主体1：一个男人；主体2：一个女人");
     expect(prompt).toContain("两人张开双臂紧紧拥抱");
   });
+
+  it("replaces untouched demo studio nodes when sending from library via send-to-studio-btn, then appends subsequent shots", () => {
+    render(<Workbench skipAutoFetch />);
+
+    fireEvent.click(
+      document.querySelector('[data-element-id="D1.ROLE.ANIMAL.cat_orange"] button[aria-pressed]') as HTMLButtonElement,
+    );
+    fireEvent.click(screen.getByTestId("send-to-studio-btn"));
+
+    expect(screen.getByTestId("studio-view")).toBeTruthy();
+    expect(screen.getByTestId("shot-node-shot-1")).toBeTruthy();
+    expect(screen.queryByTestId("shot-node-shot-2")).toBeNull();
+    expect(screen.queryByTestId("shot-node-shot-3")).toBeNull();
+    expect(screen.queryByTestId("character-node-char-orange-cat")).toBeNull();
+    expect(screen.queryByTestId("scene-node-scene-jiangnan-alley")).toBeNull();
+
+    // Subsequent send-to-studio appends shot-2 alongside shot-1
+    fireEvent.click(screen.getByTestId("view-tab-library"));
+    fireEvent.click(screen.getByTestId("send-to-studio-btn"));
+    expect(screen.getByTestId("shot-node-shot-1")).toBeTruthy();
+    expect(screen.getByTestId("shot-node-shot-2")).toBeTruthy();
+  });
 });
