@@ -3,8 +3,15 @@ import {
   type CanvasEdgeRecord,
   type SharedCanvasAsset,
 } from "@zsx/canvas";
+import { expandRecipes } from "@zsx/compiler";
 import type { LexiconRegistry } from "@zsx/lexicon";
-import type { CanonicalReference, ElementId, Shot } from "@zsx/spec";
+import type {
+  CanonicalReference,
+  CharacterPack,
+  ElementId,
+  SceneSpec,
+  Shot,
+} from "@zsx/spec";
 
 export interface LinkedAssetSummary {
   readonly edgeId: string;
@@ -19,8 +26,11 @@ export interface LinkedAssetSummary {
 
 export interface ResolveShotCompileBindingsOptions {
   readonly shots?: readonly Shot[] | undefined;
+  readonly characters?: readonly CharacterPack[] | undefined;
+  readonly scenes?: readonly SceneSpec[] | undefined;
   readonly styleBibleIds?: readonly ElementId[] | undefined;
   readonly registry?: LexiconRegistry | undefined;
+  readonly canvasAuthoritative?: boolean | undefined;
 }
 
 export interface ResolvedShotCompileBindings {
@@ -55,11 +65,40 @@ function hasBuiltinShotReferenceAssets(shot: Shot): boolean {
   return shot.keyframes.some((kf) => Boolean(kf.imageUri));
 }
 
+function isElementAllowedForPort(
+  elId: string,
+  portType: CanvasEdgeRecord["portType"],
+): boolean {
+  if (portType === "subject") return elId.startsWith("D1.");
+  if (portType === "world") return elId.startsWith("D2.");
+  if (portType === "style") return elId.startsWith("D3.");
+  if (portType === "sound") return elId.startsWith("SND.");
+  return true;
+}
+
 function deriveFirstFrameShotHint(
   sourceShot: Shot,
   registry?: LexiconRegistry,
 ): string | undefined {
-  const shotSizeId = sourceShot.elements.find((id) => id.startsWith("D3.SHOT."));
+  let candidateIds: readonly string[] = sourceShot.elements;
+  if (registry && sourceShot.recipeId) {
+    const expanded = expandRecipes(
+      {
+        elementIds: [...sourceShot.elements],
+        recipeIds: [sourceShot.recipeId],
+        specs: {
+          ...sourceShot.specs,
+          id: sourceShot.specs.id ?? `SPC.SHOT.${sourceShot.id.replace(/[^A-Za-z0-9_]/g, "_") || "SRC"}`,
+          layer: "spec",
+          prompt_injection_allowed: false,
+        },
+        targetModel: sourceShot.targetModel ?? "kling",
+      },
+      registry,
+    );
+    candidateIds = expanded.elements.map((e) => e.id);
+  }
+  const shotSizeId = candidateIds.find((id) => id.startsWith("D3.SHOT."));
   if (!shotSizeId) {
     return undefined;
   }
@@ -85,13 +124,18 @@ function resolveShotDisplayLabel(shot: Shot): string {
  * `shot -> shot` continuity edges), `project.styleBibleIds`, and active port availability
  * into concrete `@zsx/compiler` inputs without mutating `shot`.
  */
+export type ResolvableCanvasAsset = SharedCanvasAsset & {
+  readonly characterPackId?: string | undefined;
+  readonly sceneSpecId?: string | undefined;
+};
+
 export function resolveShotCompileBindings(
   shot: Shot,
-  sharedAssets: readonly SharedCanvasAsset[],
+  sharedAssets: readonly ResolvableCanvasAsset[],
   edges: readonly CanvasEdgeRecord[],
   options?: ResolveShotCompileBindingsOptions,
 ): ResolvedShotCompileBindings {
-  const assetById = new Map<string, SharedCanvasAsset>();
+  const assetById = new Map<string, ResolvableCanvasAsset>();
   for (const asset of sharedAssets) {
     assetById.set(asset.id, asset);
   }
@@ -100,11 +144,53 @@ export function resolveShotCompileBindings(
     shotById.set(candidate.id, candidate);
   }
 
+  const characterById = new Map<string, CharacterPack>();
+  for (const ch of options?.characters ?? []) {
+    characterById.set(ch.id, ch);
+  }
+  const sceneById = new Map<string, SceneSpec>();
+  for (const sc of options?.scenes ?? []) {
+    sceneById.set(sc.id, sc);
+  }
+
   const portAvailability = resolveShotPortAvailability(shot);
   const incomingEdges = edges.filter((edge) => edge.target === shot.id);
   const mergedElementIds: ElementId[] = [...shot.elements];
   const elementSet = new Set<string>(shot.elements);
   const inheritedElementIds: string[] = [];
+
+  // When canvas edges are not authoritative (e.g. direct shot without active canvas state),
+  // include shot.characterPackIds and shot.sceneSpecId identically to compileProjectSequence.
+  if (options?.canvasAuthoritative === false) {
+    for (const packId of shot.characterPackIds ?? []) {
+      const pack = characterById.get(packId);
+      if (!pack) continue;
+      for (const elId of pack.elements) {
+        if (!elementSet.has(elId)) {
+          elementSet.add(elId);
+          mergedElementIds.push(elId);
+          inheritedElementIds.push(elId);
+        }
+      }
+      if (pack.defaultVoiceId && !elementSet.has(pack.defaultVoiceId)) {
+        elementSet.add(pack.defaultVoiceId);
+        mergedElementIds.push(pack.defaultVoiceId);
+        inheritedElementIds.push(pack.defaultVoiceId);
+      }
+    }
+    if (shot.sceneSpecId) {
+      const scene = sceneById.get(shot.sceneSpecId);
+      if (scene) {
+        for (const elId of scene.elements) {
+          if (!elementSet.has(elId)) {
+            elementSet.add(elId);
+            mergedElementIds.push(elId);
+            inheritedElementIds.push(elId);
+          }
+        }
+      }
+    }
+  }
 
   for (const styleId of options?.styleBibleIds ?? []) {
     if (!elementSet.has(styleId)) {
@@ -131,11 +217,48 @@ export function resolveShotCompileBindings(
 
       if ((asset.kind === "asset" || asset.kind === "prompt") && asset.elementIds) {
         for (const elId of asset.elementIds) {
+          if (!isElementAllowedForPort(elId, edge.portType)) {
+            continue;
+          }
           if (!elementSet.has(elId)) {
             elementSet.add(elId);
             mergedElementIds.push(elId as ElementId);
             inheritedElementIds.push(elId);
             addedElementCount += 1;
+          }
+        }
+        const matchedCharPack = characterById.get(asset.characterPackId ?? asset.id);
+        if (
+          matchedCharPack?.defaultVoiceId &&
+          portAvailability.sound &&
+          !elementSet.has(matchedCharPack.defaultVoiceId)
+        ) {
+          elementSet.add(matchedCharPack.defaultVoiceId);
+          mergedElementIds.push(matchedCharPack.defaultVoiceId);
+          inheritedElementIds.push(matchedCharPack.defaultVoiceId);
+          addedElementCount += 1;
+        }
+        if (matchedCharPack && portAvailability.ref_image) {
+          for (const ref of matchedCharPack.refs) {
+            if (ref.kind === "image" && ref.uri) {
+              references.push({
+                role: "element",
+                uri: ref.uri,
+                label: asset.label,
+              });
+            }
+          }
+        }
+        const matchedScene = sceneById.get(asset.sceneSpecId ?? asset.id);
+        if (matchedScene?.refs && portAvailability.ref_image) {
+          for (const ref of matchedScene.refs) {
+            if (ref.kind === "image" && ref.uri) {
+              references.push({
+                role: "reference_image",
+                uri: ref.uri,
+                label: asset.label,
+              });
+            }
           }
         }
       }

@@ -7,6 +7,7 @@ import type {
   ExpandedContext,
   PromptLanguage,
 } from "../types.js";
+import { getExclusiveSlotGroup } from "./cardinality.js";
 import {
   cloneSpec,
   elementMatchesToken,
@@ -27,6 +28,22 @@ const VALID_INPUT_MODES = new Set<string>([
   "t2i",
   "i2i",
 ]);
+
+function normalizeMotionAmplitudeValue(rawVal: unknown): 1 | 2 | 3 | "small" | "medium" | "large" | undefined {
+  if (rawVal === 1 || rawVal === 2 || rawVal === 3) {
+    return rawVal;
+  }
+  if (rawVal === "small" || rawVal === "medium" || rawVal === "large") {
+    return rawVal;
+  }
+  if (typeof rawVal === "string") {
+    const lower = rawVal.trim().toLowerCase();
+    if (lower.includes("level_1") || lower.includes("micro") || lower === "1") return 1;
+    if (lower.includes("level_2") || lower.includes("moderate") || lower === "2") return 2;
+    if (lower.includes("level_3") || lower.includes("intense") || lower === "3") return 3;
+  }
+  return undefined;
+}
 
 function collectRecipeElementIds(recipe: Recipe): string[] {
   if (Array.isArray(recipe.elements)) {
@@ -59,6 +76,31 @@ function collectOverrideElementIds(input: CompileInput): string[] {
   return result;
 }
 
+function normalizeSpecInputModeCandidate(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("SPC.INPUT.")) {
+    return trimmed.slice("SPC.INPUT.".length);
+  }
+  const paren = /^SPC[A-Za-z0-9_.-]*\(([^)]+)\)$/.exec(trimmed);
+  if (paren?.[1]) {
+    return paren[1].trim();
+  }
+  return trimmed;
+}
+
+function normalizeSpecAspectRatioCandidate(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("SPC.RATIO.")) {
+    const tail = trimmed.split(".").pop() ?? "";
+    if (tail === "adaptive") return "adaptive";
+    const m = /^(\d+)_(\d+)$/.exec(tail);
+    if (m) return `${m[1]}:${m[2]}`;
+  }
+  return trimmed;
+}
+
 function applyForceLockEntry(
   rawKey: string,
   rawVal: unknown,
@@ -74,59 +116,65 @@ function applyForceLockEntry(
   const keyPrefix = parenMatch?.[1] ?? rawKey.trim();
   const parenValue = parenMatch?.[2]?.trim();
 
-  // Case 1: Spec lock like "SPC_4_1_002(i2v)" or "input_mode": "i2v"
+  // Case 1: Spec lock like "SPC_4_1_002(i2v)", "input_mode": "i2v", or "input_mode": "SPC.INPUT.i2v"
   if (
     keyPrefix.startsWith("SPC") ||
     keyPrefix === "input_mode" ||
     keyPrefix === "aspect_ratio"
   ) {
-    const specValue =
+    const rawSpecStr =
       parenValue !== undefined
         ? parenValue
         : typeof rawVal === "string"
           ? rawVal
-          : undefined;
+          : keyPrefix.startsWith("SPC.INPUT.") || keyPrefix.startsWith("SPC.RATIO.")
+            ? keyPrefix
+            : undefined;
 
+    const modeCandidate = normalizeSpecInputModeCandidate(rawSpecStr);
     if (
-      (keyPrefix === "input_mode" || (parenValue && VALID_INPUT_MODES.has(parenValue))) &&
-      specValue &&
-      VALID_INPUT_MODES.has(specValue)
+      (keyPrefix === "input_mode" ||
+        keyPrefix.startsWith("SPC.INPUT.") ||
+        (parenValue && VALID_INPUT_MODES.has(parenValue))) &&
+      modeCandidate &&
+      VALID_INPUT_MODES.has(modeCandidate)
     ) {
       const prev = specs.input_mode;
-      if (prev !== undefined && prev !== specValue) {
+      if (prev !== undefined && prev !== modeCandidate) {
         pushUniqueWarning(warnings, {
           code: "RECIPE_FORCE_LOCK_APPLIED",
           message: pickMsg(
             msgLang,
-            `配方「${sourceRecipeId}」已将输入方式（input_mode）锁定为「${specValue}」（覆盖原值「${prev}」）。`,
-            `Recipe "${sourceRecipeId}" locked input_mode to "${specValue}" (overriding "${prev}").`,
+            `配方「${sourceRecipeId}」已将输入方式（input_mode）锁定为「${modeCandidate}」（覆盖原值「${prev}」）。`,
+            `Recipe "${sourceRecipeId}" locked input_mode to "${modeCandidate}" (overriding "${prev}").`,
           ),
           field: "specs.input_mode",
         });
       }
-      mutableSpecs["input_mode"] = specValue as InputMode;
-      lockedSlots["input_mode"] = specValue;
+      mutableSpecs["input_mode"] = modeCandidate as InputMode;
+      lockedSlots["input_mode"] = modeCandidate;
       return undefined;
     }
 
+    const ratioCandidate = normalizeSpecAspectRatioCandidate(rawSpecStr);
     if (
       (keyPrefix === "aspect_ratio" || keyPrefix.includes("RATIO")) &&
-      specValue
+      ratioCandidate
     ) {
       const prev = specs.aspect_ratio;
-      if (prev !== undefined && prev !== specValue) {
+      if (prev !== undefined && prev !== ratioCandidate) {
         pushUniqueWarning(warnings, {
           code: "RECIPE_FORCE_LOCK_APPLIED",
           message: pickMsg(
             msgLang,
-            `配方「${sourceRecipeId}」已将画幅比例（aspect_ratio）锁定为「${specValue}」（覆盖原值「${prev}」）。`,
-            `Recipe "${sourceRecipeId}" locked aspect_ratio to "${specValue}" (overriding "${prev}").`,
+            `配方「${sourceRecipeId}」已将画幅比例（aspect_ratio）锁定为「${ratioCandidate}」（覆盖原值「${prev}」）。`,
+            `Recipe "${sourceRecipeId}" locked aspect_ratio to "${ratioCandidate}" (overriding "${prev}").`,
           ),
           field: "specs.aspect_ratio",
         });
       }
-      mutableSpecs["aspect_ratio"] = specValue;
-      lockedSlots["aspect_ratio"] = specValue;
+      mutableSpecs["aspect_ratio"] = ratioCandidate;
+      lockedSlots["aspect_ratio"] = ratioCandidate;
       return undefined;
     }
 
@@ -136,10 +184,15 @@ function applyForceLockEntry(
 
   // Case 2: motion_amplitude / motion_amplitude_level
   if (keyPrefix === "motion_amplitude" || keyPrefix === "motion_amplitude_level") {
-    const aiReusability = { ...specs.ai_reusability } as Record<string, unknown>;
-    aiReusability["motion_amplitude_level"] = rawVal;
-    mutableSpecs["ai_reusability"] = aiReusability;
-    lockedSlots["motion_amplitude_level"] = rawVal;
+    const normalizedMotion = normalizeMotionAmplitudeValue(rawVal);
+    if (normalizedMotion !== undefined) {
+      const aiReusability = { ...specs.ai_reusability } as Record<string, unknown>;
+      aiReusability["motion_amplitude_level"] = normalizedMotion;
+      mutableSpecs["ai_reusability"] = aiReusability;
+      lockedSlots["motion_amplitude_level"] = normalizedMotion;
+    } else {
+      lockedSlots["motion_amplitude_level"] = rawVal;
+    }
     return undefined;
   }
 
@@ -187,6 +240,7 @@ export function expandRecipes(
   registry: LexiconRegistry,
 ): ExpandedContext {
   const msgLang = resolveMessageLanguage(input);
+  const originalSpecs = input.specs;
   const specs = cloneSpec(input.specs);
   const warnings: CompileWarning[] = [];
   const blocked: CompileBlockedIssue[] = [];
@@ -205,6 +259,38 @@ export function expandRecipes(
       seenElementIds.add(el.id);
       elements.push(el);
     }
+  };
+
+  const replaceExclusiveSlotElement = (
+    lockedEl: Element,
+    recipeForbids: readonly string[],
+    sourceRecipeId: string,
+  ): void => {
+    const targetSlot = getExclusiveSlotGroup(lockedEl.id);
+    if (targetSlot) {
+      for (let i = elements.length - 1; i >= 0; i -= 1) {
+        const existing = elements[i]!;
+        if (existing.id === lockedEl.id) continue;
+        // Keep elements explicitly matching recipe FORBID so RECIPE_FORBID_VIOLATION still fires
+        if (recipeForbids.some((tok) => elementMatchesToken(existing, tok))) {
+          continue;
+        }
+        if (getExclusiveSlotGroup(existing.id) === targetSlot) {
+          seenElementIds.delete(existing.id);
+          elements.splice(i, 1);
+          pushUniqueWarning(warnings, {
+            code: "RECIPE_FORCE_LOCK_APPLIED",
+            message: pickMsg(
+              msgLang,
+              `配方「${sourceRecipeId}」强制锁定「${lockedEl.id}」，已自动替换同互斥槽位元素「${existing.id}」。`,
+              `Recipe "${sourceRecipeId}" force-locked "${lockedEl.id}", replacing same-slot element "${existing.id}".`,
+            ),
+            field: targetSlot,
+          });
+        }
+      }
+    }
+    addElementUnique(lockedEl);
   };
 
   const resolveUserElementId = (rawId: string): void => {
@@ -367,6 +453,8 @@ export function expandRecipes(
       }
     }
 
+    const recipeForbids = recipe.conflict_rules?.FORBID ?? [];
+
     // Expand bound elements
     for (const boundId of collectRecipeElementIds(recipe)) {
       if (boundId.startsWith("SPC.") || registry.getSpecItem(boundId) !== undefined) {
@@ -383,7 +471,7 @@ export function expandRecipes(
       }
       const boundEl = registry.getElement(boundId);
       if (boundEl) {
-        addElementUnique(boundEl);
+        replaceExclusiveSlotElement(boundEl, recipeForbids, recipe.id);
       } else {
         pushUniqueWarning(warnings, {
           code: "UNKNOWN_RECIPE_ELEMENT",
@@ -413,7 +501,7 @@ export function expandRecipes(
             msgLang,
           );
           if (lockedEl) {
-            addElementUnique(lockedEl);
+            replaceExclusiveSlotElement(lockedEl, recipeForbids, recipe.id);
           }
         }
       }
@@ -452,7 +540,12 @@ export function expandRecipes(
   }
 
   // Collect element-level FORBID / FORBID_MODELS / FORBID_RECIPES / RECOMMEND_LOCK
-  const forbidSources: Array<{ readonly sourceId: string; readonly token: string; readonly fromRecipe: boolean }> = [];
+  const forbidSources: Array<{
+    readonly sourceId: string;
+    readonly token: string;
+    readonly fromRecipe: boolean;
+    readonly sourceTier?: Element["tier"] | undefined;
+  }> = [];
   for (const r of recipes) {
     for (const token of r.conflict_rules?.FORBID ?? []) {
       forbidSources.push({ sourceId: r.id, token, fromRecipe: true });
@@ -468,7 +561,12 @@ export function expandRecipes(
         if (!forbiddenIds.includes(token)) {
           forbiddenIds.push(token);
         }
-        forbidSources.push({ sourceId: el.id, token, fromRecipe: false });
+        forbidSources.push({
+          sourceId: el.id,
+          token,
+          fromRecipe: false,
+          sourceTier: el.tier,
+        });
       }
     }
     if (rules.FORBID_MODELS) {
@@ -497,49 +595,86 @@ export function expandRecipes(
     }
   }
 
-  // Evaluate FORBID rules against selected elements
+  // Evaluate FORBID rules against selected elements & caller's original specs
   for (const entry of forbidSources) {
     for (const el of elements) {
       if (el.id === entry.sourceId) {
         continue;
       }
       if (elementMatchesToken(el, entry.token)) {
-        pushUniqueBlocked(blocked, {
-          ruleId: entry.fromRecipe ? "RECIPE_FORBID_VIOLATION" : "CONFLICT_FORBID_RULE",
-          message: pickMsg(
-            msgLang,
-            `「${entry.sourceId}」禁用「${entry.token}」，与已选元素「${el.id}」冲突。`,
-            `"${entry.sourceId}" forbids "${entry.token}", which conflicts with selected element "${el.id}".`,
-          ),
-          conflictingIds: [entry.sourceId, el.id],
-          suggestedFix: pickMsg(
-            msgLang,
-            `请移除冲突元素「${el.id}」或调整元素选择。`,
-            `Remove conflicting element "${el.id}" or adjust selection.`,
-          ),
-        });
+        // Per docs/STANDARD.md §6: extended tree-inherited potential conflicts downgrade to warnings
+        if (!entry.fromRecipe && entry.sourceTier === "extended") {
+          pushUniqueWarning(warnings, {
+            code: "INFERRED_CONFLICT_WARNING",
+            message: pickMsg(
+              msgLang,
+              `扩展词条树状推断潜在冲突：「${entry.sourceId}」建议避免与「${el.id}」（${entry.token}）混用。`,
+              `Inferred conflict warning: "${entry.sourceId}" discourages "${entry.token}" (selected "${el.id}").`,
+            ),
+            field: "elementIds",
+          });
+        } else {
+          pushUniqueBlocked(blocked, {
+            ruleId: entry.fromRecipe ? "RECIPE_FORBID_VIOLATION" : "CONFLICT_FORBID_RULE",
+            message: pickMsg(
+              msgLang,
+              `「${entry.sourceId}」禁用「${entry.token}」，与已选元素「${el.id}」冲突。`,
+              `"${entry.sourceId}" forbids "${entry.token}", which conflicts with selected element "${el.id}".`,
+            ),
+            conflictingIds: [entry.sourceId, el.id],
+            suggestedFix: pickMsg(
+              msgLang,
+              `请移除冲突元素「${el.id}」或调整元素选择。`,
+              `Remove conflicting element "${el.id}" or adjust selection.`,
+            ),
+          });
+        }
       }
     }
 
-    // Check spec-level motion amplitude level against FORBID tokens like "level_3_intense"
     const norm = normalizeToken(entry.token);
-    const motionLevel = specs.ai_reusability?.motion_amplitude_level;
+    const callerMotionLevel =
+      originalSpecs.ai_reusability?.motion_amplitude_level ??
+      specs.ai_reusability?.motion_amplitude_level;
     if (
       (norm.includes("level_3") || norm.includes("intense") || norm.includes("large")) &&
-      (motionLevel === 3 || motionLevel === "large")
+      (callerMotionLevel === 3 || callerMotionLevel === "large")
     ) {
       pushUniqueBlocked(blocked, {
         ruleId: entry.fromRecipe ? "RECIPE_FORBID_VIOLATION" : "CONFLICT_FORBID_RULE",
         message: pickMsg(
           msgLang,
-          `「${entry.sourceId}」禁止高动态幅度（「${entry.token}」），与 specs.ai_reusability.motion_amplitude_level="${String(motionLevel)}" 冲突。`,
-          `"${entry.sourceId}" forbids high motion amplitude ("${entry.token}"), conflicting with specs.ai_reusability.motion_amplitude_level="${String(motionLevel)}".`,
+          `「${entry.sourceId}」禁止高动态幅度（「${entry.token}」），与 specs.ai_reusability.motion_amplitude_level="${String(callerMotionLevel)}" 冲突。`,
+          `"${entry.sourceId}" forbids high motion amplitude ("${entry.token}"), conflicting with specs.ai_reusability.motion_amplitude_level="${String(callerMotionLevel)}".`,
         ),
         conflictingIds: [entry.sourceId],
         suggestedFix: pickMsg(
           msgLang,
           "请将 motion_amplitude_level 调低至 1 或 2（或 medium / small）。",
           "Lower motion_amplitude_level to 1 or 2 (or medium/small).",
+        ),
+      });
+    }
+
+    // Check spec-level audio mute against FORBID tokens like "静音" / "mute" / "silent"
+    const audioSpec = originalSpecs.audio_track_spec ?? specs.audio_track_spec;
+    const isMutedSpec = audioSpec?.enabled === false || audioSpec?.mode === "mute";
+    if (
+      isMutedSpec &&
+      (norm === "mute" || norm === "silent" || norm.includes("静音"))
+    ) {
+      pushUniqueBlocked(blocked, {
+        ruleId: entry.fromRecipe ? "RECIPE_FORBID_VIOLATION" : "CONFLICT_FORBID_RULE",
+        message: pickMsg(
+          msgLang,
+          `「${entry.sourceId}」禁用静音模式（「${entry.token}」），与 specs.audio_track_spec 静音配置冲突。`,
+          `"${entry.sourceId}" forbids mute/silent audio ("${entry.token}"), conflicting with specs.audio_track_spec.`,
+        ),
+        conflictingIds: [entry.sourceId],
+        suggestedFix: pickMsg(
+          msgLang,
+          '请开启音轨（audio_track_spec.enabled = true 且 mode !== "mute"）。',
+          'Enable audio track (audio_track_spec.enabled = true and mode !== "mute").',
         ),
       });
     }

@@ -59,10 +59,11 @@ export const klingAdapter: ModelAdapter = {
       });
     }
 
+    const isFlash = /flash/i.test(ctx.input.modelVersion ?? "");
     const duration = clampDurationRange(
       ctx.specs.duration_and_fps?.duration_sec,
       3,
-      30,
+      isFlash ? 20 : 30,
       5,
       warnings,
       "kling",
@@ -117,7 +118,10 @@ export const klingAdapter: ModelAdapter = {
               slots.cameraMove.length > 0
                 ? `${lang === "zh" ? "运镜：" : "Camera: "}${joinNonEmpty(slots.cameraMove, sep)}`
                 : "",
-              joinNonEmpty([...slots.fx, ...slots.speed, ...slots.positiveAnchors], sep),
+              joinNonEmpty(
+                [...slots.fx, ...slots.speed, ...slots.edit, ...slots.other, ...slots.positiveAnchors],
+                sep,
+              ),
               slots.freeText,
             ],
             lang === "zh" ? "，" : ". ",
@@ -157,9 +161,16 @@ export const klingAdapter: ModelAdapter = {
     const legacyCamType =
       typeof legacyBindings[0] === "string" ? legacyBindings[0] : undefined;
 
+    const legacyVerMatch = /\bv?(\d+(?:\.\d+)?)\b/i.exec(ctx.modelVersion);
+    const klingLegacyModel = ctx.modelVersion.startsWith("kling-")
+      ? ctx.modelVersion
+      : legacyVerMatch?.[1]
+        ? `kling-${legacyVerMatch[1]}`
+        : `kling-${ctx.modelVersion}`;
+
     const params: Record<string, unknown> = isV4
       ? {
-          model: "kling-4.0",
+          model: isFlash ? "kling-4.0-flash" : "kling-4.0",
           settings: {
             duration,
             aspect_ratio: ratioClamp.ratio,
@@ -176,9 +187,7 @@ export const klingAdapter: ModelAdapter = {
             : {}),
         }
       : {
-          model: ctx.modelVersion.startsWith("kling-")
-            ? ctx.modelVersion
-            : `kling-${ctx.modelVersion}`,
+          model: klingLegacyModel,
           duration,
           aspect_ratio: ratioClamp.ratio,
           mode: ctx.specs.duration_and_fps?.speed_mode === "pro" ? "pro" : "std",

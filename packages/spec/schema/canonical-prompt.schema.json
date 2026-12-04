@@ -23,70 +23,70 @@
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "^[A-Z][A-Z0-9_]*(?:\\.[A-Za-z0-9_]+)+$"
+            "pattern": "^(?:D1|D2|D3|SND)(?:\\.[A-Za-z0-9_]+)+$"
           }
         },
         "action": {
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "^[A-Z][A-Z0-9_]*(?:\\.[A-Za-z0-9_]+)+$"
+            "pattern": "^(?:D1|D2|D3|SND)(?:\\.[A-Za-z0-9_]+)+$"
           }
         },
         "world": {
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "^[A-Z][A-Z0-9_]*(?:\\.[A-Za-z0-9_]+)+$"
+            "pattern": "^(?:D1|D2|D3|SND)(?:\\.[A-Za-z0-9_]+)+$"
           }
         },
         "style": {
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "^[A-Z][A-Z0-9_]*(?:\\.[A-Za-z0-9_]+)+$"
+            "pattern": "^(?:D1|D2|D3|SND)(?:\\.[A-Za-z0-9_]+)+$"
           }
         },
         "genre": {
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "^[A-Z][A-Z0-9_]*(?:\\.[A-Za-z0-9_]+)+$"
+            "pattern": "^(?:D1|D2|D3|SND)(?:\\.[A-Za-z0-9_]+)+$"
           }
         },
         "lighting": {
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "^[A-Z][A-Z0-9_]*(?:\\.[A-Za-z0-9_]+)+$"
+            "pattern": "^(?:D1|D2|D3|SND)(?:\\.[A-Za-z0-9_]+)+$"
           }
         },
         "color": {
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "^[A-Z][A-Z0-9_]*(?:\\.[A-Za-z0-9_]+)+$"
+            "pattern": "^(?:D1|D2|D3|SND)(?:\\.[A-Za-z0-9_]+)+$"
           }
         },
         "camera": {
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "^[A-Z][A-Z0-9_]*(?:\\.[A-Za-z0-9_]+)+$"
+            "pattern": "^(?:D1|D2|D3|SND)(?:\\.[A-Za-z0-9_]+)+$"
           }
         },
         "quality": {
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "^[A-Z][A-Z0-9_]*(?:\\.[A-Za-z0-9_]+)+$"
+            "pattern": "^(?:D1|D2|D3|SND)(?:\\.[A-Za-z0-9_]+)+$"
           }
         },
         "sound": {
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "^[A-Z][A-Z0-9_]*(?:\\.[A-Za-z0-9_]+)+$"
+            "pattern": "^(?:D1|D2|D3|SND)(?:\\.[A-Za-z0-9_]+)+$"
           }
         }
       },
@@ -96,14 +96,14 @@
       "type": "array",
       "items": {
         "type": "string",
-        "pattern": "^[A-Z][A-Z0-9_]*(?:\\.[A-Za-z0-9_]+)+$"
+        "pattern": "^(?:D1|D2|D3|SND)(?:\\.[A-Za-z0-9_]+)+$"
       }
     },
     "recipeIds": {
       "type": "array",
       "items": {
         "type": "string",
-        "pattern": "^[A-Z][A-Z0-9_]*(?:\\.[A-Za-z0-9_]+)+$"
+        "pattern": "^RCP(?:\\.[A-Za-z0-9_]+)+$"
       }
     },
     "freeText": {
@@ -147,7 +147,8 @@
           },
           "uri": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "pattern": "^(?!(?:javascript|vbscript):|data:text\\/html)"
           },
           "keep": {
             "type": "string",
@@ -241,12 +242,12 @@
             "type": "array",
             "items": {
               "type": "string",
-              "pattern": "^[A-Z][A-Z0-9_]*(?:\\.[A-Za-z0-9_]+)+$"
+              "pattern": "^(?:D1|D2|D3|SND)(?:\\.[A-Za-z0-9_]+)+$"
             }
           },
           "cameraMoveId": {
             "type": "string",
-            "pattern": "^[A-Z][A-Z0-9_]*(?:\\.[A-Za-z0-9_]+)+$"
+            "pattern": "^(?:D1|D2|D3|SND)(?:\\.[A-Za-z0-9_]+)+$"
           }
         },
         "required": [

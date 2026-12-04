@@ -324,8 +324,28 @@ function isCanvasPortSupported(
 function deriveFirstFrameShotHint(
   sourceShot: Shot,
   registry: LexiconRegistry,
+  compiledSource?: CompiledSequenceShot,
+  projectStyleBibleIds?: readonly string[],
 ): string | undefined {
-  const shotSizeId = sourceShot.elements.find((id) => id.startsWith("D3.SHOT."));
+  const lockedShotId =
+    typeof compiledSource?.compileResult.lockedSlots?.["shot"] === "string"
+      ? compiledSource.compileResult.lockedSlots["shot"]
+      : undefined;
+  const candidatePool = [
+    ...(lockedShotId ? [lockedShotId] : []),
+    ...sourceShot.elements,
+    ...(projectStyleBibleIds ?? []),
+  ];
+  let recipeShotId: string | undefined;
+  if (sourceShot.recipeId) {
+    const rcp = registry.getRecipe(sourceShot.recipeId);
+    if (rcp) {
+      const vals = Array.isArray(rcp.elements) ? rcp.elements : Object.values(rcp.elements).flat();
+      recipeShotId = vals.find((id) => typeof id === "string" && id.startsWith("D3.SHOT."));
+    }
+  }
+  const shotSizeId =
+    candidatePool.find((id) => id.startsWith("D3.SHOT.")) ?? recipeShotId;
   if (!shotSizeId) {
     return undefined;
   }
@@ -334,6 +354,27 @@ function deriveFirstFrameShotHint(
     return shotSizeId;
   }
   return `${el.id} ${el.name.zh} ${el.name.en}`;
+}
+
+function isElementAllowedForPort(
+  elementId: string,
+  portType: string,
+  registry: LexiconRegistry,
+): boolean {
+  const el = registry.getElement(elementId);
+  const dim = el?.dimension;
+  switch (portType) {
+    case "subject":
+      return dim === "D1" || elementId.startsWith("D1.");
+    case "world":
+      return dim === "D2" || elementId.startsWith("D2.");
+    case "style":
+      return dim === "D3" || elementId.startsWith("D3.");
+    case "sound":
+      return dim === "SND" || elementId.startsWith("SND.");
+    default:
+      return true;
+  }
 }
 
 function evaluateShotCompleteness(
@@ -400,11 +441,18 @@ function escapeMarkdownCell(value: string): string {
   return value.replaceAll("|", "\\|").replaceAll("\r?\n", "<br/>").replaceAll("\n", "<br/>");
 }
 
+const CSV_FORMULA_PREFIX_RE = /^[=+\-@\t\r]/;
+const SAFE_NEGATIVE_NUMBER_RE = /^-\d+(?:\.\d+)?$/;
+
 function escapeCsvCell(value: string): string {
-  if (/[",\r\n]/.test(value)) {
-    return `"${value.replaceAll('"', '""')}"`;
+  const sanitized =
+    CSV_FORMULA_PREFIX_RE.test(value) && !SAFE_NEGATIVE_NUMBER_RE.test(value)
+      ? `'${value}`
+      : value;
+  if (/[",\r\n]/.test(sanitized)) {
+    return `"${sanitized.replaceAll('"', '""')}"`;
   }
-  return value;
+  return sanitized;
 }
 
 function escapeXml(value: string): string {
@@ -466,24 +514,48 @@ export function compileProjectSequence(
     const elementIds: string[] = [];
     const recipeIds: string[] = [];
     const references: CanonicalReference[] = [];
-    const freeTextParts: string[] = [];
+    const freeTextPartsZh: string[] = [];
+    const freeTextPartsEn: string[] = [];
     const continuityDependencies: string[] = [];
+    const shotUnresolvedUris: string[] = [];
     let firstFrameShotHint: string | undefined;
 
-    // 1. Project-wide style bible & shot elements / character packs
+    // 1. Project-wide style bible & shot elements / character packs / sceneSpecId
+    // When canvasBindings exists, respect explicit canvas edges for shared characters/scenes if canvas assets represent them
+    const canvasManagesCharacters =
+      project.canvasBindings !== undefined &&
+      (project.canvasBindings.assets ?? []).some((a) => Boolean(a.characterPackId));
+    const canvasManagesScenes =
+      project.canvasBindings !== undefined &&
+      (project.canvasBindings.assets ?? []).some((a) => Boolean(a.sceneSpecId));
+
     pushUnique(elementIds, project.styleBibleIds);
-    for (const charId of shot.characterPackIds ?? []) {
-      const charPack = charactersById.get(charId);
-      if (charPack) {
-        pushUnique(elementIds, charPack.elements);
-        if (charPack.defaultVoiceId) {
-          pushUnique(elementIds, [charPack.defaultVoiceId]);
+    if (!canvasManagesCharacters) {
+      for (const charId of shot.characterPackIds ?? []) {
+        const charPack = charactersById.get(charId);
+        if (charPack) {
+          pushUnique(elementIds, charPack.elements);
+          if (charPack.defaultVoiceId) {
+            pushUnique(elementIds, [charPack.defaultVoiceId]);
+          }
         }
+      }
+    }
+    if (!canvasManagesScenes && shot.sceneSpecId) {
+      const sceneSpec = scenesById.get(shot.sceneSpecId);
+      if (sceneSpec) {
+        pushUnique(elementIds, sceneSpec.elements);
       }
     }
     pushUnique(elementIds, shot.elements);
     if (shot.recipeId) {
       pushUnique(recipeIds, [shot.recipeId]);
+    }
+    if (shot.freeText?.zh?.trim()) {
+      freeTextPartsZh.push(shot.freeText.zh.trim());
+    }
+    if (shot.freeText?.en?.trim()) {
+      freeTextPartsEn.push(shot.freeText.en.trim());
     }
 
     // 2. Canvas bindings targeting this shot
@@ -498,7 +570,9 @@ export function compileProjectSequence(
           }
           const uri = asset.imageUri?.trim() ?? "";
           if (!uri || uri.startsWith("unresolved://")) {
-            pushUnique(unresolvedReferenceUris, [uri || `canvas:${asset.id}`]);
+            const badRef = uri || `canvas:${asset.id}`;
+            pushUnique(unresolvedReferenceUris, [badRef]);
+            pushUnique(shotUnresolvedUris, [badRef]);
             continue;
           }
           const role: CanonicalReference["role"] =
@@ -515,8 +589,11 @@ export function compileProjectSequence(
           continue;
         }
 
-        // asset / prompt / recipe nodes
-        pushUnique(elementIds, asset.elementIds);
+        // asset / prompt / recipe nodes (filter elements by port dimension when port is typed)
+        const filteredAssetElementIds = (asset.elementIds ?? []).filter((eid) =>
+          isElementAllowedForPort(eid, edge.portType, registry),
+        );
+        pushUnique(elementIds, filteredAssetElementIds);
         if (asset.recipeId) {
           pushUnique(recipeIds, [asset.recipeId]);
         }
@@ -536,7 +613,8 @@ export function compileProjectSequence(
           }
         }
         if (asset.kind === "prompt" && asset.promptText?.trim()) {
-          freeTextParts.push(asset.promptText.trim());
+          freeTextPartsZh.push(asset.promptText.trim());
+          freeTextPartsEn.push(asset.promptText.trim());
         }
         continue;
       }
@@ -545,7 +623,13 @@ export function compileProjectSequence(
       const sourceShot = shotsById.get(edge.source);
       if (sourceShot) {
         if (edge.portType === "first_frame") {
-          const derivedHint = deriveFirstFrameShotHint(sourceShot, registry);
+          const compiledUpstream = compiledShots.find((cs) => cs.shotId === sourceShot.id);
+          const derivedHint = deriveFirstFrameShotHint(
+            sourceShot,
+            registry,
+            compiledUpstream,
+            project.styleBibleIds,
+          );
           if (derivedHint) {
             firstFrameShotHint = derivedHint;
           }
@@ -576,10 +660,12 @@ export function compileProjectSequence(
     if (references.length > 0) {
       canonicalOverrides.references = references;
     }
-    if (freeTextParts.length > 0) {
+    if (freeTextPartsZh.length > 0 || freeTextPartsEn.length > 0) {
+      const zhJoined = freeTextPartsZh.join("；");
+      const enJoined = freeTextPartsEn.join("; ");
       canonicalOverrides.freeText = {
-        zh: freeTextParts.join("；"),
-        en: freeTextParts.join("; "),
+        ...(zhJoined ? { zh: zhJoined } : enJoined ? { zh: enJoined } : {}),
+        ...(enJoined ? { en: enJoined } : zhJoined ? { en: zhJoined } : {}),
       };
     }
 
@@ -592,8 +678,11 @@ export function compileProjectSequence(
         r.role === "element",
     );
 
-    const compileResult = compiler.compile({
+    const rawCompileResult = compiler.compile({
       elementIds,
+      ...(shot.subjectGroups && shot.subjectGroups.length > 0
+        ? { subjectGroups: shot.subjectGroups }
+        : {}),
       ...(recipeIds.length > 0 ? { recipeIds } : {}),
       specs,
       targetModel,
@@ -603,6 +692,23 @@ export function compileProjectSequence(
       ...(hasReferenceAssets ? { hasReferenceAssets: true } : {}),
       ...(options?.language !== undefined ? { language: options.language } : {}),
     });
+
+    const compileResult =
+      shotUnresolvedUris.length > 0
+        ? {
+            ...rawCompileResult,
+            warnings: [
+              ...rawCompileResult.warnings,
+              {
+                code: "UNRESOLVED_REFERENCE_URI",
+                message: preferEn
+                  ? `Shot "${shot.id}" has unresolved reference URI(s): ${shotUnresolvedUris.join(", ")}.`
+                  : `镜头「${shot.id}」存在未解析的参考图地址：${shotUnresolvedUris.join("、")}。`,
+                field: "references",
+              },
+            ],
+          }
+        : rawCompileResult;
 
     if (compileResult.routedFromModel) {
       pushUnique(retiredModelFallbacks, [
@@ -846,11 +952,22 @@ export function toDirectorShotSheetCsv(
 
 /**
  * Generates a valid FCPXML v1.9 timeline skeleton with rational-second offsets and durations.
+ * Fail-closed: refuses export when any shot in the sequence is blocked or empty.
  */
 export function toBasicFcpxml(
   sequence: ProjectSequenceCompileResult,
   project: Project,
 ): string {
+  if (!sequence.diagnostics.canExport) {
+    const blockedIds = sequence.shots
+      .filter((s) => s.compileResult.blocked.length > 0)
+      .map((s) => s.shotId);
+    throw new Error(
+      sequence.shots.length === 0
+        ? "Cannot export FCPXML for empty sequence (0 shots)."
+        : `Fail-closed FCPXML export blocked: ${blockedIds.length} shot(s) blocked [${blockedIds.join(", ")}].`,
+    );
+  }
   const fps = project.timeline.fps ?? 24;
   const totalDuration = toFcpxmlRationalTime(sequence.diagnostics.totalDurationSec, fps);
   const firstPack = sequence.shots.find((s) => s.controlPack)?.controlPack;
@@ -930,6 +1047,6 @@ export function formatSequenceExports(
     manifest: buildProductionManifest(sequence, project),
     markdown: toDirectorShotSheetMarkdown(sequence, project),
     csv: toDirectorShotSheetCsv(sequence, project),
-    fcpxml: toBasicFcpxml(sequence, project),
+    fcpxml: sequence.diagnostics.canExport ? toBasicFcpxml(sequence, project) : "",
   };
 }

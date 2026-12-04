@@ -60,7 +60,7 @@ export interface ModelProfile { /* id, versions, language, maxLength, negativePo
 - 必须包含强制单元测试：断言 `layer: 'spec'` + `prompt_injection_allowed: true` 会被 Zod `.refine()` 严格拒绝。
 - 验证 `schema/` 导出的 JSON Schema 与 TypeScript 类型及 Python 校验器一致。
 
-## 6. 待办
-- [ ] 使用 Zod 完整实现 [docs/STANDARD.md](../../docs/STANDARD.md) §3 与 §3.1 定义的全部 Schema。
-- [ ] 编写构建脚本自动导出 JSON Schema 到 `packages/spec/schema/*.schema.json`。
-- [ ] 补充完整的语义点分 ID 正则校验与版本约束校验。
+## 6. 完成状态
+- [x] 使用 Zod 完整实现 [docs/STANDARD.md](../../docs/STANDARD.md) §3 与 §3.1 定义的全部 Schema（含 RFC-0001 与 RFC-0002 向后兼容扩展）。
+- [x] 编写构建脚本自动导出无损层前缀正则 JSON Schema 到 `packages/spec/schema/*.schema.json`。
+- [x] 补充完整的语义点分 ID 原生正则校验、规格层零 `overrides` 严格约束与版本区间校验。

@@ -1,6 +1,6 @@
 import type { LexiconRegistry } from "@zsx/lexicon";
-import type { TargetModelId } from "@zsx/spec";
-import { DimensionBadge, NativeDialog } from "@zsx/ui";
+import type { Recipe, TargetModelId } from "@zsx/spec";
+import { DimensionBadge, GuardrailBadge, NativeDialog } from "@zsx/ui";
 import { Command } from "cmdk";
 import { CornerDownLeft, Search, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -8,12 +8,15 @@ import { useTranslation } from "react-i18next";
 import { MODEL_CATALOG } from "../data/starter-lexicon.js";
 import type { Locale } from "../i18n.js";
 import { getModelDisplayLabel } from "../utils/user-settings.js";
+import { resolveElementForbiddenReason } from "./ElementGrid.js";
 
 export interface CommandDialogProps {
   readonly open: boolean;
   readonly locale: Locale;
   readonly registry: LexiconRegistry;
   readonly modelVersions?: Partial<Record<TargetModelId, string>> | undefined;
+  readonly forbiddenIds?: readonly string[] | undefined;
+  readonly activeRecipes?: readonly Recipe[] | undefined;
   readonly onClose: () => void;
   readonly onSelectElement: (id: string) => void;
   readonly onSelectRecipe: (id: string) => void;
@@ -29,6 +32,8 @@ export function CommandDialog({
   locale,
   registry,
   modelVersions,
+  forbiddenIds = [],
+  activeRecipes = [],
   onClose,
   onSelectElement,
   onSelectRecipe,
@@ -157,40 +162,60 @@ export function CommandDialog({
             </Command.Group>
 
             <Command.Group heading={t("commandElementsGroup")} className={groupClass}>
-              {matchedElements.map((el) => (
-                <Command.Item
-                  key={`e:${el.id}`}
-                  value={`element ${el.id} ${el.name.zh} ${el.name.en}`}
-                  keywords={[
-                    el.id,
-                    el.name.zh,
-                    el.name.en,
-                    ...(el.alias_ids ?? []),
-                    ...el.path,
-                    el.prompt.zh,
-                    el.prompt.en,
-                  ]}
-                  onSelect={() => {
-                    onSelectElement(el.id);
-                    onClose();
-                  }}
-                  className={itemClass}
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <DimensionBadge dimension={el.dimension} />
-                    <span className="truncate font-medium">
-                      {locale === "en-US" ? el.name.en : el.name.zh}
-                    </span>
-                    <span className="zsx-mono truncate text-[10px] text-[var(--zsx-text-muted)]">
-                      {el.id}
-                    </span>
-                  </div>
-                  <CornerDownLeft
-                    className="h-3.5 w-3.5 shrink-0 text-[var(--zsx-text-muted)]"
-                    aria-hidden="true"
-                  />
-                </Command.Item>
-              ))}
+              {matchedElements.map((el) => {
+                const forbiddenReason = resolveElementForbiddenReason(
+                  el,
+                  forbiddenIds,
+                  activeRecipes,
+                  locale,
+                );
+                const isForbidden = Boolean(forbiddenReason);
+                return (
+                  <Command.Item
+                    key={`e:${el.id}`}
+                    disabled={isForbidden}
+                    value={`element ${el.id} ${el.name.zh} ${el.name.en}`}
+                    keywords={[
+                      el.id,
+                      el.name.zh,
+                      el.name.en,
+                      ...(el.alias_ids ?? []),
+                      ...el.path,
+                      el.prompt.zh,
+                      el.prompt.en,
+                    ]}
+                    onSelect={() => {
+                      if (isForbidden) {
+                        return;
+                      }
+                      onSelectElement(el.id);
+                      onClose();
+                    }}
+                    className={`${itemClass} data-[disabled=true]:cursor-not-allowed data-[disabled=true]:opacity-45`}
+                  >
+                    <div className="flex min-w-0 flex-col gap-1">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <DimensionBadge dimension={el.dimension} />
+                        <span className="truncate font-medium">
+                          {locale === "en-US" ? el.name.en : el.name.zh}
+                        </span>
+                        <span className="zsx-mono truncate text-[10px] text-[var(--zsx-text-muted)]">
+                          {el.id}
+                        </span>
+                      </div>
+                      {forbiddenReason && (
+                        <GuardrailBadge mode="forbid" locale={locale} reason={forbiddenReason} />
+                      )}
+                    </div>
+                    {!isForbidden && (
+                      <CornerDownLeft
+                        className="h-3.5 w-3.5 shrink-0 text-[var(--zsx-text-muted)]"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </Command.Item>
+                );
+              })}
             </Command.Group>
           </Command.List>
         </Command>

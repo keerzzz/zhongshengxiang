@@ -5,7 +5,7 @@
 > **核心定位与最高原则**：众生相 = AI 短剧的「人物 + 镜头」编译层，是可被集成的层而非又一个全流程应用。**最高原则：语义与结构解耦——规格层（D4）严禁进入提示词正文**。完整约束参见根协议 [AGENTS.md](../../AGENTS.md)。
 
 ## 1. 职责
-实现四步编译管线 `expandRecipes → validate(guardrails) → route → render(model)`，把标准元素、配方与 D4 规格安全编译为指定模型的 `{ prompt, negative, params, warnings, blocked }`。
+实现四步编译管线 `expandRecipes → route → validate(guardrails) → render(model)`，把标准元素、配方与 D4 规格安全编译为指定模型的 `{ prompt, negative, params, warnings, blocked }`，并提供项目级分镜序列编译与导出（`compileProjectSequence` / `toShotManifestCsv` / `toBasicFcpxml`）。
 
 ## 2. 公开 API 草案（TypeScript 签名，仅类型占位）
 
@@ -86,7 +86,7 @@ export interface PromptCompiler {
 - **D4 隔离测试（强制）**：单元测试必须断言任何 D4 规格字段值（如分辨率、FPS、版权等级、seed）绝不出现在 `CompileResult.prompt` 中。
 - **防呆覆盖测试**：覆盖所有 6 大类防呆拦截与 `retired` 模型自动回退路由。
 
-## 7. 待办
-- [ ] 实现 `expandRecipes`、`validate(guardrails)`、`route`、`render` 四阶段纯函数。
-- [ ] 实现 10 个模型适配器与版本门控表。
-- [ ] 迁移并建立 10 模型 Golden 回归测试集。
+## 7. 已完成基线
+- [x] 实现 `expandRecipes`、`route`、`validate(guardrails)`、`render` 四阶段纯函数及自由文本 D4 泄漏硬拦截（`D4_SPEC_IN_FREETEXT_FORBIDDEN`）。
+- [x] 实现 10 个视频模型 + 6 个图片模型适配器、全语义槽位（含 `edit`/`speed`/`era`/`texture`/`other`）映射与版本门控表。
+- [x] 建立 16 模型 Golden 回归测试集、主体分组融合一致性与序列导出 Fail-Closed 校验。

@@ -5,6 +5,7 @@ import {
   Badge,
   Button,
   DimensionBadge,
+  GuardrailBadge,
   Input,
   NativeDialog,
   Select,
@@ -19,6 +20,7 @@ import { useTranslation } from "react-i18next";
 import { MODEL_CATALOG } from "../data/starter-lexicon.js";
 import type { Locale } from "../i18n.js";
 import type { LinkedAssetSummary } from "../utils/resolve-shot-assets.js";
+import { getModelDisplayLabel } from "../utils/user-settings.js";
 import { ShotDirectorControls, type ShotSpecsPatch } from "./ShotDirectorControls.js";
 
 const ASPECT_RATIO_OPTIONS = ["16:9", "9:16", "1:1", "21:9", "4:3", "3:4", "adaptive"] as const;
@@ -142,7 +144,7 @@ export function ShotFocusDialog({
       title={t("shotFocusDialogTitle")}
       subtitle={showSemanticIds ? shot.id : title}
       maxWidthClassName="max-w-2xl"
-      closeLabel={t("closeDetail")}
+      closeLabel={t("closeLabel")}
       headerActions={
         <Button
           variant="outline"
@@ -163,7 +165,7 @@ export function ShotFocusDialog({
             variant="outline"
             size="sm"
             data-testid="shot-focus-copy-btn"
-            disabled={!compileResult?.prompt}
+            disabled={!compileResult?.prompt || (compileResult?.blocked.length ?? 0) > 0}
             onClick={handleCopy}
           >
             {copied ? (
@@ -224,7 +226,7 @@ export function ShotFocusDialog({
               <SelectContent>
                 {MODEL_CATALOG.map((m) => (
                   <SelectItem key={m.id} value={m.id}>
-                    {locale === "en-US" ? m.labelEn : m.labelZh}
+                    {getModelDisplayLabel(m, locale)}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -417,6 +419,18 @@ export function ShotFocusDialog({
           <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--zsx-text-secondary)]">
             {t("promptSectionTitle")}
           </span>
+          {(compileResult?.blocked.length ?? 0) > 0 && (
+            <div data-testid="shot-focus-blocked-list" className="flex flex-col gap-1">
+              {compileResult!.blocked.map((issue, idx) => (
+                <GuardrailBadge
+                  key={`${issue.ruleId}-${idx}`}
+                  mode="blocked"
+                  locale={locale}
+                  reason={`${issue.ruleId}: ${issue.message}`}
+                />
+              ))}
+            </div>
+          )}
           <pre
             data-testid="shot-focus-prompt-preview"
             className="zsx-scroll max-h-40 overflow-y-auto whitespace-pre-wrap rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-2.5 text-xs leading-relaxed text-[var(--zsx-text-primary)]"

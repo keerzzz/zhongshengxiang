@@ -67,6 +67,13 @@ export function TimelineRuler({
     if (!canvas) {
       return;
     }
+    const isUnmockedJsdom =
+      typeof navigator !== "undefined" &&
+      /jsdom/i.test(navigator.userAgent) &&
+      !("mock" in canvas.getContext);
+    if (isUnmockedJsdom) {
+      return;
+    }
     const ctx = canvas.getContext("2d");
     if (!ctx) {
       return;
@@ -151,10 +158,11 @@ export function TimelineRuler({
       }
       const rect = canvas.getBoundingClientRect();
       const effectiveWidth = rect.width > 0 ? rect.width : canvasWidth;
-      const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / effectiveWidth));
-      return Math.round(ratio * safeTotal * 100) / 100;
+      const cssX = (clientX - rect.left) * (canvasWidth / effectiveWidth);
+      const rawSec = cssX / safeZoom;
+      return Math.max(0, Math.min(safeTotal, Math.round(rawSec * 100) / 100));
     },
-    [canvasWidth, safeTotal],
+    [canvasWidth, safeTotal, safeZoom],
   );
 
   const handlePointerDown = (event: PointerEvent<HTMLCanvasElement>) => {

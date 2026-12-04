@@ -8,6 +8,24 @@ import { z } from "zod";
 export const SEMANTIC_ID_REGEX = /^[A-Z][A-Z0-9_]*(?:\.[A-Za-z0-9_]+)+$/;
 
 /**
+ * Layer-specific semantic ID patterns serialized directly into JSON Schema `pattern`.
+ */
+export const ELEMENT_ID_REGEX = /^(?:D1|D2|D3|SND)(?:\.[A-Za-z0-9_]+)+$/;
+export const SPEC_ID_REGEX = /^SPC(?:\.[A-Za-z0-9_]+)+$/;
+export const RECIPE_ID_REGEX = /^RCP(?:\.[A-Za-z0-9_]+)+$/;
+
+/**
+ * Allowed keys inside `conflict_rules` (serialized into JSON Schema `propertyNames.pattern`).
+ */
+export const CONFLICT_RULE_KEY_REGEX =
+  /^(?:FORCE_LOCK|FORBID|RECOMMEND_LOCK|LIFECYCLE_FALLBACK|FORBID_MODELS|FORBID_RECIPES|REPLACE_FOR_[A-Za-z0-9_]+)$/;
+
+/**
+ * Safe asset URI guard blocking executable schemes (`javascript:`, `vbscript:`, `data:text/html`).
+ */
+export const SAFE_ASSET_URI_REGEX = /^(?!(?:javascript|vbscript):|data:text\/html)/i;
+
+/**
  * Standard SemVer 2.0.0 pattern.
  */
 export const SEMVER_REGEX =
@@ -85,6 +103,28 @@ export const SemanticIdSchema = z
     "ID must use dot-separated non-empty segments starting with an uppercase prefix (e.g. D3.MOVE.DOLLY.push_in)",
   );
 export type SemanticId = z.infer<typeof SemanticIdSchema>;
+
+export const ElementIdSchema = z
+  .string()
+  .regex(ELEMENT_ID_REGEX, 'Element ID must start with "D1.", "D2.", "D3.", or "SND."');
+export type ElementId = z.infer<typeof ElementIdSchema>;
+
+export const SpecIdSchema = z
+  .string()
+  .regex(SPEC_ID_REGEX, 'Spec ID must start with "SPC."');
+export type SpecId = z.infer<typeof SpecIdSchema>;
+
+export const RecipeIdSchema = z
+  .string()
+  .regex(RECIPE_ID_REGEX, 'Recipe ID must start with "RCP."');
+export type RecipeId = z.infer<typeof RecipeIdSchema>;
+
+export const SafeAssetUriSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .regex(SAFE_ASSET_URI_REGEX, "Unsafe executable URI scheme is forbidden");
+export type SafeAssetUri = z.infer<typeof SafeAssetUriSchema>;
 
 export const AspectRatioSchema = z
   .string()

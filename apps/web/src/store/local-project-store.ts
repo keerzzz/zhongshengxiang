@@ -4,6 +4,33 @@ import type { LocalProjectStore } from "../index.js";
 const IDB_STORE_NAME = "projects";
 const IDB_VERSION = 1;
 
+export const ACTIVE_PROJECT_ID_STORAGE_KEY = "zsx-active-project-id";
+export const MAX_IMPORT_JSON_BYTES = 25 * 1024 * 1024;
+export const MAX_UPLOAD_IMAGE_BYTES = 10 * 1024 * 1024;
+
+export function readActiveProjectId(): string | null {
+  if (typeof window === "undefined" || !window.localStorage) {
+    return null;
+  }
+  try {
+    const raw = window.localStorage.getItem(ACTIVE_PROJECT_ID_STORAGE_KEY)?.trim();
+    return raw && raw.length > 0 ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeActiveProjectId(projectId: string): void {
+  if (typeof window === "undefined" || !window.localStorage) {
+    return;
+  }
+  try {
+    window.localStorage.setItem(ACTIVE_PROJECT_ID_STORAGE_KEY, projectId);
+  } catch {
+    // Ignore restricted context errors
+  }
+}
+
 function canUseIndexedDb(): boolean {
   return typeof indexedDB !== "undefined" && typeof indexedDB.open === "function";
 }
@@ -37,7 +64,10 @@ function readFallbackMap(namespace: string, memoryMap: Map<string, Project>): Ma
       if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
         const result = new Map<string, Project>();
         for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
-          result.set(key, ProjectSchema.parse(val));
+          const safe = ProjectSchema.safeParse(val);
+          if (safe.success) {
+            result.set(key, safe.data);
+          }
         }
         return result;
       }
@@ -52,6 +82,7 @@ function writeFallbackMap(
   namespace: string,
   memoryMap: Map<string, Project>,
   nextMap: Map<string, Project>,
+  throwOnQuotaError = false,
 ): void {
   memoryMap.clear();
   for (const [k, v] of nextMap.entries()) {
@@ -64,8 +95,16 @@ function writeFallbackMap(
         obj[k] = v;
       }
       window.localStorage.setItem(namespace, JSON.stringify(obj));
-    } catch {
-      // Ignore storage quota or restricted context errors; memoryMap remains authoritative
+    } catch (err) {
+      if (
+        throwOnQuotaError &&
+        err instanceof Error &&
+        (err.name === "QuotaExceededError" ||
+          err.name === "NS_ERROR_DOM_QUOTA_REACHED" ||
+          /quota/i.test(err.message))
+      ) {
+        throw new Error("Browser storage quota exceeded while saving project.");
+      }
     }
   }
 }
@@ -110,27 +149,33 @@ export function createLocalProjectStore(namespace = "zsx-projects-v1"): LocalPro
       if (canUseIndexedDb()) {
         try {
           const rows = await withIdb<unknown[]>("readonly", (store) => store.getAll());
-          return rows.map((row) => ProjectSchema.parse(row));
+          return rows
+            .map((row) => ProjectSchema.safeParse(row))
+            .filter((res): res is { success: true; data: Project } => res.success)
+            .map((res) => res.data);
         } catch {
           // Fallback to localStorage / memory Map
         }
       }
       const map = readFallbackMap(namespace, memoryMap);
-      return Array.from(map.values()).map((item) => ProjectSchema.parse(item));
+      return Array.from(map.values());
     },
 
     async getProject(id: string): Promise<Project | undefined> {
       if (canUseIndexedDb()) {
         try {
           const row = await withIdb<unknown>("readonly", (store) => store.get(id));
-          return row === undefined ? undefined : ProjectSchema.parse(row);
+          if (row === undefined) {
+            return undefined;
+          }
+          const safe = ProjectSchema.safeParse(row);
+          return safe.success ? safe.data : undefined;
         } catch {
           // Fallback to localStorage / memory Map
         }
       }
       const map = readFallbackMap(namespace, memoryMap);
-      const found = map.get(id);
-      return found === undefined ? undefined : ProjectSchema.parse(found);
+      return map.get(id);
     },
 
     async saveProject(project: Project): Promise<void> {
@@ -138,6 +183,7 @@ export function createLocalProjectStore(namespace = "zsx-projects-v1"): LocalPro
       if (canUseIndexedDb()) {
         try {
           await withIdb("readwrite", (store) => store.put(validated));
+          writeActiveProjectId(validated.id);
           return;
         } catch {
           // Fallback to localStorage / memory Map
@@ -145,7 +191,8 @@ export function createLocalProjectStore(namespace = "zsx-projects-v1"): LocalPro
       }
       const map = readFallbackMap(namespace, memoryMap);
       map.set(validated.id, validated);
-      writeFallbackMap(namespace, memoryMap, map);
+      writeFallbackMap(namespace, memoryMap, map, true);
+      writeActiveProjectId(validated.id);
     },
 
     async deleteProject(id: string): Promise<void> {

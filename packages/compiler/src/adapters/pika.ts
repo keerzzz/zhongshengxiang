@@ -54,16 +54,24 @@ export const pikaAdapter: ModelAdapter = {
 
     const sceneLine = joinNonEmpty(
       [
-        joinNonEmpty(slots.style, ", "),
-        joinNonEmpty([...slots.scene, ...slots.timeWeather, ...slots.lighting, ...slots.color], ", "),
+        joinNonEmpty(slots.referencesText, " "),
+        joinNonEmpty([...slots.style, ...slots.texture], ", "),
+        joinNonEmpty([...slots.scene, ...slots.era, ...slots.timeWeather, ...slots.lighting, ...slots.color], ", "),
         joinNonEmpty([...slots.subject, ...slots.look, ...slots.action], " "),
-        joinNonEmpty([...slots.fx, ...slots.positiveAnchors, slots.freeText], ", "),
+        joinNonEmpty([...slots.fx, ...slots.speed, ...slots.other, ...slots.positiveAnchors, slots.freeText], ", "),
       ],
       ". ",
     );
 
     const cameraLine = joinNonEmpty(
-      [...slots.shot, ...slots.angle, ...slots.cameraMove, ...slots.lens, ratioClamp.compositionHint ?? ""],
+      [
+        ...slots.shot,
+        ...slots.angle,
+        ...slots.cameraMove,
+        ...slots.lens,
+        ...slots.edit,
+        ratioClamp.compositionHint ?? "",
+      ],
       ", ",
     );
 
@@ -86,7 +94,12 @@ export const pikaAdapter: ModelAdapter = {
         priority: 2,
         text: `Music: ${audio.music || "No music."}`,
       });
-      sections.push({ priority: 2, text: "No subtitles. No other text." });
+      sections.push({
+        priority: 2,
+        text: joinNonEmpty(["No subtitles. No other text.", ...slots.inlineExclusions], " "),
+      });
+    } else if (slots.inlineExclusions.length > 0) {
+      sections.push({ priority: 2, text: joinNonEmpty(slots.inlineExclusions, ". ") });
     }
 
     const prompt = finalizePromptSections(
@@ -99,11 +112,23 @@ export const pikaAdapter: ModelAdapter = {
       msgLang,
     );
 
-    const pikaffectBindings = collectModelParamBindings(ctx.elements, "pika");
-    const pikaffect =
-      typeof pikaffectBindings[0] === "object" && pikaffectBindings[0] !== null
-        ? (pikaffectBindings[0] as Record<string, unknown>)["pikaffect"]
-        : undefined;
+    const pikaffectBindings = collectModelParamBindings(ctx.elements, "pika", ctx.recipes);
+    let pikaffect: unknown;
+    for (const b of pikaffectBindings) {
+      if (typeof b === "object" && b !== null && "pikaffect" in b) {
+        pikaffect = (b as Record<string, unknown>)["pikaffect"];
+        break;
+      }
+    }
+    if (pikaffect === undefined) {
+      for (const r of ctx.recipes) {
+        const tpl = r.native_templates?.["pika"];
+        if (tpl && typeof tpl === "object" && tpl.template_name) {
+          pikaffect = tpl.template_name;
+          break;
+        }
+      }
+    }
 
     return {
       prompt,

@@ -43,9 +43,21 @@ export function disposeObject3D(root: THREE.Object3D | null | undefined): Dispos
   }
 
   const disposedGeometries = new Set<object>();
+  const disposedSkeletons = new Set<object>();
   const visitedMaterials = new Set<object>();
   const disposedMaterials = new Set<object>();
   const disposedTextures = new Set<object>();
+
+  const collectTexture = (value: unknown): void => {
+    if (isDisposableTexture(value) && !disposedTextures.has(value)) {
+      disposedTextures.add(value);
+      value.dispose();
+    } else if (Array.isArray(value)) {
+      for (const item of value) {
+        collectTexture(item);
+      }
+    }
+  };
 
   const visit = (node: unknown): void => {
     if (!node || typeof node !== "object") {
@@ -54,6 +66,7 @@ export function disposeObject3D(root: THREE.Object3D | null | undefined): Dispos
 
     const candidate = node as {
       geometry?: (object & DisposableResource) | null;
+      skeleton?: (object & DisposableResource & { boneTexture?: unknown }) | null;
       material?: (object & DisposableResource) | readonly unknown[] | null;
     };
 
@@ -62,6 +75,15 @@ export function disposeObject3D(root: THREE.Object3D | null | undefined): Dispos
       if (typeof geometry.dispose === "function") {
         disposedGeometries.add(geometry);
         geometry.dispose();
+      }
+    }
+
+    const skeleton = candidate.skeleton;
+    if (skeleton && typeof skeleton === "object" && !disposedSkeletons.has(skeleton)) {
+      disposedSkeletons.add(skeleton);
+      collectTexture(skeleton.boneTexture);
+      if (typeof skeleton.dispose === "function") {
+        skeleton.dispose();
       }
     }
 
@@ -79,9 +101,15 @@ export function disposeObject3D(root: THREE.Object3D | null | undefined): Dispos
       visitedMaterials.add(mat);
 
       for (const value of Object.values(mat)) {
-        if (isDisposableTexture(value) && !disposedTextures.has(value)) {
-          disposedTextures.add(value);
-          value.dispose();
+        collectTexture(value);
+      }
+
+      const maybeUniforms = (mat as { uniforms?: Record<string, { value?: unknown }> | null }).uniforms;
+      if (maybeUniforms && typeof maybeUniforms === "object") {
+        for (const uniform of Object.values(maybeUniforms)) {
+          if (uniform && typeof uniform === "object" && "value" in uniform) {
+            collectTexture(uniform.value);
+          }
         }
       }
 

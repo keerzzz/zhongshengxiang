@@ -416,22 +416,189 @@ function parseAspectRatiosFromText(text: string): AspectRatio[] {
   return Array.from(new Set(valid));
 }
 
+function sanitizePublicSources(sources: readonly string[] | undefined): string[] | undefined {
+  if (!sources || sources.length === 0) {
+    return undefined;
+  }
+  const cleaned = sources
+    .map((s) => s.trim())
+    .filter(
+      (s) =>
+        s.length > 0 &&
+        !s.includes("AI视频提示词中台架构调研") &&
+        !s.startsWith("research/") &&
+        !s.startsWith("docs/PRD") &&
+        !s.startsWith("docs/CONTEXT_SUMMARY") &&
+        !s.startsWith("docs/ARCHITECTURE"),
+    );
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
+const IMAGE_MODEL_PROFILES: readonly ModelProfile[] = [
+  {
+    id: "midjourney",
+    modality: "image",
+    vendor: "Midjourney",
+    name: { zh: "Midjourney", en: "Midjourney" },
+    lifecycle: "active",
+    versions: [{ version: "v7", lifecycle: "active", isDefault: true }],
+    language: { preferred: "en", supported: ["en"] },
+    maxLength: { unit: "chars", limit: 1500 },
+    negativePolicy: { mode: "cli_flag_no", cliFlag: "--no" },
+    nativeCapabilities: {
+      cliParameters: true,
+      seed: true,
+      referenceAssets: true,
+    },
+    constraints: {
+      aspectRatios: ["1:1", "16:9", "9:16", "4:3", "3:4", "21:9", "3:2", "2:3"],
+      supportsAdaptiveRatio: false,
+    },
+    sources: ["https://docs.midjourney.com/hc/en-us/articles/32023408776205-Parameter-List"],
+  },
+  {
+    id: "seedream",
+    modality: "image",
+    vendor: "ByteDance",
+    name: { zh: "即梦图片 Seedream", en: "Seedream" },
+    lifecycle: "active",
+    versions: [{ version: "4.0", lifecycle: "active", isDefault: true }],
+    language: { preferred: "bilingual", supported: ["zh", "en"] },
+    maxLength: { unit: "chars", limit: 2000 },
+    negativePolicy: { mode: "dedicated_field", fieldName: "negative_prompt" },
+    nativeCapabilities: {
+      seed: true,
+      referenceAssets: true,
+    },
+    constraints: {
+      aspectRatios: ["1:1", "16:9", "9:16", "4:3", "3:4", "21:9", "3:2", "2:3"],
+      resolutions: ["1080p", "2k", "4k"],
+      supportsAdaptiveRatio: false,
+    },
+    sources: ["https://www.volcengine.com/docs/82379/1541523"],
+  },
+  {
+    id: "nano_banana",
+    modality: "image",
+    vendor: "Google",
+    name: { zh: "Nano Banana (Gemini Image)", en: "Nano Banana" },
+    lifecycle: "active",
+    versions: [{ version: "gemini-2.5-flash-image", lifecycle: "active", isDefault: true }],
+    language: { preferred: "en", supported: ["en", "zh"] },
+    maxLength: { unit: "chars", limit: 2500 },
+    negativePolicy: { mode: "positive_rewrite" },
+    nativeCapabilities: {
+      referenceAssets: true,
+      seed: true,
+    },
+    constraints: {
+      aspectRatios: ["1:1", "16:9", "9:16", "4:3", "3:4"],
+      supportsAdaptiveRatio: false,
+    },
+    sources: ["https://ai.google.dev/gemini-api/docs/image-generation"],
+  },
+  {
+    id: "gpt_image",
+    modality: "image",
+    vendor: "OpenAI",
+    name: { zh: "GPT Image", en: "GPT Image" },
+    lifecycle: "active",
+    versions: [{ version: "gpt-image-1", lifecycle: "active", isDefault: true }],
+    language: { preferred: "bilingual", supported: ["en", "zh"] },
+    maxLength: { unit: "chars", limit: 4000 },
+    negativePolicy: { mode: "positive_rewrite" },
+    nativeCapabilities: {
+      referenceAssets: true,
+    },
+    constraints: {
+      aspectRatios: ["1:1", "16:9", "9:16", "3:2", "2:3"],
+      resolutions: ["1080p"],
+      supportsAdaptiveRatio: false,
+    },
+    sources: ["https://platform.openai.com/docs/guides/image-generation"],
+  },
+  {
+    id: "flux",
+    modality: "image",
+    vendor: "Black Forest Labs",
+    name: { zh: "FLUX", en: "FLUX" },
+    lifecycle: "active",
+    versions: [{ version: "flux-1.1-pro", lifecycle: "active", isDefault: true }],
+    language: { preferred: "en", supported: ["en"] },
+    maxLength: { unit: "chars", limit: 2500 },
+    negativePolicy: { mode: "positive_rewrite" },
+    nativeCapabilities: {
+      seed: true,
+      referenceAssets: true,
+    },
+    constraints: {
+      aspectRatios: ["1:1", "16:9", "9:16", "4:3", "3:4", "21:9", "9:21"],
+      resolutions: ["1080p", "2k"],
+      supportsAdaptiveRatio: false,
+    },
+    sources: ["https://docs.bfl.ml/"],
+  },
+  {
+    id: "qwen_image",
+    modality: "image",
+    vendor: "Alibaba",
+    name: { zh: "千问图像 Qwen-Image", en: "Qwen-Image" },
+    lifecycle: "active",
+    versions: [{ version: "qwen-image-plus", lifecycle: "active", isDefault: true }],
+    language: { preferred: "bilingual", supported: ["zh", "en"] },
+    maxLength: { unit: "chars", limit: 2000 },
+    negativePolicy: { mode: "dedicated_field", fieldName: "negative_prompt" },
+    nativeCapabilities: {
+      seed: true,
+      referenceAssets: true,
+    },
+    constraints: {
+      aspectRatios: ["1:1", "16:9", "9:16", "4:3", "3:4"],
+      resolutions: ["1080p", "2k"],
+      supportsAdaptiveRatio: false,
+    },
+    sources: ["https://help.aliyun.com/zh/model-studio/text-to-image"],
+  },
+];
+
 function parseDurationsFromText(text: string): {
   durationsSec?: number[];
   minDurationSec?: number;
   maxDurationSec?: number;
 } {
-  const nums = (text.match(/\d+(?:\.\d+)?/g) ?? [])
-    .map((n) => Number(n))
-    .filter((n) => Number.isFinite(n) && n > 0 && n <= 120);
-  const rangeMatch = text.match(/(\d+)\s*[–-]\s*(\d+)\s*s/);
-  if (rangeMatch?.[1] && rangeMatch[2]) {
-    const minDurationSec = Number(rangeMatch[1]);
-    const maxDurationSec = Number(rangeMatch[2]);
-    return { minDurationSec, maxDurationSec };
+  const rangeMatches = [...text.matchAll(/(\d+(?:\.\d+)?)\s*[–-]\s*(\d+(?:\.\d+)?)\s*s\b/gi)];
+  if (rangeMatches.length > 0) {
+    let minDurationSec = Infinity;
+    let maxDurationSec = 0;
+    for (const m of rangeMatches) {
+      const lo = Number(m[1]);
+      const hi = Number(m[2]);
+      if (Number.isFinite(lo) && lo > 0) minDurationSec = Math.min(minDurationSec, lo);
+      if (Number.isFinite(hi) && hi > 0) maxDurationSec = Math.max(maxDurationSec, hi);
+    }
+    const upToMatches = [...text.matchAll(/up\s+to\s+(\d+(?:\.\d+)?)\s*s\b/gi)];
+    for (const m of upToMatches) {
+      const hi = Number(m[1]);
+      if (Number.isFinite(hi) && hi > maxDurationSec) maxDurationSec = hi;
+    }
+    if (Number.isFinite(minDurationSec) && maxDurationSec >= minDurationSec) {
+      return { minDurationSec, maxDurationSec };
+    }
   }
-  if (nums.length > 0) {
-    return { durationsSec: Array.from(new Set(nums)).slice(0, 8) };
+
+  // Match discrete duration lists explicitly followed by "s" (e.g. "4/6/8s", "5s/10s", "6/10s")
+  const discreteNums: number[] = [];
+  for (const m of text.matchAll(/(\d+(?:(?:\s*\/\s*|\s*,\s*)\d+)*)\s*s\b/gi)) {
+    const group = m[1] ?? "";
+    for (const part of group.split(/[/,]/)) {
+      const val = Number(part.trim());
+      if (Number.isFinite(val) && val > 0 && val <= 120) {
+        discreteNums.push(val);
+      }
+    }
+  }
+  if (discreteNums.length > 0) {
+    return { durationsSec: Array.from(new Set(discreteNums)).slice(0, 8) };
   }
   return {};
 }
@@ -472,11 +639,19 @@ function parseModelProfiles(csvText: string): { models: ModelProfile[]; rowCount
 
     const versionRaw = fields["version"]?.value ?? `${modelId}-latest`;
     const versionParts = versionRaw.split(";").map((s) => s.trim()).filter(Boolean);
-    const versions = versionParts.map((vp, idx) => ({
-      version: vp.slice(0, 80),
-      lifecycle: (idx === 0 || !/legacy/i.test(vp) ? "active" : "deprecated") as "active" | "deprecated",
-      ...(idx === 0 ? { isDefault: true } : {}),
-    }));
+    const versions = versionParts.map((vp, idx) => {
+      const lifecycle: "active" | "deprecated" | "retired" =
+        idx > 0 && /shut\s*down|sunset|retired/i.test(vp)
+          ? "retired"
+          : idx > 0 && /legacy|deprecated/i.test(vp)
+            ? "deprecated"
+            : "active";
+      return {
+        version: vp.slice(0, 80),
+        lifecycle,
+        ...(idx === 0 ? { isDefault: true } : {}),
+      };
+    });
 
     const langRaw = fields["language"]?.value ?? "en";
     const supportsZh = /zh|中文/i.test(langRaw);
@@ -489,19 +664,26 @@ function parseModelProfiles(csvText: string): { models: ModelProfile[]; rowCount
     ];
 
     const maxLenRaw = fields["max_length"]?.value ?? "2000 chars";
-    const isTokens = /token/i.test(maxLenRaw);
-    const numMatch = maxLenRaw.replace(/,/g, "").match(/(\d+)/);
-    const limitNum = numMatch?.[1] ? Number(numMatch[1]) : 2000;
+    const unitMatch = maxLenRaw.match(/(\d[\d,]*)\s*(tokens?|chars?|characters?|words?)/i);
+    const isTokens = unitMatch ? /token/i.test(unitMatch[2] ?? "") : /token/i.test(maxLenRaw);
+    const isWords = unitMatch ? /word/i.test(unitMatch[2] ?? "") : false;
+    const limitNum = unitMatch?.[1]
+      ? Number(unitMatch[1].replace(/,/g, ""))
+      : 2000;
 
     const negRaw = fields["negative_prompt"]?.value ?? "";
     let negMode: "dedicated_field" | "positive_rewrite" | "inline_selective" | "cli_flag_no" =
       "positive_rewrite";
-    if (/YES|negative_prompt|negativePrompt/i.test(negRaw)) {
+    if (/NOT supported|^none\b|no field/i.test(negRaw)) {
+      negMode = /only\s+subtitle|in[- ]text/i.test(negRaw)
+        ? "inline_selective"
+        : "positive_rewrite";
+    } else if (/4\.0:\s*positive phrasing|in[- ]text\s*'|only\s*'no/i.test(negRaw)) {
+      negMode = "inline_selective";
+    } else if (/YES|negativePrompt|\bnegative_prompt\b/i.test(negRaw)) {
       negMode = "dedicated_field";
     } else if (/only|in text|in-text/i.test(negRaw)) {
       negMode = "inline_selective";
-    } else if (/NOT supported|none|no field/i.test(negRaw)) {
-      negMode = "positive_rewrite";
     }
 
     const camRaw = fields["camera_native"]?.value ?? "";
@@ -544,7 +726,7 @@ function parseModelProfiles(csvText: string): { models: ModelProfile[]; rowCount
         supported: supportedLangs.length > 0 ? supportedLangs : ["en"],
       },
       maxLength: {
-        unit: isTokens ? "tokens" : "chars",
+        unit: isTokens ? "tokens" : isWords ? "words" : "chars",
         limit: limitNum > 0 ? limitNum : 2000,
       },
       negativePolicy: {
@@ -576,6 +758,10 @@ function parseModelProfiles(csvText: string): { models: ModelProfile[]; rowCount
     };
 
     models.push(ModelProfileSchema.parse(profileCandidate));
+  }
+
+  for (const imgProfile of IMAGE_MODEL_PROFILES) {
+    models.push(ModelProfileSchema.parse(imgProfile));
   }
 
   return { models, rowCount: rows.length };
@@ -871,6 +1057,7 @@ export function mergeLexiconSources(sources: LexiconRawSources): MergedLexiconBu
       strippedRatioCount += 1;
       const specId = ensureUniqueId(mapped.id, usedIds, disambiguatedIds);
       const ratioMatch = nameEn.match(/^(\d+:\d+|adaptive)\b/);
+      const publicSources = sanitizePublicSources(sourcesList);
       const specCandidate: SpecItem = {
         id: specId,
         alias_ids: mapped.aliasIds,
@@ -882,11 +1069,10 @@ export function mergeLexiconSources(sources: LexiconRawSources): MergedLexiconBu
         prompt_injection_allowed: false,
         ...(permodel.support ? { support: permodel.support } : {}),
         ...(permodel.apiParamBindings ? { api_param_bindings: permodel.apiParamBindings } : {}),
-        ...(permodel.overrides ? { overrides: permodel.overrides } : {}),
         tier: "extended",
         lifecycle: "active",
         ...(notes ? { examples: notes } : {}),
-        ...(sourcesList.length > 0 ? { sources: sourcesList } : {}),
+        ...(publicSources ? { sources: publicSources } : {}),
         version: DEFAULT_VERSION,
         ...(ratioMatch?.[1] ? { metadata: { aspect_ratio: ratioMatch[1] } } : {}),
       };

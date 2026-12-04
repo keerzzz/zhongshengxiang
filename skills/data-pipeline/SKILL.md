@@ -1,48 +1,37 @@
 ---
 name: data-pipeline
-description: 当需要执行 data/raw CSV 与 zsx-spec JSON 的双向转换、合并 core 与 extended 词库、或运行数据完整性与分层合规校验时使用。
+description: 当需要执行 data/raw CSV 向 data/generated JSON 的三层漏斗合并构建、导出 JSON Schema 或运行词库完整性与层隔离校验时使用。
 ---
 
 # 词库数据管线与校验（data-pipeline）
 
-> 目的：规范 `data/raw/` 只读 CSV 源数据向 `@zsx/lexicon` JSON 资产构建、`core`/`extended` 合并与全量一致性校验的标准作业流程。 ｜ 最后更新日期：2026-11-29
+> 目的：规范 `data/raw/` 只读源数据向 `data/generated/` 原子构建、`core`/`extended` 合并及 16 模型全量一致性校验的标准流程。 ｜ 最后更新日期：2026-12-04
 
 ## 何时使用
 
-- 更新或导入源 CSV 数据后需要重新生成构建产物或校验数据完整性。
-- 执行外部 `core` 基线（约 654 条）与众生相 `extended` 扩展词库（3,885 条）的对齐与冲突合并。
-- 导出 `@zsx/spec` 最新 JSON Schema 供 `integrations/python` 与校验脚本消费。
+- 更新源数据或合并逻辑后重新生成 `data/generated/{elements,specs,recipes,models}.json`。
+- 校验全量生成数据或公开 Golden Fixture（`packages/lexicon/fixtures/sample-lexicon.json`）的 Schema 合规性、D4 隔离与跨表引用完整性。
+- 导出 `@zsx/spec` 最新 JSON Schema 并验证零漂移。
 
 ## 执行步骤
 
-1. **严守只读源边界**：
-   - `data/raw/` 下的 Phase 2 CSV 为只读基线，衍生构建文件输出到 `packages/lexicon` 构建产物目录，不可破坏原始表结构。
-2. **执行前缀映射与 D4 剥离**：
-   - 将旧三类前缀 `PER.*` / `WLD.*` / `AV.*` 映射为四维正式主键 `D1.*` / `D2.*` / `D3.*` / `SND.*`，原 ID 保留在 `alias_ids`。
-   - 将 `av_camera.csv` 中的 **18 条 `AV.RATIO.*`** 剥离至规格层 `SPC.RATIO.*`（`layer: "spec"`, `prompt_injection_allowed: false`），使净元素维持为 `3,903 - 18 = 3,885` 条。
-3. **执行 `core` 与 `extended` 合并**：
-   - 按 `name.en` / `name.zh` 精确与模糊匹配并经人工复核。
-   - **冲突裁决规则**：重复词条的 `conflict_rules` 与 `api_param_bindings` 以 `core` 为准；`overrides`（10 模型专属写法）与中英提示词片段以 `extended` 补全；旧编码统一并入 `alias_ids`。
-4. **运行强制校验项**：
-   - 全库 `id` 唯一性校验、所有配方引用的元素 `id` 可达性校验。
-   - 强制断言：`layer === "element"` 则 `prompt_injection_allowed === true`；`layer === "spec" | "recipe"` 则 `prompt_injection_allowed === false`。
-   - 校验 R11 抽象禁用词与安全标签（禁止 `nsfw`、未授权肖像）。
+1. **严守只读源与方案 5A 边界**：
+   - `data/raw/` 下的原始 CSV 只读不可覆盖；`data/raw/` 与 `data/generated/` 均为本地归档（受 `.gitignore` 保护，严禁加入 Git 或在公开文档添加超链接）。
+2. **执行前缀归一化与 `AV.RATIO.*` 剥离（`pnpm build:lexicon`）**：
+   - `PER.* -> D1.*`、`WLD.* -> D2.* / D3.*`、`AV.SOUND.* -> SND.*`、其余 `AV.* -> D3.*`，旧编码写入 `alias_ids`。
+   - 将 18 条 `AV.RATIO.*` 剥离迁移至 `SPC.RATIO.*`（`layer: "spec"`, `prompt_injection_allowed: false`）。
+   - `scripts/build-lexicon.mjs` 采用写临时文件 + `renameSync` 原子替换写出所有产物，杜绝中断导致半截损坏 JSON。
+3. **运行强制数据校验（`pnpm validate:data`）**：
+   - 若未传 `--fixtures-only` 且 `data/generated/` 目录非空但缺失任一核心 JSON，脚本立即报错退出（严禁半残目录静默回退 `sample-lexicon.json` 假绿灯）。
+   - 校验元素零 `RATIO` 残留、零元注释污染、`models.json` 完整包含 **16 个模型**且所有视频模型 `maxLength.limit >= 100`、全局 ID 与 `alias_ids` 零冲突、配方引用 100% 可达。
+4. **同步 JSON Schema（涉及 `@zsx/spec` 修改时）**：
+   - 运行 `pnpm --filter @zsx/spec export:schema` 并确认 `git diff --exit-code packages/spec/schema/` 零漂移。
 
 ## 校验命令
 
 ```bash
+pnpm --filter @zsx/spec build && pnpm --filter @zsx/lexicon build
+pnpm build:lexicon
 pnpm validate:data
-pnpm --filter @zsx/spec build
-pnpm --filter @zsx/lexicon test
-```
-
-## 示例
-
-前缀映射与 18 条画幅剥离前后对比：
-
-```text
-原始行 (data/raw/av_camera.csv):
-  id = AV.RATIO.9_16          -> 迁移至 SPC.RATIO.9_16  (layer="spec", prompt_injection_allowed=false, alias_ids=["AV.RATIO.9_16"])
-  id = AV.MOVE.DOLLY.push_in  -> 迁移至 D3.MOVE.DOLLY.push_in (layer="element", prompt_injection_allowed=true, alias_ids=["AV.MOVE.DOLLY.push_in"])
-  id = AV.SOUND.AMB.wind      -> 迁移至 SND.AMB.wind (layer="element", prompt_injection_allowed=true, alias_ids=["AV.SOUND.AMB.wind"])
+pnpm validate:data -- --fixtures-only
 ```

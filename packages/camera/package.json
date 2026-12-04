@@ -1,11 +1,14 @@
 {
   "name": "@zsx/camera",
   "version": "0.1.0",
-  "private": true,
   "description": "zsx-camera pure 6-DoF 3D camera trajectory to D3 element compiler",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md"
+  ],
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",

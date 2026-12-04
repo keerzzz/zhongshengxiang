@@ -96,6 +96,7 @@ import {
 import {
   Suspense,
   lazy,
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -108,21 +109,24 @@ import { MODEL_CATALOG, STARTER_LEXICON_BUNDLE } from "../data/starter-lexicon.j
 import { webI18n, type Locale } from "../i18n.js";
 import type { LocalProjectStore } from "../index.js";
 import {
+  MAX_UPLOAD_IMAGE_BYTES,
   createDefaultStudioProject,
   createLocalProjectStore,
 } from "../store/local-project-store.js";
+import { stripLeakedD4Tokens } from "../utils/ai-refine-client.js";
+import { alignProjectTimeline, type StudioStageMode } from "../utils/project-timeline.js";
 import { resolveShotCompileBindings } from "../utils/resolve-shot-assets.js";
-import { MODEL_VERSIONS_BY_MODEL } from "../utils/user-settings.js";
+import { MODEL_VERSIONS_BY_MODEL, type AiRefineSettings } from "../utils/user-settings.js";
 import { CompilerPanel } from "./CompilerPanel.js";
 import { ShotDirectorControls, type ShotSpecsPatch } from "./ShotDirectorControls.js";
 import { ShotFocusDialog } from "./ShotFocusDialog.js";
+
+export { alignProjectTimeline, type StudioStageMode } from "../utils/project-timeline.js";
 
 const LazyStage3DViewport = lazy(async () => {
   const mod = await import("@zsx/stage3d/viewport");
   return { default: mod.Stage3DViewport };
 });
-
-export type StudioStageMode = "canvas2d" | "stage3d" | "split";
 
 export interface StudioViewProps {
   readonly locale?: Locale | undefined;
@@ -142,6 +146,8 @@ export interface StudioViewProps {
   readonly onModelVersionChange?:
     | ((model: TargetModelId, version: string) => void)
     | undefined;
+  readonly aiRefineSettings?: AiRefineSettings | undefined;
+  readonly onOpenAiSettings?: (() => void) | undefined;
 }
 
 const NO_RECIPE_VALUE = "__none__";
@@ -238,39 +244,164 @@ function toTimelineKeyframe(kf: ShotKeyframe, index: number): TimelineKeyframe {
   };
 }
 
-function toShotKeyframes(kfs: readonly TimelineKeyframe[]): ShotKeyframe[] {
+function toShotKeyframes(
+  kfs: readonly TimelineKeyframe[],
+  existingShotKeyframes?: readonly ShotKeyframe[],
+): ShotKeyframe[] {
+  const existingById = new Map<string, ShotKeyframe>();
+  (existingShotKeyframes ?? []).forEach((orig, idx) => {
+    existingById.set(`kf-${idx}-${orig.timeSec}`, orig);
+  });
   return [...kfs]
     .sort((a, b) => a.timeOffsetSec - b.timeOffsetSec)
-    .map((kf) => ({
-      timeSec: kf.timeOffsetSec,
-      promptNote: `[${kf.payloadType}] ${kf.label}`,
-    }));
+    .map((kf) => {
+      const prev = existingById.get(kf.id);
+      return {
+        ...prev,
+        timeSec: kf.timeOffsetSec,
+        promptNote: `[${kf.payloadType}] ${kf.label}`,
+      };
+    });
 }
 
-export function alignProjectTimeline(project: Project): Project {
-  const existingByShotId = new Map(project.timeline.clips.map((c) => [c.shotId, c]));
-  let cursor = 0;
-  const clips = project.shots.map((shot) => {
-    const startSec = Math.round(cursor * 100) / 100;
-    cursor += shot.durationSec;
-    const prevClip = existingByShotId.get(shot.id);
-    return {
-      shotId: shot.id,
-      startSec,
-      durationSec: shot.durationSec,
-      trackIndex: prevClip?.trackIndex ?? 0,
-      ...(prevClip?.transitionIn !== undefined ? { transitionIn: prevClip.transitionIn } : {}),
-      ...(prevClip?.transitionOut !== undefined ? { transitionOut: prevClip.transitionOut } : {}),
-    };
-  });
-  return {
-    ...project,
-    timeline: {
-      ...project.timeline,
-      clips,
-    },
-  };
+interface StudioTimelineControllerProps {
+  readonly clips: TimelineClip[];
+  readonly totalDurationSec: number;
+  readonly externalTimeSec: number;
+  readonly seekNonce: number;
+  readonly isPlaying: boolean;
+  readonly selectedShotId: string | null;
+  readonly warnings: CompileWarning[];
+  readonly locale: Locale;
+  readonly onPlayingChange: (playing: boolean) => void;
+  readonly onPlayingShotChange: (shotId: string | null) => void;
+  readonly onSyncTimeRef: (timeSec: number) => void;
+  readonly onSelectShot: (shotId: string | null) => void;
+  readonly onResizeClip: (shotId: string, nextDurationSec: number) => void;
+  readonly onReorderClips: (fromIndex: number, toIndex: number) => void;
+  readonly onAddKeyframe: (shotId: string, keyframe: TimelineKeyframe) => void;
+  readonly onUpdateKeyframe: (
+    shotId: string,
+    keyframeId: string,
+    patch: Partial<Omit<TimelineKeyframe, "id">>,
+  ) => void;
+  readonly onRemoveKeyframe: (shotId: string, keyframeId: string) => void;
 }
+
+const StudioTimelineController = memo(function StudioTimelineController({
+  clips,
+  totalDurationSec,
+  externalTimeSec,
+  seekNonce,
+  isPlaying,
+  selectedShotId,
+  warnings,
+  locale,
+  onPlayingChange,
+  onPlayingShotChange,
+  onSyncTimeRef,
+  onSelectShot,
+  onResizeClip,
+  onReorderClips,
+  onAddKeyframe,
+  onUpdateKeyframe,
+  onRemoveKeyframe,
+}: StudioTimelineControllerProps) {
+  const [playheadSec, setPlayheadSec] = useState(externalTimeSec);
+  const lastShotIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const clamped = Math.max(0, Math.min(externalTimeSec, totalDurationSec));
+    setPlayheadSec(clamped);
+    onSyncTimeRef(clamped);
+  }, [externalTimeSec, onSyncTimeRef, seekNonce, totalDurationSec]);
+
+  useEffect(() => {
+    if (playheadSec > totalDurationSec) {
+      setPlayheadSec(totalDurationSec);
+      onSyncTimeRef(totalDurationSec);
+    }
+  }, [onSyncTimeRef, playheadSec, totalDurationSec]);
+
+  useEffect(() => {
+    if (!isPlaying) {
+      if (lastShotIdRef.current !== null) {
+        lastShotIdRef.current = null;
+        onPlayingShotChange(null);
+      }
+      return;
+    }
+    if (totalDurationSec <= 0) {
+      onPlayingChange(false);
+      return;
+    }
+    const initialShot = findActiveClipAtTime(clips, playheadSec)?.clip.shotId ?? null;
+    if (lastShotIdRef.current !== initialShot) {
+      lastShotIdRef.current = initialShot;
+      onPlayingShotChange(initialShot);
+    }
+
+    const timer = window.setInterval(() => {
+      setPlayheadSec((prev) => {
+        const next = Math.round((prev + 0.1) * 100) / 100;
+        if (next >= totalDurationSec) {
+          onSyncTimeRef(totalDurationSec);
+          onPlayingChange(false);
+          return totalDurationSec;
+        }
+        onSyncTimeRef(next);
+        const nextShot = findActiveClipAtTime(clips, next)?.clip.shotId ?? null;
+        if (nextShot !== lastShotIdRef.current) {
+          lastShotIdRef.current = nextShot;
+          onPlayingShotChange(nextShot);
+        }
+        return next;
+      });
+    }, 100);
+    return () => window.clearInterval(timer);
+  }, [clips, isPlaying, onPlayingChange, onPlayingShotChange, onSyncTimeRef, totalDurationSec]);
+
+  const handleTogglePlay = useCallback(() => {
+    if (totalDurationSec <= 0) {
+      onPlayingChange(false);
+      return;
+    }
+    if (!isPlaying && playheadSec >= totalDurationSec) {
+      setPlayheadSec(0);
+      onSyncTimeRef(0);
+    }
+    onPlayingChange(!isPlaying);
+  }, [isPlaying, onPlayingChange, onSyncTimeRef, playheadSec, totalDurationSec]);
+
+  const handleSeek = useCallback(
+    (timeSec: number) => {
+      const clamped = Math.max(0, Math.min(timeSec, totalDurationSec));
+      onPlayingChange(false);
+      setPlayheadSec(clamped);
+      onSyncTimeRef(clamped);
+    },
+    [onPlayingChange, onSyncTimeRef, totalDurationSec],
+  );
+
+  return (
+    <TimelinePlayer
+      clips={clips}
+      currentTimeSec={playheadSec}
+      isPlaying={isPlaying}
+      selectedShotId={selectedShotId}
+      warnings={warnings}
+      locale={locale}
+      onSelectShot={onSelectShot}
+      onSeek={handleSeek}
+      onTogglePlay={handleTogglePlay}
+      onResizeClip={onResizeClip}
+      onReorderClips={onReorderClips}
+      onAddKeyframe={onAddKeyframe}
+      onUpdateKeyframe={onUpdateKeyframe}
+      onRemoveKeyframe={onRemoveKeyframe}
+    />
+  );
+});
 
 const SHOT_POSITIONS_STORAGE_PREFIX = "zsx-shot-positions-v1:";
 
@@ -564,6 +695,8 @@ export function StudioView({
   showSemanticIds = false,
   modelVersions: controlledModelVersions,
   onModelVersionChange,
+  aiRefineSettings,
+  onOpenAiSettings,
 }: StudioViewProps) {
   const { t } = useTranslation();
   const fallbackRegistry = useMemo(
@@ -613,7 +746,10 @@ export function StudioView({
   const activeModelVersions = controlledModelVersions ?? localModelVersions;
 
   const [currentTimeSec, setCurrentTimeSec] = useState(0);
+  const [seekNonce, setSeekNonce] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [playingShotId, setPlayingShotId] = useState<string | null>(null);
+  const playheadRef = useRef(0);
 
   const handleSelectShot = useCallback(
     (shotId: string | null) => {
@@ -621,9 +757,10 @@ export function StudioView({
         setSelectedAssetId(null);
         if (!isPlaying) {
           const clip = project.timeline.clips.find((c) => c.shotId === shotId);
-          if (clip) {
-            setCurrentTimeSec(clip.startSec);
-          } else {
+          const nextSec = (() => {
+            if (clip) {
+              return clip.startSec;
+            }
             let cursor = 0;
             for (const s of project.shots) {
               if (s.id === shotId) {
@@ -631,8 +768,11 @@ export function StudioView({
               }
               cursor += s.durationSec;
             }
-            setCurrentTimeSec(Math.round(cursor * 100) / 100);
-          }
+            return Math.round(cursor * 100) / 100;
+          })();
+          playheadRef.current = nextSec;
+          setCurrentTimeSec(nextSec);
+          setSeekNonce((n) => n + 1);
         }
       }
       if (controlledSelectedShotId === undefined) {
@@ -800,45 +940,23 @@ export function StudioView({
     [timelineClips],
   );
 
-  useEffect(() => {
-    if (currentTimeSec > totalDurationSec) {
-      setCurrentTimeSec(totalDurationSec);
-    }
-  }, [currentTimeSec, totalDurationSec]);
-
-  useEffect(() => {
-    if (!isPlaying) {
-      return;
-    }
-    if (totalDurationSec <= 0) {
-      setIsPlaying(false);
-      return;
-    }
-    const timer = window.setInterval(() => {
-      setCurrentTimeSec((prev) => {
-        const next = Math.round((prev + 0.1) * 100) / 100;
-        if (next >= totalDurationSec) {
-          setIsPlaying(false);
-          return totalDurationSec;
-        }
-        return next;
-      });
-    }, 100);
-    return () => window.clearInterval(timer);
-  }, [isPlaying, totalDurationSec]);
-
-  const handleTogglePlay = useCallback(() => {
-    if (totalDurationSec <= 0) {
-      setIsPlaying(false);
-      return;
-    }
-    setIsPlaying((prev) => {
-      if (!prev && currentTimeSec >= totalDurationSec) {
-        setCurrentTimeSec(0);
+  const handleTimelineSyncTime = useCallback(
+    (nextSec: number) => {
+      playheadRef.current = nextSec;
+      if (stageMode !== "canvas2d") {
+        setCurrentTimeSec(nextSec);
       }
-      return !prev;
-    });
-  }, [currentTimeSec, totalDurationSec]);
+    },
+    [stageMode],
+  );
+
+  const handleTimelinePlayingChange = useCallback((nextPlaying: boolean) => {
+    setIsPlaying(nextPlaying);
+    if (!nextPlaying) {
+      setCurrentTimeSec(playheadRef.current);
+      setPlayingShotId(null);
+    }
+  }, []);
 
   const paletteElements = useMemo(() => {
     const query = elementSearch.trim().toLowerCase();
@@ -915,11 +1033,23 @@ export function StudioView({
       selectedShot
         ? resolveShotCompileBindings(selectedShot, sharedAssets, canvasEdges, {
             shots: project.shots,
+            characters: project.characters,
+            scenes: project.scenes,
             styleBibleIds: project.styleBibleIds,
             registry,
+            canvasAuthoritative: true,
           })
         : null,
-    [canvasEdges, project.shots, project.styleBibleIds, registry, selectedShot, sharedAssets],
+    [
+      canvasEdges,
+      project.characters,
+      project.scenes,
+      project.shots,
+      project.styleBibleIds,
+      registry,
+      selectedShot,
+      sharedAssets,
+    ],
   );
 
   const rawCompileResult = useMemo<CompileResult | null>(() => {
@@ -928,14 +1058,27 @@ export function StudioView({
     }
     const sanitizedShotId = selectedShot.id.replace(/[^A-Za-z0-9_]/g, "_") || "ACTIVE";
     const dialogue = selectedShot.dialogue ?? [];
+    const shotFreeText =
+      selectedShot.freeText &&
+      ((selectedShot.freeText.zh?.trim().length ?? 0) > 0 ||
+        (selectedShot.freeText.en?.trim().length ?? 0) > 0)
+        ? {
+            zh: selectedShot.freeText.zh ?? selectedShot.freeText.en ?? "",
+            en: selectedShot.freeText.en ?? selectedShot.freeText.zh ?? "",
+          }
+        : undefined;
     const canonicalOverrides: Partial<CanonicalPrompt> = {
       ...(resolvedBindings.references.length > 0
         ? { references: resolvedBindings.references }
         : {}),
       ...(dialogue.length > 0 ? { dialogue } : {}),
+      ...(shotFreeText ? { freeText: shotFreeText } : {}),
     };
     return compiler.compile({
       elementIds: resolvedBindings.mergedElementIds,
+      ...(selectedShot.subjectGroups && selectedShot.subjectGroups.length > 0
+        ? { subjectGroups: selectedShot.subjectGroups }
+        : {}),
       ...(resolvedBindings.mergedRecipeIds.length > 0
         ? { recipeIds: resolvedBindings.mergedRecipeIds }
         : {}),
@@ -965,8 +1108,11 @@ export function StudioView({
     for (const shot of project.shots) {
       const bindings = resolveShotCompileBindings(shot, sharedAssets, canvasEdges, {
         shots: project.shots,
+        characters: project.characters,
+        scenes: project.scenes,
         styleBibleIds: project.styleBibleIds,
         registry,
+        canvasAuthoritative: true,
       });
       const mode = shot.specs.input_mode ?? "t2v";
       const missingFirstFrame =
@@ -983,12 +1129,25 @@ export function StudioView({
       const version = activeModelVersions[model] ?? MODEL_VERSIONS_BY_MODEL[model]?.[0];
       const sanitizedShotId = shot.id.replace(/[^A-Za-z0-9_]/g, "_") || "SHOT";
       const dialogue = shot.dialogue ?? [];
+      const shotFreeText =
+        shot.freeText &&
+        ((shot.freeText.zh?.trim().length ?? 0) > 0 ||
+          (shot.freeText.en?.trim().length ?? 0) > 0)
+          ? {
+              zh: shot.freeText.zh ?? shot.freeText.en ?? "",
+              en: shot.freeText.en ?? shot.freeText.zh ?? "",
+            }
+          : undefined;
       const canonicalOverrides: Partial<CanonicalPrompt> = {
         ...(bindings.references.length > 0 ? { references: bindings.references } : {}),
         ...(dialogue.length > 0 ? { dialogue } : {}),
+        ...(shotFreeText ? { freeText: shotFreeText } : {}),
       };
       const compiled = compiler.compile({
         elementIds: bindings.mergedElementIds,
+        ...(shot.subjectGroups && shot.subjectGroups.length > 0
+          ? { subjectGroups: shot.subjectGroups }
+          : {}),
         ...(bindings.mergedRecipeIds.length > 0 ? { recipeIds: bindings.mergedRecipeIds } : {}),
         specs: {
           ...shot.specs,
@@ -1026,6 +1185,8 @@ export function StudioView({
     canvasEdges,
     compiler,
     locale,
+    project.characters,
+    project.scenes,
     project.shots,
     project.styleBibleIds,
     registry,
@@ -1110,12 +1271,26 @@ export function StudioView({
       const nextSelectedWarnings: CompileWarning[] = [];
       const nextBindings = toCanvasBindings(nextAssets, nextEdges);
       updateProject((prev) => {
+        const charIdSet = new Set(prev.characters.map((c) => c.id));
+        const sceneIdSet = new Set(prev.scenes.map((s) => s.id));
         const nextShots = prev.shots.map((shot) => {
+          const linkedCharIds = nextEdges
+            .filter(
+              (e) =>
+                e.target === shot.id && e.portType === "subject" && charIdSet.has(e.source),
+            )
+            .map((e) => e.source);
+          const linkedSceneEdge = nextEdges.find(
+            (e) => e.target === shot.id && e.portType === "world" && sceneIdSet.has(e.source),
+          );
           const model = resolveTargetModel(shot);
           const hasRef = resolveShotCompileBindings(shot, nextAssets, nextEdges, {
             shots: prev.shots,
+            characters: prev.characters,
+            scenes: prev.scenes,
             styleBibleIds: prev.styleBibleIds,
             registry,
+            canvasAuthoritative: true,
           }).hasReferenceAssets;
           const clamped = clampClipDuration(shot.durationSec, model, {
             hasReferenceAssets: hasRef,
@@ -1123,20 +1298,28 @@ export function StudioView({
           if (shot.id === selectedShotId) {
             nextSelectedWarnings.push(...clamped.warnings);
           }
+
+          const { sceneSpecId: _prevSceneId, ...shotWithoutScene } = shot;
+          const syncedShotBase: Shot = {
+            ...shotWithoutScene,
+            characterPackIds: linkedCharIds,
+            ...(linkedSceneEdge ? { sceneSpecId: linkedSceneEdge.source } : {}),
+          };
+
           if (clamped.durationSec === shot.durationSec) {
-            return shot;
+            return syncedShotBase;
           }
           return {
-            ...shot,
+            ...syncedShotBase,
             durationSec: clamped.durationSec,
             specs: {
-              ...shot.specs,
+              ...syncedShotBase.specs,
               duration_and_fps: {
-                ...shot.specs.duration_and_fps,
+                ...syncedShotBase.specs.duration_and_fps,
                 duration_sec: clamped.durationSec,
               },
             },
-            keyframes: shot.keyframes.map((kf) => ({
+            keyframes: syncedShotBase.keyframes.map((kf) => ({
               ...kf,
               timeSec: clampKeyframeOffset(kf.timeSec, clamped.durationSec),
             })),
@@ -1541,11 +1724,43 @@ export function StudioView({
       if (!selectedShot) {
         return;
       }
-      if (conflictingIds.length === 0) {
-        handleShotRecipeChange("");
-        return;
+      const blockedRuleIds = new Set(
+        (effectiveCompileResult?.blocked ?? []).map((b) => b.ruleId),
+      );
+      if (blockedRuleIds.has("D4_SPEC_IN_FREETEXT_FORBIDDEN") && selectedShot.freeText) {
+        updateSelectedShot((shot) => ({
+          ...shot,
+          freeText: {
+            ...(shot.freeText?.zh !== undefined
+              ? { zh: stripLeakedD4Tokens(shot.freeText.zh) }
+              : {}),
+            ...(shot.freeText?.en !== undefined
+              ? { en: stripLeakedD4Tokens(shot.freeText.en) }
+              : {}),
+          },
+        }));
       }
       const conflictSet = new Set(conflictingIds);
+      const conflictingEdges = canvasEdges.filter((edge) => {
+        if (edge.target !== selectedShot.id) return false;
+        const asset = sharedAssets.find((a) => a.id === edge.source);
+        if (!asset) return false;
+        if (asset.recipeId && conflictSet.has(asset.recipeId)) return true;
+        return Boolean(asset.elementIds?.some((id) => conflictSet.has(id)));
+      });
+      if (conflictingEdges.length > 0) {
+        const removeSet = new Set(conflictingEdges.map((e) => e.id));
+        handleCanvasEdgesChange(canvasEdges.filter((e) => !removeSet.has(e.id)));
+        return;
+      }
+      if (conflictingIds.length === 0) {
+        if (selectedShot.recipeId) {
+          handleShotRecipeChange("");
+        } else if (selectedShot.specs.input_mode && selectedShot.specs.input_mode !== "t2v") {
+          handleShotSpecsPatch({ input_mode: "t2v" });
+        }
+        return;
+      }
       const hasElementConflict = selectedShot.elements.some((id) => conflictSet.has(id));
       const hasRecipeConflict = Boolean(
         selectedShot.recipeId && conflictSet.has(selectedShot.recipeId),
@@ -1565,7 +1780,16 @@ export function StudioView({
         };
       });
     },
-    [handleShotRecipeChange, selectedShot, updateSelectedShot],
+    [
+      canvasEdges,
+      effectiveCompileResult?.blocked,
+      handleCanvasEdgesChange,
+      handleShotRecipeChange,
+      handleShotSpecsPatch,
+      selectedShot,
+      sharedAssets,
+      updateSelectedShot,
+    ],
   );
 
   const handleTimelineResizeClip = useCallback(
@@ -1670,7 +1894,7 @@ export function StudioView({
           ];
           return {
             ...shot,
-            keyframes: toShotKeyframes(next),
+            keyframes: toShotKeyframes(next, shot.keyframes),
           };
         }),
       }));
@@ -1703,7 +1927,7 @@ export function StudioView({
           });
           return {
             ...shot,
-            keyframes: toShotKeyframes(next),
+            keyframes: toShotKeyframes(next, shot.keyframes),
           };
         }),
       }));
@@ -1723,7 +1947,7 @@ export function StudioView({
           const next = current.filter((kf) => kf.id !== keyframeId);
           return {
             ...shot,
-            keyframes: toShotKeyframes(next),
+            keyframes: toShotKeyframes(next, shot.keyframes),
           };
         }),
       }));
@@ -1736,8 +1960,11 @@ export function StudioView({
     setDurationWarnings([]);
     setDropAlert(null);
     setCameraSyncToast(null);
+    playheadRef.current = 0;
     setCurrentTimeSec(0);
+    setSeekNonce((n) => n + 1);
     setIsPlaying(false);
+    setPlayingShotId(null);
     setSharedAssets(deriveSharedAssets(fresh, locale));
     setCanvasEdges(deriveCanvasEdges(fresh));
     updateProject(fresh);
@@ -2416,6 +2643,13 @@ export function StudioView({
       if (!file || typeof FileReader === "undefined") {
         return;
       }
+      if (file.size > MAX_UPLOAD_IMAGE_BYTES) {
+        setDropAlert({
+          ruleId: "IMAGE_SIZE_LIMIT",
+          message: t("fileTooLargeError", { maxMb: 10 }),
+        });
+        return;
+      }
       const reader = new FileReader();
       reader.onload = () => {
         if (typeof reader.result === "string") {
@@ -2824,27 +3058,34 @@ export function StudioView({
                 ) : (
                   paletteElements.map((el) => {
                     const verdict = dropVerdictByElement.get(el.id);
+                    const isBlockedDrop = verdict !== undefined && !verdict.allowed;
                     const isForbidden =
-                      verdict !== undefined &&
-                      !verdict.allowed &&
-                      verdict.ruleId === "RECIPE_FORBID_VIOLATION";
+                      isBlockedDrop && verdict.ruleId === "RECIPE_FORBID_VIOLATION";
                     const alreadyInShot = Boolean(selectedShot?.elements.includes(el.id));
 
                     return (
                       <div
                         key={el.id}
-                        draggable
+                        draggable={!isBlockedDrop}
                         data-studio-element-id={el.id}
                         onDragStart={(e) => {
+                          if (isBlockedDrop) {
+                            e.preventDefault();
+                            return;
+                          }
                           e.dataTransfer.setData(ZSX_ELEMENT_DRAG_MIME, el.id);
                           e.dataTransfer.effectAllowed = "copy";
                         }}
-                        className="flex flex-col gap-1.5 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-2 text-xs transition-colors hover:border-[var(--zsx-border-strong)]"
+                        className={`flex flex-col gap-1.5 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-2 text-xs transition-colors hover:border-[var(--zsx-border-strong)] ${
+                          isBlockedDrop ? "opacity-45" : ""
+                        }`}
                       >
                         <div className="flex items-start justify-between gap-1.5">
                           <div className="flex min-w-0 items-center gap-1">
                             <GripVertical
-                              className="h-3.5 w-3.5 shrink-0 cursor-grab text-[var(--zsx-text-muted)]"
+                              className={`h-3.5 w-3.5 shrink-0 text-[var(--zsx-text-muted)] ${
+                                isBlockedDrop ? "cursor-not-allowed" : "cursor-grab"
+                              }`}
                               aria-hidden="true"
                             />
                             <DimensionBadge dimension={el.dimension} />
@@ -2860,9 +3101,9 @@ export function StudioView({
                           </div>
                         )}
 
-                        {isForbidden && verdict && (
+                        {(isForbidden || isBlockedDrop) && verdict && (
                           <GuardrailBadge
-                            mode="forbid"
+                            mode={isForbidden ? "forbid" : "blocked"}
                             locale={locale}
                             reason={verdict.reason ?? verdict.ruleId ?? t("forbiddenByRecipe")}
                           />
@@ -2872,7 +3113,7 @@ export function StudioView({
                           variant="outline"
                           size="xs"
                           data-testid={`studio-add-el-${el.id}`}
-                          disabled={!selectedShot || alreadyInShot}
+                          disabled={!selectedShot || alreadyInShot || isBlockedDrop}
                           onClick={() => handleAddElementToSelectedShot(el.id)}
                         >
                           <Plus className="h-3 w-3" aria-hidden="true" />
@@ -2913,11 +3154,7 @@ export function StudioView({
                 edges={canvasEdges}
                 shotPositions={shotPositions}
                 shotReadinessById={shotReadinessById}
-                playingShotId={
-                  isPlaying
-                    ? (findActiveClipAtTime(timelineClips, currentTimeSec)?.clip.shotId ?? null)
-                    : null
-                }
+                playingShotId={isPlaying ? playingShotId : null}
                 selectedShotId={selectedShotId}
                 selectedAssetId={selectedAssetId}
                 registry={registry}
@@ -3002,11 +3239,7 @@ export function StudioView({
                   edges={canvasEdges}
                   shotPositions={shotPositions}
                   shotReadinessById={shotReadinessById}
-                  playingShotId={
-                    isPlaying
-                      ? (findActiveClipAtTime(timelineClips, currentTimeSec)?.clip.shotId ?? null)
-                      : null
-                  }
+                  playingShotId={isPlaying ? playingShotId : null}
                   selectedShotId={selectedShotId}
                   selectedAssetId={selectedAssetId}
                   registry={registry}
@@ -3631,6 +3864,7 @@ export function StudioView({
 
               {/* Reuse CompilerPanel directly for live compilation of selected shot */}
               <CompilerPanel
+                key={selectedShot.id}
                 locale={locale}
                 registry={registry}
                 targetModel={selectedShotModel}
@@ -3639,17 +3873,59 @@ export function StudioView({
                 modelVersions={activeModelVersions}
                 onModelVersionChange={handleStudioModelVersionChange}
                 selectedElementIds={selectedShot.elements}
+                freeText={
+                  locale === "en-US"
+                    ? (selectedShot.freeText?.en ?? selectedShot.freeText?.zh ?? "")
+                    : (selectedShot.freeText?.zh ?? selectedShot.freeText?.en ?? "")
+                }
+                onFreeTextChange={(nextText) => {
+                  updateSelectedShot((shot) => {
+                    const trimmed = nextText.trim();
+                    if (!trimmed) {
+                      const { freeText: _omitted, ...rest } = shot;
+                      return rest;
+                    }
+                    return {
+                      ...shot,
+                      freeText: {
+                        zh: nextText,
+                        en: nextText,
+                      },
+                    };
+                  });
+                }}
                 onRemoveElement={(id) => {
                   updateSelectedShot((shot) => ({
                     ...shot,
                     elements: shot.elements.filter((elId) => elId !== id),
+                    ...(shot.subjectGroups
+                      ? {
+                          subjectGroups: shot.subjectGroups
+                            .map((g) => ({
+                              ...g,
+                              ...(g.anchorId === id ? { anchorId: null } : {}),
+                              ...(g.traitIds ? { traitIds: g.traitIds.filter((tid) => tid !== id) } : {}),
+                              ...(g.lookIds ? { lookIds: g.lookIds.filter((lid) => lid !== id) } : {}),
+                              ...(g.actionIds ? { actionIds: g.actionIds.filter((aid) => aid !== id) } : {}),
+                              ...(g.voiceIds ? { voiceIds: g.voiceIds.filter((vid) => vid !== id) } : {}),
+                            }))
+                            .filter(
+                              (g) =>
+                                Boolean(g.anchorId) ||
+                                (g.traitIds?.length ?? 0) > 0 ||
+                                (g.lookIds?.length ?? 0) > 0 ||
+                                (g.actionIds?.length ?? 0) > 0 ||
+                                (g.voiceIds?.length ?? 0) > 0,
+                            ),
+                        }
+                      : {}),
                   }));
                 }}
                 activeRecipes={activeRecipes}
                 onRemoveRecipe={() => handleShotRecipeChange("")}
                 onClearAll={() => {
                   updateSelectedShot((shot) => {
-                    const { recipeId: _omitted, ...rest } = shot;
+                    const { recipeId: _r, subjectGroups: _s, freeText: _f, ...rest } = shot;
                     return {
                       ...rest,
                       elements: [],
@@ -3659,6 +3935,8 @@ export function StudioView({
                 compileResult={effectiveCompileResult}
                 onResolveConflicts={handleResolveConflicts}
                 showSemanticIds={showSemanticIds}
+                aiRefineSettings={aiRefineSettings}
+                onOpenAiSettings={onOpenAiSettings}
               />
             </div>
           )}
@@ -3666,19 +3944,19 @@ export function StudioView({
       </div>
 
       {/* Bottom Compact/Expandable Timeline Player */}
-      <TimelinePlayer
+      <StudioTimelineController
         clips={timelineClips}
-        currentTimeSec={currentTimeSec}
+        totalDurationSec={totalDurationSec}
+        externalTimeSec={currentTimeSec}
+        seekNonce={seekNonce}
         isPlaying={isPlaying}
         selectedShotId={selectedShotId}
         warnings={localizedDurationWarnings}
         locale={locale}
+        onPlayingChange={handleTimelinePlayingChange}
+        onPlayingShotChange={setPlayingShotId}
+        onSyncTimeRef={handleTimelineSyncTime}
         onSelectShot={handleSelectShot}
-        onSeek={(timeSec) => {
-          setIsPlaying(false);
-          setCurrentTimeSec(Math.max(0, Math.min(timeSec, totalDurationSec)));
-        }}
-        onTogglePlay={handleTogglePlay}
         onResizeClip={handleTimelineResizeClip}
         onReorderClips={handleTimelineReorder}
         onAddKeyframe={handleTimelineAddKeyframe}

@@ -11,7 +11,7 @@ export type CsvObject = Record<string, string>;
  * - Strips leading UTF-8 BOM (`\uFEFF`)
  * - Preserves commas and newlines inside double-quoted fields
  * - Unescapes doubled quotes (`""` -> `"`)
- * - Handles `\r\n`, `\n`, and `\r` line endings
+ * - Preserves explicit empty quoted rows (`""`) and handles `\r\n`, `\n`, and `\r` line endings
  */
 export function parseCsv(input: string): string[][] {
   const text = input.charCodeAt(0) === 0xfeff ? input.slice(1) : input;
@@ -23,6 +23,7 @@ export function parseCsv(input: string): string[][] {
   let row: string[] = [];
   let field = "";
   let inQuotes = false;
+  let fieldQuoted = false;
 
   for (let i = 0; i < text.length; i += 1) {
     const ch = text.charAt(i);
@@ -41,11 +42,13 @@ export function parseCsv(input: string): string[][] {
       continue;
     }
 
-    if (ch === '"') {
+    if (ch === '"' && field.length === 0 && !fieldQuoted) {
       inQuotes = true;
+      fieldQuoted = true;
     } else if (ch === ",") {
       row.push(field);
       field = "";
+      fieldQuoted = false;
     } else if (ch === "\r") {
       if (text.charAt(i + 1) === "\n") {
         i += 1;
@@ -54,11 +57,13 @@ export function parseCsv(input: string): string[][] {
       rows.push(row);
       row = [];
       field = "";
+      fieldQuoted = false;
     } else if (ch === "\n") {
       row.push(field);
       rows.push(row);
       row = [];
       field = "";
+      fieldQuoted = false;
     } else {
       field += ch;
     }
@@ -68,15 +73,9 @@ export function parseCsv(input: string): string[][] {
     throw new Error("Malformed CSV: unterminated quoted field");
   }
 
-  if (field.length > 0 || row.length > 0) {
+  if (field.length > 0 || fieldQuoted || row.length > 0) {
     row.push(field);
     rows.push(row);
-  }
-
-  // Drop trailing empty line if input ended cleanly on a newline.
-  const lastRow = rows[rows.length - 1];
-  if (lastRow && lastRow.length === 1 && lastRow[0] === "") {
-    rows.pop();
   }
 
   return rows;
@@ -104,7 +103,7 @@ export function parseCsvObjects(input: string): CsvObject[] {
     if (!row) {
       continue;
     }
-    if (row.length === 1 && (row[0] ?? "").trim() === "") {
+    if (row.length === 1 && headers.length > 1 && (row[0] ?? "").trim() === "") {
       continue;
     }
 

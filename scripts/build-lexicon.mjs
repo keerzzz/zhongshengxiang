@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
  * 构建词库管线：读取本地 `data/raw/` 与 `AI视频提示词中台架构调研.md`，
- * 调用 `@zsx/lexicon` 的三层漏斗合并引擎，输出至 `data/generated/`（本地归档，受 .gitignore 保护）。
+ * 调用 `@zsx/lexicon` 的三层漏斗合并引擎，原子写入 `data/generated/`（本地归档，受 .gitignore 保护）。
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -47,6 +47,21 @@ if (!existsSync(CORE_MD_PATH)) {
   process.exit(1);
 }
 
+function atomicWriteFile(targetPath, content) {
+  const dir = path.dirname(targetPath);
+  const base = path.basename(targetPath);
+  const tmpPath = path.join(dir, `.${base}.${process.pid}.${Date.now()}.tmp`);
+  try {
+    writeFileSync(tmpPath, content, "utf8");
+    renameSync(tmpPath, targetPath);
+  } catch (error) {
+    if (existsSync(tmpPath)) {
+      rmSync(tmpPath, { force: true });
+    }
+    throw error;
+  }
+}
+
 const { mergeLexiconSources, serializeCsv } = await import(pathToFileURL(LEXICON_DIST_ENTRY).href);
 
 const startMs = Date.now();
@@ -71,30 +86,25 @@ const bundle = mergeLexiconSources({
 const OUT_DIR = path.join(ROOT_DIR, "data", "generated");
 mkdirSync(OUT_DIR, { recursive: true });
 
-writeFileSync(
+atomicWriteFile(
   path.join(OUT_DIR, "elements.json"),
   `${JSON.stringify(bundle.elements, null, 2)}\n`,
-  "utf8",
 );
-writeFileSync(
+atomicWriteFile(
   path.join(OUT_DIR, "specs.json"),
   `${JSON.stringify(bundle.specs, null, 2)}\n`,
-  "utf8",
 );
-writeFileSync(
+atomicWriteFile(
   path.join(OUT_DIR, "recipes.json"),
   `${JSON.stringify(bundle.recipes, null, 2)}\n`,
-  "utf8",
 );
-writeFileSync(
+atomicWriteFile(
   path.join(OUT_DIR, "models.json"),
   `${JSON.stringify(bundle.models, null, 2)}\n`,
-  "utf8",
 );
-writeFileSync(
+atomicWriteFile(
   path.join(OUT_DIR, "merge_report.json"),
   `${JSON.stringify(bundle.report, null, 2)}\n`,
-  "utf8",
 );
 
 const reviewHeaders = [
@@ -111,10 +121,9 @@ const reviewHeaders = [
   "match_basis",
   "status",
 ];
-writeFileSync(
+atomicWriteFile(
   path.join(OUT_DIR, "merge_review_queue.csv"),
   serializeCsv(reviewHeaders, bundle.reviewQueue),
-  "utf8",
 );
 
 const elapsedMs = Date.now() - startMs;

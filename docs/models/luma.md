@@ -1,49 +1,41 @@
 # 模型档案：Luma（Ray 3.2 / Ray 2）
 
-> 目的：记录 Luma Ray 3.2（Agents API `ray-3.2`）与 Ray 2 的运镜前置语法、正向改写规则、关键帧机制与无音频特性。 ｜ 最后更新日期：2026-11-29
+> 目的：记录 Luma Ray 3.2（`ray-3.2`）与 Ray 2 的运镜句首前置、严格正向重写、`concepts` 参数 `key=` 前缀剥离与 `static` 概念映射规则。 ｜ 最后更新日期：2026-12-04
 
 - **模型键名**：`luma`
-- **当前最新版本**：Ray 3.2（`ray-3.2`）、Ray 3 / 3.14；另保留 Ray 2 API（`concepts`）
+- **默认版本代号**：`Ray-3.2`（Luma Agents API `ray-3.2`；兼容 `Ray-3` 与 `Ray-2` `concepts` 接口）
 - **生命周期**：`active`
-- **数据来源**：`research/phase2/model_profiles.md` §9、`research/phase2/normalization_rules.md` §4.9
+- **规范与实现参考**：[docs/STANDARD.md](../STANDARD.md) · [packages/compiler/AGENTS.md](../../packages/compiler/AGENTS.md)
 
 ## 1. 官方提示词结构
 
-- **Luma 六段式**：`主体+描述 → 动作 → 场景(时间/天气) → 镜头运动 → 光线 → 风格`
-- **重要排序规则（运镜前置）**：官方明确建议将**运镜与视角描述放在句首**（`"AI models prioritize the beginning of prompts"`）。
-- **I2V 规则**：只描述画面中发生变化的运动与动态，不重复首帧已固定外观。
+- **运镜句首前置公式**：`[Camera & Angle] → [Subject & Appearance] → [Action] → [Environment & Time/Weather] → [Lighting & Color] → [Style & Medium]`
+- Luma 模型对句首 token 权重最高，编译器强制将运镜与机位视角置于首句。
 
 ## 2. 语言与长度限制（规则 R10 / R12）
 
-- **首选语言**：**英文**。
-- **长度上限**：`1–6,000` 字符（Agents API）。
+- **首选语言**：`en`（纯英文输出）。
+- **长度上限**：`≤ 6,000` 字符。
 
 ## 3. 负向处理策略（规则 R5）
 
-- **无 `negative_prompt` 字段，禁止否定词**。
-- 官方 FAQ 明确要求改为正向描述（如用 `"a serene empty beach at dawn"` 替代 `"no people"`）。
+- **模式**：`positive_rewrite`（无 `negative_prompt` 参数，正文禁用否定句式）。
+- 所有负向约束自动转换为正向视觉状态描述（例如以 `"clean unobstructed frame"` 替代去字幕/去杂物否定词）。
 
 ## 4. 原生参数与钳制范围（规则 R8）
 
-- **Ray 3.2**：
-  - `video.duration`：**`5s` / `10s`**
-  - `loop`（仅在非 `10s`、非 HDR 且无 `end_frame` 时可用）
-  - `hdr`（`720p` / `1080p`）+ `exr_export`
-  - `start_frame` / `end_frame`、多关键帧 `keyframes`（`1–64`）+ `keyframe_indexes`（24fps 网格）
-  - 分辨率 `360p–1080p`（+4K 上采样）
-- **Ray 2 API**：
-  - `aspect_ratio`：`1:1` / `16:9` / `9:16` / `4:3` / `3:4` / `21:9` / `9:21`
-  - `resolution`：`540p–4k`
-  - **`concepts: [{ key }]`**（可组合原生运镜/机位概念，详见 §5）
+- **`duration`**：离散 **`5` / `10`** 秒两档（输入其他时长自动就近钳制至 `5s` 或 `10s` 并输出 `warnings`）。
+- **`aspect_ratio`**：`1:1` / `16:9` / `9:16` / `4:3` / `3:4` / `21:9` / `9:21`。
+- **`resolution`**：`360p` / `1080p` / `4k`；支持 `loop`、`hdr`、`start_frame` / `end_frame` 与 `keyframes`。
+- **`concepts` 概念数组归一化（`key=` 前缀剥离与 `static` 映射）**：
+  - 当词库 `api_param_bindings` 携带形如 `"key=static"`、`"key=push_in"` 或 `"concepts:key=dolly_zoom"` 的键值标记时，适配器自动剥离 `"key="` 前缀，输出纯净结构化 `params.concepts = [{ key: "static" }]`。
+  - 静态镜头（`D3.MOVE.STATIC.*`）原生映射至 `{ key: "static" }` 概念并在句首双写稳定机位描述；同时支持 `truck_left`、`pan_right`、`pan_left`、`pedestal_up`、`pedestal_down`、`zoom_in`、`orbit_left`、`orbit_right`、`dolly_zoom`、`handheld`、`low_angle`、`high_angle`、`overhead`、`over_the_shoulder`、`selfie` 等原生概念键。
 
-## 5. 运镜、多镜头与音频规则
+## 5. 多镜头与无音频降级规则
 
-- **运镜与机位（R1 / R3）**：
-  - Ray 2 的 `concepts` 原生列表包含：`truck_left`、`pan_right`、`pedestal_down`、`low_angle`、`pedestal_up`、`selfie`、`pan_left`、`roll_right`、`zoom_in`、`over_the_shoulder`、`orbit_right`、`orbit_left`、`static`、`tiny_planet`、`high_angle`、`bolt_cam`、`dolly_zoom`、`overhead`、`handheld` 等（以及发布文档列出的 `Crane up/down`、`Push in`、`Pull out`、`Tilt up/down`、`Truck right`、`Roll left`、`Zoom out`、`Elevator`、`Aerial drone`）。
-  - **R3 特殊点**：`low_angle` / `high_angle` / `overhead` / `over_the_shoulder` / `selfie` 在 Luma Ray 2 中属于 `native` 级 concept 参数，同时需在 prose 句首双写备份。
-- **多镜头（R7）**：单镜头结构，多段变化通过 `keyframes` 在 24fps 网格上编排。
-- **音频（R6）**：**无原生音频**（T2V/I2V 均不支持）→ 编译器丢弃声音槽位并输出 `warnings`。
+- **单镜关键帧机制（R7）**：单条提示词聚焦连续镜头，多段过渡通过 `keyframes` 控制。
+- **无音频自动降级（R6）**：`supportsAudio = false`，所有 `SND.*` 声音元素在编译时自动剥离并输出 `warnings`。
 
-## 6. 已知陷阱与未验证项
+## 6. 已知陷阱与防呆边界
 
-- 部分早期 `concepts` key 列表整理自二手/更新日志（待实测复核）；Ray 3.2 `loop` 与 `10s`/HDR/`end_frame` 的互斥条件须在适配器中做参数拦截。
+- **Ray 3.2 `loop` 互斥防呆**：`loop: true` 不可与 `10s` 时长、`hdr: true` 或尾帧 `end_frame` 同时启用，冲突时由防呆规则拦截或告警降级。

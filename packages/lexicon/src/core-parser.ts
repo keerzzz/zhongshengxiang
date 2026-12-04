@@ -230,8 +230,9 @@ export function normalizeConflictRules(raw: Record<string, unknown>): ConflictRu
       result["RECOMMEND_LOCK"] = cleaned;
     }
   } else if (recommendRaw && typeof recommendRaw === "object") {
-    if (Object.keys(recommendRaw).length > 0) {
-      result["RECOMMEND_LOCK"] = recommendRaw;
+    const cloned = { ...(recommendRaw as Record<string, unknown>) };
+    if (Object.keys(cloned).length > 0) {
+      result["RECOMMEND_LOCK"] = cloned;
     }
   }
 
@@ -251,12 +252,14 @@ export function normalizeConflictRules(raw: Record<string, unknown>): ConflictRu
     if (k.startsWith("REPLACE_FOR_") && v !== undefined) {
       result[k] = v;
     } else if (!KNOWN_CONFLICT_KEYS.has(k) && k !== "ALT_FALLBACK") {
-      // Preserve extra metadata cleanly under RECOMMEND_LOCK if needed
+      // Preserve extra metadata cleanly under RECOMMEND_LOCK without mutating input
       const existingRec = result["RECOMMEND_LOCK"];
       if (!existingRec) {
         result["RECOMMEND_LOCK"] = { [k]: v };
-      } else if (typeof existingRec === "object" && !Array.isArray(existingRec)) {
-        (existingRec as Record<string, unknown>)[k] = v;
+      } else if (Array.isArray(existingRec)) {
+        result["RECOMMEND_LOCK"] = { items: existingRec, [k]: v };
+      } else if (typeof existingRec === "object") {
+        result["RECOMMEND_LOCK"] = { ...(existingRec as Record<string, unknown>), [k]: v };
       }
     }
   }
@@ -744,7 +747,28 @@ function parseSection62RecipeRules(lines: readonly string[]): CoreRecipeLockRule
       .filter((s) => s.length > 0);
 
     const forceLockRecord: Record<string, unknown> = {};
-    for (const part of forceLockRaw.split(/[；;]/)) {
+    const splitForceLockParts: string[] = [];
+    let currentPart = "";
+    let parenDepth = 0;
+    for (const ch of forceLockRaw) {
+      if (ch === "(" || ch === "（") {
+        parenDepth += 1;
+        currentPart += ch;
+      } else if ((ch === ")" || ch === "）") && parenDepth > 0) {
+        parenDepth -= 1;
+        currentPart += ch;
+      } else if ((ch === ";" || ch === "；") && parenDepth === 0) {
+        splitForceLockParts.push(currentPart);
+        currentPart = "";
+      } else {
+        currentPart += ch;
+      }
+    }
+    if (currentPart.trim()) {
+      splitForceLockParts.push(currentPart);
+    }
+
+    for (const part of splitForceLockParts) {
       const trimmed = part.trim();
       if (!trimmed) {
         continue;

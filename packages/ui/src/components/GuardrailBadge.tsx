@@ -3,6 +3,7 @@ import type { CSSProperties } from "react";
 import { cn } from "../utils/cn.js";
 
 export interface GuardrailBadgeProps {
+  readonly id?: string | undefined;
   readonly mode: "force_lock" | "forbid" | "blocked" | "warning";
   readonly reason: string;
   readonly recipeName?: string | undefined;
@@ -62,6 +63,7 @@ function renderModeIcon(mode: GuardrailBadgeProps["mode"]) {
  * Accessible guardrail indicator combining Lucide icon, localized status label, recipe attribution, and reason text.
  */
 export function GuardrailBadge({
+  id,
   mode,
   reason,
   recipeName,
@@ -78,6 +80,7 @@ export function GuardrailBadge({
 
   return (
     <div
+      id={id}
       role="status"
       data-guardrail-mode={mode}
       style={style}

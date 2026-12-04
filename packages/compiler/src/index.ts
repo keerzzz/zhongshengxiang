@@ -12,6 +12,8 @@ export {
   isElementSelectedInState,
   isEnsembleInteractionElement,
   isGlobalVoiceElement,
+  isHumanAgeElement,
+  isHumanRoleTraitElement,
   mergeElementSelections,
   toggleElementSelection,
   type ApplyAssetActionResult,
@@ -26,6 +28,7 @@ export {
   type SubjectGroupState,
 } from "./pipeline/cardinality.js";
 export { expandRecipes } from "./pipeline/expand-recipes.js";
+export { detectD4LeakInFreeText, elementMatchesToken } from "./pipeline/helpers.js";
 export { validateGuardrails } from "./pipeline/guardrails.js";
 export {
   DEFAULT_MODEL_VERSIONS,

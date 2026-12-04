@@ -22,7 +22,7 @@ function includesAny(haystack: string, needles: readonly string[]): boolean {
 
 /**
  * Merges base `ConflictRules` with inherited rules, preserving explicit `core` fields
- * while filling missing rule entries deterministically.
+ * while deep-merging `FORCE_LOCK` and deduplicating `FORBID`.
  */
 export function mergeConflictRules(
   primary: ConflictRules | undefined,
@@ -42,6 +42,11 @@ export function mergeConflictRules(
     new Set([...(primary.FORBID ?? []), ...(fallback.FORBID ?? [])]),
   );
 
+  const mergedForceLock =
+    fallback.FORCE_LOCK || primary.FORCE_LOCK
+      ? { ...fallback.FORCE_LOCK, ...primary.FORCE_LOCK }
+      : undefined;
+
   const result: Record<string, unknown> = {
     ...fallback,
     ...primary,
@@ -49,41 +54,45 @@ export function mergeConflictRules(
   if (mergedForbid.length > 0) {
     result["FORBID"] = mergedForbid;
   }
+  if (mergedForceLock && Object.keys(mergedForceLock).length > 0) {
+    result["FORCE_LOCK"] = mergedForceLock;
+  }
   return result as ConflictRules;
 }
 
 /**
  * Tree-based conflict rule inheritance fallback (`docs/STANDARD.md` §6) keyed by `id` / `field` / `path`.
+ * Every target ID references a real primary ID in the canonical lexicon.
  */
 export function inheritDefaultConflictRules(
   ctx: InheritanceContext,
 ): InheritedConflictResult | undefined {
   const textBag = `${ctx.id} ${ctx.field} ${ctx.path.join(" ")} ${ctx.nameZh} ${ctx.nameEn}`;
 
-  // 1. Lighting / Time-of-day polarity mutex
+  // 1. Lighting / Time-of-day polarity mutex (exclude twilight/sunrise/sunset where moon may coexist)
   if (ctx.field === "3.3_lighting" || ctx.id.startsWith("D3.LIGHT.") || ctx.id.startsWith("D2.TIME.")) {
-    const isDayOrSun = includesAny(textBag, [
-      "sun",
-      "midday",
-      "noon",
-      "daylight",
-      "golden_hour",
-      "sunrise",
-      "sunset",
-      "晴",
-      "正午",
-      "日光",
-      "阳光",
-      "烈日",
-    ]);
+    const isTwilight = includesAny(textBag, ["sunrise", "sunset", "twilight", "blue_hour", "黄昏", "日落", "破晓", "晨曦"]);
+    const isDayOrSun =
+      !isTwilight &&
+      includesAny(textBag, [
+        "midday",
+        "noon",
+        "daylight",
+        "harsh_sun",
+        "direct_sunlight",
+        "晴",
+        "正午",
+        "日光",
+        "阳光",
+        "烈日",
+      ]);
     const isNightOrMoon = includesAny(textBag, [
-      "moon",
-      "night",
+      "moonlight",
       "midnight",
       "starlight",
+      "dead_of_night",
       "月光",
       "黑夜",
-      "夜晚",
       "午夜",
       "星光",
     ]);
@@ -92,10 +101,14 @@ export function inheritDefaultConflictRules(
       return {
         ruleName: "tree.lighting_time_mutex",
         conflictRules: {
-          FORBID: ["D3.LIGHT.NIGHT.moonlight", "D2.TIME.NIGHT.midnight", "cool_blue_moonlight"],
+          FORBID: [
+            "D3.LIGHT.SOURCE.NATURAL.moonlight",
+            "D3.LIGHT.GROUP.cool_blue_moonlight",
+            "D2.TIME.DAYPART.midnight",
+          ],
           RECOMMEND_LOCK: { lighting_polarity: "day_sunlight" },
         },
-        decouplingNote: "光源时段互斥：日光/正午强光与冷蓝月光不可同选",
+        decouplingNote: "光源时段互斥：正午强日光与冷蓝月光/午夜不可同选",
       };
     }
 
@@ -103,10 +116,14 @@ export function inheritDefaultConflictRules(
       return {
         ruleName: "tree.lighting_time_mutex",
         conflictRules: {
-          FORBID: ["D3.LIGHT.SUN.midday_hard", "D2.TIME.DAY.noon", "hard_midday_direct_sunlight"],
+          FORBID: [
+            "D3.LIGHT.GROUP.hard_midday_direct_sunlight",
+            "D2.TIME.GROUP.bright_harsh_midday_sun",
+            "D2.TIME.DAYPART.noon",
+          ],
           RECOMMEND_LOCK: { lighting_polarity: "night_moonlight" },
         },
-        decouplingNote: "光源时段互斥：月光/夜景与正午日光不可同选",
+        decouplingNote: "光源时段互斥：月光/午夜夜景与正午日光不可同选",
       };
     }
 
@@ -127,7 +144,11 @@ export function inheritDefaultConflictRules(
       return {
         ruleName: "tree.speed_time_mutex",
         conflictRules: {
-          FORBID: ["D3.SPEED.TIME.timelapse", "D3.SPEED.TIME.hyperlapse", "D3.SPEED.TIME.fast_forward"],
+          FORBID: [
+            "D3.SPEED.LAPSE.timelapse",
+            "D3.SPEED.LAPSE.hyperlapse",
+            "D3.SPEED.FAST.fast_forward",
+          ],
         },
         decouplingNote: "时间流速互斥：慢动作/升格不可与延时摄影同选",
       };
@@ -136,7 +157,7 @@ export function inheritDefaultConflictRules(
       return {
         ruleName: "tree.speed_time_mutex",
         conflictRules: {
-          FORBID: ["D3.SPEED.TIME.slow_mo", "D3.SPEED.TIME.super_slow"],
+          FORBID: ["D3.SPEED.SLOW.slowmo", "D3.SPEED.SLOW.super_slow"],
         },
         decouplingNote: "时间流速互斥：延时/快放不可与慢动作同选",
       };
@@ -152,9 +173,9 @@ export function inheritDefaultConflictRules(
           FORBID: [
             "D3.MOVE.DOLLY.push_in",
             "D3.MOVE.DOLLY.pull_out",
-            "D3.MOVE.ORBIT.orbit",
-            "D3.MOVE.FPV.fpv",
-            "D3.MOVE.WHIP.whip_pan",
+            "D3.MOVE.ORBIT.orbit_360",
+            "D3.MOVE.AERIAL.fpv",
+            "D3.MOVE.ROTATE.whip_pan",
           ],
         },
         decouplingNote: "固定机位互斥：不可与推拉/环绕/FPV/甩镜等大位移运镜同选",
@@ -165,7 +186,7 @@ export function inheritDefaultConflictRules(
       return {
         ruleName: "tree.camera_move_dolly_mutex",
         conflictRules: {
-          FORBID: ["D3.MOVE.DOLLY.pull_out", "D3.MOVE.LENS.zoom_in", "D3.MOVE.STATIC.locked"],
+          FORBID: ["D3.MOVE.DOLLY.pull_out", "D3.MOVE.ZOOM.zoom_in", "D3.MOVE.STATIC.locked"],
         },
         decouplingNote: "推拉运镜互斥：物理推近不可与拉远、光学变焦或固定机位同时叠加（除非希区柯克变焦）",
       };
@@ -224,8 +245,8 @@ export function inheritDefaultConflictRules(
       conflictRules: {
         FORBID: [
           "D3.SHOT.STD.extreme_long",
-          "D3.MOVE.FPV.fpv",
-          "D3.MOVE.WHIP.whip_pan",
+          "D3.MOVE.AERIAL.fpv",
+          "D3.MOVE.ROTATE.whip_pan",
           "D3.ANGLE.VERT.worms_eye",
         ],
         RECOMMEND_LOCK: { framing_range: ["medium_shot", "close_up"] },
@@ -289,7 +310,10 @@ export function inheritDefaultConflictRules(
             }
           : isRetroAnalog
             ? {
-                FORBID: ["D3.LOOK.QUALITY.8k", "D3.ART.DIGITAL.flat_vector"],
+                FORBID: [
+                  "D3.LOOK.QUALITY.8k",
+                  "D3.ART.2D.flat_vector_motion_graphics_illustration",
+                ],
               }
             : {}),
         RECOMMEND_LOCK: { decouple_rule: "3.6_medium_no_style_names" },
@@ -305,7 +329,7 @@ export function inheritDefaultConflictRules(
         ruleName: "tree.action_timefreeze_guard",
         conflictRules: {
           FORBID: ["D3.MOVE.STATIC.locked"],
-          RECOMMEND_LOCK: ["D3.MOVE.BULLET.bullet_time", "D3.MOVE.DOLLY.push_in"],
+          RECOMMEND_LOCK: ["D3.MOVE.ORBIT.bullet_time", "D3.MOVE.DOLLY.push_in"],
         },
         decouplingNote: "时间冻结冲击波禁用固定机位，推荐子弹时间或推镜",
       };

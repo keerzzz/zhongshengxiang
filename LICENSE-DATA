@@ -1,12 +1,58 @@
-Creative Commons Attribution 4.0 International (CC BY 4.0) — 数据资产协议
+Creative Commons Attribution 4.0 International (CC BY 4.0) — 众生相数据资产许可协议
+================================================================================
 
-适用范围：本协议适用于众生相仓库及发布产物中的结构化词库、配方、模型能力映射及衍生 JSON 数据资产。
+一、适用范围（Scope of Licensed Data）
+--------------------------------------
+本许可协议适用于众生相（ZhongShengXiang）仓库及各发行包中的结构化数据资产，包括但不限于：
+- `packages/lexicon/fixtures/*.json` 与词库衍生数据（`elements.json`、`specs.json`、`recipes.json`、`models.json`）
+- 四维语义词条（`D1.*` / `D2.*` / `D3.*` / `SND.*`）、D4 规格定义（`SPC.*`）与玩法配方（`RCP.*`）
+- 跨模型能力画像、参数绑定规则与冲突矩阵（`docs/models/*.md` 结构化映射数据）
 
-完整协议文本参见：https://creativecommons.org/licenses/by/4.0/legalcode
+注：
+1. 核心标准、编译器与集成层源码（`packages/spec`、`packages/lexicon`、`packages/compiler`、`packages/camera`、`integrations/*`）适用 Apache License 2.0（见根目录 `LICENSE`）。
+2. 工作台组件与三端应用壳源码（`packages/ui`、`packages/canvas`、`packages/timeline`、`packages/stage3d`、`apps/*`）适用 GNU Affero General Public License v3.0 Only（见根目录 `LICENSE-AGPL`）。
+3. 仓库内的独立示例图片、样片与 3D VRM 替身资产如附有单独署名或授权文件，优先适用其各自声明；本仓库严禁收录或分发任何 18+（NSFW）及未取得明确授权的真人肖像资产。
 
-基本权利与义务摘要（CC BY 4.0）：
-1. 共享 — 以任何媒介或格式复制、发行本数据资产。
-2. 演绎 — 修改、转换或以本数据为基础进行再创作（包括商业用途）。
-3. 署名（BY）— 您必须给出适当的署名（标注来源于「众生相 ZhongShengXiang」），提供指向本许可协议的链接，并指出是否对原始数据作了修改。
-4. 不得附加额外限制 — 您不得使用法律术语或技术措施限制他人做许可协议允许的任何事情。
-5. 例外说明 — 仓库内的示例图片、样片及 3D 替身模型如另有单独署名/授权文件，优先适用其单独授权声明；且严禁利用本数据收录或传播任何 18+ 及未授权真人肖像资产。
+二、法定授权摘要（License Deed Summary — CC BY 4.0）
+----------------------------------------------------
+在遵守本协议第“三”节署名与限制条款的前提下，许可方授予您全球性、免版税、不可分许可、非排他且不可撤销的权利，以对本授权数据行使以下权利：
+
+1. 共享（Share）— 以任何媒介、格式或技术手段复制和再分发本授权数据（全部或部分）。
+2. 演绎（Adapt）— 重混、转换、修改或以本授权数据为基础构建衍生词库、模型路由表或商业应用（允许商业用途）。
+3. 不可撤销性 — 只要您持续履行许可条件，许可方不得撤销上述自由。
+
+三、许可条件与署名规范（Attribution & Conditions — Section 3）
+--------------------------------------------------------------
+您在分发或公开提供本授权数据或其演绎版本时，必须履行以下法定条件：
+
+1. 署名要求（Attribution）：
+   - 保留原始版权与项目来源标识：**“来源于众生相（ZhongShengXiang）开放短剧编译标准与词库”**（英文：**"Data from ZhongShengXiang (zsx-spec / zsx-lexicon)"**）；
+   - 附上指向本仓库及 CC BY 4.0 官方许可协议文本的 URI 链接；
+   - 如对词条定义、支持矩阵或提示词片段进行了修改、裁剪或扩充，必须明确标注**“已基于原始数据作修改（Modified from original）”**，且不得暗示原始维护团队为您的修改或下游产品背书（No Endorsement，CC BY 4.0 §2(a)(6)）。
+
+   推荐标准署名格式：
+   > 本项目使用了众生相（ZhongShengXiang, https://github.com/keerzzz/zhongshengxiang）词库与模型映射数据，依据 CC BY 4.0（https://creativecommons.org/licenses/by/4.0/）授权使用。
+
+2. 禁止附加技术或法律限制（No Additional Restrictions — Section 2(a)(5)(B) & Section 3(a)(3)）：
+   - 您不得应用任何法律条款或有效技术保护措施（TPM / DRM），限制接收方行使 CC BY 4.0 许可赋予的合法权利。
+3. 数据库权利（Sui Generis Database Rights — Section 4）：
+   - 当许可方对本词库数据集享有特殊数据库权利时，提取、再利用、复制和共享全部或实质部分数据库内容的权利同样受上述署名条款约束。
+
+四、免责声明与责任限制（Disclaimer of Warranties & Limitation of Liability — Section 5）
+----------------------------------------------------------------------------------------
+1. 按“原样”提供（AS-IS / AS-AVAILABLE）：
+   在适用法律允许的最大范围内，许可方按“现状”提供本授权数据，不作任何明示、默示、法定或其他形式的陈述与担保，包括但不限于权属担保、适销性、特定用途适用性、不侵权、无潜在缺陷、准确性，或各第三方 AI 视频/图片模型在版本迭代后对特定提示词响应结果的一致性担保。
+2. 责任豁免：
+   在任何情况下，许可方或贡献者均不对因使用或无法使用本授权数据而产生的任何直接、特殊、间接、附带、后果性、惩罚性或示范性损害（包括但不限于生成 API 调用费用损失、数据丢失或业务中断）承担赔偿责任，即使事先已被告知发生此类损害的可能性。
+
+五、违约终止与恢复（Term and Termination — Section 6）
+------------------------------------------------------
+1. 本许可协议在版权及数据库权利存续期内持续有效。若您违反本协议条款，您在本协议下的权利将自动终止。
+2. 在发现违约后 **30 日**内主动纠正违约行为的，您的被许可权利将按 CC BY 4.0 §6(b) 自动恢复（或经许可方明示恢复）。
+
+六、官方完整法律契约（Official Legal Code Reference）
+-----------------------------------------------------
+本摘要与契约说明不替代 CC BY 4.0 国际版官方完整法律文本（Legal Code）。任何条款解释以 Creative Commons 官方发布的英文/多语种完整法律文本为准：
+- 官方可读摘要（Deed）：https://creativecommons.org/licenses/by/4.0/
+- 官方完整法律条文（Legal Code）：https://creativecommons.org/licenses/by/4.0/legalcode.en
+- 官方纯文本归档：https://creativecommons.org/licenses/by/4.0/legalcode.txt

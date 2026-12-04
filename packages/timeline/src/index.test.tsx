@@ -338,4 +338,60 @@ describe("@zsx/timeline components", () => {
     });
     expect(onSeek).toHaveBeenCalledWith(4);
   });
+
+  it("preserves per-shot warnings across clips, emits fractional rounding warnings, passes raw resize requests, and maps short-duration ruler clicks accurately", () => {
+    const fracRes = clampClipDuration(5.4, "runway");
+    expect(fracRes.durationSec).toBe(5);
+    expect(fracRes.clamped).toBe(true);
+    expect(fracRes.warnings.some((w) => w.code === "R8_DURATION_CLAMPED")).toBe(true);
+
+    const store = createTimelineStore({
+      clips: [
+        makeClip({ shotId: "s1", targetModel: "veo", durationSec: 12 }),
+        makeClip({ shotId: "s2", targetModel: "runway", durationSec: 5 }),
+      ],
+    });
+    expect(store.getState().warnings).toHaveLength(1);
+    store.getState().resizeClip("s2", 6);
+    expect(store.getState().warnings).toHaveLength(1);
+
+    const onResizeClip = vi.fn();
+    render(
+      <TimelinePlayer
+        clips={[makeClip({ shotId: "s-max", title: "Max Runway", targetModel: "runway", durationSec: 10 })]}
+        currentTimeSec={0}
+        isPlaying={false}
+        expanded
+        onResizeClip={onResizeClip}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("resize-inc-s-max"));
+    expect(onResizeClip).toHaveBeenCalledWith("s-max", 11);
+
+    cleanup();
+    const onSeekShort = vi.fn();
+    render(
+      <TimelineRuler
+        totalDurationSec={4}
+        currentTimeSec={0}
+        zoomPxPerSec={48}
+        onSeek={onSeekShort}
+      />,
+    );
+    const shortCanvas = screen.getByTestId("timeline-ruler-canvas");
+    vi.spyOn(shortCanvas, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 320,
+      bottom: 28,
+      width: 320,
+      height: 28,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    // At 48px/s, 4.0s tick is drawn at x = 192px inside the 320px min-width canvas
+    fireEvent.click(shortCanvas, { clientX: 192 });
+    expect(onSeekShort).toHaveBeenCalledWith(4);
+  });
 });

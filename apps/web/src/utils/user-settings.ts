@@ -4,6 +4,7 @@ import { MODEL_CATALOG, type ModelCatalogEntry } from "../data/starter-lexicon.j
 import type { Locale } from "../i18n.js";
 
 export const USER_SETTINGS_STORAGE_KEY = "zsx-user-settings";
+export const SESSION_API_KEY_STORAGE_KEY = "zsx-session-ai-api-key";
 
 export const MODEL_VERSIONS_BY_MODEL: Partial<Record<TargetModelId, readonly string[]>> = {
   kling: ["4.0", "3.0"],
@@ -27,6 +28,7 @@ export interface AiRefineSettings {
   readonly directBaseUrl: string;
   readonly model: string;
   readonly apiKey: string;
+  readonly rememberApiKey?: boolean | undefined;
 }
 
 export const DEFAULT_AI_REFINE_SETTINGS: AiRefineSettings = {
@@ -35,6 +37,7 @@ export const DEFAULT_AI_REFINE_SETTINGS: AiRefineSettings = {
   directBaseUrl: "https://api.openai.com/v1",
   model: "gpt-4o-mini",
   apiKey: "",
+  rememberApiKey: false,
 };
 
 export interface UserSettings {
@@ -112,9 +115,24 @@ export function readUserSettings(): UserSettings {
     return DEFAULT_USER_SETTINGS;
   }
   try {
+    let sessionKey = "";
+    try {
+      sessionKey = window.sessionStorage?.getItem(SESSION_API_KEY_STORAGE_KEY) ?? "";
+    } catch {
+      sessionKey = "";
+    }
+
     const raw = window.localStorage.getItem(USER_SETTINGS_STORAGE_KEY);
     if (!raw) {
-      return DEFAULT_USER_SETTINGS;
+      return sessionKey
+        ? {
+            ...DEFAULT_USER_SETTINGS,
+            aiRefine: {
+              ...DEFAULT_AI_REFINE_SETTINGS,
+              apiKey: sessionKey,
+            },
+          }
+        : DEFAULT_USER_SETTINGS;
     }
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
@@ -143,9 +161,13 @@ export function readUserSettings(): UserSettings {
     }
 
     const rawAiRefine = obj["aiRefine"];
-    let aiRefine: AiRefineSettings = DEFAULT_AI_REFINE_SETTINGS;
+    let aiRefine: AiRefineSettings = sessionKey
+      ? { ...DEFAULT_AI_REFINE_SETTINGS, apiKey: sessionKey }
+      : DEFAULT_AI_REFINE_SETTINGS;
     if (typeof rawAiRefine === "object" && rawAiRefine !== null && !Array.isArray(rawAiRefine)) {
       const ar = rawAiRefine as Record<string, unknown>;
+      const rememberApiKey = ar["rememberApiKey"] === true;
+      const persistedKey = typeof ar["apiKey"] === "string" ? ar["apiKey"] : "";
       aiRefine = {
         mode: ar["mode"] === "direct" ? "direct" : "proxy",
         proxyEndpoint:
@@ -160,7 +182,8 @@ export function readUserSettings(): UserSettings {
           typeof ar["model"] === "string" && ar["model"].trim().length > 0
             ? ar["model"].trim()
             : DEFAULT_AI_REFINE_SETTINGS.model,
-        apiKey: typeof ar["apiKey"] === "string" ? ar["apiKey"] : "",
+        apiKey: rememberApiKey ? persistedKey : sessionKey || persistedKey,
+        rememberApiKey,
       };
     }
 
@@ -176,14 +199,38 @@ export function readUserSettings(): UserSettings {
 }
 
 /**
- * Persists user preferences cleanly to `localStorage`.
+ * Persists user preferences cleanly. By default, `aiRefine.apiKey` is stored only
+ * in `sessionStorage` unless `aiRefine.rememberApiKey` is explicitly enabled.
  */
 export function saveUserSettings(next: UserSettings): void {
   if (typeof window === "undefined") {
     return;
   }
+  const rememberKey = next.aiRefine.rememberApiKey === true;
   try {
-    window.localStorage.setItem(USER_SETTINGS_STORAGE_KEY, JSON.stringify(next));
+    if (rememberKey) {
+      window.sessionStorage?.removeItem(SESSION_API_KEY_STORAGE_KEY);
+    } else if (next.aiRefine.apiKey) {
+      window.sessionStorage?.setItem(SESSION_API_KEY_STORAGE_KEY, next.aiRefine.apiKey);
+    } else {
+      window.sessionStorage?.removeItem(SESSION_API_KEY_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore sessionStorage errors in restricted browsing contexts
+  }
+
+  try {
+    const persistedPayload: UserSettings = rememberKey
+      ? next
+      : {
+          ...next,
+          aiRefine: {
+            ...next.aiRefine,
+            apiKey: "",
+            rememberApiKey: false,
+          },
+        };
+    window.localStorage.setItem(USER_SETTINGS_STORAGE_KEY, JSON.stringify(persistedPayload));
   } catch {
     // Ignore storage write errors in restricted browsing contexts
   }

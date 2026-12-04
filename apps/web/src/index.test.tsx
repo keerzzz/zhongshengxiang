@@ -9,9 +9,13 @@ import type { Element, Recipe } from "@zsx/spec";
 import { useState } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  ACTIVE_PROJECT_ID_STORAGE_KEY,
+  AiRefineDrawer,
   DEFAULT_AI_REFINE_SETTINGS,
   ExportView,
+  I18N_RESOURCES,
   LOCALE_STORAGE_KEY,
+  SESSION_API_KEY_STORAGE_KEY,
   STARTER_LEXICON_BUNDLE,
   StudioView,
   USER_SETTINGS_STORAGE_KEY,
@@ -33,10 +37,13 @@ import {
   mergeElementSelections,
   mergeElementsWithCardinality,
   parseOpenAiSseLines,
+  readActiveProjectId,
   readCustomCategories,
+  readUserSettings,
   renameCustomCategory,
   resolveShotCompileBindings,
   saveCustomCategories,
+  saveUserSettings,
   streamPromptRefine,
   stripLeakedD4Tokens,
   toggleElementSelection,
@@ -55,7 +62,7 @@ function selectRadixOption(trigger: HTMLElement, optionLabel: string | RegExp): 
   fireEvent.click(option);
 }
 
-beforeAll(() => {
+beforeAll(async () => {
   if (typeof globalThis.ResizeObserver === "undefined") {
     globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
   }
@@ -78,12 +85,50 @@ beforeAll(() => {
       HTMLElement.prototype.releasePointerCapture = () => {};
     }
   }
+  HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
+    this.setAttribute("open", "");
+  };
+  HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
+    this.removeAttribute("open");
+    this.dispatchEvent(new Event("close"));
+  };
+
+  // Pre-resolve React.lazy view/dialog chunks once so synchronous test assertions stay deterministic
+  const u1 = render(<Workbench skipAutoFetch initialView="studio" />);
+  await waitFor(() => expect(screen.getByTestId("studio-view")).toBeTruthy());
+  u1.unmount();
+
+  const u2 = render(<Workbench skipAutoFetch initialView="export" />);
+  await waitFor(() => expect(screen.getByTestId("export-view")).toBeTruthy());
+  u2.unmount();
+
+  const u3 = render(<Workbench skipAutoFetch initialView="settings" />);
+  await waitFor(() => expect(screen.getByTestId("settings-view")).toBeTruthy());
+  u3.unmount();
+
+  const u4 = render(<Workbench skipAutoFetch />);
+  const catCard = document.querySelector('[data-element-id="D1.ROLE.ANIMAL.cat_orange"]');
+  if (catCard) {
+    fireEvent.click(
+      within(catCard as HTMLElement).getByRole("button", {
+        name: /查看 D1\.ROLE\.ANIMAL\.cat_orange 详情/,
+      }),
+    );
+    await waitFor(() => expect(screen.getByTestId("detail-toggle-select-btn")).toBeTruthy());
+  }
+  fireEvent.keyDown(window, { key: "k", metaKey: true });
+  await waitFor(() => expect(document.querySelector("[cmdk-input]")).toBeTruthy());
+  u4.unmount();
+  cleanup();
+  window.localStorage.clear();
+  window.sessionStorage.clear();
 });
 
 describe("@zsx/web v0.1 workbench", () => {
   beforeEach(() => {
     document.head.innerHTML = '<meta name="color-scheme" content="light dark" />';
     window.localStorage.clear();
+    window.sessionStorage.clear();
     window.history.replaceState(null, "", "/");
     HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
       this.setAttribute("open", "");
@@ -288,6 +333,7 @@ describe("@zsx/web v0.2 storyboard studio & local project persistence", () => {
   beforeEach(() => {
     document.head.innerHTML = '<meta name="color-scheme" content="light dark" />';
     window.localStorage.clear();
+    window.sessionStorage.clear();
     window.history.replaceState(null, "", "/");
   });
 
@@ -714,6 +760,7 @@ describe("@zsx/web Stage 3 Plan A + Plan B taxonomy, exclude-own-facet & recipe 
   beforeEach(() => {
     document.head.innerHTML = '<meta name="color-scheme" content="light dark" />';
     window.localStorage.clear();
+    window.sessionStorage.clear();
     window.history.replaceState(null, "", "/");
     HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
       this.setAttribute("open", "");
@@ -964,6 +1011,7 @@ describe("@zsx/web Stage 3 cardinality, /settings, interactive AssetDetailDialog
   beforeEach(() => {
     document.head.innerHTML = '<meta name="color-scheme" content="light dark" />';
     window.localStorage.clear();
+    window.sessionStorage.clear();
     window.history.replaceState(null, "", "/");
     HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
       this.setAttribute("open", "");
@@ -2275,6 +2323,7 @@ describe("@zsx/web Phase 2: creator taxonomy, custom categories CRUD, project as
   beforeEach(() => {
     document.head.innerHTML = '<meta name="color-scheme" content="light dark" />';
     window.localStorage.clear();
+    window.sessionStorage.clear();
     window.history.replaceState(null, "", "/");
   });
 
@@ -2443,6 +2492,8 @@ describe("@zsx/web Phase 2: creator taxonomy, custom categories CRUD, project as
 describe("@zsx/web Phase 3: S2 continuity, canvasBindings persistence, dialogue & retakes", () => {
   beforeEach(() => {
     window.localStorage.clear();
+    window.sessionStorage.clear();
+    window.history.replaceState(null, "", "/");
   });
 
   afterEach(() => {
@@ -2676,6 +2727,8 @@ describe("@zsx/web Phase 3: S2 continuity, canvasBindings persistence, dialogue 
 describe("@zsx/web Phase 5: S4 /export director overview, fail-closed gate & archive import/export", () => {
   beforeEach(() => {
     window.localStorage.clear();
+    window.sessionStorage.clear();
+    window.history.replaceState(null, "", "/");
   });
 
   afterEach(() => {
@@ -2842,5 +2895,164 @@ describe("@zsx/web Phase 5: S4 /export director overview, fail-closed gate & arc
     fireEvent.click(screen.getByTestId("export-shot-jump-studio-shot-imported-1"));
     expect(screen.getByTestId("studio-view")).toBeTruthy();
     expect(screen.getByTestId("studio-inspector").textContent).toContain("导入镜 1");
+  });
+
+  it("enforces zh-CN / en-US translation key parity across I18N_RESOURCES including studioD3SyncLabel & studioStageMode2D", () => {
+    const zhKeys = Object.keys(I18N_RESOURCES["zh-CN"].translation).sort();
+    const enKeys = Object.keys(I18N_RESOURCES["en-US"].translation).sort();
+    expect(zhKeys).toEqual(enKeys);
+    expect(zhKeys).toContain("studioD3SyncLabel");
+    expect(zhKeys).toContain("studioStageMode2D");
+    expect(zhKeys).toContain("closeLabel");
+  });
+
+  it("stores BYOK apiKey in sessionStorage by default and clears localStorage plaintext unless rememberApiKey is opted in", () => {
+    saveUserSettings({
+      showSemanticIds: false,
+      defaultModel: "kling",
+      modelVersions: {},
+      aiRefine: {
+        ...DEFAULT_AI_REFINE_SETTINGS,
+        apiKey: "sk-session-only-secret",
+        rememberApiKey: false,
+      },
+    });
+
+    const rawLocal = JSON.parse(window.localStorage.getItem(USER_SETTINGS_STORAGE_KEY) ?? "{}") as {
+      aiRefine?: { apiKey?: string };
+    };
+    expect(rawLocal.aiRefine?.apiKey).toBe("");
+    expect(window.sessionStorage.getItem(SESSION_API_KEY_STORAGE_KEY)).toBe("sk-session-only-secret");
+    expect(readUserSettings().aiRefine.apiKey).toBe("sk-session-only-secret");
+  });
+
+  it("hard-blocks AiRefineDrawer adopt button when streamed text leaks D4 tokens until stripped", async () => {
+    const ssePayload =
+      'data: {"choices":[{"delta":{"content":"橘猫穿过石巷 --ar 16:9 1080p"}}]}\n\ndata: [DONE]\n\n';
+    const encoder = new TextEncoder();
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(encoder.encode(ssePayload));
+            controller.close();
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "text/event-stream" } },
+      ),
+    );
+
+    const onAdopt = vi.fn();
+    render(
+      <AiRefineDrawer
+        open
+        locale="zh-CN"
+        baselinePrompt="一只橘猫走过古镇石巷"
+        targetModel="kling"
+        targetModelLabel="可灵 Kling 4.0"
+        language="zh"
+        maxLengthChars={2500}
+        subjectSummary="橘猫"
+        aiSettings={DEFAULT_AI_REFINE_SETTINGS}
+        onClose={vi.fn()}
+        onAdopt={onAdopt}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("ai-refine-start-btn"));
+    await waitFor(() => {
+      expect(screen.getByTestId("ai-refine-strip-d4-btn")).toBeTruthy();
+    });
+
+    const adoptBtn = screen.getByTestId("ai-refine-adopt-btn") as HTMLButtonElement;
+    expect(adoptBtn.disabled).toBe(true);
+    fireEvent.click(adoptBtn);
+    expect(onAdopt).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("ai-refine-strip-d4-btn"));
+    await waitFor(() => {
+      expect((screen.getByTestId("ai-refine-adopt-btn") as HTMLButtonElement).disabled).toBe(false);
+    });
+    fireEvent.click(screen.getByTestId("ai-refine-adopt-btn"));
+    expect(onAdopt).toHaveBeenCalledTimes(1);
+    expect(onAdopt.mock.calls[0]?.[0]).not.toContain("--ar");
+    expect(onAdopt.mock.calls[0]?.[0]).not.toContain("1080p");
+  });
+
+  it("disables control-pack, fcpxml, copy-params, and copy-json in ExportView when a shot is blocked", () => {
+    const registry = createLexiconRegistry(STARTER_LEXICON_BUNDLE);
+    const blockedProject = ProjectSchema.parse({
+      ...createDefaultStudioProject(),
+      id: "proj-export-blocked-strict",
+      shots: [
+        {
+          id: "shot-blocked-1",
+          name: { zh: "阻断镜", en: "Blocked Shot" },
+          durationSec: 5,
+          elements: ["D1.ROLE.ANIMAL.cat_orange"],
+          freeText: { zh: "橘猫特写 --ar 9:16 1080p", en: "cat --ar 9:16 1080p" },
+          targetModel: "kling",
+          specs: {
+            input_mode: "t2v",
+            aspect_ratio: "9:16",
+            duration_and_fps: { duration_sec: 5 },
+            rights_and_compliance: { commercial_license_tier: "commercial" },
+          },
+          keyframes: [],
+        },
+      ],
+      timeline: {
+        fps: 24,
+        aspectRatio: "9:16",
+        tracks: [{ index: 0, kind: "video", label: "Video Track" }],
+        clips: [{ shotId: "shot-blocked-1", startSec: 0, durationSec: 5, trackIndex: 0 }],
+      },
+    });
+
+    render(
+      <ExportView
+        project={blockedProject}
+        locale="zh-CN"
+        registry={registry}
+        onBackToStudio={vi.fn()}
+        onJumpToShot={vi.fn()}
+        onImportProject={vi.fn()}
+      />,
+    );
+
+    expect((screen.getByTestId("export-download-control-pack") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("export-download-fcpxml") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("export-shot-copy-params-shot-blocked-1") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("export-shot-copy-json-shot-blocked-1") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("preserves freeText + subjectGroups across S1->S2 send-to-shot and restores active project on reload", async () => {
+    const firstMount = render(
+      <Workbench
+        skipAutoFetch
+        initialSelectedElementIds={["D1.ROLE.ANIMAL.cat_orange", "D2.SCENE.CN_OLD_TOWN.stone_alley_lanterns"]}
+      />,
+    );
+
+    const freeTextInput = screen.getByTestId("compiler-freetext-input") as HTMLTextAreaElement;
+    fireEvent.change(freeTextInput, { target: { value: "屋檐积雪微光闪烁" } });
+    fireEvent.click(screen.getByTestId("send-to-studio-btn"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("studio-view")).toBeTruthy();
+    });
+    expect(readActiveProjectId()).toBeTruthy();
+    expect(window.localStorage.getItem(ACTIVE_PROJECT_ID_STORAGE_KEY)).toBeTruthy();
+
+    const studioPrompt = screen.getByTestId("compiled-prompt").textContent ?? "";
+    expect(studioPrompt).toContain("屋檐积雪微光闪烁");
+
+    firstMount.unmount();
+
+    // Simulate page reload onto /studio and confirm persisted project restores shot with freeText
+    render(<Workbench skipAutoFetch initialView="studio" />);
+    await waitFor(() => {
+      expect(screen.getByTestId("compiled-prompt").textContent ?? "").toContain("屋檐积雪微光闪烁");
+    });
   });
 });

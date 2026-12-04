@@ -198,6 +198,29 @@ function resolveShotModeBadge(
   }
 }
 
+function isSafeCanvasImageUri(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return false;
+  }
+  if ((trimmed.startsWith("/") && !trimmed.startsWith("//")) || trimmed.startsWith("./")) {
+    return !trimmed.includes("..");
+  }
+  if (/^data:image\/(?:png|jpe?g|webp|gif|avif|svg\+xml)[;,]/i.test(trimmed)) {
+    return true;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return (
+      parsed.protocol === "https:" ||
+      parsed.protocol === "http:" ||
+      parsed.protocol === "blob:"
+    );
+  } catch {
+    return false;
+  }
+}
+
 function renderAssetKindIcon(kind: Exclude<StoryboardNodeKind, "shot">) {
   switch (kind) {
     case "asset":
@@ -304,6 +327,7 @@ export function ShotNodeCard({ data, selected }: NodeProps<ShotFlowNode>) {
         : "inset 0 1px 0 0 var(--zsx-highlight-top)",
   };
 
+  const isShotBlocked = readiness === "blocked";
   const quickActions = [
     onCopyShotPrompt
       ? {
@@ -311,6 +335,7 @@ export function ShotNodeCard({ data, selected }: NodeProps<ShotFlowNode>) {
           label: locale === "en-US" ? "Copy prompt" : "复制提示词",
           icon: <Copy className="h-3 w-3" strokeWidth={2} aria-hidden="true" />,
           onClick: () => onCopyShotPrompt(shotId),
+          disabled: isShotBlocked,
           danger: false,
         }
       : null,
@@ -320,6 +345,7 @@ export function ShotNodeCard({ data, selected }: NodeProps<ShotFlowNode>) {
           label: locale === "en-US" ? "Duplicate shot" : "复制镜头",
           icon: <CopyPlus className="h-3 w-3" strokeWidth={2} aria-hidden="true" />,
           onClick: () => onDuplicateShot(shotId),
+          disabled: false,
           danger: false,
         }
       : null,
@@ -329,6 +355,7 @@ export function ShotNodeCard({ data, selected }: NodeProps<ShotFlowNode>) {
           label: locale === "en-US" ? "Open 3D Stage" : "打开 3D 舞台",
           icon: <Box className="h-3 w-3" strokeWidth={2} aria-hidden="true" />,
           onClick: () => onOpenShotStage3D(shotId),
+          disabled: false,
           danger: false,
         }
       : null,
@@ -338,6 +365,7 @@ export function ShotNodeCard({ data, selected }: NodeProps<ShotFlowNode>) {
           label: locale === "en-US" ? "Delete shot" : "删除镜头",
           icon: <Trash2 className="h-3 w-3" strokeWidth={2} aria-hidden="true" />,
           onClick: () => onDeleteShot(shotId),
+          disabled: false,
           danger: true,
         }
       : null,
@@ -528,17 +556,21 @@ export function ShotNodeCard({ data, selected }: NodeProps<ShotFlowNode>) {
             <button
               key={action.key}
               type="button"
+              disabled={action.disabled}
+              aria-disabled={action.disabled ? "true" : undefined}
               title={action.label}
               aria-label={action.label}
               onClick={(e) => {
                 e.stopPropagation();
-                action.onClick();
+                if (!action.disabled) {
+                  action.onClick();
+                }
               }}
               onDoubleClick={(e) => e.stopPropagation()}
               className={
                 action.danger
-                  ? "nodrag nopan inline-flex items-center justify-center rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-1 leading-normal text-[var(--zsx-text-muted)] transition-colors hover:border-[var(--zsx-blocked)] hover:text-[var(--zsx-blocked)]"
-                  : "nodrag nopan inline-flex items-center justify-center rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-1 leading-normal text-[var(--zsx-text-secondary)] transition-colors hover:border-[var(--zsx-border-strong)] hover:text-[var(--zsx-text-primary)]"
+                  ? "nodrag nopan inline-flex items-center justify-center rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-1 leading-normal text-[var(--zsx-text-muted)] transition-colors hover:border-[var(--zsx-blocked)] hover:text-[var(--zsx-blocked)] disabled:cursor-not-allowed disabled:opacity-45"
+                  : "nodrag nopan inline-flex items-center justify-center rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-1 leading-normal text-[var(--zsx-text-secondary)] transition-colors hover:border-[var(--zsx-border-strong)] hover:text-[var(--zsx-text-primary)] disabled:cursor-not-allowed disabled:opacity-45"
               }
             >
               {action.icon}
@@ -621,10 +653,10 @@ export function SharedAssetNodeCard({ data, selected }: NodeProps<SharedAssetFlo
 
       <div className="truncate font-semibold text-[var(--zsx-text-primary)]">{data.label}</div>
 
-      {kind === "image" && data.imageUrl && (
+      {kind === "image" && data.imageUrl && isSafeCanvasImageUri(data.imageUrl) && (
         <div className="mt-1.5 overflow-hidden rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-muted)]">
           <img
-            src={data.imageUrl}
+            src={data.imageUrl.trim()}
             alt={data.label}
             className="h-20 w-full object-cover"
           />
