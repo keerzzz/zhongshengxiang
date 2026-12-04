@@ -1,16 +1,21 @@
 {
   "name": "@zsx/lexicon",
   "version": "0.1.0",
-  "private": true,
-  "description": "zsx-lexicon core & extended elements, recipes registry, and merge pipeline",
+  "description": "ZhongShengXiang core/extended lexicon builder, index, and alias registry",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "fixtures",
+    "README.md"
+  ],
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
-    }
+    },
+    "./fixtures/sample-lexicon.json": "./fixtures/sample-lexicon.json"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

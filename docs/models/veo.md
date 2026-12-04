@@ -1,50 +1,40 @@
 # 模型档案：Google Veo（Veo 3.1 GA）
 
-> 目的：记录 Google Veo 3.1 GA 的五段式英文结构、冒号对白防字幕规则、离散时长钳制与独立负向参数。 ｜ 最后更新日期：2026-11-29
+> 目的：记录 Google Veo 3.1 GA 的五段式英文结构、冒号对白防字幕规则、离散时长/画幅钳制与独立负向参数。 ｜ 最后更新日期：2026-12-04
 
 - **模型键名**：`veo`
-- **当前最新版本**：Veo 3.1 GA（`veo-3.1-generate-001` / `fast` / `lite`）
-- **生命周期**：`active`（注：Gemini API 的 Veo 3.1 Preview 已于 **2026-10-22 下线**，迁移至 Gemini Omni Flash 或 Gemini Enterprise Agent Platform / 原 Vertex GA 版）
-- **数据来源**：`research/phase2/model_profiles.md` §7、`research/phase2/normalization_rules.md` §4.7
+- **默认版本代号**：`3.1`（`veo-3.1-generate-001` / `fast` / `lite`）
+- **生命周期**：`active`（早期预览端点已退役并统一收敛至 3.1 GA）
+- **规范与实现参考**：[docs/STANDARD.md](../STANDARD.md) · [packages/compiler/AGENTS.md](../../packages/compiler/AGENTS.md)
 
 ## 1. 官方提示词结构
 
-- **Cloud 3.1 五段式公式**：
+- **Veo 3.1 五段式英文公式**：
   `[Cinematography] + [Subject] + [Action] + [Context] + [Style & Ambiance]`
-- 核心组成要素：主体 / 动作 / 风格 / 镜头位置与运动 / 构图 / 焦点与镜头光学 / 氛围 / 音频。
+- 镜头位置、焦段景深、运动轨迹置于首段，随后依次衔接角色造型、动作表演、时空环境、光影色调介质与原声描述。
 
 ## 2. 语言与长度限制（规则 R10 / R12）
 
-- **首选语言**：**仅英文**（Agent Platform 模型页：`Prompt languages: English`）。台词按其目标语言原文保留。
-- **长度上限**：官方未公布具体字符上限（按 token 计）。
+- **首选语言**：`en`（**仅英文提示词**；人物台词可保留其目标口语原文）。
+- **长度上限**：适配器执行 `≤ 2,000` 字符高信噪比预算守卫。
 
 ## 3. 负向处理策略（规则 R5）
 
-- **拥有独立 `negativePrompt` 参数**（Agent Platform / Vertex），建议填入简洁英文名词短语（如 `subtitles, on-screen text, extra cats, blurry footage`）。
-- 官方同时建议正文使用正向空间/画面描述（如 `"a desolate landscape with no buildings or roads"`）。
+- **模式**：`dedicated_field`（映射至独立 `negativePrompt` 参数）。
+- `negativePrompt` 使用简洁英文名词短语（如 `subtitles, on-screen text, watermark, blurry footage`），正文同步保持正向空间描述。
 
 ## 4. 原生参数与钳制范围（规则 R8）
 
-- `durationSeconds`：仅允许 **`4` / `6` / `8`** 秒三档离散值（**参考图生视频仅支持 `8` 秒**）
-- `aspectRatio`：仅支持 **`16:9`** / **`9:16`**（其他画幅如 21:9 须按 R8 降级到 16:9 并在 prose 补充构图说明）
-- `resolution`：`720p` / `1080p` / `4K`（`fast` / `lite` 最高 `1080p`），`24fps`
-- `sampleCount`：`≤ 4`
-- `seed`、`personGeneration`
-- 音频生成：**始终开启**
-- 支持首帧、首尾帧、参考图（asset images）与 extend。
+- **`durationSeconds` 离散三档钳制**：仅允许 **`4` / `6` / `8`** 秒（例如输入 `5s` 自动就近钳制为 `6` 秒并输出 `DURATION_CLAMPED` 告警；带资产参考图模式固定为 `8` 秒）。
+- **`aspectRatio`**：仅原生支持 **`16:9`** 与 **`9:16`**（传入 `21:9` 等非标画幅时按 R8 钳制至 `16:9` 并输出 `ASPECT_RATIO_CLAMPED` 告警，绝不在正文直接写 `21:9` 数字）。
+- **`resolution`**：`720p` / `1080p` / `4k`；支持 `seed`、首尾帧与参考图。
 
-## 5. 对白、音效与多镜头规则
+## 5. 对白防字幕、音效与单镜头规则
 
-- **对白格式（R6，重要防踩坑）**：官方博客与 Agent Platform 最佳实践存在差异（博客曾用双引号，但**Agent Platform 明确推荐用冒号、不用引号**，以防止模型把引号内文本渲染成画面字幕），因此编译器默认采用冒号式：
-  - 示例：`A woman says: My name is Clara.`
-- **音效与环境声**：
-  - 音效：`SFX: thunder cracks in the distance`
-  - 环境声：`Ambient noise: distant wind chimes and a gentle wind.`
-  - 音乐在 prose 中描述（无音乐写 `No music.`）。
-- **多镜头（R7）**：官方建议**一条提示词只写一个场景/单镜头**；多镜头 A→B→C 应由编译器/工作流拆分成多条生成任务，通过复制完整角色外貌描述 + 统一 `seed` 保持一致性。
+- **对白冒号规则（R6）**：为避免双引号触发画面底部自动渲染乱码字幕，对白统一采用冒号句式（无引号）：`Character says: Dialogue content.`
+- **音效与环境音标签**：采用 `SFX: ...` 与 `Ambient noise: ...` 明确区分拟音与底噪；无配乐时追加 `No music.`。
+- **单镜头约束（R7）**：`supportsMultiShot = false`，单条提示词专注单一连续镜头；多镜序列应在分镜层拆分为独立 Shot 并共享角色锚点与 `seed`。
 
-## 6. 已知陷阱与未验证项
+## 6. 已知陷阱与退役路由定位
 
-- 仅英文、仅 16:9 / 9:16、最长 8 秒。
-- 误用双引号写台词极易在画面底部生成多余字幕文字。
-- 作为已退役模型的 `LIFECYCLE_FALLBACK` 承接目标之一（如 Sora 2 退役后可路由至 Veo 3.1 或可灵）。
+- 同时承担已退役模型（如 `sora_2`）的 `LIFECYCLE_FALLBACK` 候选承接目标（`kling` / `veo`）。

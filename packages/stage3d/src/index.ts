@@ -1,6 +1,10 @@
 export * from "./headless.js";
 
-export { loadVrmFromUrl, type VrmLoadResult } from "./vrm-loader.js";
+export {
+  checkVrmMetaCompliance,
+  loadVrmFromUrl,
+  type VrmLoadResult,
+} from "./vrm-loader.js";
 
 export {
   attachWebGLContextListeners,

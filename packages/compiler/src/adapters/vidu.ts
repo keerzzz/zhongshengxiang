@@ -93,6 +93,7 @@ export const viduAdapter: ModelAdapter = {
     const sceneParagraph = joinNonEmpty(
       [
         ...slots.scene,
+        ...slots.era,
         ...slots.timeWeather,
         ...slots.lighting,
         ...slots.color,
@@ -112,10 +113,13 @@ export const viduAdapter: ModelAdapter = {
     const actionParagraph =
       slots.segmentsText.length > 0
         ? slots.segmentsText.join(" ")
-        : joinNonEmpty([...slots.action, ...slots.fx, motionProse ?? "", slots.freeText], "，");
+        : joinNonEmpty(
+            [...slots.action, ...slots.fx, ...slots.speed, ...slots.other, motionProse ?? "", slots.freeText],
+            "，",
+          );
 
     const cameraParagraph = joinNonEmpty(
-      [...slots.shot, ...slots.angle, ...slots.cameraMove, ...slots.lens],
+      [...slots.shot, ...slots.angle, ...slots.cameraMove, ...slots.lens, ...slots.edit],
       "，",
     );
 
@@ -152,8 +156,15 @@ export const viduAdapter: ModelAdapter = {
     const resolution =
       resRaw === "540p" || resRaw === "720p" || resRaw === "1080p" ? resRaw : "1080p";
 
+    const verLower = ctx.modelVersion.toLowerCase();
+    const viduModelId = verLower.includes("q1")
+      ? "viduq1"
+      : verLower.includes("q2")
+        ? "viduq2-pro"
+        : "viduq3-pro";
+
     const params: Record<string, unknown> = {
-      model: ctx.modelVersion.toLowerCase().includes("q2") ? "viduq2-pro" : "viduq3-pro",
+      model: viduModelId,
       duration,
       aspect_ratio: ratioClamp.ratio,
       resolution,

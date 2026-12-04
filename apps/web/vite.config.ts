@@ -91,6 +91,55 @@ function localLexiconDevPlugin(): Plugin {
   };
 }
 
+function isDisallowedCustomUpstreamHost(hostname: string): boolean {
+  const lower = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (
+    lower === "localhost" ||
+    lower === "0.0.0.0" ||
+    lower === "::1" ||
+    lower === "127.0.0.1" ||
+    lower.endsWith(".localhost") ||
+    lower.endsWith(".local")
+  ) {
+    return true;
+  }
+  if (
+    lower.startsWith("127.") ||
+    lower.startsWith("10.") ||
+    lower.startsWith("192.168.") ||
+    lower.startsWith("169.254.")
+  ) {
+    return true;
+  }
+  const m172 = /^172\.(\d{1,3})\./.exec(lower);
+  if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) {
+    return true;
+  }
+  if (/^(?:fc|fd|fe80):/i.test(lower)) {
+    return true;
+  }
+  return false;
+}
+
+function isAllowedSameOriginHeader(originHeader: string | undefined, hostHeader: string | undefined): boolean {
+  if (!originHeader) {
+    return true;
+  }
+  try {
+    const parsedOrigin = new URL(originHeader);
+    if (hostHeader && parsedOrigin.host === hostHeader) {
+      return true;
+    }
+    return (
+      parsedOrigin.hostname === "localhost" ||
+      parsedOrigin.hostname === "127.0.0.1" ||
+      parsedOrigin.hostname === "[::1]"
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Local Vite dev middleware implementing Mode 3 proxy endpoint (`POST /api/ai/refine`)
  * that relays SSE streams cleanly to an OpenAI-compatible upstream without browser CORS friction.
@@ -105,6 +154,13 @@ function aiRefineDevProxyPlugin(): Plugin {
           return;
         }
 
+        const originHeader = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
+        const hostHeader = typeof req.headers.host === "string" ? req.headers.host : undefined;
+        if (!isAllowedSameOriginHeader(originHeader, hostHeader)) {
+          sendJsonError(res, 403, "Forbidden cross-origin request to dev AI proxy");
+          return;
+        }
+
         let body: Record<string, unknown>;
         try {
           body = await readJsonBody(req);
@@ -114,10 +170,9 @@ function aiRefineDevProxyPlugin(): Plugin {
         }
 
         const headerKey = req.headers["x-zsx-api-key"];
-        const apiKey =
-          (typeof headerKey === "string" ? headerKey.trim() : "") ||
-          process.env["ZSX_AI_API_KEY"]?.trim() ||
-          "";
+        const clientApiKey = typeof headerKey === "string" ? headerKey.trim() : "";
+        const serverEnvApiKey = process.env["ZSX_AI_API_KEY"]?.trim() || "";
+        const apiKey = clientApiKey || serverEnvApiKey;
 
         if (!apiKey) {
           sendJsonError(
@@ -128,10 +183,29 @@ function aiRefineDevProxyPlugin(): Plugin {
           return;
         }
 
-        const rawBaseUrl =
-          (typeof body["upstreamBaseUrl"] === "string" && body["upstreamBaseUrl"].trim()) ||
-          process.env["ZSX_AI_BASE_URL"]?.trim() ||
-          "https://api.openai.com/v1";
+        const configuredServerBaseUrl =
+          process.env["ZSX_AI_BASE_URL"]?.trim() || "https://api.openai.com/v1";
+        const requestedBaseUrl =
+          typeof body["upstreamBaseUrl"] === "string" ? body["upstreamBaseUrl"].trim() : "";
+
+        // Never transmit server env ZSX_AI_API_KEY to an arbitrary caller-supplied upstreamBaseUrl
+        const usingServerEnvKey = !clientApiKey && Boolean(serverEnvApiKey);
+        if (
+          usingServerEnvKey &&
+          requestedBaseUrl &&
+          requestedBaseUrl.replace(/\/+$/, "") !== configuredServerBaseUrl.replace(/\/+$/, "")
+        ) {
+          sendJsonError(
+            res,
+            403,
+            "Custom upstreamBaseUrl requires an explicit client x-zsx-api-key header (server ZSX_AI_API_KEY is locked to ZSX_AI_BASE_URL).",
+          );
+          return;
+        }
+
+        const rawBaseUrl = usingServerEnvKey
+          ? configuredServerBaseUrl
+          : requestedBaseUrl || configuredServerBaseUrl;
 
         let parsedUpstream: URL;
         try {
@@ -141,6 +215,23 @@ function aiRefineDevProxyPlugin(): Plugin {
           }
         } catch {
           sendJsonError(res, 400, `Invalid upstreamBaseUrl: ${rawBaseUrl}`);
+          return;
+        }
+
+        const isServerConfiguredHost = (() => {
+          try {
+            return new URL(configuredServerBaseUrl).host === parsedUpstream.host;
+          } catch {
+            return false;
+          }
+        })();
+
+        if (!isServerConfiguredHost && isDisallowedCustomUpstreamHost(parsedUpstream.hostname)) {
+          sendJsonError(
+            res,
+            403,
+            "Custom upstreamBaseUrl cannot target loopback, link-local, or private network addresses.",
+          );
           return;
         }
 
@@ -227,5 +318,45 @@ export default defineConfig({
   build: {
     outDir: "dist/app",
     emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (
+            id.includes("node_modules/three") ||
+            id.includes("@pixiv/three-vrm") ||
+            id.includes("@react-three/")
+          ) {
+            return undefined;
+          }
+          if (
+            id.includes("node_modules/@xyflow/") ||
+            id.includes("node_modules/@dnd-kit/")
+          ) {
+            return undefined;
+          }
+          if (
+            id.includes("node_modules/zod") ||
+            id.includes("/packages/spec/") ||
+            id.includes("/packages/lexicon/") ||
+            id.includes("/packages/compiler/") ||
+            id.includes("/packages/camera/")
+          ) {
+            return "zsx-core";
+          }
+          if (
+            id.includes("node_modules/react/") ||
+            id.includes("node_modules/react-dom/") ||
+            id.includes("node_modules/scheduler/") ||
+            id.includes("node_modules/@radix-ui/") ||
+            id.includes("node_modules/i18next") ||
+            id.includes("node_modules/react-i18next") ||
+            id.includes("node_modules/lucide-react")
+          ) {
+            return "vendor-ui";
+          }
+          return undefined;
+        },
+      },
+    },
   },
 });

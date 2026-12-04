@@ -65,9 +65,10 @@ export interface Stage3DViewportProps {
 
 ## 5. 测试要求
 - 测试 `VrmBodyParams` 体型参数边界钳制与序列化兼容性。
-- 在 Playwright / 无头 WebGL 环境（v0.3 阶段）验证首尾帧与深度通道导出尺寸与宽高比一致性。
+- 测试 `rollDeg` 相机滚转投影一致性、`projectSegmentToScreen` 近裁剪面安全裁剪、`disposeObject3D` 释放 `skeleton`/`uniforms` 纹理及 `checkVrmMetaCompliance` 红线 4 拦截。
+- 验证首尾帧、OpenPose 与深度通道导出尺寸与宽高比一致性。
 
-## 6. 待办
-- [ ] **VRM 替身选型策略（已定）**：前期基于具备明确开源/商用授权的 VRM 1.0 标准人形骨骼基底实现参数化体型与缩放映射，确保后期用户增长后可无缝替换为自研高精度多体型 VRM 而不改动上层画布与项目 JSON。
-- [ ] 搭建 R3F 场景、TransformControls 摆位与双视角机位预览窗。
-- [ ] 实现深度图、OpenPose 骨骼映射与首尾帧离屏渲染导出通道。
+## 6. 已完成基线
+- [x] **VRM 替身选型策略（已定）**：前期基于具备明确开源/商用授权的 VRM 1.0 标准人形骨骼基底实现参数化体型与缩放映射，并内置 `vrm.meta` 红线 4 合规校验。
+- [x] 搭建 R3F 场景、TransformControls 摆位、双视角机位预览窗与无 WebGL 环境 SVG 双视图降级。
+- [x] 实现深度图、OpenPose 骨骼映射与首尾帧离屏渲染导出通道（含近平面裁剪与 `rollDeg` 统一）。

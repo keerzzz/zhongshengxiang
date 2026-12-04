@@ -39,14 +39,14 @@ export interface ElementCardProps {
 - 禁止依赖：`@zsx/canvas`、`@zsx/timeline`、`@zsx/stage3d`、`apps/*`。
 
 ## 4. 禁止事项
-- **严禁**在 UI 组件中硬编码十六进制颜色（必须使用 `docs/design/DESIGN_SYSTEM.md`（本地归档） 定义的 CSS 语义变量）。
+- **严禁**在 UI 组件中硬编码十六进制颜色（必须使用 [DESIGN.md](../../DESIGN.md) 与 `docs/design/DESIGN_SYSTEM.md`（本地归档）定义的 `--zsx-*` CSS 语义变量）。
 - **严禁**在组件内部私自拼装或改写模型提示词。
-- **严禁**仅靠颜色区分 `FORBID` / `FORCE_LOCK` 状态（必须带图标、`aria-disabled` 与文字原因）。
+- **严禁**仅靠颜色区分 `FORBID` / `FORCE_LOCK` 状态（必须带图标、`aria-disabled`、`aria-describedby` 与文字原因，且 `Button` / `ElementCard` 必须在 JS 事件层拦截 `aria-disabled` 的点击与键盘激活）。
 
 ## 5. 测试要求
-- 对防呆状态（锁定、禁用理由渲染、键盘焦点可达性与 `aria-*` 属性）编写 Vitest 组件测试。
+- 对防呆状态（`FORCE_LOCK` 已选不可取消、`FORBID` 禁用理由与 `aria-describedby` 关联、`Button` `aria-disabled` 键盘/点击拦截、缺失模型 `SupportMatrixBadge` 未收录提示、`AppShell` 抽屉 `Escape` 关闭与背景 `inert`）编写 Vitest 组件测试。
 
-## 6. 待办
-- [x] 配置 Tailwind CSS 4 主题令牌文件与亮/暗色模式切换。
+## 6. 已完成基线
+- [x] 配置 Tailwind CSS 4 `light-dark()` 主题令牌文件与亮/暗色模式切换。
 - [x] 接入 shadcn/ui 基础组件与四维/支持度/防呆徽章组件。
-- [x] 配合 `@tanstack/react-virtual` 实现资产库卡片虚拟列表容器。
+- [x] 实现 `AppShell` 自适应五槽位壳层（窄屏抽屉支持 `Escape` 关闭与背景 `inert` 隔离）。

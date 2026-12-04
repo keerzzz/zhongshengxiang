@@ -42,13 +42,15 @@ export interface StoryboardCanvasProps {
 
 ## 4. 禁止事项
 - **严禁**引入商业授权受限的画布库（如 `tldraw`）。
-- **严禁**在画布连线逻辑中跳过配方 `FORBID` 前置拦截（参见 `docs/design/INTERACTION_SPEC.md`（本地归档） §1.1）。
+- **严禁**在画布连线、配方绑定或外部拖放逻辑中跳过配方 `FORBID` 及 `SPC.*` 前置拦截（参见 [DESIGN.md](../../DESIGN.md) §5 与 `docs/design/INTERACTION_SPEC.md`（本地归档） §1.1）。
+- **严禁**在画布内部重复手写同义词/前缀匹配函数，必须复用 `@zsx/compiler` 导出的 `elementMatchesToken`。
 
 ## 5. 测试要求
-- 测试端口连线合法性校验矩阵（合法连接通过、非法端口连接被拒绝）。
-- 测试从外部拖入 `FORBID` 元素到已绑定配方镜头卡时的拦截逻辑。
+- 测试端口连线合法性校验矩阵（合法连接通过、非法端口连接被拒绝、循环 DAG 拒绝）。
+- 测试从外部拖入或通过节点连线将 `FORBID` 元素 / `SPC.*` 接入已绑定配方镜头卡时的前置拦截逻辑。
+- 测试 `blocked` 态镜头卡禁用快捷复制提示词按钮。
 
-## 6. 待办
-- [ ] 搭建 React Flow 四类标准卡片与自定义端口样式。
-- [ ] 对接 `@zsx/compiler` 触发右侧实时预编译与防呆反馈。
-- [ ] 接入 `dnd-kit` 支持从左侧资产抽屉直接拖入节点或镜头卡。
+## 6. 已完成基线
+- [x] 搭建 React Flow 五类标准节点卡片与按模式动态显隐的自定义端口样式。
+- [x] 对接 `@zsx/compiler` 触发拖放与节点连线实时防呆拦截（`expandRecipes` + `validateGuardrails`）。
+- [x] 支持批量坐标更新与节点/边对称删除同步。

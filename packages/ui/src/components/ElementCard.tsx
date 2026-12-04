@@ -1,9 +1,33 @@
 import type { DimensionKind, SupportLevel } from "@zsx/spec";
 import { Check, CircleDot, Eye, Info, Lock, Plus, RefreshCw } from "lucide-react";
+import { useId } from "react";
 import { cn } from "../utils/cn.js";
 import { DimensionBadge } from "./DimensionBadge.js";
 import { GuardrailBadge } from "./GuardrailBadge.js";
 import { SupportLevelDot } from "./SupportLevelDot.js";
+
+function isSafePreviewImageUri(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return false;
+  }
+  if ((trimmed.startsWith("/") && !trimmed.startsWith("//")) || trimmed.startsWith("./")) {
+    return !trimmed.includes("..");
+  }
+  if (/^data:image\/(?:png|jpe?g|webp|gif|avif|svg\+xml)[;,]/i.test(trimmed)) {
+    return true;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return (
+      parsed.protocol === "https:" ||
+      parsed.protocol === "http:" ||
+      parsed.protocol === "blob:"
+    );
+  } catch {
+    return false;
+  }
+}
 
 export interface ElementCardSecondaryAction {
   readonly label: string;
@@ -77,7 +101,12 @@ export function ElementCard({
   onInspect,
   className,
 }: ElementCardProps) {
+  const guardrailId = useId();
   const isForbidden = Boolean(forbiddenReason);
+  const isLockedSelected = locked && selected;
+  const isToggleDisabled = isForbidden || isLockedSelected;
+  const safePreviewImage =
+    previewImage && isSafePreviewImageUri(previewImage) ? previewImage.trim() : undefined;
   const resolvedSupport: SupportLevel | undefined =
     supportLevel ?? (selectedModel ? support?.[selectedModel] : undefined);
 
@@ -132,7 +161,7 @@ export function ElementCard({
   const lockText = locale === "en-US" ? "LOCK" : "已锁定";
 
   const handleToggle = () => {
-    if (isForbidden) {
+    if (isToggleDisabled) {
       return;
     }
     onToggle?.(id);
@@ -204,10 +233,10 @@ export function ElementCard({
           )}
         </div>
 
-        {previewImage && previewImage.trim().length > 0 && (
+        {safePreviewImage && (
           <div className="aspect-video overflow-hidden rounded-md bg-[var(--zsx-bg-muted)]">
             <img
-              src={previewImage}
+              src={safePreviewImage}
               alt={primaryTitle}
               className="h-full w-full object-cover"
             />
@@ -244,7 +273,12 @@ export function ElementCard({
         )}
 
         {isForbidden && forbiddenReason && (
-          <GuardrailBadge mode="forbid" reason={forbiddenReason} locale={locale} />
+          <GuardrailBadge
+            id={guardrailId}
+            mode="forbid"
+            reason={forbiddenReason}
+            locale={locale}
+          />
         )}
 
         {modalityNotice && (
@@ -276,7 +310,8 @@ export function ElementCard({
       <div className="flex items-center justify-between gap-1.5 pt-1">
         <button
           type="button"
-          aria-disabled={isForbidden ? "true" : undefined}
+          aria-disabled={isToggleDisabled ? "true" : undefined}
+          aria-describedby={isForbidden && forbiddenReason ? guardrailId : undefined}
           aria-pressed={selected}
           data-selection-mode={selectionMode}
           data-asset-role={assetRole}
@@ -287,7 +322,10 @@ export function ElementCard({
             isForbidden
               ? "cursor-not-allowed border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-muted)] text-[var(--zsx-text-muted)]"
               : selected
-                ? "border-[var(--zsx-accent)] bg-[var(--zsx-accent)] text-[var(--zsx-accent-fg)]"
+                ? cn(
+                    "border-[var(--zsx-accent)] bg-[var(--zsx-accent)] text-[var(--zsx-accent-fg)]",
+                    isLockedSelected && "cursor-not-allowed opacity-85",
+                  )
                 : "border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] text-[var(--zsx-text-primary)] hover:border-[var(--zsx-border-strong)] hover:bg-[var(--zsx-bg-muted)]",
           )}
         >

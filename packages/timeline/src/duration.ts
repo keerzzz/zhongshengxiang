@@ -243,6 +243,12 @@ export function clampClipDuration(
       message: `${model} clamped non-finite duration to default ${durationSec}s.`,
       field: "specs.duration_and_fps.duration_sec",
     });
+  } else if (durationSec !== finiteRequested && warnings.length === 0) {
+    warnings.push({
+      code: "R8_DURATION_CLAMPED",
+      message: `${model} rounded fractional duration ${finiteRequested}s to ${durationSec}s.`,
+      field: "specs.duration_and_fps.duration_sec",
+    });
   }
   return {
     durationSec,

@@ -28,7 +28,7 @@ import {
   type Tier,
 } from "@zsx/spec";
 import { z } from "zod";
-import { sanitizeError } from "./sanitize.js";
+import { sanitizeError, sanitizeText } from "./sanitize.js";
 
 export type McpToolName = "search_elements" | "compile_prompt" | "get_recipe" | "list_models";
 
@@ -70,10 +70,12 @@ export interface NormalizedConflictRules {
   readonly [key: string]: unknown;
 }
 
+export type PublicRecipeSummary = Omit<Recipe, "sources">;
+
 export type GetRecipeResult =
   | {
       readonly found: true;
-      readonly recipe: Recipe;
+      readonly recipe: PublicRecipeSummary;
       readonly resolvedElements: readonly TrimmedElementSummary[];
       readonly conflictRules: NormalizedConflictRules;
     }
@@ -149,13 +151,42 @@ const StrictSpecInputSchema = z
   })
   .transform((raw) => SpecSchema.parse(raw));
 
+export const SubjectGroupInputSchema = z.object({
+  id: z.string().trim().min(1).optional(),
+  anchorId: z.string().trim().min(1).optional(),
+  attachmentIds: z.array(z.string().trim().min(1)),
+  roleTraitIds: z.array(z.string().trim().min(1)).optional(),
+});
+
+const FlexibleFreeTextSchema = z
+  .union([
+    z.string(),
+    z.object({
+      zh: z.string().optional(),
+      en: z.string().optional(),
+    }),
+  ])
+  .transform((val) =>
+    typeof val === "string"
+      ? { zh: val, en: val }
+      : { zh: val.zh ?? val.en ?? "", en: val.en ?? val.zh ?? "" },
+  );
+
+const FlexibleCanonicalOverridesSchema = CanonicalPromptSchema.partial()
+  .omit({ freeText: true })
+  .extend({
+    freeText: FlexibleFreeTextSchema.optional(),
+  });
+
 export const CompilePromptArgsSchema = z.object({
   elementIds: z.array(z.string().trim().min(1)),
+  subjectGroups: z.array(SubjectGroupInputSchema).optional(),
   recipeIds: z.array(z.string().trim().min(1)).optional(),
   specs: StrictSpecInputSchema,
   targetModel: z.string().trim().min(1),
   modelVersion: z.string().trim().min(1).optional(),
-  canonicalOverrides: CanonicalPromptSchema.partial().optional(),
+  canonicalOverrides: FlexibleCanonicalOverridesSchema.optional(),
+  freeText: FlexibleFreeTextSchema.optional(),
   firstFrameShotHint: z.string().optional(),
   hasReferenceAssets: z.boolean().optional(),
   language: z.enum(["zh", "en", "bilingual"]).optional(),
@@ -230,6 +261,27 @@ export const MCP_TOOL_DEFINITIONS: readonly Tool[] = [
           type: "array",
           items: { type: "string" },
           description: "Selected D1/D2/D3/SND element IDs or legacy aliases.",
+        },
+        subjectGroups: {
+          type: "array",
+          description:
+            "Optional multi-character subject groups binding wardrobe/props/actions/traits to a specific role anchor.",
+          items: {
+            type: "object",
+            required: ["attachmentIds"],
+            properties: {
+              id: { type: "string" },
+              anchorId: { type: "string" },
+              attachmentIds: {
+                type: "array",
+                items: { type: "string" },
+              },
+              roleTraitIds: {
+                type: "array",
+                items: { type: "string" },
+              },
+            },
+          },
         },
         recipeIds: {
           type: "array",
@@ -312,7 +364,7 @@ function formatZodValidationError(toolName: McpToolName, error: z.ZodError): Err
       return `${pathStr}${issue.message}`;
     })
     .join("; ");
-  return new Error(sanitizeError(`Invalid arguments for "${toolName}": ${details}`));
+  return new Error(sanitizeText(`Invalid arguments for "${toolName}": ${details}`));
 }
 
 function parseToolArgs<S extends z.ZodTypeAny>(
@@ -342,6 +394,11 @@ function toTrimmedElement(el: Element): TrimmedElementSummary {
   };
 }
 
+function toPublicRecipe(recipe: Recipe): PublicRecipeSummary {
+  const { sources: _sources, ...publicFields } = recipe;
+  return publicFields;
+}
+
 function collectRecipeElementIds(recipe: Recipe): string[] {
   if (Array.isArray(recipe.elements)) {
     return [...recipe.elements];
@@ -365,19 +422,35 @@ function buildLanguageFallback(preferred: PromptLanguage | "bilingual"): ModelLa
 }
 
 function normalizeCompileInput(parsed: z.infer<typeof CompilePromptArgsSchema>): CompileInput {
+  const mergedOverrides =
+    parsed.canonicalOverrides !== undefined || parsed.freeText !== undefined
+      ? ({
+          ...parsed.canonicalOverrides,
+          ...(parsed.canonicalOverrides?.freeText !== undefined
+            ? { freeText: parsed.canonicalOverrides.freeText }
+            : parsed.freeText !== undefined
+              ? { freeText: parsed.freeText }
+              : {}),
+        } as NonNullable<CompileInput["canonicalOverrides"]>)
+      : undefined;
+
   return {
     elementIds: parsed.elementIds,
     specs: parsed.specs,
     targetModel: parsed.targetModel,
-    ...(parsed.recipeIds !== undefined ? { recipeIds: parsed.recipeIds } : {}),
-    ...(parsed.modelVersion !== undefined ? { modelVersion: parsed.modelVersion } : {}),
-    ...(parsed.canonicalOverrides !== undefined
+    ...(parsed.subjectGroups !== undefined
       ? {
-          canonicalOverrides: parsed.canonicalOverrides as NonNullable<
-            CompileInput["canonicalOverrides"]
-          >,
+          subjectGroups: parsed.subjectGroups.map((group, idx) => ({
+            id: group.id ?? `subject_${idx + 1}`,
+            ...(group.anchorId !== undefined ? { anchorId: group.anchorId } : {}),
+            attachmentIds: group.attachmentIds,
+            ...(group.roleTraitIds !== undefined ? { roleTraitIds: group.roleTraitIds } : {}),
+          })),
         }
       : {}),
+    ...(parsed.recipeIds !== undefined ? { recipeIds: parsed.recipeIds } : {}),
+    ...(parsed.modelVersion !== undefined ? { modelVersion: parsed.modelVersion } : {}),
+    ...(mergedOverrides !== undefined ? { canonicalOverrides: mergedOverrides } : {}),
     ...(parsed.firstFrameShotHint !== undefined
       ? { firstFrameShotHint: parsed.firstFrameShotHint }
       : {}),
@@ -414,163 +487,179 @@ export function createMcpToolHandlers(registry: LexiconRegistry): McpToolHandler
 
   return {
     async search_elements(rawArgs: McpElementSearchArgs): Promise<SearchElementsResult> {
-      const args = parseToolArgs("search_elements", SearchElementsArgsSchema, rawArgs ?? {});
-      const searchText =
-        args.query !== undefined && args.query.trim().length > 0 ? args.query : args.text;
+      try {
+        const args = parseToolArgs("search_elements", SearchElementsArgsSchema, rawArgs ?? {});
+        const searchText =
+          args.query !== undefined && args.query.trim().length > 0 ? args.query : args.text;
 
-      const query: LexiconQuery = {
-        ...(searchText !== undefined ? { text: searchText } : {}),
-        ...(args.dimension !== undefined ? { dimension: args.dimension } : {}),
-        ...(args.tier !== undefined ? { tier: args.tier } : {}),
-        ...(args.model !== undefined ? { model: args.model } : {}),
-        ...(args.field !== undefined ? { field: args.field } : {}),
-        ...(args.includeDeprecated !== undefined
-          ? { includeDeprecated: args.includeDeprecated }
-          : {}),
-      };
+        const query: LexiconQuery = {
+          ...(searchText !== undefined ? { text: searchText } : {}),
+          ...(args.dimension !== undefined ? { dimension: args.dimension } : {}),
+          ...(args.tier !== undefined ? { tier: args.tier } : {}),
+          ...(args.model !== undefined ? { model: args.model } : {}),
+          ...(args.field !== undefined ? { field: args.field } : {}),
+          ...(args.includeDeprecated !== undefined
+            ? { includeDeprecated: args.includeDeprecated }
+            : {}),
+        };
 
-      const matches = registry.searchElements(query);
-      const limit = args.limit ?? 20;
-      const sliced = matches.slice(0, limit).map(toTrimmedElement);
+        const matches = registry.searchElements(query);
+        const limit = args.limit ?? 20;
+        const sliced = matches.slice(0, limit).map(toTrimmedElement);
 
-      return {
-        total: matches.length,
-        returned: sliced.length,
-        items: sliced,
-      };
+        return {
+          total: matches.length,
+          returned: sliced.length,
+          items: sliced,
+        };
+      } catch (error) {
+        throw new Error(sanitizeError(error));
+      }
     },
 
     async compile_prompt(rawArgs: CompileInput): Promise<CompileResult> {
-      const args = parseToolArgs("compile_prompt", CompilePromptArgsSchema, rawArgs);
-      const compileInput = normalizeCompileInput(args);
-      const result = compiler.compile(compileInput);
-      return forwardCompileResult(result);
+      try {
+        const args = parseToolArgs("compile_prompt", CompilePromptArgsSchema, rawArgs);
+        const compileInput = normalizeCompileInput(args);
+        const result = compiler.compile(compileInput);
+        return forwardCompileResult(result);
+      } catch (error) {
+        throw new Error(sanitizeError(error));
+      }
     },
 
     async get_recipe(rawArgs: { recipeIdOrAlias: string }): Promise<GetRecipeResult> {
-      const args = parseToolArgs("get_recipe", GetRecipeArgsSchema, rawArgs);
-      const recipe = registry.getRecipe(args.recipeIdOrAlias);
-      if (!recipe) {
-        return {
-          found: false,
-          error: `Recipe "${args.recipeIdOrAlias}" not found.`,
-        };
-      }
-
-      const seenIds = new Set<string>();
-      const resolvedElements: TrimmedElementSummary[] = [];
-      for (const elementRef of collectRecipeElementIds(recipe)) {
-        const element = registry.getElement(elementRef);
-        if (element && !seenIds.has(element.id)) {
-          seenIds.add(element.id);
-          resolvedElements.push(toTrimmedElement(element));
+      try {
+        const args = parseToolArgs("get_recipe", GetRecipeArgsSchema, rawArgs);
+        const recipe = registry.getRecipe(args.recipeIdOrAlias);
+        if (!recipe) {
+          return {
+            found: false,
+            error: sanitizeText(`Recipe "${args.recipeIdOrAlias}" not found.`),
+          };
         }
+
+        const seenIds = new Set<string>();
+        const resolvedElements: TrimmedElementSummary[] = [];
+        for (const elementRef of collectRecipeElementIds(recipe)) {
+          const element = registry.getElement(elementRef);
+          if (element && !seenIds.has(element.id)) {
+            seenIds.add(element.id);
+            resolvedElements.push(toTrimmedElement(element));
+          }
+        }
+
+        const conflictRules: NormalizedConflictRules = {
+          ...recipe.conflict_rules,
+          FORCE_LOCK: recipe.conflict_rules?.FORCE_LOCK ?? {},
+          FORBID: recipe.conflict_rules?.FORBID ?? [],
+        };
+
+        return {
+          found: true,
+          recipe: toPublicRecipe(recipe),
+          resolvedElements,
+          conflictRules,
+        };
+      } catch (error) {
+        throw new Error(sanitizeError(error));
       }
-
-      const conflictRules: NormalizedConflictRules = {
-        ...recipe.conflict_rules,
-        FORCE_LOCK: recipe.conflict_rules?.FORCE_LOCK ?? {},
-        FORBID: recipe.conflict_rules?.FORBID ?? [],
-      };
-
-      return {
-        found: true,
-        recipe,
-        resolvedElements,
-        conflictRules,
-      };
     },
 
     async list_models(rawArgs?: { includeRetired?: boolean }): Promise<ListModelsResult> {
-      const args = parseToolArgs("list_models", ListModelsArgsSchema, rawArgs ?? {});
-      const includeRetired = args.includeRetired ?? false;
+      try {
+        const args = parseToolArgs("list_models", ListModelsArgsSchema, rawArgs ?? {});
+        const includeRetired = args.includeRetired ?? false;
 
-      const adapters = listModelAdapters();
-      const seenIds = new Set<string>();
-      const models: McpModelSummary[] = [];
+        const adapters = listModelAdapters();
+        const seenIds = new Set<string>();
+        const models: McpModelSummary[] = [];
 
-      for (const adapter of adapters) {
-        seenIds.add(adapter.id);
-        const profile = registry.getModelProfile(adapter.id);
-        const lifecycle: LifecycleState = profile?.lifecycle ?? "active";
-        if (!includeRetired && lifecycle === "retired") {
-          continue;
+        for (const adapter of adapters) {
+          seenIds.add(adapter.id);
+          const profile = registry.getModelProfile(adapter.id);
+          const lifecycle: LifecycleState = profile?.lifecycle ?? "active";
+          if (!includeRetired && lifecycle === "retired") {
+            continue;
+          }
+
+          models.push({
+            id: adapter.id,
+            modality: profile?.modality ?? adapter.modality,
+            ...(profile?.vendor !== undefined ? { vendor: profile.vendor } : {}),
+            ...(profile?.name !== undefined ? { name: profile.name } : {}),
+            lifecycle,
+            defaultVersion: adapter.defaultVersion,
+            ...(profile?.versions !== undefined ? { versions: profile.versions } : {}),
+            language: profile?.language ?? buildLanguageFallback(adapter.preferredLanguage),
+            maxLengthChars: adapter.maxLengthChars,
+            negativeMode: adapter.negativeMode,
+            supportsAudio: adapter.supportsAudio,
+            supportsMultiShot: adapter.supportsMultiShot,
+            ...(profile?.constraints !== undefined ? { constraints: profile.constraints } : {}),
+            ...(profile?.nativeCapabilities !== undefined
+              ? { nativeCapabilities: profile.nativeCapabilities }
+              : {}),
+            ...(profile?.fallbackModels !== undefined
+              ? { fallbackModels: profile.fallbackModels }
+              : {}),
+          });
         }
 
-        models.push({
-          id: adapter.id,
-          modality: profile?.modality ?? adapter.modality,
-          ...(profile?.vendor !== undefined ? { vendor: profile.vendor } : {}),
-          ...(profile?.name !== undefined ? { name: profile.name } : {}),
-          lifecycle,
-          defaultVersion: adapter.defaultVersion,
-          ...(profile?.versions !== undefined ? { versions: profile.versions } : {}),
-          language: profile?.language ?? buildLanguageFallback(adapter.preferredLanguage),
-          maxLengthChars: adapter.maxLengthChars,
-          negativeMode: adapter.negativeMode,
-          supportsAudio: adapter.supportsAudio,
-          supportsMultiShot: adapter.supportsMultiShot,
-          ...(profile?.constraints !== undefined ? { constraints: profile.constraints } : {}),
-          ...(profile?.nativeCapabilities !== undefined
-            ? { nativeCapabilities: profile.nativeCapabilities }
-            : {}),
-          ...(profile?.fallbackModels !== undefined
-            ? { fallbackModels: profile.fallbackModels }
-            : {}),
-        });
-      }
+        for (const profile of registry.listModelProfiles()) {
+          if (seenIds.has(profile.id)) {
+            continue;
+          }
+          if (!includeRetired && profile.lifecycle === "retired") {
+            continue;
+          }
+          seenIds.add(profile.id);
+          const defaultVer =
+            profile.versions.find((v) => v.isDefault)?.version ??
+            profile.versions[0]?.version ??
+            "unknown";
 
-      for (const profile of registry.listModelProfiles()) {
-        if (seenIds.has(profile.id)) {
-          continue;
+          models.push({
+            id: profile.id,
+            modality: profile.modality,
+            ...(profile.vendor !== undefined ? { vendor: profile.vendor } : {}),
+            ...(profile.name !== undefined ? { name: profile.name } : {}),
+            lifecycle: profile.lifecycle,
+            defaultVersion: defaultVer,
+            versions: profile.versions,
+            language: profile.language,
+            ...(profile.constraints !== undefined ? { constraints: profile.constraints } : {}),
+            ...(profile.nativeCapabilities !== undefined
+              ? { nativeCapabilities: profile.nativeCapabilities }
+              : {}),
+            ...(profile.fallbackModels !== undefined
+              ? { fallbackModels: profile.fallbackModels }
+              : {}),
+          });
         }
-        if (!includeRetired && profile.lifecycle === "retired") {
-          continue;
+
+        if (includeRetired && !seenIds.has("sora_2")) {
+          const fallbacks = RETIRED_LIFECYCLE_FALLBACK["sora_2"] ?? ["kling", "veo"];
+          models.push({
+            id: "sora_2",
+            modality: "video",
+            vendor: "OpenAI",
+            name: { zh: "Sora 2（已退役）", en: "Sora 2 (Retired)" },
+            lifecycle: "retired",
+            defaultVersion: "retired",
+            language: { preferred: "en", supported: ["en"] },
+            fallbackModels: [...fallbacks],
+            routingHint: `Model "sora_2" is retired; LIFECYCLE_FALLBACK routes requests automatically to ${fallbacks.join(" / ")}.`,
+          });
         }
-        seenIds.add(profile.id);
-        const defaultVer =
-          profile.versions.find((v) => v.isDefault)?.version ??
-          profile.versions[0]?.version ??
-          "unknown";
 
-        models.push({
-          id: profile.id,
-          modality: profile.modality,
-          ...(profile.vendor !== undefined ? { vendor: profile.vendor } : {}),
-          ...(profile.name !== undefined ? { name: profile.name } : {}),
-          lifecycle: profile.lifecycle,
-          defaultVersion: defaultVer,
-          versions: profile.versions,
-          language: profile.language,
-          ...(profile.constraints !== undefined ? { constraints: profile.constraints } : {}),
-          ...(profile.nativeCapabilities !== undefined
-            ? { nativeCapabilities: profile.nativeCapabilities }
-            : {}),
-          ...(profile.fallbackModels !== undefined
-            ? { fallbackModels: profile.fallbackModels }
-            : {}),
-        });
+        return {
+          total: models.length,
+          models,
+        };
+      } catch (error) {
+        throw new Error(sanitizeError(error));
       }
-
-      if (includeRetired && !seenIds.has("sora_2")) {
-        const fallbacks = RETIRED_LIFECYCLE_FALLBACK["sora_2"] ?? ["kling", "veo"];
-        models.push({
-          id: "sora_2",
-          modality: "video",
-          vendor: "OpenAI",
-          name: { zh: "Sora 2（已退役）", en: "Sora 2 (Retired)" },
-          lifecycle: "retired",
-          defaultVersion: "retired",
-          language: { preferred: "en", supported: ["en"] },
-          fallbackModels: [...fallbacks],
-          routingHint: `Model "sora_2" is retired; LIFECYCLE_FALLBACK routes requests automatically to ${fallbacks.join(" / ")}.`,
-        });
-      }
-
-      return {
-        total: models.length,
-        models,
-      };
     },
   };
 }

@@ -47,7 +47,15 @@ const SCHEMA_EXPORTS = [
 mkdirSync(schemaDir, { recursive: true });
 
 for (const entry of SCHEMA_EXPORTS) {
-  const generated = z.toJSONSchema(entry.schema);
+  const generated = z.toJSONSchema(entry.schema, {
+    override({ zodSchema, jsonSchema }) {
+      if (zodSchema === specMod.ConflictRulesSchema) {
+        jsonSchema.propertyNames = {
+          pattern: specMod.CONFLICT_RULE_KEY_REGEX.source,
+        };
+      }
+    },
+  });
   const document = {
     $schema: generated.$schema ?? "https://json-schema.org/draft/2020-12/schema",
     $id: `https://zhongshengxiang.dev/schemas/${entry.filename}`,

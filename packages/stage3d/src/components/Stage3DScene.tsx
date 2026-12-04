@@ -181,6 +181,10 @@ function ProceduralActorMesh({
 }: ProceduralActorMeshProps) {
   const [loadedVrm, setLoadedVrm] = useState<VRM | null>(null);
   const groupRef = useRef<THREE.Group | null>(null);
+  const onVrmLoadErrorRef = useRef(onVrmLoadError);
+  onVrmLoadErrorRef.current = onVrmLoadError;
+  const latestPoseRef = useRef(actor.poseId);
+  latestPoseRef.current = actor.poseId;
   const scales = useMemo(() => computeVrmBoneScales(actor.bodyParams), [actor.bodyParams]);
 
   // Compute local-space OpenPose joints by passing zeroed world transform so the group handles placement
@@ -201,7 +205,7 @@ function ProceduralActorMesh({
     setLoadedVrm(null);
 
     if (!actor.vrmUrl || actor.vrmUrl.trim().length === 0) {
-      onVrmLoadError?.(actor.id, null);
+      onVrmLoadErrorRef.current?.(actor.id, null);
       return;
     }
 
@@ -214,12 +218,12 @@ function ProceduralActorMesh({
       }
       if (res.ok) {
         currentVrm = res.vrm;
-        applyPoseToVrm(res.vrm, actor.poseId);
+        applyPoseToVrm(res.vrm, latestPoseRef.current);
         setLoadedVrm(res.vrm);
-        onVrmLoadError?.(actor.id, null);
+        onVrmLoadErrorRef.current?.(actor.id, null);
       } else {
         setLoadedVrm(null);
-        onVrmLoadError?.(actor.id, res.error);
+        onVrmLoadErrorRef.current?.(actor.id, res.error);
       }
     });
 
@@ -230,7 +234,7 @@ function ProceduralActorMesh({
         currentVrm = null;
       }
     };
-  }, [actor.id, actor.vrmUrl, ghost, onVrmLoadError]);
+  }, [actor.id, actor.vrmUrl, ghost]);
 
   useEffect(() => {
     if (loadedVrm) {
@@ -466,14 +470,14 @@ function CameraRigPreview({
     const cosR = Math.cos(rollRad);
     const sinR = Math.sin(rollRad);
     const rightRolled: Vec3 = [
-      basis.right[0] * cosR + basis.up[0] * sinR,
-      basis.right[1] * cosR + basis.up[1] * sinR,
-      basis.right[2] * cosR + basis.up[2] * sinR,
+      basis.right[0] * cosR - basis.up[0] * sinR,
+      basis.right[1] * cosR - basis.up[1] * sinR,
+      basis.right[2] * cosR - basis.up[2] * sinR,
     ];
     const upRolled: Vec3 = [
-      basis.up[0] * cosR - basis.right[0] * sinR,
-      basis.up[1] * cosR - basis.right[1] * sinR,
-      basis.up[2] * cosR - basis.right[2] * sinR,
+      basis.up[0] * cosR + basis.right[0] * sinR,
+      basis.up[1] * cosR + basis.right[1] * sinR,
+      basis.up[2] * cosR + basis.right[2] * sinR,
     ];
 
     const halfFovRad = degToRad(activeFrame.fovDeg) * 0.5;

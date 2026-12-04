@@ -198,8 +198,11 @@ export function AiRefineDrawer({
               variant="default"
               size="sm"
               data-testid="ai-refine-adopt-btn"
-              disabled={streaming || draftText.trim().length === 0}
+              disabled={streaming || draftText.trim().length === 0 || hasD4Leak}
               onClick={() => {
+                if (hasD4Leak) {
+                  return;
+                }
                 onAdopt(draftText.trim());
                 onClose();
               }}

@@ -2,7 +2,17 @@ import {
   validateLexiconIntegrity,
   type LexiconBundleInput,
 } from "@zsx/lexicon";
-import type { Element, ModelProfile, Recipe, SpecItem, TargetModelId } from "@zsx/spec";
+import {
+  ElementSchema,
+  ModelProfileSchema,
+  RecipeSchema,
+  SpecItemSchema,
+  type Element,
+  type ModelProfile,
+  type Recipe,
+  type SpecItem,
+  type TargetModelId,
+} from "@zsx/spec";
 
 export interface ModelCatalogEntry {
   readonly id: TargetModelId;
@@ -1095,7 +1105,20 @@ export function validateAndParseLexiconBundle(
     };
   }
 
-  return { ok: true, bundle: candidate };
+  try {
+    const sanitizedBundle: LexiconBundleInput = {
+      elements: candidate.elements.map((el) => ElementSchema.parse(el)),
+      specs: candidate.specs.map((sp) => SpecItemSchema.parse(sp)),
+      recipes: candidate.recipes.map((rcp) => RecipeSchema.parse(rcp)),
+      models: candidate.models.map((mod) => ModelProfileSchema.parse(mod)),
+    };
+    return { ok: true, bundle: sanitizedBundle };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
 }
 
 function mergeMissingImageModels(models: readonly ModelProfile[]): ModelProfile[] {

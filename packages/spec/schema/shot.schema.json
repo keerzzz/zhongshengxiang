@@ -38,12 +38,79 @@
       "type": "array",
       "items": {
         "type": "string",
-        "pattern": "^[A-Z][A-Z0-9_]*(?:\\.[A-Za-z0-9_]+)+$"
+        "pattern": "^(?:D1|D2|D3|SND)(?:\\.[A-Za-z0-9_]+)+$"
       }
+    },
+    "subjectGroups": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "anchorId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?:D1|D2|D3|SND)(?:\\.[A-Za-z0-9_]+)+$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "traitIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^(?:D1|D2|D3|SND)(?:\\.[A-Za-z0-9_]+)+$"
+            }
+          },
+          "lookIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^(?:D1|D2|D3|SND)(?:\\.[A-Za-z0-9_]+)+$"
+            }
+          },
+          "actionIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^(?:D1|D2|D3|SND)(?:\\.[A-Za-z0-9_]+)+$"
+            }
+          },
+          "voiceIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^(?:D1|D2|D3|SND)(?:\\.[A-Za-z0-9_]+)+$"
+            }
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "freeText": {
+      "type": "object",
+      "properties": {
+        "zh": {
+          "type": "string"
+        },
+        "en": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
     },
     "recipeId": {
       "type": "string",
-      "pattern": "^[A-Z][A-Z0-9_]*(?:\\.[A-Za-z0-9_]+)+$"
+      "pattern": "^RCP(?:\\.[A-Za-z0-9_]+)+$"
     },
     "characterPackIds": {
       "type": "array",
@@ -51,6 +118,10 @@
         "type": "string",
         "minLength": 1
       }
+    },
+    "sceneSpecId": {
+      "type": "string",
+      "minLength": 1
     },
     "specs": {
       "type": "object",
@@ -468,7 +539,8 @@
           },
           "imageUri": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "pattern": "^(?!(?:javascript|vbscript):|data:text\\/html)"
           },
           "promptNote": {
             "type": "string"
@@ -638,7 +710,9 @@
             "minLength": 1
           },
           "vrmUrl": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^(?!(?:javascript|vbscript):|data:text\\/html)"
           }
         },
         "required": [
@@ -654,19 +728,23 @@
       "properties": {
         "firstFrameUri": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "pattern": "^(?!(?:javascript|vbscript):|data:text\\/html)"
         },
         "lastFrameUri": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "pattern": "^(?!(?:javascript|vbscript):|data:text\\/html)"
         },
         "openPoseUri": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "pattern": "^(?!(?:javascript|vbscript):|data:text\\/html)"
         },
         "depthMapUri": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "pattern": "^(?!(?:javascript|vbscript):|data:text\\/html)"
         },
         "width": {
           "type": "integer",
@@ -680,7 +758,7 @@
         },
         "aspectRatio": {
           "type": "string",
-          "minLength": 1
+          "pattern": "^(?:\\d+:\\d+|adaptive)$"
         }
       },
       "required": [
@@ -711,8 +789,75 @@
             "type": "array",
             "items": {
               "type": "string",
-              "pattern": "^[A-Z][A-Z0-9_]*(?:\\.[A-Za-z0-9_]+)+$"
+              "pattern": "^(?:D1|D2|D3|SND)(?:\\.[A-Za-z0-9_]+)+$"
             }
+          },
+          "subjectGroups": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "anchorId": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^(?:D1|D2|D3|SND)(?:\\.[A-Za-z0-9_]+)+$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "traitIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^(?:D1|D2|D3|SND)(?:\\.[A-Za-z0-9_]+)+$"
+                  }
+                },
+                "lookIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^(?:D1|D2|D3|SND)(?:\\.[A-Za-z0-9_]+)+$"
+                  }
+                },
+                "actionIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^(?:D1|D2|D3|SND)(?:\\.[A-Za-z0-9_]+)+$"
+                  }
+                },
+                "voiceIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^(?:D1|D2|D3|SND)(?:\\.[A-Za-z0-9_]+)+$"
+                  }
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "freeText": {
+            "type": "object",
+            "properties": {
+              "zh": {
+                "type": "string"
+              },
+              "en": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
           },
           "targetModel": {
             "type": "string",

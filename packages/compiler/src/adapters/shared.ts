@@ -1,4 +1,4 @@
-import type { Element, SupportLevel } from "@zsx/spec";
+import type { Element, Recipe, SupportLevel } from "@zsx/spec";
 import {
   clampAspectRatio,
   collectNormalizedSlots,
@@ -63,17 +63,28 @@ export function resolvePixelSize(
 }
 
 /**
- * Extracts clean `api_param_bindings[model]` values from selected elements.
+ * Extracts clean `api_param_bindings[model]` values from selected elements and active recipes.
  */
 export function collectModelParamBindings(
   elements: readonly Element[],
   model: TargetModelId,
+  recipes: readonly Recipe[] = [],
 ): unknown[] {
   const results: unknown[] = [];
   for (const el of elements) {
     const val = el.api_param_bindings?.[model];
     if (val !== undefined) {
       results.push(val);
+    }
+  }
+  for (const r of recipes) {
+    const val = r.api_param_bindings?.[model];
+    if (val !== undefined) {
+      results.push(val);
+    }
+    const tpl = r.native_templates?.[model];
+    if (tpl && typeof tpl === "object" && tpl.params) {
+      results.push(tpl.params);
     }
   }
   return results;
@@ -266,7 +277,7 @@ export function renderImageAdapter(
     { priority: 3, text: lightColorBlock },
     { priority: 3, text: framingBlock },
     { priority: 4, text: joinNonEmpty(slots.era, sep) },
-    { priority: 5, text: joinNonEmpty(slots.fx, sep) },
+    { priority: 5, text: joinNonEmpty([...slots.fx, ...slots.other], sep) },
     { priority: 2, text: joinNonEmpty(slots.positiveAnchors, sep) },
     { priority: 2, text: joinNonEmpty(slots.referencesText, sep) },
   ];

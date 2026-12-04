@@ -1,10 +1,35 @@
 import { VRM, VRMLoaderPlugin } from "@pixiv/three-vrm";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { disposeObject3D } from "./dispose.js";
 
 /** Safe result union returned by `loadVrmFromUrl`. */
 export type VrmLoadResult =
   | { readonly ok: true; readonly vrm: VRM }
   | { readonly ok: false; readonly error: string };
+
+export function checkVrmMetaCompliance(meta: unknown): string | null {
+  if (!meta || typeof meta !== "object") {
+    return null;
+  }
+  const m = meta as {
+    allowExcessivelySexualUsage?: unknown;
+    sexualUssageName?: unknown;
+    sexualUsageName?: unknown;
+    avatarPermission?: unknown;
+    allowedUserName?: unknown;
+  };
+  if (
+    m.allowExcessivelySexualUsage === true ||
+    m.sexualUssageName === "Allow" ||
+    m.sexualUsageName === "Allow"
+  ) {
+    return "VRM asset permits NSFW/sexual usage and is blocked by Red Line 4 compliance policy.";
+  }
+  if (m.avatarPermission === "onlyAuthor" || m.allowedUserName === "OnlyAuthor") {
+    return "VRM asset restricts avatar permission to author-only (onlyAuthor).";
+  }
+  return null;
+}
 
 function validateSafeVrmUrl(rawUrl: string): string | null {
   const trimmed = rawUrl.trim();
@@ -13,7 +38,7 @@ function validateSafeVrmUrl(rawUrl: string): string | null {
   }
 
   // Allow safe relative paths without protocol prefixes or path-traversal escapes
-  if (trimmed.startsWith("/") || trimmed.startsWith("./")) {
+  if ((trimmed.startsWith("/") && !trimmed.startsWith("//")) || trimmed.startsWith("./")) {
     if (trimmed.includes("..")) {
       return null;
     }
@@ -23,7 +48,19 @@ function validateSafeVrmUrl(rawUrl: string): string | null {
   try {
     const parsed = new URL(trimmed);
     const protocol = parsed.protocol.toLowerCase();
-    if (protocol === "https:" || protocol === "http:" || protocol === "blob:") {
+    if (protocol === "https:" || protocol === "blob:") {
+      return parsed.href;
+    }
+    if (protocol === "http:") {
+      const isHttpsOrigin =
+        typeof globalThis.location !== "undefined" && globalThis.location.protocol === "https:";
+      const isLoopback =
+        parsed.hostname === "localhost" ||
+        parsed.hostname === "127.0.0.1" ||
+        parsed.hostname === "[::1]";
+      if (isHttpsOrigin && !isLoopback) {
+        return null;
+      }
       return parsed.href;
     }
     if (protocol === "data:") {
@@ -71,6 +108,14 @@ export async function loadVrmFromUrl(url: string): Promise<VrmLoadResult> {
       return {
         ok: false,
         error: "Loaded glTF asset does not contain a valid VRM 1.0 extension payload.",
+      };
+    }
+    const complianceViolation = checkVrmMetaCompliance(userData.vrm.meta);
+    if (complianceViolation) {
+      disposeObject3D(userData.vrm.scene);
+      return {
+        ok: false,
+        error: complianceViolation,
       };
     }
     return { ok: true, vrm: userData.vrm };

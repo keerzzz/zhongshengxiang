@@ -24,6 +24,7 @@ import {
   CANVAS_PORT_TYPES,
   applyCanvasEdgeWithCardinality,
   validateCanvasConnection,
+  validateDropElementOnShot,
   type CanvasPortType,
   type ShotReadinessStatus,
   type StoryboardNodeData,
@@ -167,11 +168,10 @@ function StoryboardCanvasInner({
   const activeSelectedShotId =
     controlledSelectedShotId !== undefined ? controlledSelectedShotId : storeSelectedShotId;
 
-  const assetPositionsRef = useRef<Record<string, CanvasPosition>>({});
-
-  const { nodeKindMap, assetElementMap, shotById } = useMemo(() => {
+  const { nodeKindMap, assetElementMap, assetRecipeMap, shotById } = useMemo(() => {
     const kinds = new Map<string, StoryboardNodeKind>();
     const assetEls = new Map<string, readonly string[]>();
+    const assetRcps = new Map<string, string>();
     const shotsMap = new Map<string, Shot>();
     for (const shot of activeShots) {
       kinds.set(shot.id, "shot");
@@ -182,8 +182,16 @@ function StoryboardCanvasInner({
       if (asset.elementIds) {
         assetEls.set(asset.id, asset.elementIds);
       }
+      if (asset.recipeId) {
+        assetRcps.set(asset.id, asset.recipeId);
+      }
     }
-    return { nodeKindMap: kinds, assetElementMap: assetEls, shotById: shotsMap };
+    return {
+      nodeKindMap: kinds,
+      assetElementMap: assetEls,
+      assetRecipeMap: assetRcps,
+      shotById: shotsMap,
+    };
   }, [activeShots, activeAssets]);
 
   const connectedPortsByShot = useMemo(() => {
@@ -200,8 +208,7 @@ function StoryboardCanvasInner({
 
   const flowNodes = useMemo<StoryboardFlowNode[]>(() => {
     const assetNodes: StoryboardFlowNode[] = activeAssets.map((asset, index) => {
-      const overridePos = assetPositionsRef.current[asset.id];
-      const position = overridePos ?? asset.position ?? computeSwimlaneAssetPosition(index);
+      const position = asset.position ?? computeSwimlaneAssetPosition(index);
       const data: StoryboardNodeData = {
         id: asset.id,
         kind: asset.kind,
@@ -292,7 +299,8 @@ function StoryboardCanvasInner({
 
   const handleDropElement = useCallback(
     (shotId: string, elementId: string) => {
-      if (readOnly || !registry) {
+      const trimmedId = elementId.trim();
+      if (readOnly || !registry || !trimmedId) {
         return;
       }
       const targetShot = activeShots.find((s) => s.id === shotId);
@@ -301,7 +309,7 @@ function StoryboardCanvasInner({
       }
 
       if (controlledShots === undefined) {
-        const verdict = activeStore.getState().addElementToShot(shotId, elementId, registry);
+        const verdict = activeStore.getState().addElementToShot(shotId, trimmedId, registry);
         if (!verdict.allowed) {
           onGuardrailBlocked?.({
             ruleId: verdict.ruleId ?? "GUARDRAIL_BLOCKED",
@@ -309,14 +317,12 @@ function StoryboardCanvasInner({
           });
           return;
         }
-        onAddElementToShot?.(shotId, elementId);
+        onAddElementToShot?.(shotId, trimmedId);
         onShotsChange?.(activeStore.getState().shots);
         return;
       }
 
-      // Controlled shots mode: sync into temp store check via rule validator directly
-      const checkStore = createStoryboardStore({ shots: activeShots });
-      const verdict = checkStore.getState().addElementToShot(shotId, elementId, registry);
+      const verdict = validateDropElementOnShot(trimmedId, targetShot, registry);
       if (!verdict.allowed) {
         const alert: CanvasGuardrailAlert = {
           ruleId: verdict.ruleId ?? "GUARDRAIL_BLOCKED",
@@ -328,8 +334,13 @@ function StoryboardCanvasInner({
       }
 
       activeStore.getState().clearAlert();
-      onAddElementToShot?.(shotId, elementId);
-      onShotsChange?.(checkStore.getState().shots);
+      onAddElementToShot?.(shotId, trimmedId);
+      const nextShots = activeShots.map((shot) =>
+        shot.id === shotId && !shot.elements.includes(trimmedId)
+          ? { ...shot, elements: [...shot.elements, trimmedId] }
+          : shot,
+      );
+      onShotsChange?.(nextShots);
     },
     [
       activeShots,
@@ -371,11 +382,13 @@ function StoryboardCanvasInner({
         return false;
       }
       const sourceElementIds = assetElementMap.get(connection.source);
+      const sourceRecipeId = assetRecipeMap.get(connection.source);
       const targetShot = shotById.get(connection.target);
       const verdict = validateCanvasConnection({
         sourceId: connection.source,
         sourceKind,
         ...(sourceElementIds ? { sourceElementIds } : {}),
+        ...(sourceRecipeId ? { sourceRecipeId } : {}),
         targetId: connection.target,
         targetKind,
         ...(targetShot ? { targetShot } : {}),
@@ -385,10 +398,11 @@ function StoryboardCanvasInner({
           target: e.target,
           targetHandle: e.targetHandle ?? e.portType,
         })),
+        ...(registry ? { registry } : {}),
       });
       return verdict.valid;
     },
-    [activeEdges, assetElementMap, nodeKindMap, shotById],
+    [activeEdges, assetElementMap, assetRecipeMap, nodeKindMap, registry, shotById],
   );
 
   const handleConnect = useCallback(
@@ -411,11 +425,13 @@ function StoryboardCanvasInner({
       }
 
       const sourceElementIds = assetElementMap.get(connection.source);
+      const sourceRecipeId = assetRecipeMap.get(connection.source);
       const targetShot = shotById.get(connection.target);
       const verdict = validateCanvasConnection({
         sourceId: connection.source,
         sourceKind,
         ...(sourceElementIds ? { sourceElementIds } : {}),
+        ...(sourceRecipeId ? { sourceRecipeId } : {}),
         targetId: connection.target,
         targetKind,
         ...(targetShot ? { targetShot } : {}),
@@ -425,11 +441,12 @@ function StoryboardCanvasInner({
           target: e.target,
           targetHandle: e.targetHandle ?? e.portType,
         })),
+        ...(registry ? { registry } : {}),
       });
 
       if (!verdict.valid) {
         const alert: CanvasGuardrailAlert = {
-          ruleId: "INVALID_CANVAS_CONNECTION",
+          ruleId: verdict.ruleId ?? "INVALID_CANVAS_CONNECTION",
           message: verdict.reason ?? "Invalid connection.",
         };
         activeStore.setState({ lastAlert: alert });
@@ -460,50 +477,105 @@ function StoryboardCanvasInner({
       activeEdges,
       activeStore,
       assetElementMap,
+      assetRecipeMap,
       controlledEdges,
       nodeKindMap,
       onEdgesChange,
       onGuardrailBlocked,
       readOnly,
+      registry,
       shotById,
     ],
   );
 
   const handleNodesChange = useCallback(
     (changes: NodeChange<StoryboardFlowNode>[]) => {
+      const shotPosUpdates: Record<string, CanvasPosition> = {};
+      let hasShotPosUpdate = false;
+      const assetPosUpdates = new Map<string, CanvasPosition>();
+      const removedShotIds = new Set<string>();
+      const removedAssetIds = new Set<string>();
+
       for (const change of changes) {
         if (change.type === "position" && change.position) {
           const kind = nodeKindMap.get(change.id);
           if (kind === "shot") {
             activeStore.getState().setShotPosition(change.id, change.position);
-            if (onShotPositionsChange) {
-              onShotPositionsChange({
-                ...(controlledShotPositions ?? activeStore.getState().shotPositions),
-                [change.id]: change.position,
-              });
-            }
+            shotPosUpdates[change.id] = change.position;
+            hasShotPosUpdate = true;
           } else if (kind) {
-            assetPositionsRef.current[change.id] = change.position;
+            assetPosUpdates.set(change.id, change.position);
             if (controlledAssets === undefined) {
               activeStore.getState().setAssetPosition(change.id, change.position);
-            } else {
-              const nextAssets = activeAssets.map((a) =>
-                a.id === change.id ? { ...a, position: change.position! } : a,
-              );
-              onSharedAssetsChange?.(nextAssets);
             }
           }
+        } else if (change.type === "remove" && !readOnly) {
+          const kind = nodeKindMap.get(change.id);
+          if (kind === "shot") {
+            removedShotIds.add(change.id);
+          } else if (kind) {
+            removedAssetIds.add(change.id);
+          }
         }
+      }
+
+      if (hasShotPosUpdate && onShotPositionsChange) {
+        onShotPositionsChange({
+          ...(controlledShotPositions ?? activeStore.getState().shotPositions),
+          ...shotPosUpdates,
+        });
+      }
+
+      if (removedShotIds.size > 0) {
+        for (const shotId of removedShotIds) {
+          activeStore.getState().removeShot(shotId);
+          onDeleteShot?.(shotId);
+        }
+        if (controlledShots !== undefined && !onDeleteShot) {
+          onShotsChange?.(activeShots.filter((s) => !removedShotIds.has(s.id)));
+        }
+        if (controlledEdges === undefined && !onDeleteShot) {
+          onEdgesChange?.(activeStore.getState().edges);
+        }
+      }
+
+      if (removedAssetIds.size > 0) {
+        for (const assetId of removedAssetIds) {
+          activeStore.getState().removeSharedAsset(assetId);
+        }
+        if (controlledAssets === undefined) {
+          onSharedAssetsChange?.(activeStore.getState().sharedAssets);
+          if (controlledEdges === undefined) {
+            onEdgesChange?.(activeStore.getState().edges);
+          }
+        }
+      }
+
+      if (controlledAssets !== undefined && (assetPosUpdates.size > 0 || removedAssetIds.size > 0)) {
+        const nextAssets = activeAssets
+          .filter((a) => !removedAssetIds.has(a.id))
+          .map((a) => {
+            const nextPos = assetPosUpdates.get(a.id);
+            return nextPos ? { ...a, position: nextPos } : a;
+          });
+        onSharedAssetsChange?.(nextAssets);
       }
     },
     [
       activeAssets,
+      activeShots,
       activeStore,
       controlledAssets,
+      controlledEdges,
       controlledShotPositions,
+      controlledShots,
       nodeKindMap,
+      onDeleteShot,
+      onEdgesChange,
       onSharedAssetsChange,
       onShotPositionsChange,
+      onShotsChange,
+      readOnly,
     ],
   );
 
@@ -633,7 +705,6 @@ function StoryboardCanvasInner({
 
     const nextAssets = activeAssets.map((asset, index) => {
       const pos = computeSwimlaneAssetPosition(index);
-      assetPositionsRef.current[asset.id] = pos;
       return { ...asset, position: pos };
     });
 
@@ -742,6 +813,7 @@ function StoryboardCanvasInner({
           }}
           nodesDraggable={!readOnly}
           nodesConnectable={!readOnly}
+          deleteKeyCode={readOnly ? null : ["Backspace", "Delete"]}
           elementsSelectable
           defaultEdgeOptions={{
             style: { stroke: "var(--zsx-accent)", strokeWidth: 1.75 },
@@ -829,6 +901,7 @@ function StoryboardCanvasInner({
               <div className="flex max-w-md items-start gap-1.5">
                 <GuardrailBadge
                   mode="blocked"
+                  locale={locale}
                   reason={`${lastAlert.ruleId}: ${lastAlert.message}`}
                 />
                 <button

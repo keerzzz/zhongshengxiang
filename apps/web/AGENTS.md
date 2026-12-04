@@ -5,7 +5,7 @@
 > **核心定位与最高原则**：众生相 = AI 短剧的「人物 + 镜头」编译层，是可被集成的层而非又一个全流程应用。**最高原则：语义与结构解耦——规格层（D4）严禁进入提示词正文**。完整约束参见根协议 [AGENTS.md](../../AGENTS.md)。
 
 ## 1. 职责
-作为众生相的全功能浏览器前端壳（React 19 + Vite + TanStack Router/Query + Dexie IndexedDB），编排欢迎页、资产库、详情弹窗与画布/时间轴/3D 工作台路由，支持纯静态托管。
+作为众生相的全功能浏览器前端壳（React 19 + Vite + 原生 History API 路由 + 原生 IndexedDB 本地存储），编排分层多级词库编译台（`/`）、轻量分镜画布（`/studio`）、3D 导演台（`/stage3d`）、生产导出清单（`/export`）与工作台设置页（`/settings`），支持纯静态托管。
 
 ## 2. 公开 API 草案（TypeScript 签名，仅类型占位）
 
@@ -14,8 +14,8 @@ import type { Project } from '@zsx/spec';
 
 export interface WebAppBootstrapConfig {
   defaultLocale: 'zh-CN' | 'en-US';
-  storageNamespace: string;
-  enableExperimental3D: boolean;
+  storageNamespace?: string;
+  enableExperimental3D?: boolean;
 }
 
 export interface LocalProjectStore {
@@ -27,18 +27,19 @@ export interface LocalProjectStore {
 ```
 
 ## 3. 依赖白名单
-- 允许依赖：全部 `packages/*`（`@zsx/spec`、`lexicon`、`compiler`、`camera`、`ui`、`canvas`、`timeline`、`stage3d`）、`react`、`vite`、`@tanstack/react-router`、`@tanstack/react-query`、`dexie`、`i18next`。
+- 允许依赖：全部 `packages/*`（`@zsx/spec`、`lexicon`、`compiler`、`camera`、`ui`、`canvas`、`timeline`、`stage3d`）、`react`、`react-dom`、`vite`、`@tanstack/react-virtual`、`cmdk`、`i18next`、`react-i18next`、`lucide-react`。
 - 禁止依赖：`apps/desktop`、`apps/mobile`、Rust/Tauri 原生系统 API（需通过平台能力适配器注入）。
 
 ## 4. 禁止事项
 - **严禁**在 `apps/web` 中重复编写模型提示词拼接或防呆校验逻辑（必须调用 `@zsx/compiler`）。
-- **严禁**将用户存储在本地浏览器的参考图或 API Key 上传到任何未授权第三方服务器。
+- **严禁**将用户存储在本地浏览器的参考图或 API Key 上传到任何未授权第三方服务器（BYOK API Key 默认仅存 `sessionStorage`，开发代理在启用服务端环境变量密钥时锁死上游域名并拦截内网 SSRF）。
+- **严禁**在命中 D4 泄漏或 `blocked` 状态时放行 AI 润色采纳、导出或复制。
 
 ## 5. 测试要求
-- 核心路由（`/`、`/library`、`/studio/:projectId`）可构建与挂载烟雾测试（Vitest）。
-- 端到端测试（Playwright，v0.1+）：资产检索 → 选配方 → 切换模型复制提示词、验证 `blocked` 拦截 UI。
+- 核心路由（`/`、`/studio`、`/stage3d`、`/export`、`/settings`）挂载、工程刷新恢复、S1→S2→S4 一致性与中英双语键对称测试（Vitest）。
+- 端到端测试（Playwright）：资产检索 → 选配方 → 切换模型复制提示词、验证 `blocked` 拦截 UI。
 
-## 6. 待办
-- [ ] v0.1：搭建 Vite + TanStack Router 骨架，上线欢迎引导页、资产库列表页与详情弹窗（F5/F6）。
-- [ ] v0.2：集成 `@zsx/canvas`、`@zsx/timeline` 与 Dexie 本地项目持久化（F8/F9）。
-- [ ] v0.3：接入 `@zsx/stage3d` 与 `@zsx/camera` 实现 2D/3D 视图无缝切换（F11/F12）。
+## 6. 已完成基线
+- [x] v0.1：React 19 + Vite + History API 架构，上线词库与配方编译台、详情弹窗、`⌘K` 与路由级 `React.lazy` 按需拆包。
+- [x] v0.2：集成 `@zsx/canvas`、`@zsx/timeline` 与原生 IndexedDB 本地活跃工程自动持久化。
+- [x] v0.3：接入 `@zsx/stage3d` 与 `@zsx/camera` 实现 2D/3D/分屏视图切换与多镜序列导出闭环。

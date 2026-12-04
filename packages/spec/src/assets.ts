@@ -3,11 +3,13 @@ import {
   BilingualTextSchema,
   ConflictRulesSchema,
   ElementDimensionSchema,
+  ElementIdSchema,
   LifecycleStateSchema,
   ModelOverrideSchema,
+  RecipeIdSchema,
   SafetySchema,
-  SemanticIdSchema,
   SemverSchema,
+  SpecIdSchema,
   SupportLevelSchema,
   TierSchema,
   type ElementDimension,
@@ -22,15 +24,13 @@ const ELEMENT_PREFIX_BY_DIMENSION: Record<ElementDimension, string> = {
   SND: "SND.",
 };
 
-const SharedAssetDictionaryFields = {
-  id: SemanticIdSchema,
+const SharedBaseAssetFields = {
   alias_ids: z.array(z.string().trim().min(1)).optional(),
   field: z.string().trim().min(1),
   path: z.array(z.string().trim().min(1)).min(1),
   name: BilingualTextSchema,
   support: z.record(z.string().min(1), SupportLevelSchema).optional(),
   api_param_bindings: z.record(z.string().min(1), z.unknown()).optional(),
-  overrides: z.record(z.string().min(1), ModelOverrideSchema).optional(),
   conflict_rules: ConflictRulesSchema.optional(),
   tier: TierSchema.optional(),
   lifecycle: LifecycleStateSchema,
@@ -42,7 +42,9 @@ const SharedAssetDictionaryFields = {
 
 export const ElementSchema = z
   .object({
-    ...SharedAssetDictionaryFields,
+    id: ElementIdSchema,
+    ...SharedBaseAssetFields,
+    overrides: z.record(z.string().min(1), ModelOverrideSchema).optional(),
     layer: z.literal("element"),
     dimension: ElementDimensionSchema,
     prompt: BilingualTextSchema,
@@ -62,30 +64,24 @@ export type Element = z.infer<typeof ElementSchema>;
 
 export const SpecItemSchema = z
   .object({
-    ...SharedAssetDictionaryFields,
+    id: SpecIdSchema,
+    ...SharedBaseAssetFields,
     layer: z.literal("spec"),
     dimension: z.literal("D4"),
     prompt_injection_allowed: z.literal(false),
     metadata: SpecMetadataSchema.optional(),
   })
-  .superRefine((val, ctx) => {
-    if (!val.id.startsWith("SPC.")) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["id"],
-        message: `Spec item id "${val.id}" must start with "SPC."`,
-      });
-    }
-  });
+  .strict();
 export type SpecItem = z.infer<typeof SpecItemSchema>;
 
 /**
  * Unified Spec schema compatible with both L2 dictionary items (`@zsx/lexicon`)
  * and D4 compilation spec payloads (`@zsx/compiler`).
+ * Strictly forbids `prompt` and `overrides` fields so D4 never carries prompt text.
  */
 export const SpecSchema = z
   .object({
-    id: SemanticIdSchema,
+    id: SpecIdSchema,
     alias_ids: z.array(z.string().trim().min(1)).optional(),
     layer: z.literal("spec"),
     dimension: z.literal("D4").optional(),
@@ -95,7 +91,6 @@ export const SpecSchema = z
     name: BilingualTextSchema.optional(),
     support: z.record(z.string().min(1), SupportLevelSchema).optional(),
     api_param_bindings: z.record(z.string().min(1), z.unknown()).optional(),
-    overrides: z.record(z.string().min(1), ModelOverrideSchema).optional(),
     conflict_rules: ConflictRulesSchema.optional(),
     tier: TierSchema.optional(),
     lifecycle: LifecycleStateSchema.optional(),
@@ -106,15 +101,7 @@ export const SpecSchema = z
     metadata: SpecMetadataSchema.optional(),
     ...SpecMetadataFields,
   })
-  .superRefine((val, ctx) => {
-    if (!val.id.startsWith("SPC.")) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["id"],
-        message: `Spec id "${val.id}" must start with "SPC."`,
-      });
-    }
-  });
+  .strict();
 export type Spec = z.infer<typeof SpecSchema>;
 
 export const NativeTemplateBindingSchema = z.union([
@@ -130,31 +117,23 @@ export const NativeTemplateBindingSchema = z.union([
 export type NativeTemplateBinding = z.infer<typeof NativeTemplateBindingSchema>;
 
 export const RecipeElementBindingsSchema = z.union([
-  z.array(SemanticIdSchema),
-  z.record(z.string().min(1), z.union([SemanticIdSchema, z.array(SemanticIdSchema)])),
+  z.array(ElementIdSchema),
+  z.record(z.string().min(1), z.union([ElementIdSchema, z.array(ElementIdSchema)])),
 ]);
 export type RecipeElementBindings = z.infer<typeof RecipeElementBindingsSchema>;
 
-export const RecipeSchema = z
-  .object({
-    ...SharedAssetDictionaryFields,
-    layer: z.literal("recipe"),
-    dimension: z.literal("RCP"),
-    prompt_injection_allowed: z.literal(false),
-    elements: RecipeElementBindingsSchema,
-    native_templates: z.record(z.string().min(1), NativeTemplateBindingSchema).optional(),
-    input_types: z.array(z.string().trim().min(1)).optional(),
-    specs: SpecMetadataSchema.optional(),
-  })
-  .superRefine((val, ctx) => {
-    if (!val.id.startsWith("RCP.")) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["id"],
-        message: `Recipe id "${val.id}" must start with "RCP."`,
-      });
-    }
-  });
+export const RecipeSchema = z.object({
+  id: RecipeIdSchema,
+  ...SharedBaseAssetFields,
+  overrides: z.record(z.string().min(1), ModelOverrideSchema).optional(),
+  layer: z.literal("recipe"),
+  dimension: z.literal("RCP"),
+  prompt_injection_allowed: z.literal(false),
+  elements: RecipeElementBindingsSchema,
+  native_templates: z.record(z.string().min(1), NativeTemplateBindingSchema).optional(),
+  input_types: z.array(z.string().trim().min(1)).optional(),
+  specs: SpecMetadataSchema.optional(),
+});
 export type Recipe = z.infer<typeof RecipeSchema>;
 
 export const AssetSchema = z.discriminatedUnion("layer", [
@@ -177,7 +156,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 /**
  * Explicit layer-isolation guard enforcing the top-level zsx-spec invariant:
  * - `element`: `prompt_injection_allowed === true`, dimension in D1/D2/D3/SND, matching ID prefix, non-empty prompt
- * - `spec`: `prompt_injection_allowed === false`, dimension D4 (if set), ID prefix `SPC.`
+ * - `spec`: `prompt_injection_allowed === false`, dimension D4 (if set), ID prefix `SPC.`, zero `prompt`/`overrides`
  * - `recipe`: `prompt_injection_allowed === false`, dimension RCP, ID prefix `RCP.`
  */
 export function validateLayerIsolation(input: unknown): LayerIsolationResult {
@@ -231,6 +210,9 @@ export function validateLayerIsolation(input: unknown): LayerIsolationResult {
     }
     if ("prompt" in input && input["prompt"] !== undefined) {
       errors.push("Spec layer must not contain an injectable prompt field.");
+    }
+    if ("overrides" in input && input["overrides"] !== undefined) {
+      errors.push("Spec layer must not contain model prompt overrides.");
     }
   } else if (layer === "recipe") {
     if (promptAllowed !== false) {

@@ -856,4 +856,82 @@ describe("@zsx/spec RFC-0001 closed-loop project schema extensions", () => {
     expect(parsed.shots[0]?.controlPack).toBeUndefined();
     expect(parsed.shots[0]?.retakes).toBeUndefined();
   });
+
+  it("enforces RFC-0002 subjectGroups/freeText, blocks SpecItem overrides & SPC in Recipe.elements, and exports native regex patterns to JSON Schema", () => {
+    // 1. SpecItem / Spec / validateLayerIsolation reject prompt overrides
+    const specWithOverrides = {
+      ...validSpecItem,
+      overrides: { kling: { prompt: "9:16 portrait framing" } },
+    };
+    expect(SpecItemSchema.safeParse(specWithOverrides).success).toBe(false);
+    expect(SpecSchema.safeParse(specWithOverrides).success).toBe(false);
+    expect(validateLayerIsolation(specWithOverrides).valid).toBe(false);
+
+    // 2. Recipe.elements rejects SPC.* IDs
+    expect(
+      RecipeSchema.safeParse({ ...validRecipe, elements: ["SPC.RATIO.16_9"] }).success,
+    ).toBe(false);
+    expect(
+      RecipeSchema.safeParse({ ...validRecipe, elements: { ratio: "SPC.RATIO.16_9" } }).success,
+    ).toBe(false);
+
+    // 3. ShotSchema accepts subjectGroups, freeText, sceneSpecId and rejects SPC.* in subjectGroups
+    const multiSubjectShot: Shot = {
+      id: "SHOT.multi_01",
+      elements: ["D1.ROLE.HUMAN.AGE.young_adult", "D1.LOOK.CLOTH.hanfu"],
+      subjectGroups: [
+        {
+          id: "subject-1",
+          anchorId: "D1.ROLE.HUMAN.AGE.young_adult",
+          lookIds: ["D1.LOOK.CLOTH.hanfu"],
+        },
+      ],
+      freeText: { zh: "少女撑伞走过长街", en: "Young woman walks down the street with an umbrella" },
+      sceneSpecId: "SCN.old_town",
+      specs: validSpecMetadata,
+      durationSec: 5,
+      keyframes: [{ timeSec: 0 }],
+    };
+    expect(ShotSchema.parse(multiSubjectShot)).toEqual(multiSubjectShot);
+    expect(
+      ShotSchema.safeParse({
+        ...multiSubjectShot,
+        subjectGroups: [{ id: "subject-1", anchorId: "SPC.RATIO.16_9" }],
+      }).success,
+    ).toBe(false);
+
+    // 4. Interval & URI guards
+    expect(
+      ShotSchema.safeParse({
+        ...multiSubjectShot,
+        dialogue: [{ text: "你好", startSec: 3, endSec: 2 }],
+      }).success,
+    ).toBe(false);
+    expect(
+      ReferenceAssetSchema.safeParse({
+        id: "REF.xss",
+        kind: "image",
+        uri: "javascript:alert(1)",
+      }).success,
+    ).toBe(false);
+
+    // 5. Exported JSON Schemas preserve layer-specific regex patterns & strict spec properties
+    const shotJsonSchema = JSON.parse(
+      readFileSync(resolve(SCHEMA_DIR, "shot.schema.json"), "utf8"),
+    ) as { properties: { elements: { items: { pattern?: string } } } };
+    expect(shotJsonSchema.properties.elements.items.pattern).toContain("D1|D2|D3|SND");
+
+    const specItemJsonSchema = JSON.parse(
+      readFileSync(resolve(SCHEMA_DIR, "spec-item.schema.json"), "utf8"),
+    ) as { additionalProperties?: boolean; properties: Record<string, unknown> };
+    expect(specItemJsonSchema.additionalProperties).toBe(false);
+    expect(specItemJsonSchema.properties["overrides"]).toBeUndefined();
+
+    const elementJsonSchema = JSON.parse(
+      readFileSync(resolve(SCHEMA_DIR, "element.schema.json"), "utf8"),
+    ) as { properties: { conflict_rules: { propertyNames?: { pattern?: string } } } };
+    expect(elementJsonSchema.properties.conflict_rules.propertyNames?.pattern).toContain(
+      "REPLACE_FOR_",
+    );
+  });
 });

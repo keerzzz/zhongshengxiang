@@ -98,8 +98,9 @@ export const hailuoAdapter: ModelAdapter = {
 
       const prompt = finalizePromptSections(
         [
-          { priority: 2, text: joinNonEmpty(slots.style, "，") },
-          { priority: 2, text: joinNonEmpty([...slots.scene, ...slots.timeWeather], "，") },
+          { priority: 2, text: joinNonEmpty(slots.referencesText, "；") },
+          { priority: 2, text: joinNonEmpty([...slots.style, ...slots.texture], "，") },
+          { priority: 2, text: joinNonEmpty([...slots.scene, ...slots.era, ...slots.timeWeather], "，") },
           {
             priority: 1,
             text: `${joinNonEmpty([...slots.subject, ...slots.look, ...slots.action], "")}${bracketSuffix}`,
@@ -107,11 +108,21 @@ export const hailuoAdapter: ModelAdapter = {
           {
             priority: 3,
             text: joinNonEmpty(
-              [...slots.shot, ...slots.angle, ...slots.lens, ...slots.lighting, ...slots.color, ...slots.fx],
+              [
+                ...slots.shot,
+                ...slots.angle,
+                ...slots.lens,
+                ...slots.speed,
+                ...slots.edit,
+                ...slots.lighting,
+                ...slots.color,
+                ...slots.fx,
+                ...slots.other,
+              ],
               "，",
             ),
           },
-          { priority: 2, text: slots.freeText },
+          { priority: 2, text: joinNonEmpty([...slots.positiveAnchors, slots.freeText, ...slots.inlineExclusions], "，") },
         ],
         "，",
         2000,
@@ -180,8 +191,9 @@ export const hailuoAdapter: ModelAdapter = {
       slots.segmentsText.length > 0
         ? joinNonEmpty(
             [
-              joinNonEmpty(slots.style, ", "),
-              joinNonEmpty([...slots.scene, ...slots.timeWeather, ...slots.lighting, ...slots.color], ", "),
+              joinNonEmpty(slots.referencesText, " "),
+              joinNonEmpty([...slots.style, ...slots.texture], ", "),
+              joinNonEmpty([...slots.scene, ...slots.era, ...slots.timeWeather, ...slots.lighting, ...slots.color], ", "),
               ...slots.segmentsText,
               ...audio.dialogue,
             ],
@@ -189,13 +201,14 @@ export const hailuoAdapter: ModelAdapter = {
           )
         : joinNonEmpty(
             [
-              joinNonEmpty(slots.style, ", "),
-              joinNonEmpty([...slots.scene, ...slots.timeWeather, ...slots.lighting, ...slots.color], ", "),
+              joinNonEmpty(slots.referencesText, " "),
+              joinNonEmpty([...slots.style, ...slots.texture], ", "),
+              joinNonEmpty([...slots.scene, ...slots.era, ...slots.timeWeather, ...slots.lighting, ...slots.color], ", "),
               shotHeader ? `[Shot 1] ${shotHeader}.` : "[Shot 1]",
               joinNonEmpty([...slots.subject, ...slots.look], " "),
               joinNonEmpty(slots.action, ", "),
-              joinNonEmpty(slots.cameraMove, ", "),
-              joinNonEmpty([...slots.fx, ...slots.positiveAnchors], ", "),
+              joinNonEmpty([...slots.cameraMove, ...slots.speed, ...slots.edit], ", "),
+              joinNonEmpty([...slots.fx, ...slots.other, ...slots.positiveAnchors], ", "),
               slots.freeText,
               ...audio.dialogue,
               ...slots.inlineExclusions,

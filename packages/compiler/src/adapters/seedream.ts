@@ -22,11 +22,12 @@ export const seedreamAdapter: ModelAdapter = {
       negativeMode: "dedicated_field",
       allowedRatios: SEEDREAM_RATIOS,
       defaultRatio: "9:16",
-      buildParams: (routedCtx, ratio) => ({
+      buildParams: (routedCtx, ratio, slots) => ({
         model: "seedream-4.0",
         aspect_ratio: ratio,
         size: resolvePixelSize(ratio, routedCtx.specs.resolution_and_quality?.resolution, "x"),
         watermark: false,
+        ...(slots.negativeItems[0] ? { negative_prompt: slots.negativeItems[0] } : {}),
         ...(routedCtx.specs.seed !== undefined ? { seed: routedCtx.specs.seed } : {}),
       }),
     });

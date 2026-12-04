@@ -227,7 +227,7 @@ export function SettingsView({
                   </div>
                   <Switch
                     data-testid="language-toggle-btn"
-                    aria-label="Toggle language"
+                    aria-label={t("settingsLanguageToggleAria")}
                     checked={locale === "en-US"}
                     onCheckedChange={(checked) => onLocaleChange(checked ? "en-US" : "zh-CN")}
                   />
@@ -581,7 +581,9 @@ export function SettingsView({
                     variant="outline"
                     size="icon"
                     onClick={() => setShowApiKey((v) => !v)}
-                    aria-label={showApiKey ? "Hide API key" : "Show API key"}
+                    aria-label={
+                      showApiKey ? t("settingsHideApiKeyAria") : t("settingsShowApiKeyAria")
+                    }
                     className="h-8 w-8 shrink-0"
                   >
                     {showApiKey ? (
@@ -590,6 +592,20 @@ export function SettingsView({
                       <Eye className="h-3.5 w-3.5" aria-hidden="true" />
                     )}
                   </Button>
+                </div>
+                <div className="mt-1 flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="zsx-settings-ai-remember-key"
+                    className="cursor-pointer text-[11px] text-[var(--zsx-text-secondary)]"
+                  >
+                    {t("settingsAiRememberKeyLabel")}
+                  </label>
+                  <Switch
+                    id="zsx-settings-ai-remember-key"
+                    data-testid="settings-ai-remember-key-switch"
+                    checked={userSettings.aiRefine.rememberApiKey === true}
+                    onCheckedChange={(checked) => updateAiRefine({ rememberApiKey: checked })}
+                  />
                 </div>
               </div>
             </div>

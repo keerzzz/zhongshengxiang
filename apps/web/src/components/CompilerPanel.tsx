@@ -302,6 +302,8 @@ export function CompilerPanel({
   const isAdoptedStale = Boolean(
     adoptedRefine && adoptedRefine.baselineSnapshot !== compileResult.prompt,
   );
+  const isAdoptedActive = Boolean(adoptedRefine && !viewingBaseline);
+  const showZeroD4VerifiedBadge = !isBlocked && !isAdoptedActive;
 
   const hasSubjectAnchor = selectionState
     ? selectionState.subjects.some((s) => s.anchorId !== null)
@@ -964,10 +966,12 @@ export function CompilerPanel({
             )}
           </div>
           <div className="flex items-center gap-1.5">
-            <Badge variant="success" className="rounded-full px-2 py-0.5 text-[10px]">
-              <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-              {t("zeroD4Verified")}
-            </Badge>
+            {showZeroD4VerifiedBadge && (
+              <Badge variant="success" className="rounded-full px-2 py-0.5 text-[10px]">
+                <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                {t("zeroD4Verified")}
+              </Badge>
+            )}
             <Button
               variant="outline"
               size="xs"

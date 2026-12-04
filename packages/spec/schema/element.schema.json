@@ -6,7 +6,7 @@
   "properties": {
     "id": {
       "type": "string",
-      "pattern": "^[A-Z][A-Z0-9_]*(?:\\.[A-Za-z0-9_]+)+$"
+      "pattern": "^(?:D1|D2|D3|SND)(?:\\.[A-Za-z0-9_]+)+$"
     },
     "alias_ids": {
       "type": "array",
@@ -68,28 +68,6 @@
         "minLength": 1
       },
       "additionalProperties": {}
-    },
-    "overrides": {
-      "type": "object",
-      "propertyNames": {
-        "type": "string",
-        "minLength": 1
-      },
-      "additionalProperties": {
-        "type": "object",
-        "properties": {
-          "prompt": {
-            "type": "string"
-          },
-          "notes": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "prompt"
-        ],
-        "additionalProperties": false
-      }
     },
     "conflict_rules": {
       "type": "object",
@@ -202,6 +180,9 @@
             "additionalProperties": {}
           }
         ]
+      },
+      "propertyNames": {
+        "pattern": "^(?:FORCE_LOCK|FORBID|RECOMMEND_LOCK|LIFECYCLE_FALLBACK|FORBID_MODELS|FORBID_RECIPES|REPLACE_FOR_[A-Za-z0-9_]+)$"
       }
     },
     "tier": {
@@ -247,6 +228,28 @@
     "version": {
       "type": "string",
       "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
+    },
+    "overrides": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "minLength": 1
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "prompt"
+        ],
+        "additionalProperties": false
+      }
     },
     "layer": {
       "type": "string",

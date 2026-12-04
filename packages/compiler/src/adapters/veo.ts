@@ -61,12 +61,15 @@ export const veoAdapter: ModelAdapter = {
         ...slots.angle,
         ...slots.cameraMove,
         ...slots.lens,
+        ...slots.speed,
+        ...slots.edit,
         ratioClamp.compositionHint ?? "",
       ],
       ", ",
     );
     const subjectActionContext = joinNonEmpty(
       [
+        joinNonEmpty(slots.referencesText, " "),
         joinNonEmpty([...slots.subject, ...slots.look], " "),
         joinNonEmpty(slots.action, ", "),
         joinNonEmpty([...slots.scene, ...slots.era, ...slots.timeWeather], ", "),
@@ -75,7 +78,15 @@ export const veoAdapter: ModelAdapter = {
       " ",
     );
     const styleAmbiance = joinNonEmpty(
-      [...slots.lighting, ...slots.color, ...slots.style, ...slots.texture, ...slots.fx],
+      [
+        ...slots.lighting,
+        ...slots.color,
+        ...slots.style,
+        ...slots.texture,
+        ...slots.fx,
+        ...slots.other,
+        ...slots.positiveAnchors,
+      ],
       ", ",
     );
 

@@ -75,14 +75,19 @@ export function validateLexiconIntegrity(bundle: LexiconBundleInput): IntegrityV
   const errors: string[] = [];
   const globalIds = new Set<string>();
   const elementIds = new Set<string>();
+  const elementAliases = new Set<string>();
   const aliasOwnerMap = new Map<string, string>();
   let aliasIndexCount = 0;
 
   const registerIdAndAliases = (
-    id: string,
+    id: string | undefined,
     aliases: readonly string[] | undefined,
     kind: string,
   ): void => {
+    if (!id || typeof id !== "string") {
+      errors.push(`Missing or non-string primary asset id in ${kind}`);
+      return;
+    }
     if (globalIds.has(id)) {
       errors.push(`Duplicate global asset id "${id}" detected in ${kind}`);
     } else {
@@ -91,6 +96,9 @@ export function validateLexiconIntegrity(bundle: LexiconBundleInput): IntegrityV
     if (aliases) {
       for (const alias of aliases) {
         aliasIndexCount += 1;
+        if (kind === "elements") {
+          elementAliases.add(alias);
+        }
         const existingOwner = aliasOwnerMap.get(alias);
         if (existingOwner && existingOwner !== id) {
           errors.push(`Alias collision: "${alias}" claims both "${existingOwner}" and "${id}"`);
@@ -102,11 +110,12 @@ export function validateLexiconIntegrity(bundle: LexiconBundleInput): IntegrityV
   };
 
   for (const el of bundle.elements) {
-    registerIdAndAliases(el.id, el.alias_ids, "elements");
-    elementIds.add(el.id);
-
-    if (el.id.includes(".RATIO.") || el.field === "4.3_aspect_ratio") {
-      errors.push(`Spec leakage: aspect-ratio item "${el.id}" must not reside in elements`);
+    registerIdAndAliases(el?.id, el?.alias_ids, "elements");
+    if (typeof el?.id === "string") {
+      elementIds.add(el.id);
+      if (el.id.includes(".RATIO.") || el.field === "4.3_aspect_ratio") {
+        errors.push(`Spec leakage: aspect-ratio item "${el.id}" must not reside in elements`);
+      }
     }
 
     const iso = validateLayerIsolation(el);
@@ -148,7 +157,7 @@ export function validateLexiconIntegrity(bundle: LexiconBundleInput): IntegrityV
     }
 
     for (const refId of collectRecipeElementRefs(recipe)) {
-      if (!elementIds.has(refId) && !aliasOwnerMap.has(refId)) {
+      if (!elementIds.has(refId) && !elementAliases.has(refId)) {
         errors.push(`Recipe "${recipe.id}" references missing element "${refId}"`);
       }
     }

@@ -13,6 +13,7 @@ import {
   CAMERA_PATH_PRESETS,
   Stage3DViewport,
   attachWebGLContextListeners,
+  checkVrmMetaCompliance,
   clampVrmBodyParams,
   computeActorOpenPoseJoints,
   computeActorSubjectBounds,
@@ -25,6 +26,7 @@ import {
   mapD1ActionToStagePose,
   parseAspectRatio,
   projectPointToScreen,
+  projectSegmentToScreen,
   type StageActor,
 } from "./index.js";
 
@@ -427,5 +429,59 @@ describe("@zsx/stage3d engineering guardrails: GPU dispose, WebGL context listen
       const content = readFileSync(path.join(srcDir, file), "utf8");
       expect(content).not.toMatch(forbiddenImportRe);
     }
+  });
+
+  it("maintains consistent rollDeg projection sign, clips behind-near-plane segments, disposes skeleton/uniform textures, and blocks NSFW/onlyAuthor VRM meta", () => {
+    const camRoll90 = {
+      timeSec: 0,
+      position: [0, 0, 4] as [number, number, number],
+      target: [0, 0, 0] as [number, number, number],
+      fovDeg: 50,
+      rollDeg: 90,
+    };
+    // Camera rolled +90° clockwise (rotateZ(-90°)): world +X (1, 0, 0) appears in upper half of screen (y < height/2)
+    const rolledPt = projectPointToScreen([1, 0, 0], camRoll90, 1000, 1000);
+    expect(rolledPt.x).toBeCloseTo(500, 0);
+    expect(rolledPt.y).toBeLessThan(400);
+
+    // Both behind near plane -> null; straddling near plane -> safely clipped without NaN/explosion
+    const camForward = {
+      timeSec: 0,
+      position: [0, 1, 2] as [number, number, number],
+      target: [0, 1, 0] as [number, number, number],
+      fovDeg: 50,
+    };
+    expect(projectSegmentToScreen([0, 1, 5], [1, 1, 6], camForward, 1280, 720)).toBeNull();
+    const straddling = projectSegmentToScreen([0, 1, 5], [0, 1, 0], camForward, 1280, 720);
+    expect(straddling).not.toBeNull();
+    expect(Number.isFinite(straddling!.x1)).toBe(true);
+    expect(Number.isFinite(straddling!.y1)).toBe(true);
+
+    // Skeleton boneTexture + ShaderMaterial uniforms disposal
+    const boneTex = { isTexture: true as const, dispose: vi.fn() };
+    const uniformTex = { isTexture: true as const, dispose: vi.fn() };
+    const skeleton = { boneTexture: boneTex, dispose: vi.fn() };
+    const shaderMat = {
+      uniforms: { uShadeTex: { value: uniformTex } },
+      dispose: vi.fn(),
+    };
+    const skinnedRoot = {
+      traverse: (cb: (obj: unknown) => void) => cb({ skeleton, material: shaderMat }),
+    } as unknown as THREE.Object3D;
+    const stats = disposeObject3D(skinnedRoot);
+    expect(stats.textures).toBe(2);
+    expect(boneTex.dispose).toHaveBeenCalledTimes(1);
+    expect(uniformTex.dispose).toHaveBeenCalledTimes(1);
+    expect(skeleton.dispose).toHaveBeenCalledTimes(1);
+
+    // VRM meta Red Line 4 compliance
+    expect(checkVrmMetaCompliance({ allowExcessivelySexualUsage: true })).toContain("NSFW");
+    expect(checkVrmMetaCompliance({ avatarPermission: "onlyAuthor" })).toContain("onlyAuthor");
+    expect(
+      checkVrmMetaCompliance({
+        allowExcessivelySexualUsage: false,
+        avatarPermission: "everyone",
+      }),
+    ).toBeNull();
   });
 });

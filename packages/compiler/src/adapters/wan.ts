@@ -73,14 +73,29 @@ export const wanAdapter: ModelAdapter = {
       "，",
     );
 
+    const subjectHead = joinNonEmpty([...slots.subject, ...slots.look], "");
+    const sceneHead = joinNonEmpty([...slots.era, ...slots.scene], "，");
+    const actionTail = joinNonEmpty([...slots.action, ...slots.positiveAnchors, slots.freeText], "，");
+    const subjectSceneClause =
+      subjectHead && sceneHead
+        ? `${subjectHead}在${sceneHead}`
+        : subjectHead
+          ? subjectHead
+          : sceneHead
+            ? `在${sceneHead}`
+            : "";
+
     const subjectSceneAction =
       slots.segmentsText.length > 0
-        ? `${joinNonEmpty([...slots.subject, ...slots.look], "")}在${joinNonEmpty(slots.scene, "，")}。${slots.segmentsText.join("，")}`
-        : `${joinNonEmpty([...slots.subject, ...slots.look], "")}${slots.scene.length > 0 ? `在${joinNonEmpty(slots.scene, "，")}，` : "，"}${joinNonEmpty([...slots.action, slots.freeText], "，")}`;
+        ? joinNonEmpty([subjectSceneClause, slots.segmentsText.join("，")], "。")
+        : joinNonEmpty([subjectSceneClause, actionTail], "，");
 
     const cinematographyAndStyle = joinNonEmpty(
       [
         ...slots.fx,
+        ...slots.speed,
+        ...slots.edit,
+        ...slots.other,
         ...slots.lighting,
         ...slots.timeWeather,
         ...slots.shot,
@@ -121,8 +136,13 @@ export const wanAdapter: ModelAdapter = {
       "*",
     );
 
+    const wanVerMatch = /\b(3\.0|2\.7|2\.6|2\.5|2\.2|2\.1)\b/.exec(ctx.modelVersion);
+    const wanModelId = /^wan-[a-z0-9._-]+$/i.test(ctx.modelVersion.trim())
+      ? ctx.modelVersion.trim()
+      : `wan-${wanVerMatch?.[1] ?? "3.0"}`;
+
     const params: Record<string, unknown> = {
-      model: `wan-${ctx.modelVersion}`,
+      model: wanModelId,
       duration,
       size,
       prompt_extend: false,

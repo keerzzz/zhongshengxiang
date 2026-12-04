@@ -334,17 +334,23 @@ export function analyzeCameraPath(
 
   const basis0 = computeCameraBasis(k0.position, k0.target);
   const netDelta = sub3(kLast.position, k0.position);
-  const forwardXZ =
-    Math.hypot(basis0.forward[0], basis0.forward[2]) > EPSILON
-      ? normalize3([basis0.forward[0], 0, basis0.forward[2]], basis0.forward)
-      : basis0.forward;
+  const isVerticalCollinear = Math.hypot(basis0.forward[0], basis0.forward[2]) <= EPSILON;
+  const forwardXZ = !isVerticalCollinear
+    ? normalize3([basis0.forward[0], 0, basis0.forward[2]], basis0.forward)
+    : basis0.forward;
   const axialDelta = dot3(netDelta, forwardXZ);
   const lateralDelta = dot3(netDelta, basis0.right);
-  const verticalDelta = netDelta[1];
+  // Avoid double-counting Y displacement as both DOLLY and CRANE when camera points straight down/up
+  const verticalDelta = isVerticalCollinear ? 0 : netDelta[1];
 
   const anchor: Vec3 = subject ? sanitizeVec3(subject.center) : k0.target;
 
   let totalPathMeters = 0;
+  let peakAxialExcursion = 0;
+  let peakLateralExcursion = 0;
+  let peakVerticalExcursion = 0;
+  let peakPanExcursionDeg = 0;
+  let peakTiltExcursionDeg = 0;
   let orbitArcLength = 0;
   let orbitYawDeg = 0;
   let panDeltaDeg = 0;
@@ -370,6 +376,14 @@ export function analyzeCameraPath(
     const curr = sorted[i]!;
     totalPathMeters += distance3(prev.position, curr.position);
 
+    const stepDeltaFromStart = sub3(curr.position, k0.position);
+    const stepAxial = dot3(stepDeltaFromStart, forwardXZ);
+    const stepLateral = dot3(stepDeltaFromStart, basis0.right);
+    const stepVert = isVerticalCollinear ? 0 : stepDeltaFromStart[1];
+    if (Math.abs(stepAxial) > Math.abs(peakAxialExcursion)) peakAxialExcursion = stepAxial;
+    if (Math.abs(stepLateral) > Math.abs(peakLateralExcursion)) peakLateralExcursion = stepLateral;
+    if (Math.abs(stepVert) > Math.abs(peakVerticalExcursion)) peakVerticalExcursion = stepVert;
+
     const prevRelX = prev.position[0] - anchor[0];
     const prevRelZ = prev.position[2] - anchor[2];
     const currRelX = curr.position[0] - anchor[0];
@@ -391,6 +405,14 @@ export function analyzeCameraPath(
       currForward[2],
     );
     panDeltaDeg += stepPanDeg;
+    if (Math.abs(panDeltaDeg) > Math.abs(peakPanExcursionDeg)) {
+      peakPanExcursionDeg = panDeltaDeg;
+    }
+    const currPitch = radToDeg(Math.asin(clamp(currForward[1], -1, 1)));
+    const currTiltFromStart = currPitch - pitch0;
+    if (Math.abs(currTiltFromStart) > Math.abs(peakTiltExcursionDeg)) {
+      peakTiltExcursionDeg = currTiltFromStart;
+    }
     const stepDt = curr.timeSec - prev.timeSec;
     if (stepDt > EPSILON) {
       peakPanSpeedDegPerSec = Math.max(peakPanSpeedDegPerSec, Math.abs(stepPanDeg) / stepDt);
@@ -440,31 +462,35 @@ export function analyzeCameraPath(
   }
   // 3. Linear Translations: Dolly / Truck / Pedestal / Crane
   else {
+    const effAxial = Math.abs(axialDelta) >= 0.05 ? axialDelta : peakAxialExcursion;
+    const effLateral = Math.abs(lateralDelta) >= 0.05 ? lateralDelta : peakLateralExcursion;
+    const effVertical = Math.abs(verticalDelta) >= 0.1 ? verticalDelta : peakVerticalExcursion;
+
     const translationCandidates: Array<{ readonly id: string; readonly magnitude: number }> = [];
-    if (Math.abs(axialDelta) >= 0.05) {
+    if (Math.abs(effAxial) >= 0.05) {
       translationCandidates.push({
-        id: axialDelta > 0 ? "D3.MOVE.DOLLY.push_in" : "D3.MOVE.DOLLY.pull_out",
-        magnitude: Math.abs(axialDelta),
+        id: effAxial > 0 ? "D3.MOVE.DOLLY.push_in" : "D3.MOVE.DOLLY.pull_out",
+        magnitude: Math.abs(effAxial),
       });
     }
-    if (Math.abs(lateralDelta) >= 0.05) {
+    if (Math.abs(effLateral) >= 0.05) {
       translationCandidates.push({
-        id: lateralDelta > 0 ? "D3.MOVE.TRUCK.truck_right" : "D3.MOVE.TRUCK.truck_left",
-        magnitude: Math.abs(lateralDelta),
+        id: effLateral > 0 ? "D3.MOVE.TRUCK.truck_right" : "D3.MOVE.TRUCK.truck_left",
+        magnitude: Math.abs(effLateral),
       });
     }
-    if (Math.abs(verticalDelta) >= 0.1) {
+    if (Math.abs(effVertical) >= 0.1) {
       const id =
-        verticalDelta >= 1.2
+        effVertical >= 1.2
           ? "D3.MOVE.VERT.crane_up"
-          : verticalDelta <= -1.2
+          : effVertical <= -1.2
             ? "D3.MOVE.VERT.crane_down"
-            : verticalDelta > 0
+            : effVertical > 0
               ? "D3.MOVE.VERT.ped_up"
               : "D3.MOVE.VERT.ped_down";
       translationCandidates.push({
         id,
-        magnitude: Math.abs(verticalDelta),
+        magnitude: Math.abs(effVertical),
       });
     }
 
@@ -481,19 +507,21 @@ export function analyzeCameraPath(
 
   // 4. In-place Rotation / Lens Zoom (when no dominant translation/orbit/dolly-zoom was triggered)
   if (moveElementIds.length === 0) {
-    const panSpeed = Math.max(Math.abs(panDeltaDeg) / durationSec, peakPanSpeedDegPerSec);
-    if (Math.abs(panDeltaDeg) >= 5) {
-      if (Math.abs(panDeltaDeg) >= 45 && panSpeed >= 90) {
+    const effPanDeg = Math.abs(panDeltaDeg) >= 5 ? panDeltaDeg : peakPanExcursionDeg;
+    const effTiltDeg = Math.abs(tiltDeltaDeg) >= 5 ? tiltDeltaDeg : peakTiltExcursionDeg;
+    const panSpeed = Math.max(Math.abs(effPanDeg) / durationSec, peakPanSpeedDegPerSec);
+    if (Math.abs(effPanDeg) >= 5) {
+      if (Math.abs(effPanDeg) >= 45 && panSpeed >= 90) {
         moveElementIds.push("D3.MOVE.ROTATE.whip_pan");
       } else {
         moveElementIds.push(
-          panDeltaDeg > 0 ? "D3.MOVE.ROTATE.pan_left" : "D3.MOVE.ROTATE.pan_right",
+          effPanDeg > 0 ? "D3.MOVE.ROTATE.pan_left" : "D3.MOVE.ROTATE.pan_right",
         );
       }
     }
-    if (Math.abs(tiltDeltaDeg) >= 5) {
+    if (Math.abs(effTiltDeg) >= 5) {
       moveElementIds.push(
-        tiltDeltaDeg > 0 ? "D3.MOVE.ROTATE.tilt_up" : "D3.MOVE.ROTATE.tilt_down",
+        effTiltDeg > 0 ? "D3.MOVE.ROTATE.tilt_up" : "D3.MOVE.ROTATE.tilt_down",
       );
     }
     if (Math.abs(rollDeltaDeg) >= 5) {

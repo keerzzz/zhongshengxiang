@@ -11,6 +11,7 @@ export {
   resolveShotPortAvailability,
   validateCanvasConnection,
   validateDropElementOnShot,
+  validateShotGuardrailCandidate,
   type AssetDimensionCategory,
   type CanvasConnectionRule,
   type CanvasConnectionValidationResult,

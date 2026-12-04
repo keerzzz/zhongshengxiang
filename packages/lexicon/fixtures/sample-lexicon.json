@@ -67,8 +67,7 @@
       "examples": "写具体年龄或年龄段比“年轻”更稳定；Veo/Kling均建议写明年龄",
       "sources": [
         "https://deepmind.google/models/veo/prompt-guide/",
-        "https://blog.csdn.net/xghpc/article/details/140051277",
-        "AI视频提示词中台架构调研.md"
+        "https://blog.csdn.net/xghpc/article/details/140051277"
       ],
       "version": "0.1.0",
       "layer": "element",
@@ -472,8 +471,7 @@
       "sources": [
         "https://baike.baidu.com/item/%E9%95%9C%E5%A4%B4%E8%AF%AD%E8%A8%80/5357733",
         "https://www.studiobinder.com/blog/ultimate-guide-to-camera-shots/",
-        "https://help.runwayml.com/hc/en-us/articles/47313504791059-Camera-Terms-Prompts-Examples",
-        "AI视频提示词中台架构调研.md"
+        "https://help.runwayml.com/hc/en-us/articles/47313504791059-Camera-Terms-Prompts-Examples"
       ],
       "version": "0.1.0",
       "layer": "element",
@@ -640,8 +638,7 @@
         "https://platform.minimax.io/docs/api-reference/video-generation-t2v",
         "https://apiframe.ai/docs/videos/luma/luma-ray-2",
         "https://help.runwayml.com/hc/en-us/articles/47313504791059-Camera-Terms-Prompts-Examples",
-        "https://baike.baidu.com/item/%E9%95%9C%E5%A4%B4%E8%AF%AD%E8%A8%80/5357733",
-        "AI视频提示词中台架构调研.md"
+        "https://baike.baidu.com/item/%E9%95%9C%E5%A4%B4%E8%AF%AD%E8%A8%80/5357733"
       ],
       "version": "0.1.0",
       "layer": "element",
@@ -814,9 +811,6 @@
       "tier": "core",
       "lifecycle": "active",
       "examples": "720x1280 / 1080x1920 / 2160x3840；TikTok、抖音、快手、Reels、竖屏短剧",
-      "sources": [
-        "AI视频提示词中台架构调研.md"
-      ],
       "version": "0.1.0",
       "layer": "spec",
       "dimension": "D4",
@@ -865,48 +859,6 @@
         "luma": "aspect_ratio=9:16竖屏",
         "pika": "aspect_ratio=9:16竖屏"
       },
-      "overrides": {
-        "kling": {
-          "prompt": "9:16竖屏构图，主体居中偏上",
-          "notes": "画幅参数"
-        },
-        "seedance": {
-          "prompt": "9:16竖屏构图，主体居中偏上",
-          "notes": "画幅参数"
-        },
-        "hailuo": {
-          "prompt": "9:16 vertical frame, subject centered high",
-          "notes": "画幅参数"
-        },
-        "vidu": {
-          "prompt": "9:16竖屏构图，主体居中偏上",
-          "notes": "画幅参数"
-        },
-        "wan": {
-          "prompt": "9:16竖屏构图，主体居中偏上",
-          "notes": "画幅参数"
-        },
-        "pixverse": {
-          "prompt": "9:16 vertical frame, subject centered high",
-          "notes": "画幅参数"
-        },
-        "veo": {
-          "prompt": "9:16 vertical frame, subject centered high",
-          "notes": "画幅参数"
-        },
-        "runway": {
-          "prompt": "9:16 vertical frame, subject centered high",
-          "notes": "画幅参数"
-        },
-        "luma": {
-          "prompt": "9:16 vertical frame, subject centered high",
-          "notes": "画幅参数"
-        },
-        "pika": {
-          "prompt": "9:16 vertical frame, subject centered high",
-          "notes": "画幅参数"
-        }
-      },
       "tier": "extended",
       "lifecycle": "active",
       "examples": "抖音/快手/视频号/TikTok/Reels/Shorts/竖屏短剧；Veo/可灵/Seedance/Luma 均原生支持",
@@ -938,9 +890,6 @@
       "tier": "core",
       "lifecycle": "active",
       "examples": "传入单张图片作为首帧画面的起始物理状态与构图锚点",
-      "sources": [
-        "AI视频提示词中台架构调研.md"
-      ],
       "version": "0.1.0",
       "layer": "spec",
       "dimension": "D4",
@@ -984,9 +933,7 @@
         "https://fal.ai/models/fal-ai/vidu/template-to-video/api",
         "https://platform.vidu.cn/docs/templates",
         "https://help.aliyun.com/zh/model-studio/wanx-video-effects",
-        "https://doitong.com/en-US/developers/models/pixverse/v4/effects",
-        "research/cn-platforms.md",
-        "research/global-effects.md"
+        "https://doitong.com/en-US/developers/models/pixverse/v4/effects"
       ],
       "version": "0.1.0",
       "layer": "recipe",
@@ -1190,9 +1137,7 @@
         "https://doitong.com/en-US/developers/models/pixverse/v4/effects",
         "https://docs.comfy.org/built-in-nodes/Pikaffects",
         "https://prompt-architects.com/blog/255-pika-prompt-templates",
-        "https://goapi.ai/docs/kling-api/kling-effects",
-        "research/cn-platforms.md",
-        "research/global-effects.md"
+        "https://goapi.ai/docs/kling-api/kling-effects"
       ],
       "version": "0.1.0",
       "layer": "recipe",
@@ -1368,11 +1313,10 @@
       },
       "maxLength": {
         "unit": "tokens",
-        "limit": 4
+        "limit": 8000
       },
       "negativePolicy": {
-        "mode": "dedicated_field",
-        "fieldName": "negative_prompt",
+        "mode": "inline_selective",
         "notes": "legacy negative_prompt field (≤2500); 4.0: positive phrasing, only 'no subtitles'/'no background music' recommended (model may add them by default)"
       },
       "nativeCapabilities": {
@@ -1433,7 +1377,7 @@
         },
         {
           "version": "Gemini API preview shut down 2026-10-22 (→ Gemini Omni Flash)",
-          "lifecycle": "active"
+          "lifecycle": "retired"
         }
       ],
       "language": {

@@ -11,6 +11,7 @@ export interface TimelineState {
   expanded: boolean;
   selectedShotId: string | null;
   warnings: CompileWarning[];
+  warningsByShotId?: Record<string, CompileWarning[]>;
 }
 
 export interface TimelineActions {
@@ -147,16 +148,35 @@ export function findActiveClipAtTime(
   return null;
 }
 
+function flattenWarningsByClips(
+  clips: readonly TimelineClip[],
+  warningsByShotId: Readonly<Record<string, CompileWarning[]>>,
+): CompileWarning[] {
+  const result: CompileWarning[] = [];
+  for (const clip of clips) {
+    const list = warningsByShotId[clip.shotId];
+    if (list && list.length > 0) {
+      result.push(...list);
+    }
+  }
+  return result;
+}
+
 export function createTimelineStore(
   initial?: Partial<TimelineState>,
 ): StoreApi<TimelineStore> {
   const initialRawClips = initial?.clips ?? [];
-  const initialWarnings: CompileWarning[] = [];
+  const initialWarningsByShotId: Record<string, CompileWarning[]> = {
+    ...initial?.warningsByShotId,
+  };
   const initialClips = initialRawClips.map((c) => {
     const res = normalizeClip(c);
-    initialWarnings.push(...res.warnings);
+    if (res.warnings.length > 0) {
+      initialWarningsByShotId[c.shotId] = res.warnings;
+    }
     return res.clip;
   });
+  const initialWarnings = flattenWarningsByClips(initialClips, initialWarningsByShotId);
   const totalInitialDuration = getTotalDurationSec(initialClips);
   const initialSelected =
     initial?.selectedShotId !== undefined
@@ -171,15 +191,19 @@ export function createTimelineStore(
     expanded: initial?.expanded ?? false,
     selectedShotId: initialSelected,
     warnings: initial?.warnings ? [...initial.warnings] : initialWarnings,
+    warningsByShotId: initialWarningsByShotId,
 
     setClips: (clips) =>
       set((state) => {
-        const warnings: CompileWarning[] = [];
+        const nextWarningsByShotId: Record<string, CompileWarning[]> = {};
         const normalizedClips = clips.map((c) => {
           const res = normalizeClip(c);
-          warnings.push(...res.warnings);
+          if (res.warnings.length > 0) {
+            nextWarningsByShotId[c.shotId] = res.warnings;
+          }
           return res.clip;
         });
+        const warnings = flattenWarningsByClips(normalizedClips, nextWarningsByShotId);
         const total = getTotalDurationSec(normalizedClips);
         const stillSelected =
           state.selectedShotId !== null &&
@@ -188,6 +212,7 @@ export function createTimelineStore(
         return {
           clips: normalizedClips,
           warnings,
+          warningsByShotId: nextWarningsByShotId,
           currentTimeSec: clampTimeToTotal(state.currentTimeSec, total),
           isPlaying: total > 0 ? state.isPlaying : false,
           selectedShotId: stillSelected
@@ -239,10 +264,20 @@ export function createTimelineStore(
           return state;
         }
 
+        const nextWarningsByShotId: Record<string, CompileWarning[]> = {
+          ...state.warningsByShotId,
+        };
+        if (producedWarnings.length > 0) {
+          nextWarningsByShotId[shotId] = producedWarnings;
+        } else {
+          delete nextWarningsByShotId[shotId];
+        }
+
         const total = getTotalDurationSec(nextClips);
         return {
           clips: nextClips,
-          warnings: producedWarnings,
+          warningsByShotId: nextWarningsByShotId,
+          warnings: flattenWarningsByClips(nextClips, nextWarningsByShotId),
           currentTimeSec: clampTimeToTotal(state.currentTimeSec, total),
         };
       }),
@@ -289,10 +324,20 @@ export function createTimelineStore(
           return state;
         }
 
+        const nextWarningsByShotId: Record<string, CompileWarning[]> = {
+          ...state.warningsByShotId,
+        };
+        if (producedWarnings.length > 0) {
+          nextWarningsByShotId[shotId] = producedWarnings;
+        } else {
+          delete nextWarningsByShotId[shotId];
+        }
+
         const total = getTotalDurationSec(nextClips);
         return {
           clips: nextClips,
-          warnings: producedWarnings,
+          warningsByShotId: nextWarningsByShotId,
+          warnings: flattenWarningsByClips(nextClips, nextWarningsByShotId),
           currentTimeSec: clampTimeToTotal(state.currentTimeSec, total),
         };
       }),

@@ -1,12 +1,19 @@
-# 词库与配方源数据说明（data/）
+# 词库与配方数据说明（data/）
 
-> 目的：记录 `data/raw/` 的数据来源、协议、分层合并与兜底机制以及旧前缀向 `zsx-spec` 四维 ID 的迁移规则。 ｜ 最后更新日期：2026-11-30
+> 目的：记录 `data/raw/` 本地只读源数据、`data/generated/` 原子构建产物（含 16 模型 `models.json`）、公开基准词库回退机制以及旧前缀向 `zsx-spec` 四维 ID 的迁移规则。 ｜ 最后更新日期：2026-12-04
 
-## 1. 目录结构与只读约定
+## 1. 目录边界与方案 5A 隔离约定
 
-- `data/raw/`（本地归档，不随公开仓库上传）：从资料包原样复制的只读源 CSV，**禁止直接手改已核对的基线行**；所有衍生 JSON 构建产物将写入 `packages/lexicon` 或构建目录，不得覆盖 `data/raw/`。
+- **`data/raw/`（本地归档，受 `.gitignore` 保护，不随公开仓库提交）**：Phase 2 原始只读 CSV（11 张表），**严禁直接手改已核对的基线行**。
+- **`data/generated/`（本地构建归档，受 `.gitignore` 保护）**：由 `pnpm build:lexicon` 调用 `@zsx/lexicon` 三层漏斗合并引擎，经临时文件 + `renameSync` 原子写入生成：
+  - `elements.json`：合并后的 `core` + `extended` 四维元素词条（零 `RATIO` 残留）
+  - `specs.json`：D4 生产规格项（含自 `AV.RATIO.*` 剥离迁移的 18 条 `SPC.RATIO.*`）
+  - `recipes.json`：玩法与专题配方（含 `FORCE_LOCK` / `FORBID` 与各模型原生模板映射）
+  - `models.json`：**16 个目标模型能力画像**（10 个视频模型 + 6 个图片模型，所有视频模型强制校验 `maxLength.limit >= 100`）
+  - `merge_report.json` 与 `merge_review_queue.csv`：合并审计统计与模糊相似度人工复核队列
+- **公开 Golden Fixture（随仓库与 npm 包分发）**：`packages/lexicon/fixtures/sample-lexicon.json`，供外部克隆仓库、CI `--fixtures-only` 模式及独立运行的 `npx @zsx/mcp` 开箱即用。
 
-| 文件 | 行数（不含表头） | 说明 |
+| 原始只读表（`data/raw/`） | 行数（不含表头） | 说明 |
 |---|---|---|
 | `per_role.csv` | 1,679 | 人物与主体角色/造型词条（旧前缀 `PER.*`） |
 | `per_act.csv` | 753 | 动作与表演词条（旧前缀 `PER.*`） |
@@ -15,32 +22,30 @@
 | `recipes.csv` | 112 | 特效与玩法配方主表（拆解到元素与原生模板） |
 | `camera_mapping.csv` | 43 | 标准运镜到 10 个视频模型的参数/提示词映射 |
 | `style_mapping.csv` | 28 | 标准风格到 10 个视频模型的参数/提示词映射 |
-| `model_profiles.csv` | 177 | 10 个视频模型画像的机器可读表 |
-| `permodel/elem_permodel_long.csv` | 39,030 | 3,903 行 × 10 模型的长表专属写法与支持等级 |
-| `permodel/elem_permodel_wide.csv` | 3,903 | 元素对 10 模型的支持等级宽表与 `support_code` |
-| `permodel/recipes_permodel.csv` | 1,120 | 112 配方 × 10 模型的专属写法与参数 JSON |
+| `model_profiles.csv` | 177 | 视频模型画像源表（构建阶段合并补齐 6 家图片模型共输出 16 模型 `models.json`） |
+| `permodel/elem_permodel_long.csv` | 39,030 | 3,903 行 × 10 视频模型的长表专属写法与支持等级 |
+| `permodel/elem_permodel_wide.csv` | 3,903 | 元素对 10 视频模型的支持等级宽表与 `support_code` |
+| `permodel/recipes_permodel.csv` | 1,120 | 112 配方 × 10 视频模型的专属写法与参数 JSON |
 
-## 2. `core` 与 `extended` 两层词库说明
+## 2. `core` 与 `extended` 两层词库合并策略
 
 根据 [docs/STANDARD.md](../docs/STANDARD.md) §6：
 
-- **core（精选基线，约 654 条）**：源自外部中台调研基线，已附带完整 `api_param_bindings` 与 `conflict_rules`。
-- **extended（扩展词库，3,885 条）**：源自众生相 Phase 2 自研词库（即 `per_role` + `per_act` + `world_style` + `av_camera` 共 3,903 行剔除 18 条 `AV.RATIO.*` 后的净元素数），补充了全年龄多体型人物、10 模型逐条专属写法（`overrides`）与 112 个配方。
-- **合并原则与兜底策略**（三层漏斗）：
-  1. `alias_ids` / 精确英文名与标准化去停用词完全命中自动合并：`conflict_rules` 与 `api_param_bindings` 以 `core` 为准，`overrides` 与中英提示词以 `extended` 补全；
-  2. 模糊相似度 `0.80–0.95` 候选输出人工复核队列，不自动覆盖；
-  3. 未命中 `core` 的扩展词条按 `field / path` 树状规则继承默认冲突组，并查表 `camera_mapping` / `style_mapping` / `elem_permodel_long` 补齐绑定。
+- **core（精选基线，约 654 条）**：附带完整 `api_param_bindings` 与 `conflict_rules`。
+- **extended（扩展词库，3,885 条净元素）**：`per_role` + `per_act` + `world_style` + `av_camera` 共 3,903 行剔除 18 条 `AV.RATIO.*` 后的净元素集合，涵盖全年龄多体型人物、逐模型 `overrides` 与配方拆解。
+- **三层漏斗合并**：
+  1. `alias_ids` / 精确标准化名称命中时自动合并：`conflict_rules` 与 `api_param_bindings` 以 `core` 为准，`overrides` 与双语提示词以 `extended` 补全；
+  2. 模糊相似度 `0.80–0.95` 候选输出至 `merge_review_queue.csv` 人工复核，不自动覆盖；
+  3. 未命中 `core` 的扩展词条按 `field / path` 树状规则继承默认冲突组，并查表补齐模型参数绑定。
 
 ## 3. 旧前缀与 `AV.RATIO.*` 迁移规则
 
-`data/raw/*.csv` 仍保留 Phase 2 的旧三类前缀（`PER.*` / `WLD.*` / `AV.*`）。在转换为 `zsx-spec` JSON 时，数据管线必须执行以下规范化映射：
+1. `PER.*` → `D1.*`（主体与动作），原编码保留于 `alias_ids`。
+2. `WLD.*`（场景/时代/时间天气/特效）→ `D2.*`；属于美术风格/题材/光影/色彩/材质 → `D3.*`，原编码保留于 `alias_ids`。
+3. `AV.SOUND.*` → `SND.*`（独立声音槽位）；其余视听镜头项 → `D3.*`。
+4. **`AV.RATIO.*`（共 18 条）**：画幅属于 **D4 规格层**，构建时强制剥离至 `SPC.RATIO.*`（`layer: "spec"`，`prompt_injection_allowed: false`），**严禁进入提示词正文**。
 
-1. `PER.*` → `D1.*`（主体与动作），原 ID 写入 `alias_ids`。
-2. `WLD.*`（属于场景/时代/时间天气/特效）→ `D2.*`；属于美术风格/题材/光影/色彩/材质 → `D3.*`，原 ID 写入 `alias_ids`。
-3. `AV.SOUND.*` → `SND.*`（独立声音槽位，A.1–A.4）；其余视听镜头项 → `D3.*`。
-4. **`AV.RATIO.*`（共 18 条）**：画幅属于 **D4 规格层**，在转换时剥离出元素层并迁移至 `SPC.RATIO.*`，强制设置 `layer: "spec"`、`prompt_injection_allowed: false`，**严禁进入提示词正文**。
+## 4. 数据许可与校验
 
-## 4. 数据许可协议
-
-- 词库与结构化数据采用 **CC BY 4.0**（详见 [LICENSE-DATA](../LICENSE-DATA)）。
-- 严禁收录任何 18+ 内容或未取得明确授权的真人肖像参考素材。
+- 词库与结构化映射数据采用 **CC BY 4.0**（详见 [LICENSE-DATA](../LICENSE-DATA)）。
+- 运行 `pnpm validate:data`（全量校验 `data/generated/`，半残目录直接报错拒绝静默降级）与 `pnpm validate:data -- --fixtures-only`（校验公开 Golden Fixture）。
