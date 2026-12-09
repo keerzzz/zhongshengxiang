@@ -22,7 +22,19 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@zsx/ui";
-import { Check, ChevronDown, Copy, Lock, ShieldCheck, Sparkles, Trash2, X } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  Copy,
+  Lock,
+  MapPin,
+  Palette,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  UserPlus,
+  X,
+} from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { MODEL_CATALOG } from "../data/starter-lexicon.js";
@@ -64,6 +76,15 @@ export interface CompilerPanelProps {
   readonly selectedElementIds: readonly string[];
   readonly selectionState?: AssetSelectionState | undefined;
   readonly onSelectActiveSubject?: ((subjectId: string) => void) | undefined;
+  readonly pendingNewSubject?: boolean | undefined;
+  readonly onStartAddNewSubject?: (() => void) | undefined;
+  readonly onCancelAddNewSubject?: (() => void) | undefined;
+  readonly canSaveCharacterPack?: boolean | undefined;
+  readonly canSaveScenePack?: boolean | undefined;
+  readonly canSaveStyleBible?: boolean | undefined;
+  readonly onRequestSaveCharacterPack?: (() => void) | undefined;
+  readonly onRequestSaveScenePack?: (() => void) | undefined;
+  readonly onRequestSaveStyleBible?: (() => void) | undefined;
   readonly onRemoveElement: (id: string, subjectId?: string) => void;
   readonly activeRecipes: readonly Recipe[];
   readonly onRemoveRecipe: (id: string) => void;
@@ -97,6 +118,15 @@ export function CompilerPanel({
   selectedElementIds,
   selectionState,
   onSelectActiveSubject,
+  pendingNewSubject = false,
+  onStartAddNewSubject,
+  onCancelAddNewSubject,
+  canSaveCharacterPack = false,
+  canSaveScenePack = false,
+  canSaveStyleBible = false,
+  onRequestSaveCharacterPack,
+  onRequestSaveScenePack,
+  onRequestSaveStyleBible,
   onRemoveElement,
   activeRecipes,
   onRemoveRecipe,
@@ -468,9 +498,33 @@ export function CompilerPanel({
         )}
 
         <div className="flex flex-col gap-1">
-          <span className="text-[11px] font-medium text-[var(--zsx-text-secondary)]">
-            {t("selectedAssetsLabel")} ({selectedElementIds.length})
-          </span>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium text-[var(--zsx-text-secondary)]">
+              {t("selectedAssetsLabel")} ({selectedElementIds.length})
+            </span>
+            {selectionState &&
+              selectionState.subjects.length > 0 &&
+              onStartAddNewSubject && (
+                <Button
+                  type="button"
+                  variant={pendingNewSubject ? "secondary" : "ghost"}
+                  size="xs"
+                  data-testid="add-new-subject-btn"
+                  aria-pressed={pendingNewSubject}
+                  onClick={() =>
+                    pendingNewSubject ? onCancelAddNewSubject?.() : onStartAddNewSubject()
+                  }
+                  className={`h-6 gap-1 px-1.5 text-[11px] ${
+                    pendingNewSubject ? "border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)]" : ""
+                  }`}
+                >
+                  <UserPlus className="h-3 w-3" aria-hidden="true" />
+                  <span>
+                    {pendingNewSubject ? t("pendingNewSubjectCancel") : t("addNewSubjectBtn")}
+                  </span>
+                </Button>
+              )}
+          </div>
           {selectedElementIds.length === 0 && activeRecipes.length === 0 ? (
             <p className="rounded-md border border-dashed border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-2.5 text-xs text-[var(--zsx-text-muted)]">
               {t("noSelectionHint")}
@@ -576,6 +630,72 @@ export function CompilerPanel({
           ) : (
             <div className="flex flex-wrap gap-1">
               {selectedElementIds.map((id) => renderElementChip(id))}
+            </div>
+          )}
+
+          {(onRequestSaveCharacterPack || onRequestSaveScenePack || onRequestSaveStyleBible) && (
+            <div
+              data-testid="compiler-save-pack-bar"
+              className="mt-1 flex flex-col gap-1.5 rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-2"
+            >
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--zsx-text-muted)]">
+                {t("compilerSavePackTitle")}
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {onRequestSaveCharacterPack && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    data-testid="save-character-pack-btn"
+                    disabled={!canSaveCharacterPack}
+                    title={
+                      canSaveCharacterPack
+                        ? t("saveCharacterPackBtn")
+                        : t("saveCharacterDisabledHint")
+                    }
+                    onClick={onRequestSaveCharacterPack}
+                    className="gap-1 text-[11px]"
+                  >
+                    <UserPlus className="h-3 w-3" aria-hidden="true" />
+                    <span>{t("saveCharacterPackBtn")}</span>
+                  </Button>
+                )}
+                {onRequestSaveScenePack && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    data-testid="save-scene-pack-btn"
+                    disabled={!canSaveScenePack}
+                    title={
+                      canSaveScenePack ? t("saveScenePackBtn") : t("saveSceneDisabledHint")
+                    }
+                    onClick={onRequestSaveScenePack}
+                    className="gap-1 text-[11px]"
+                  >
+                    <MapPin className="h-3 w-3" aria-hidden="true" />
+                    <span>{t("saveScenePackBtn")}</span>
+                  </Button>
+                )}
+                {onRequestSaveStyleBible && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    data-testid="save-style-bible-btn"
+                    disabled={!canSaveStyleBible}
+                    title={
+                      canSaveStyleBible ? t("saveStyleBibleBtn") : t("saveStyleDisabledHint")
+                    }
+                    onClick={onRequestSaveStyleBible}
+                    className="gap-1 text-[11px]"
+                  >
+                    <Palette className="h-3 w-3" aria-hidden="true" />
+                    <span>{t("saveStyleBibleBtn")}</span>
+                  </Button>
+                )}
+              </div>
             </div>
           )}
         </div>

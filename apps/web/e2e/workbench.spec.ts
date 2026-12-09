@@ -440,19 +440,19 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
 
     // Wait for full >= 4,337 active elements (4,351 total minus 14 deprecated SND.SYNTAX.*) / >= 114-recipe local lexicon
     await expect(page.getByText(/本地全量词库/)).toBeVisible();
-    const rcpTabText = (await page.getByTestId("dim-tab-RCP").textContent()) ?? "";
+    const rcpTabText = (await page.getByTestId("l0-tab-RCP").textContent()) ?? "";
     const rcpCount = Number(rcpTabText.replace(/\D+/g, ""));
     expect(rcpCount).toBeGreaterThanOrEqual(114);
-    const allTabText = (await page.getByTestId("dim-tab-ALL").textContent()) ?? "";
-    const allCount = Number(allTabText.replace(/\D+/g, ""));
-    expect(allCount).toBeGreaterThanOrEqual(4337);
+    const d1TabText = (await page.getByTestId("l0-tab-D1").textContent()) ?? "";
+    const d1Count = Number(d1TabText.replace(/\D+/g, ""));
+    expect(d1Count).toBeGreaterThan(100);
 
     // D4 section starts collapsed by default with 1-line summary
     await expect(page.getByTestId("d4-collapsible-trigger")).toContainText("16:9");
     await expect(page.locator("#zsx-d4-mode")).toHaveCount(0);
 
     // 1. Recipe Browser (all recipes) + theme group filtering
-    await page.getByTestId("dim-tab-RCP").click();
+    await page.getByTestId("l0-tab-RCP").click();
     const recipeGrid = page.getByTestId("recipe-browser-grid");
     await expect(recipeGrid).toBeVisible();
     await expect(recipeGrid).toContainText(`共 ${rcpCount} 条配方`);
@@ -460,7 +460,7 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     await expect(recipeGrid).toContainText("共 8 条配方");
 
     // 2. Unified D1 -> Characters -> Humans -> L3 grandchild pills (wrapped + expandable beyond 12)
-    await page.getByTestId("dim-tab-D1").click();
+    await page.getByTestId("l0-tab-D1").click();
     await page.getByTestId("taxonomy-l1-D1.ROLE").click();
     await page.getByTestId("taxonomy-l2-人类").click();
     const l3Bar = page.getByTestId("taxonomy-l3-bar");
@@ -473,18 +473,18 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     await expect(l3Bar).toContainText("收起");
     await page.getByTestId("taxonomy-l3-年龄段").click();
 
-    // 3. Active filter bar & faceted Popovers (Support + Tier)
+    // 3. Active filter bar & consolidated Filter Popover (Support + Tier)
     const activeBar = page.getByTestId("active-filter-bar");
     await expect(activeBar).toBeVisible();
     await expect(page.getByTestId("active-chip-directory")).toBeVisible();
 
-    await page.getByTestId("facet-tier-btn").click();
+    await page.getByTestId("facet-filter-btn").click();
     await page.getByTestId("facet-tier-option-core").click();
     await expect(page.getByTestId("active-chip-tier")).toBeVisible();
 
-    await page.getByTestId("facet-support-btn").click();
     await page.getByTestId("facet-support-option-prompt").click();
     await expect(page.getByTestId("active-chip-support")).toBeVisible();
+    await page.keyboard.press("Escape");
 
     // 4. Compact List / Grid density toggle
     await page.getByTestId("view-density-list").click();
@@ -496,7 +496,7 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     await page.getByTestId("view-tab-settings").click();
     await page.getByTestId("language-toggle-btn").click();
     await page.getByTestId("view-tab-library").click();
-    await expect(page.getByTestId("dim-tab-RCP")).toContainText("Recipes");
+    await expect(page.getByTestId("l0-tab-RCP")).toContainText("Recipes");
     await expect(page.getByTestId("taxonomy-l1-D1.ROLE")).toContainText("Characters");
     await expect(page.getByTestId("taxonomy-l2-人类")).toContainText("Humans");
     await expect(page.getByTestId("taxonomy-l3-年龄段")).toContainText("Age Groups");
@@ -511,7 +511,7 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     await page.getByTestId("view-tab-settings").click();
     await page.getByTestId("language-toggle-btn").click();
     await page.getByTestId("view-tab-library").click();
-    await expect(page.getByText(`共 ${allCount} 条要素`)).toBeVisible();
+    await expect(page.getByText(`共 ${d1Count} 条要素`)).toBeVisible();
 
     expect(pageErrors).toEqual([]);
   });
@@ -563,7 +563,7 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     await searchInput.fill("D3.SHOT.STD");
     const closeUpBtn = page.locator('[data-element-id="D3.SHOT.STD.close_up"] button[aria-pressed]');
     const mediumBtn = page.locator('[data-element-id="D3.SHOT.STD.medium"] button[aria-pressed]');
-    await expect(closeUpBtn).toContainText("选择");
+    await expect(closeUpBtn).toContainText("添加");
     await closeUpBtn.click();
     await expect(closeUpBtn).toHaveAttribute("aria-pressed", "true");
     await expect(mediumBtn).toContainText("替换");
@@ -600,12 +600,14 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     await expect(pushInCardMj.locator('[data-modality-notice="true"]')).toContainText("仅视频生效");
     await expect(pushInCardMj.locator("button[aria-pressed]")).not.toHaveAttribute("aria-disabled", "true");
 
+    await page.getByTestId("facet-filter-btn").click();
     const imageApplicableBtn = page.getByTestId("filter-image-applicable-btn");
     await imageApplicableBtn.click();
     await expect(imageApplicableBtn).toHaveAttribute("aria-pressed", "true");
     await expect(pushInCardMj).toHaveCount(0);
     await imageApplicableBtn.click();
     await expect(imageApplicableBtn).toHaveAttribute("aria-pressed", "false");
+    await page.keyboard.press("Escape");
     await expect(pushInCardMj).toBeVisible();
 
     await searchInput.fill("SND.SYNTAX");
@@ -716,6 +718,225 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     await page.getByTestId("export-shot-jump-studio-shot-2").click();
     await expect(page.getByTestId("studio-view")).toBeVisible();
     await expect(page.getByTestId("studio-inspector")).toContainText("镜 2");
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("Stage 1: Top-Layer Radix Select in NativeDialog (mouse + Esc + reload), local PNG upload with zero third-party requests, and in-place edit", async ({
+    page,
+  }) => {
+    const pageErrors = attachErrorCollector(page);
+    const externalRequests: string[] = [];
+    page.on("request", (req) => {
+      const url = req.url();
+      if (url.startsWith("http://") || url.startsWith("https://")) {
+        const parsed = new URL(url);
+        if (parsed.hostname !== "localhost" && parsed.hostname !== "127.0.0.1") {
+          externalRequests.push(url);
+        }
+      }
+    });
+
+    await page.goto("/");
+    await expect(page.getByText(/本地全量词库|公开基础词库/)).toBeVisible();
+    // Default landing tab is D1 ("人物与动作")
+    await expect(page.getByTestId("l0-tab-D1")).toHaveAttribute("aria-selected", "true");
+
+    // Select Orange Cat and open Save Character Pack modal
+    await page.locator("#zsx-element-search").fill("D1.ROLE.ANIMAL.cat_orange");
+    await page.locator('[data-element-id="D1.ROLE.ANIMAL.cat_orange"] button[aria-pressed]').click();
+    await page.getByTestId("save-character-pack-btn").click();
+    const dialog = page.locator("dialog[open]");
+    await expect(dialog).toBeVisible();
+
+    await page.getByTestId("pack-name-input").fill("本地定妆橘猫");
+
+    // Open Radix Select inside NativeDialog -> verify option mounts inside dialog:modal -> real mouse click (no force!)
+    const ageTrigger = page.getByTestId("pack-age-stage-select");
+    await ageTrigger.click();
+    const teenOption = dialog.getByTestId("pack-age-stage-option-teen");
+    await expect(teenOption).toBeVisible();
+    await teenOption.click();
+    await expect(ageTrigger).toContainText("青少年");
+
+    // Open Select again and press Escape -> only closes dropdown, keeps modal dialog open & returns focus
+    await ageTrigger.click();
+    await expect(dialog.getByTestId("pack-age-stage-content")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByTestId("pack-age-stage-content")).toHaveCount(0);
+
+    // Upload a valid generated 1x1 PNG locally via file input
+    const pngBase64 =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    await page.getByTestId("pack-ref-file-input").setInputFiles({
+      name: "cat-ref.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(pngBase64, "base64"),
+    });
+    await expect(page.getByTestId("pack-ref-preview-img")).toBeVisible();
+
+    // Save and confirm durable persistence across full page reload
+    await page.getByTestId("pack-confirm-btn").click();
+    await expect(dialog).toBeHidden();
+    expect(externalRequests).toEqual([]);
+
+    await page.reload();
+    await expect(page.getByText(/本地全量词库|公开基础词库/)).toBeVisible();
+    await page.getByTestId("l0-tab-PROJECT").click();
+    const assetsView = page.getByTestId("project-assets-view");
+    await expect(assetsView).toContainText("本地定妆橘猫");
+    await expect(assetsView).toContainText("青少年");
+    const savedCardImg = assetsView.locator('img[alt="本地定妆橘猫"]');
+    await expect(savedCardImg).toBeVisible();
+    expect(await savedCardImg.getAttribute("src")).toContain("data:image/png;base64,");
+
+    // Verify first send-to-studio on persisted default-id project does NOT wipe characters or switch ID
+    await page.getByTestId("l0-tab-D1").click();
+    await page.locator("#zsx-element-search").fill("D1.ROLE.ANIMAL.cat_orange");
+    await page.locator('[data-element-id="D1.ROLE.ANIMAL.cat_orange"] button[aria-pressed]').click();
+    await page.getByTestId("send-to-studio-btn").click();
+    await expect(page.getByTestId("studio-view")).toBeVisible();
+    await page.getByTestId("view-tab-library").click();
+    await page.getByTestId("l0-tab-PROJECT").click();
+    await expect(page.getByTestId("project-assets-view")).toContainText("本地定妆橘猫");
+
+    expect(externalRequests).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("Stage 1: Restores imported non-default project across reload and blocks deleting legacy edge-referenced character pack", async ({
+    page,
+  }) => {
+    const pageErrors = attachErrorCollector(page);
+    await page.goto("/export");
+    await expect(page.getByTestId("export-view")).toBeVisible();
+
+    const importedProject = {
+      id: "proj-e2e-nondefault-legacy",
+      name: { zh: "非默认旧绑定工程", en: "Non-default Legacy Bound Project" },
+      version: "0.1.0",
+      characters: [
+        {
+          id: "char-legacy-linked",
+          name: { zh: "旧连线绑定角色", en: "Legacy Linked Character" },
+          elements: ["D1.ROLE.ANIMAL.cat_orange"],
+          refs: [],
+          vrmParams: { ageStage: "adult", heightMeters: 1.72 },
+        },
+        {
+          id: "char-unreferenced-temp",
+          name: { zh: "未引用临时角色", en: "Unreferenced Temp Character" },
+          elements: ["D1.ROLE.ANIMAL.cat_orange"],
+          refs: [],
+          vrmParams: { ageStage: "child", heightMeters: 1.25 },
+        },
+      ],
+      scenes: [],
+      shots: [
+        {
+          id: "shot-legacy-1",
+          name: { zh: "旧绑定镜 1", en: "Legacy Shot 1" },
+          elements: ["D1.ROLE.ANIMAL.cat_orange"],
+          durationSec: 5,
+          targetModel: "kling",
+          specs: {
+            input_mode: "t2v",
+            aspect_ratio: "16:9",
+            duration_and_fps: { duration_sec: 5 },
+          },
+          keyframes: [],
+        },
+      ],
+      timeline: {
+        fps: 24,
+        aspectRatio: "16:9",
+        tracks: [{ index: 0, kind: "video", label: "Video Track" }],
+        clips: [{ shotId: "shot-legacy-1", startSec: 0, durationSec: 5, trackIndex: 0 }],
+      },
+      canvasBindings: {
+        assets: [
+          {
+            id: "char-legacy-linked",
+            kind: "asset",
+            label: "旧连线绑定角色",
+            elementIds: ["D1.ROLE.ANIMAL.cat_orange"],
+          },
+        ],
+        edges: [
+          {
+            id: "edge:char-legacy-linked->shot-legacy-1:subject",
+            source: "char-legacy-linked",
+            target: "shot-legacy-1",
+            portType: "subject",
+          },
+        ],
+      },
+    };
+
+    await page.getByTestId("export-import-archive-input").setInputFiles({
+      name: "legacy.zsx.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(importedProject), "utf8"),
+    });
+    await expect(page.getByTestId("export-view")).toContainText("非默认旧绑定工程");
+
+    // Full reload must restore non-default project (NOT fallback to demo project)
+    await page.reload();
+    await expect(page.getByTestId("export-view")).toContainText("非默认旧绑定工程");
+
+    // Navigate to S1 Project Assets -> deleting legacy-edge-referenced character must be blocked
+    await page.getByTestId("view-tab-library").click();
+    await page.getByTestId("l0-tab-PROJECT").click();
+    await expect(page.getByTestId("project-char-card-char-legacy-linked")).toBeVisible();
+    await expect(page.getByTestId("project-char-inuse-char-legacy-linked")).toBeVisible();
+
+    await page.getByTestId("delete-char-char-legacy-linked").click();
+    await expect(page.getByTestId("asset-delete-usage-list")).toContainText("旧绑定镜 1");
+    await expect(page.getByTestId("asset-delete-confirm-btn")).toHaveCount(0);
+    await page.getByTestId("asset-delete-cancel-btn").click();
+    await expect(page.getByTestId("project-char-card-char-legacy-linked")).toBeVisible();
+
+    // Deleting unreferenced character succeeds and persists across reload
+    await page.getByTestId("delete-char-char-unreferenced-temp").click();
+    await page.getByTestId("asset-delete-confirm-btn").click();
+    await expect(page.getByTestId("project-char-card-char-unreferenced-temp")).toHaveCount(0);
+
+    await page.reload();
+    await page.getByTestId("l0-tab-PROJECT").click();
+    await expect(page.getByTestId("project-char-card-char-legacy-linked")).toBeVisible();
+    await expect(page.getByTestId("project-char-card-char-unreferenced-temp")).toHaveCount(0);
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("Stage 1: Always-visible L0 tabs & narrow subcategory strip across 390/900/1100/1440px and cross-search scope restore", async ({
+    page,
+  }) => {
+    const pageErrors = attachErrorCollector(page);
+    await page.goto("/");
+    await expect(page.getByText(/本地全量词库|公开基础词库/)).toBeVisible();
+
+    for (const width of [390, 900, 1100, 1440]) {
+      await page.setViewportSize({ width, height: 840 });
+      await expect(page.getByTestId("l0-tab-D1")).toBeVisible();
+      await expect(page.getByTestId("l0-tab-D2")).toBeVisible();
+      await expect(page.getByTestId("l0-tab-RCP")).toBeVisible();
+      await expect(page.getByTestId("l0-tab-PROJECT")).toBeVisible();
+      await page.getByTestId("l0-tab-D2").click();
+      await expect(page.getByTestId("l0-tab-D2")).toHaveAttribute("aria-selected", "true");
+      if (width < 1280) {
+        await expect(page.getByTestId("narrow-subcategory-strip")).toBeVisible();
+      }
+    }
+
+    // Search a D3 element while on D2 tab -> hits across dimensions -> clearing restores D2 tab
+    const searchInput = page.locator("#zsx-element-search");
+    await searchInput.fill("D3.MOVE.DOLLY.push_in");
+    await expect(page.getByTestId("cross-search-banner")).toBeVisible();
+    await expect(page.locator('[data-element-id="D3.MOVE.DOLLY.push_in"]')).toBeVisible();
+    await page.getByTestId("search-restore-scope-btn").click();
+    await expect(page.getByTestId("l0-tab-D2")).toHaveAttribute("aria-selected", "true");
 
     expect(pageErrors).toEqual([]);
   });

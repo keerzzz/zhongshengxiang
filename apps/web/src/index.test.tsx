@@ -167,6 +167,9 @@ describe("@zsx/web v0.1 workbench", () => {
       />,
     );
 
+    // Switch to D3 tab where D3.MOVE.ORBIT.360 and D3.LIGHT.* reside
+    fireEvent.click(screen.getByTestId("l0-tab-D3"));
+
     // RCP.001 forbids "orbit", so D3.MOVE.ORBIT.360 card's toggle button must have aria-disabled="true"
     const orbitCard = document.querySelector('[data-element-id="D3.MOVE.ORBIT.360"]');
     expect(orbitCard).toBeTruthy();
@@ -881,7 +884,7 @@ describe("@zsx/web Stage 3 Plan A + Plan B taxonomy, exclude-own-facet & recipe 
     fireEvent.click(screen.getByTestId("d4-collapsible-trigger"));
 
     // Select D1 -> D1.ROLE -> 动物 -> 猫 (L3 pill)
-    fireEvent.click(screen.getByTestId("dim-tab-D1"));
+    fireEvent.click(screen.getByTestId("l0-tab-D1"));
     fireEvent.click(screen.getByTestId("taxonomy-l1-D1.ROLE"));
     fireEvent.click(screen.getByTestId("taxonomy-l2-动物"));
     expect(screen.getByTestId("taxonomy-l3-bar")).toBeTruthy();
@@ -892,14 +895,14 @@ describe("@zsx/web Stage 3 Plan A + Plan B taxonomy, exclude-own-facet & recipe 
     expect(screen.getByTestId("active-filter-bar")).toBeTruthy();
     expect(screen.getByTestId("active-chip-directory")).toBeTruthy();
 
-    // Facet popovers: Support = native, Tier = core
-    fireEvent.click(screen.getByTestId("facet-support-btn"));
+    // Consolidated Filter Popover: Support = native, Tier = core
+    fireEvent.click(screen.getByTestId("facet-filter-btn"));
     fireEvent.click(screen.getByTestId("facet-support-option-native"));
     expect(screen.getByTestId("active-chip-support")).toBeTruthy();
 
-    fireEvent.click(screen.getByTestId("facet-tier-btn"));
     fireEvent.click(screen.getByTestId("facet-tier-option-core"));
     expect(screen.getByTestId("active-chip-tier")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("facet-filter-btn"));
 
     // Compact list density toggle preserves data-element-id & aria-pressed
     fireEvent.click(screen.getByTestId("view-density-list"));
@@ -908,12 +911,12 @@ describe("@zsx/web Stage 3 Plan A + Plan B taxonomy, exclude-own-facet & recipe 
     fireEvent.click(screen.getByTestId("view-density-grid"));
     expect(screen.queryByTestId("element-list-view")).toBeNull();
 
-    // Clear all filters restores unfiltered ALL view
+    // Clear all filters restores unfiltered active tab view
     fireEvent.click(screen.getByTestId("clear-all-filters-btn"));
     expect(screen.queryByTestId("active-filter-bar")).toBeNull();
 
     // Switch to RCP scope -> RecipeGrid mounts and toggling RCP.009 auto-opens D4 locked mode
-    fireEvent.click(screen.getByTestId("dim-tab-RCP"));
+    fireEvent.click(screen.getByTestId("l0-tab-RCP"));
     const recipeGrid = screen.getByTestId("recipe-browser-grid");
     expect(recipeGrid.querySelector('[data-recipe-id="RCP.009"]')).toBeTruthy();
     const rcpToggle = recipeGrid.querySelector(
@@ -944,7 +947,7 @@ describe("@zsx/web Stage 3 Plan A + Plan B taxonomy, exclude-own-facet & recipe 
 
     render(<Workbench skipAutoFetch initialBundle={customBundle} />);
 
-    fireEvent.click(screen.getByTestId("dim-tab-D1"));
+    fireEvent.click(screen.getByTestId("l0-tab-D1"));
     fireEvent.click(screen.getByTestId("taxonomy-l1-D1.ROLE"));
     fireEvent.click(screen.getByTestId("taxonomy-l2-人类"));
 
@@ -1126,11 +1129,14 @@ describe("@zsx/web Stage 3 cardinality, /settings, interactive AssetDetailDialog
     expect(document.querySelectorAll("[data-element-id]")).toHaveLength(0);
     fireEvent.change(searchInput, { target: { value: "" } });
 
-    // Subject anchor D1.ROLE shows "选择"; exclusive D3.SHOT.STD shows "选择" -> "替换"
+    // Simplified single-button primary label is "添加"; exclusive D3.SHOT.STD transitions "添加" -> "替换"
     const catToggle = document.querySelector(
       '[data-element-id="D1.ROLE.ANIMAL.cat_orange"] button[aria-pressed]',
     ) as HTMLButtonElement;
-    expect(catToggle.textContent).toContain("选择");
+    expect(catToggle.textContent).toContain("添加");
+
+    // Switch to D3 tab to test exclusive D3.SHOT.STD and Midjourney video-only modality notice
+    fireEvent.click(screen.getByTestId("l0-tab-D3"));
 
     const closeUpBtn = document.querySelector(
       '[data-element-id="D3.SHOT.STD.close_up"] button[aria-pressed]',
@@ -1138,8 +1144,8 @@ describe("@zsx/web Stage 3 cardinality, /settings, interactive AssetDetailDialog
     const mediumBtn = document.querySelector(
       '[data-element-id="D3.SHOT.STD.medium"] button[aria-pressed]',
     ) as HTMLButtonElement;
-    expect(closeUpBtn.textContent).toContain("选择");
-    expect(mediumBtn.textContent).toContain("选择");
+    expect(closeUpBtn.textContent).toContain("添加");
+    expect(mediumBtn.textContent).toContain("添加");
 
     fireEvent.click(closeUpBtn);
     expect(closeUpBtn.textContent).toContain("已选");
@@ -1171,13 +1177,14 @@ describe("@zsx/web Stage 3 cardinality, /settings, interactive AssetDetailDialog
     fireEvent.click(pushInToggle);
     expect(pushInToggle.getAttribute("aria-pressed")).toBe("true");
 
-    // Toggle filter-image-applicable-btn ON -> hides D3.MOVE.DOLLY.push_in; toggle OFF -> restores it
+    // Open Filter Popover and toggle filter-image-applicable-btn ON -> hides D3.MOVE.DOLLY.push_in
+    fireEvent.click(screen.getByTestId("facet-filter-btn"));
     const imageFilterBtn = screen.getByTestId("filter-image-applicable-btn");
     fireEvent.click(imageFilterBtn);
     expect(imageFilterBtn.getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByTestId("active-chip-image-applicable")).toBeTruthy();
     expect(document.querySelector('[data-element-id="D3.MOVE.DOLLY.push_in"]')).toBeNull();
-    expect(document.querySelector('[data-element-id="D1.ROLE.ANIMAL.cat_orange"]')).toBeTruthy();
+    expect(document.querySelector('[data-element-id="D3.SHOT.STD.close_up"]')).toBeTruthy();
 
     fireEvent.click(imageFilterBtn);
     expect(imageFilterBtn.getAttribute("aria-pressed")).toBe("false");
@@ -1278,15 +1285,15 @@ describe("@zsx/web Stage 3 cardinality, /settings, interactive AssetDetailDialog
     expect(screen.queryByTestId("detail-next-btn")).toBeNull();
     expect(screen.queryByTestId("detail-prev-btn")).toBeNull();
 
-    // Close dialog, activate RCP.001 (FORBIDs "orbit"), inspect D3.MOVE.ORBIT.360 -> footer "+ 选用" is disabled
+    // Close dialog, activate RCP.001 (FORBIDs "orbit"), inspect D3.MOVE.ORBIT.360 -> footer CTA is disabled
     fireEvent.click(screen.getByTestId("detail-close-footer-btn"));
-    fireEvent.click(screen.getByTestId("dim-tab-RCP"));
+    fireEvent.click(screen.getByTestId("l0-tab-RCP"));
     const rcpToggle = document.querySelector(
       '[data-recipe-id="RCP.001"] button[aria-pressed]',
     ) as HTMLButtonElement;
     fireEvent.click(rcpToggle);
 
-    fireEvent.click(screen.getByTestId("dim-tab-ALL"));
+    fireEvent.click(screen.getByTestId("l0-tab-D3"));
     const orbitCard = document.querySelector('[data-element-id="D3.MOVE.ORBIT.360"]');
     expect(orbitCard).toBeTruthy();
     fireEvent.click(
@@ -1549,7 +1556,7 @@ describe("@zsx/web Stage 3 cardinality, /settings, interactive AssetDetailDialog
     );
 
     // Switch to RCP tab and select RCP.027
-    fireEvent.click(screen.getByTestId("dim-tab-RCP"));
+    fireEvent.click(screen.getByTestId("l0-tab-RCP"));
     const rcpCard = document.querySelector('[data-recipe-id="RCP.027"]') as HTMLElement;
     expect(rcpCard).toBeTruthy();
     fireEvent.click(rcpCard.querySelector("button[aria-pressed]") as HTMLButtonElement);
@@ -1680,84 +1687,68 @@ describe("@zsx/web Stage 3 cardinality, /settings, interactive AssetDetailDialog
 
     render(<Workbench skipAutoFetch initialBundle={customBundle} />);
 
-    // Verify category path, core highlight, anchor/hybrid/attachment badges, and dual select/insert buttons
+    // Simplified 3-layer cards hide engineering badges by default and expose single-button merge + explicit new character
     const manCard = document.querySelector(
       '[data-element-id="D1.ROLE.HUMAN.GENDER.man"]',
     ) as HTMLElement;
     expect(manCard.querySelector('[data-category-label="true"]')?.textContent).toBeTruthy();
-    expect(manCard.querySelector('[data-role-badge="hybrid"]')?.textContent).toBe("可主可附");
-    expect(manCard.querySelector('[data-tier-badge="core"]')?.textContent).toBe("★ 核心");
+    expect(manCard.querySelector('[data-role-badge]')).toBeNull();
+    expect(manCard.querySelector('[data-tier-badge]')).toBeNull();
+    expect(manCard.querySelector('[data-attach-hint]')).toBeNull();
 
-    const youthCard = document.querySelector(
-      '[data-element-id="D1.ROLE.HUMAN.AGE.young_adult"]',
-    ) as HTMLElement;
-    expect(youthCard.querySelector('[data-role-badge="anchor"]')?.textContent).toBe("主干");
-
-    const hanfuCard = document.querySelector(
-      '[data-element-id="D1.LOOK.ETHNIC_CN.hanfu"]',
-    ) as HTMLElement;
-    expect(hanfuCard.querySelector('[data-role-badge="attachment"]')?.textContent).toBe("附件");
-
-    // Before any subject exists: "插入" on D1.ROLE is disabled, primary is "选择"
-    const adultInsertBefore = screen.getByTestId(
-      "insert-into-subject-D1.ROLE.HUMAN.AGE.adult_30s",
-    ) as HTMLButtonElement;
-    expect(adultInsertBefore.disabled).toBe(true);
-    expect(adultInsertBefore.textContent).toContain("插入");
+    // Before any subject exists: no "另建新角色" overflow button; primary button is "添加"
+    expect(screen.queryByTestId("new-subject-action-D1.ROLE.HUMAN.AGE.adult_30s")).toBeNull();
 
     const manSelectBtn = document.querySelector(
       '[data-element-id="D1.ROLE.HUMAN.GENDER.man"] button[aria-pressed]',
     ) as HTMLButtonElement;
-    expect(manSelectBtn.textContent).toContain("选择");
+    expect(manSelectBtn.textContent).toContain("添加");
 
-    // 1. Select 男性 as Subject #1
+    // 1. Select 男性 as Subject #1 (single subject does not clutter grid with active-subject-bar)
     fireEvent.click(manSelectBtn);
-    expect(screen.getByTestId("active-subject-bar")).toBeTruthy();
+    expect(screen.queryByTestId("active-subject-bar")).toBeNull();
     expect(screen.getByTestId("selected-assets-tree")).toBeTruthy();
     expect(screen.getByTestId("subject-group-subject-1")).toBeTruthy();
 
-    // 2. Now "插入" on 青年 then 壮年 replaces active Subject #1 age trait and fuses cleanly
-    const youthInsertBtn = screen.getByTestId(
-      "insert-into-subject-D1.ROLE.HUMAN.AGE.young_adult",
-    ) as HTMLButtonElement;
-    expect(youthInsertBtn.disabled).toBe(false);
-    fireEvent.click(youthInsertBtn);
+    // 2. Clicking 青年 then 壮年 single-button merges into Subject #1 and replaces exclusive age trait cleanly
+    fireEvent.click(
+      document.querySelector(
+        '[data-element-id="D1.ROLE.HUMAN.AGE.young_adult"] button[aria-pressed]',
+      ) as HTMLButtonElement,
+    );
     let prompt = screen.getByTestId("compiled-prompt").textContent ?? "";
     expect(prompt).toContain("一位二十出头的男人");
 
-    const adultInsertBtn = screen.getByTestId(
-      "insert-into-subject-D1.ROLE.HUMAN.AGE.adult_30s",
+    const adultBtn = document.querySelector(
+      '[data-element-id="D1.ROLE.HUMAN.AGE.adult_30s"] button[aria-pressed]',
     ) as HTMLButtonElement;
-    fireEvent.click(adultInsertBtn);
+    expect(adultBtn.textContent).toContain("替换");
+    fireEvent.click(adultBtn);
     prompt = screen.getByTestId("compiled-prompt").textContent ?? "";
     expect(prompt).toContain("一位三十多岁的男人");
     expect(prompt).not.toContain("二十出头");
 
-    // 3. Click "选择" on 女性 -> creates Subject #2 (does NOT overwrite Subject #1!), then insert 汉服 onto Subject #2
-    const womanSelectBtn = document.querySelector(
-      '[data-element-id="D1.ROLE.HUMAN.GENDER.woman"] button[aria-pressed]',
-    ) as HTMLButtonElement;
-    expect(womanSelectBtn.textContent).toContain("选择");
-    fireEvent.click(womanSelectBtn);
+    // 3. Click "添加新角色（同框）" in compiler -> select 女性 as Subject #2, then add 汉服 onto Subject #2
+    fireEvent.click(screen.getByTestId("add-new-subject-btn"));
+    expect(screen.getByTestId("pending-new-subject-banner")).toBeTruthy();
+    fireEvent.click(
+      document.querySelector(
+        '[data-element-id="D1.ROLE.HUMAN.GENDER.woman"] button[aria-pressed]',
+      ) as HTMLButtonElement,
+    );
     expect(screen.getByTestId("subject-group-subject-2")).toBeTruthy();
+    // With >= 2 subjects, active-subject-bar appears for quick switching
+    expect(screen.getByTestId("active-subject-bar")).toBeTruthy();
 
     const hanfuBtn = document.querySelector(
       '[data-element-id="D1.LOOK.ETHNIC_CN.hanfu"] button[aria-pressed]',
     ) as HTMLButtonElement;
-    expect(hanfuBtn.textContent).toContain("插入");
+    expect(hanfuBtn.textContent).toContain("添加");
     fireEvent.click(hanfuBtn);
 
-    // 4. Click "选择" on 幼儿/学步儿 and 橘猫 -> creates Subject #3 and Subject #4 (4 independent characters)
-    fireEvent.click(
-      document.querySelector(
-        '[data-element-id="D1.ROLE.HUMAN.AGE.toddler_1_3"] button[aria-pressed]',
-      ) as HTMLButtonElement,
-    );
-    fireEvent.click(
-      document.querySelector(
-        '[data-element-id="D1.ROLE.ANIMAL.cat_orange"] button[aria-pressed]',
-      ) as HTMLButtonElement,
-    );
+    // 4. Use overflow "另建新角色" on 幼儿/学步儿 and 橘猫 -> creates Subject #3 and Subject #4 (4 independent characters)
+    fireEvent.click(screen.getByTestId("new-subject-action-D1.ROLE.HUMAN.AGE.toddler_1_3"));
+    fireEvent.click(screen.getByTestId("new-subject-action-D1.ROLE.ANIMAL.cat_orange"));
     expect(screen.getByTestId("subject-group-subject-3")).toBeTruthy();
     expect(screen.getByTestId("subject-group-subject-4")).toBeTruthy();
 
@@ -2098,12 +2089,14 @@ describe("@zsx/web Stage 3 cardinality, /settings, interactive AssetDetailDialog
 
     render(<Workbench skipAutoFetch initialBundle={p02Bundle} />);
 
-    // D3.MAT is classified as attachment ("附件" + "插入")
+    // D3.MAT is classified as attachment under D3 tab with unified "添加" label
+    fireEvent.click(screen.getByTestId("l0-tab-D3"));
     const chromeCard = document.querySelector('[data-element-id="D3.MAT.METAL.chrome"]') as HTMLElement;
-    expect(chromeCard.querySelector('[data-role-badge="attachment"]')?.textContent).toBe("附件");
-    expect((chromeCard.querySelector("button[aria-pressed]") as HTMLButtonElement).textContent).toContain("插入");
+    expect(chromeCard).toBeTruthy();
+    expect((chromeCard.querySelector("button[aria-pressed]") as HTMLButtonElement).textContent).toContain("添加");
 
     // SND.MIX.no_bgm + SND.AMB go into global-audio-group and never light up D3 camera skeleton pill
+    fireEvent.click(screen.getByTestId("l0-tab-SND"));
     fireEvent.click(
       document.querySelector('[data-element-id="SND.MIX.no_bgm"] button[aria-pressed]') as HTMLButtonElement,
     );
@@ -2118,6 +2111,7 @@ describe("@zsx/web Stage 3 cardinality, /settings, interactive AssetDetailDialog
     expect(camSkeleton.getAttribute("data-skeleton-ready")).toBe("false");
 
     // D2.SCENE mutex: selecting 古镇 switches 赛博都市 button to "替换"
+    fireEvent.click(screen.getByTestId("l0-tab-D2"));
     fireEvent.click(
       document.querySelector('[data-element-id="D2.SCENE.CN.old_town"] button[aria-pressed]') as HTMLButtonElement,
     );
@@ -2130,12 +2124,11 @@ describe("@zsx/web Stage 3 cardinality, /settings, interactive AssetDetailDialog
     expect(screen.getByTestId("compiled-prompt").textContent).not.toContain("江南水乡古镇");
 
     // Ensemble D1.ACT.INTERACT with 2 subjects goes into global-interaction-group and compiles after subjects
+    fireEvent.click(screen.getByTestId("l0-tab-D1"));
     fireEvent.click(
       document.querySelector('[data-element-id="D1.ROLE.HUMAN.GENDER.man"] button[aria-pressed]') as HTMLButtonElement,
     );
-    fireEvent.click(
-      document.querySelector('[data-element-id="D1.ROLE.HUMAN.GENDER.woman"] button[aria-pressed]') as HTMLButtonElement,
-    );
+    fireEvent.click(screen.getByTestId("new-subject-action-D1.ROLE.HUMAN.GENDER.woman"));
     fireEvent.click(
       document.querySelector('[data-element-id="D1.ACT.INTERACT.DUO.AFFECTION.hug"] button[aria-pressed]') as HTMLButtonElement,
     );
@@ -2371,7 +2364,7 @@ describe("@zsx/web Phase 2: creator taxonomy, custom categories CRUD, project as
     expect(screen.queryByTestId("active-chip-custom-category")).toBeNull();
   });
 
-  it("packs selected elements in S1 ProjectBibleBar into project.characters and persists across S2/S3", () => {
+  it("packs selected active subject via unified SaveProjectPackDialog into project.characters and displays in ProjectAssetsView", async () => {
     render(
       <Workbench
         skipAutoFetch
@@ -2379,25 +2372,36 @@ describe("@zsx/web Phase 2: creator taxonomy, custom categories CRUD, project as
       />,
     );
 
-    const bibleBar = screen.getByTestId("project-bible-bar");
-    expect(bibleBar).toBeTruthy();
-
+    // Top壓顶 ProjectBibleBar is removed; save trigger now lives in right compiler panel
+    expect(screen.queryByTestId("project-bible-bar")).toBeNull();
     fireEvent.click(screen.getByTestId("save-character-pack-btn"));
-    expect(screen.getByTestId("project-bible-pack-form")).toBeTruthy();
+    expect(screen.getByTestId("save-pack-dialog-body")).toBeTruthy();
 
     fireEvent.change(screen.getByTestId("pack-name-input"), {
       target: { value: "雪夜灵猫" },
     });
-    fireEvent.change(screen.getByTestId("pack-age-stage-select"), {
-      target: { value: "teen" },
-    });
+    // Select age stage via Radix Select inside NativeDialog Top Layer
+    fireEvent.keyDown(screen.getByTestId("pack-age-stage-select"), { key: "ArrowDown" });
+    fireEvent.click(screen.getByRole("option", { name: "青少年 (teen)" }));
+
+    // Apply URL via collapsible fallback inside RefImageUploader
+    fireEvent.click(screen.getByTestId("pack-ref-url-toggle"));
     fireEvent.change(screen.getByTestId("pack-ref-uri-input"), {
       target: { value: "https://example.com/cat.png" },
     });
+    fireEvent.click(screen.getByTestId("pack-ref-uri-apply-btn"));
+
     fireEvent.click(screen.getByTestId("pack-confirm-btn"));
 
-    // Pill appears in S1 ProjectBibleBar
-    expect(bibleBar.textContent).toContain("雪夜灵猫");
+    await waitFor(() => {
+      expect(screen.queryByTestId("save-pack-dialog-body")).toBeNull();
+    });
+
+    // Switch to "我的项目资产" tab and verify card appears with image and age stage
+    fireEvent.click(screen.getByTestId("l0-tab-PROJECT"));
+    const assetsView = screen.getByTestId("project-assets-view");
+    expect(assetsView.textContent).toContain("雪夜灵猫");
+    expect(assetsView.textContent).toContain("青少年");
 
     // Switching to S4 Export reflects the updated character count (default 1 + 1 = 2)
     fireEvent.click(screen.getByTestId("view-tab-export"));

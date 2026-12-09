@@ -27,6 +27,8 @@ import type { Locale } from "../i18n.js";
 import {
   getExclusiveSlotGroup,
   isElementApplicableToModality,
+  resolveUnifiedElementAction,
+  type AssetSelectionState,
 } from "../utils/selection-cardinality.js";
 import { getModelDisplayLabel } from "../utils/user-settings.js";
 
@@ -45,6 +47,8 @@ export interface AssetDetailDialogProps {
   readonly modelVersion?: string | undefined;
   readonly modelVersions?: Partial<Record<TargetModelId, string>> | undefined;
   readonly selectedElementIds: readonly string[];
+  readonly selectionState?: AssetSelectionState | undefined;
+  readonly pendingNewSubject?: boolean | undefined;
   readonly activeRecipeIds: readonly string[];
   readonly forbiddenReason?: string | undefined;
   readonly showSemanticIds?: boolean | undefined;
@@ -139,6 +143,8 @@ export function AssetDetailDialog({
   modelVersion,
   modelVersions,
   selectedElementIds,
+  selectionState,
+  pendingNewSubject = false,
   activeRecipeIds,
   forbiddenReason,
   showSemanticIds = false,
@@ -251,18 +257,29 @@ export function AssetDetailDialog({
     target?.kind === "element" &&
     !isElementApplicableToModality(target.asset, selectedModelModality);
 
+  const isForbidden = Boolean(target?.kind === "element" && forbiddenReason);
+  const resolvedElementAction =
+    target?.kind === "element" && selectionState
+      ? resolveUnifiedElementAction(selectionState, target.asset.id, {
+          isForbidden,
+          pendingNewSubject,
+        })
+      : null;
+
   const isSelected = Boolean(
     target &&
       (target.kind === "element"
-        ? selectedElementIds.includes(target.asset.id)
+        ? resolvedElementAction
+          ? resolvedElementAction.selectedInActive
+          : selectedElementIds.includes(target.asset.id)
         : activeRecipeIds.includes(target.asset.id)),
   );
-  const isForbidden = Boolean(target?.kind === "element" && forbiddenReason);
   const slotGroup = target?.kind === "element" ? getExclusiveSlotGroup(target.asset.id) : null;
   const willReplace = Boolean(
     !isSelected &&
-      slotGroup &&
-      selectedElementIds.some((id) => getExclusiveSlotGroup(id) === slotGroup),
+      (resolvedElementAction
+        ? resolvedElementAction.willReplace
+        : slotGroup && selectedElementIds.some((id) => getExclusiveSlotGroup(id) === slotGroup)),
   );
   const selectButtonLabel = isSelected
     ? t("detailSelectedRemove")

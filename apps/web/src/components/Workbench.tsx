@@ -12,7 +12,6 @@ import {
   type SupportLevel,
   type TargetModelId,
   type Tier,
-  type VrmBodyParams,
 } from "@zsx/spec";
 import { clampClipDuration } from "@zsx/timeline";
 import {
@@ -64,7 +63,18 @@ import {
 import {
   createDefaultStudioProject,
   createLocalProjectStore,
+  readActiveProjectId,
+  writeActiveProjectId,
+  type PersistProjectResult,
 } from "../store/local-project-store.js";
+import {
+  AGE_STAGE_HEIGHT_MAP,
+  extractActiveSubjectPackElements,
+  extractScenePackElements,
+  extractStyleBibleElements,
+  mergeUpdatedCharacterPack,
+  mergeUpdatedScenePack,
+} from "../utils/project-asset-refs.js";
 import {
   EMPTY_ASSET_SELECTION_STATE,
   applyAssetAction,
@@ -72,8 +82,8 @@ import {
   getElementAssetRole,
   hydrateSelectionStateFromIds,
   isElementApplicableToModality,
-  isElementSelectedInActiveScope,
   mergeElementsWithCardinality,
+  resolveUnifiedElementAction,
   type AssetActionKind,
   type AssetSelectionState,
 } from "../utils/selection-cardinality.js";
@@ -99,13 +109,20 @@ import { CompilerPanel } from "./CompilerPanel.js";
 import { ElementGrid, resolveElementForbiddenReason } from "./ElementGrid.js";
 import { ExportView } from "./ExportView.js";
 import { FilterSidebar } from "./FilterSidebar.js";
-import { LibraryFilterHeader, type LibraryViewDensity } from "./LibraryFilterHeader.js";
 import {
-  ProjectBibleBar,
-  type SaveCharacterPackInput,
-  type SaveScenePackInput,
-} from "./ProjectBibleBar.js";
+  LibraryFilterHeader,
+  type LibraryPrimaryTab,
+  type LibraryViewDensity,
+} from "./LibraryFilterHeader.js";
+import { ProjectAssetsView } from "./ProjectAssetsView.js";
 import { RecipeGrid } from "./RecipeGrid.js";
+import {
+  SaveProjectPackDialog,
+  type SaveCharacterPackPayload,
+  type SavePackDialogMode,
+  type SaveScenePackPayload,
+  type SaveStyleBiblePayload,
+} from "./SaveProjectPackDialog.js";
 import { SelectionDock } from "./SelectionDock.js";
 import { SettingsView } from "./SettingsView.js";
 import { alignProjectTimeline, StudioView, type StudioStageMode } from "./StudioView.js";
@@ -267,6 +284,11 @@ function WorkbenchInner({
   const [isSavingStudio, setIsSavingStudio] = useState(false);
   const [studioSaveToast, setStudioSaveToast] = useState<string | null>(null);
   const [cardinalityNotice, setCardinalityNotice] = useState<string | null>(null);
+  const [undoSnapshot, setUndoSnapshot] = useState<AssetSelectionState | null>(null);
+  const [pendingNewSubject, setPendingNewSubject] = useState(false);
+  const [packDialogMode, setPackDialogMode] = useState<SavePackDialogMode | null>(null);
+  const [editingCharacter, setEditingCharacter] = useState<CharacterPack | null>(null);
+  const [editingScene, setEditingScene] = useState<SceneSpec | null>(null);
   const [colorMode, setColorMode] = useState<"light" | "dark">(() =>
     readEffectiveColorMode(),
   );
@@ -278,7 +300,8 @@ function WorkbenchInner({
   const [importNotice, setImportNotice] = useState<string | null>(null);
 
   const [searchText, setSearchText] = useState("");
-  const [scope, setScope] = useState<LibraryScope>("ALL");
+  const [activeTab, setActiveTab] = useState<LibraryPrimaryTab>("D1");
+  const [scope, setScope] = useState<LibraryScope>("D1");
   const [l1Key, setL1Key] = useState<string | null>(null);
   const [l2Key, setL2Key] = useState<string | null>(null);
   const [l3Key, setL3Key] = useState<string | null>(null);
@@ -310,10 +333,13 @@ function WorkbenchInner({
   const [studioProject, setStudioProject] = useState<Project>(() =>
     createDefaultStudioProject(),
   );
+  const studioProjectRef = useRef<Project>(studioProject);
+  studioProjectRef.current = studioProject;
   const [studioSelectedShotId, setStudioSelectedShotId] = useState<string | null>(
     () => studioProject.shots[0]?.id ?? null,
   );
   const projectModifiedRef = useRef(false);
+  const projectOriginRef = useRef<"untouched_demo" | "persisted">("untouched_demo");
   const [hasEngagedStudio, setHasEngagedStudio] = useState(
     () => initialView === "studio",
   );
@@ -334,18 +360,36 @@ function WorkbenchInner({
     }
   }, [locale]);
 
-  // Hydrate saved default project if present and user hasn't modified studio yet
+  // Hydrate active persisted project (supporting non-default IDs, imported projects, and saved demo ID)
   useEffect(() => {
     if (skipAutoFetch) {
       return;
     }
     let active = true;
-    void projectStore.getProject("proj-cat-snow-night").then((saved) => {
-      if (active && saved && !projectModifiedRef.current) {
-        setStudioProject(saved);
-        setStudioSelectedShotId(saved.shots[0]?.id ?? null);
+    const hydrate = async () => {
+      const savedActiveId = readActiveProjectId();
+      let restored: Project | undefined;
+      if (savedActiveId) {
+        restored = await projectStore.getProject(savedActiveId);
       }
-    });
+      if (!restored) {
+        const allSaved = await projectStore.listProjects();
+        if (allSaved.length > 0) {
+          restored =
+            (savedActiveId ? allSaved.find((p) => p.id === savedActiveId) : undefined) ??
+            allSaved.find((p) => p.id !== "proj-cat-snow-night") ??
+            allSaved[0];
+        }
+      }
+      if (active && restored && !projectModifiedRef.current) {
+        projectOriginRef.current = "persisted";
+        writeActiveProjectId(restored.id);
+        studioProjectRef.current = restored;
+        setStudioProject(restored);
+        setStudioSelectedShotId(restored.shots[0]?.id ?? null);
+      }
+    };
+    void hydrate();
     return () => {
       active = false;
     };
@@ -459,11 +503,21 @@ function WorkbenchInner({
 
   const handleSaveStudioProject = async () => {
     projectModifiedRef.current = true;
+    projectOriginRef.current = "persisted";
     setHasEngagedStudio(true);
     setIsSavingStudio(true);
     try {
-      await projectStore.saveProject(studioProject);
-      setStudioSaveToast(t("studioSavedToast"));
+      const res = await projectStore.saveProjectWithStatus(studioProjectRef.current);
+      writeActiveProjectId(studioProjectRef.current.id);
+      if (res.durable) {
+        setStudioSaveToast(t("studioSavedToast"));
+      } else {
+        setImportNotice(
+          res.reason === "quota_exceeded"
+            ? t("persistQuotaError")
+            : t("persistUnavailableError"),
+        );
+      }
     } finally {
       setIsSavingStudio(false);
     }
@@ -471,8 +525,10 @@ function WorkbenchInner({
 
   const handleNewStudioProject = () => {
     projectModifiedRef.current = true;
+    projectOriginRef.current = "untouched_demo";
     setHasEngagedStudio(true);
     const fresh = createDefaultStudioProject();
+    studioProjectRef.current = fresh;
     setStudioProject(fresh);
     setStudioSelectedShotId(fresh.shots[0]?.id ?? null);
     setStudioResetNonce((n) => n + 1);
@@ -484,16 +540,19 @@ function WorkbenchInner({
   const activeElements = useMemo(() => registry.searchElements({}), [registry]);
   const recipes = useMemo(() => registry.listRecipes(), [registry]);
 
+  const isCrossScopeSearch =
+    searchText.trim().length > 0 && activeTab !== "PROJECT" && scope !== "RCP";
+
   const facets = useMemo(
     () =>
       computeLibraryFacets({
         elements: activeElements,
         recipes,
         targetModel,
-        scope,
-        l1Key,
-        l2Key,
-        l3Key,
+        scope: isCrossScopeSearch ? "ALL" : scope,
+        l1Key: isCrossScopeSearch ? null : l1Key,
+        l2Key: isCrossScopeSearch ? null : l2Key,
+        l3Key: isCrossScopeSearch ? null : l3Key,
         recipeGroupKey,
         tierFilter,
         supportFilter,
@@ -501,6 +560,7 @@ function WorkbenchInner({
       }),
     [
       activeElements,
+      isCrossScopeSearch,
       l1Key,
       l2Key,
       l3Key,
@@ -513,6 +573,27 @@ function WorkbenchInner({
       tierFilter,
     ],
   );
+
+  // When searching while filtered to `core`, report hidden extended matches so user can expand in 1 click.
+  const hiddenExtendedSearchCount = useMemo(() => {
+    if (!isCrossScopeSearch || tierFilter !== "core") {
+      return 0;
+    }
+    const extendedOnly = computeLibraryFacets({
+      elements: activeElements,
+      recipes,
+      targetModel,
+      scope: "ALL",
+      l1Key: null,
+      l2Key: null,
+      l3Key: null,
+      recipeGroupKey: null,
+      tierFilter: "extended",
+      supportFilter,
+      searchText,
+    });
+    return extendedOnly.filteredElements.length;
+  }, [activeElements, isCrossScopeSearch, recipes, searchText, supportFilter, targetModel, tierFilter]);
 
   const activeCustomCategory = useMemo(
     () =>
@@ -631,15 +712,35 @@ function WorkbenchInner({
 
   const handleSelectScope = (nextScope: LibraryScope) => {
     setScope(nextScope);
+    if (nextScope !== "ALL") {
+      setActiveTab(nextScope);
+    }
     setL1Key(null);
     setL2Key(null);
     setL3Key(null);
     setRecipeGroupKey(null);
   };
 
+  const handleSelectPrimaryTab = (tab: LibraryPrimaryTab) => {
+    setActiveTab(tab);
+    if (tab === "PROJECT") {
+      return;
+    }
+    setScope(tab);
+    setL1Key(null);
+    setL2Key(null);
+    setL3Key(null);
+    setRecipeGroupKey(null);
+    setActiveCustomCategoryId(null);
+  };
+
   const handleSelectL1 = (nextL1Key: string) => {
+    if (activeTab === "PROJECT") {
+      setActiveTab(scope === "ALL" ? "D1" : scope);
+    }
     if (scope === "RCP") {
-      setScope("ALL");
+      setScope("D1");
+      setActiveTab("D1");
     }
     setL1Key(nextL1Key);
     setL2Key(null);
@@ -648,8 +749,12 @@ function WorkbenchInner({
   };
 
   const handleSelectL2 = (nextL1Key: string, nextL2Key: string) => {
+    if (activeTab === "PROJECT") {
+      setActiveTab(scope === "ALL" ? "D1" : scope);
+    }
     if (scope === "RCP") {
-      setScope("ALL");
+      setScope("D1");
+      setActiveTab("D1");
     }
     setL1Key(nextL1Key);
     setL2Key(nextL2Key);
@@ -658,7 +763,6 @@ function WorkbenchInner({
   };
 
   const handleClearDirectory = () => {
-    setScope("ALL");
     setL1Key(null);
     setL2Key(null);
     setL3Key(null);
@@ -717,45 +821,102 @@ function WorkbenchInner({
   );
 
   const updateAndPersistProject = useCallback(
-    (updater: (prev: Project) => Project) => {
+    async (updater: (prev: Project) => Project): Promise<PersistProjectResult> => {
       projectModifiedRef.current = true;
-      setStudioProject((prev) => {
-        const next = ProjectSchema.parse(updater(prev));
-        void projectStore.saveProject(next);
-        return next;
-      });
+      projectOriginRef.current = "persisted";
+      const next = ProjectSchema.parse(updater(studioProjectRef.current));
+      studioProjectRef.current = next;
+      setStudioProject(next);
+      writeActiveProjectId(next.id);
+      const res = await projectStore.saveProjectWithStatus(next);
+      return res;
     },
     [projectStore],
   );
 
-  const AGE_HEIGHT_MAP: Record<VrmBodyParams["ageStage"], number> = {
-    child: 1.25,
-    teen: 1.58,
-    adult: 1.72,
-    elder: 1.66,
-  };
+  const activeSubjectPack = useMemo(
+    () => extractActiveSubjectPackElements(selectionState),
+    [selectionState],
+  );
+  const scenePackElements = useMemo(
+    () => extractScenePackElements(selectionState),
+    [selectionState],
+  );
+  const styleBibleCandidates = useMemo(
+    () => extractStyleBibleElements(selectionState),
+    [selectionState],
+  );
 
-  const handleSaveCharacterPack = useCallback(
-    (input: SaveCharacterPackInput) => {
-      updateAndPersistProject((prev) => {
+  const canSaveCharacterPack = activeSubjectPack.elements.length > 0;
+  const canSaveScenePack = scenePackElements.length > 0;
+  const canSaveStyleBible = styleBibleCandidates.length > 0;
+
+  const getDefaultPackName = useCallback(
+    (mode: "character" | "scene"): string => {
+      const ids = mode === "character" ? activeSubjectPack.elements : scenePackElements;
+      const firstEl = ids[0] ? registry.getElement(ids[0]) : undefined;
+      if (firstEl) {
+        return locale === "en-US" ? firstEl.name.en : firstEl.name.zh;
+      }
+      return mode === "character"
+        ? `${t("projectBibleCharDefault")} #${studioProject.characters.length + 1}`
+        : `${t("projectBibleSceneDefault")} #${studioProject.scenes.length + 1}`;
+    },
+    [
+      activeSubjectPack.elements,
+      locale,
+      registry,
+      scenePackElements,
+      studioProject.characters.length,
+      studioProject.scenes.length,
+      t,
+    ],
+  );
+
+  const handleOpenCreatePackDialog = useCallback((mode: SavePackDialogMode) => {
+    setEditingCharacter(null);
+    setEditingScene(null);
+    setPackDialogMode(mode);
+  }, []);
+
+  const handleSubmitCharacterPack = useCallback(
+    async (payload: SaveCharacterPackPayload): Promise<PersistProjectResult> => {
+      const res = await updateAndPersistProject((prev) => {
+        if (payload.editingId) {
+          return {
+            ...prev,
+            characters: prev.characters.map((existing) =>
+              existing.id === payload.editingId
+                ? mergeUpdatedCharacterPack(existing, {
+                    name: payload.name,
+                    ageStage: payload.ageStage,
+                    refImageUri: payload.refImageUri,
+                  })
+                : existing,
+            ),
+          };
+        }
         const id = `char-${Date.now().toString(36)}-${prev.characters.length + 1}`;
         const pack: CharacterPack = {
           id,
-          name: { zh: input.name, en: input.name },
-          elements: input.elementIds,
-          refs: input.refImageUri
+          name: { zh: payload.name, en: payload.name },
+          elements: payload.elementIds,
+          ...(payload.defaultVoiceId !== undefined
+            ? { defaultVoiceId: payload.defaultVoiceId }
+            : {}),
+          refs: payload.refImageUri
             ? [
                 {
-                  id: `ref-${id}`,
+                  id: `ref-${id}-front`,
                   kind: "image",
-                  uri: input.refImageUri,
+                  uri: payload.refImageUri,
                   role: "front",
                 },
               ]
             : [],
           vrmParams: {
-            ageStage: input.ageStage,
-            heightMeters: AGE_HEIGHT_MAP[input.ageStage],
+            ageStage: payload.ageStage,
+            heightMeters: AGE_STAGE_HEIGHT_MAP[payload.ageStage],
           },
         };
         return {
@@ -763,25 +924,42 @@ function WorkbenchInner({
           characters: [...prev.characters, pack],
         };
       });
+      if (res.durable) {
+        setImportNotice(t("packSavedSuccessToast"));
+      }
+      return res;
     },
-    [updateAndPersistProject],
+    [t, updateAndPersistProject],
   );
 
-  const handleSaveScenePack = useCallback(
-    (input: SaveScenePackInput) => {
-      updateAndPersistProject((prev) => {
+  const handleSubmitScenePack = useCallback(
+    async (payload: SaveScenePackPayload): Promise<PersistProjectResult> => {
+      const res = await updateAndPersistProject((prev) => {
+        if (payload.editingId) {
+          return {
+            ...prev,
+            scenes: prev.scenes.map((existing) =>
+              existing.id === payload.editingId
+                ? mergeUpdatedScenePack(existing, {
+                    name: payload.name,
+                    refImageUri: payload.refImageUri,
+                  })
+                : existing,
+            ),
+          };
+        }
         const id = `scene-${Date.now().toString(36)}-${prev.scenes.length + 1}`;
         const scene: SceneSpec = {
           id,
-          name: { zh: input.name, en: input.name },
-          elements: input.elementIds,
-          ...(input.refImageUri
+          name: { zh: payload.name, en: payload.name },
+          elements: payload.elementIds,
+          ...(payload.refImageUri
             ? {
                 refs: [
                   {
-                    id: `ref-${id}`,
+                    id: `ref-${id}-front`,
                     kind: "image" as const,
-                    uri: input.refImageUri,
+                    uri: payload.refImageUri,
                     role: "front" as const,
                   },
                 ],
@@ -793,42 +971,86 @@ function WorkbenchInner({
           scenes: [...prev.scenes, scene],
         };
       });
+      if (res.durable) {
+        setImportNotice(t("packSavedSuccessToast"));
+      }
+      return res;
     },
-    [updateAndPersistProject],
+    [t, updateAndPersistProject],
   );
 
-  const handleSaveStyleBible = useCallback(
-    (elementIds: ElementId[]) => {
-      updateAndPersistProject((prev) => ({
+  const handleSubmitStyleBible = useCallback(
+    async (payload: SaveStyleBiblePayload): Promise<PersistProjectResult> => {
+      const res = await updateAndPersistProject((prev) => ({
         ...prev,
-        styleBibleIds: Array.from(new Set([...(prev.styleBibleIds ?? []), ...elementIds])),
+        styleBibleIds:
+          payload.strategy === "replace"
+            ? [...payload.elementIds]
+            : Array.from(new Set([...(prev.styleBibleIds ?? []), ...payload.elementIds])),
       }));
+      if (res.durable) {
+        setImportNotice(t("packSavedSuccessToast"));
+      }
+      return res;
     },
-    [updateAndPersistProject],
+    [t, updateAndPersistProject],
   );
 
   const handleRemoveCharacterPack = useCallback(
-    (id: string) => {
+    async (id: string): Promise<PersistProjectResult> =>
       updateAndPersistProject((prev) => ({
         ...prev,
         characters: prev.characters.filter((c) => c.id !== id),
-      }));
-    },
+      })),
     [updateAndPersistProject],
   );
 
   const handleRemoveScenePack = useCallback(
-    (id: string) => {
+    async (id: string): Promise<PersistProjectResult> =>
       updateAndPersistProject((prev) => ({
         ...prev,
         scenes: prev.scenes.filter((s) => s.id !== id),
-      }));
-    },
+      })),
     [updateAndPersistProject],
+  );
+
+  const handleRemoveStyleBibleElement = useCallback(
+    async (id: ElementId): Promise<PersistProjectResult> =>
+      updateAndPersistProject((prev) => ({
+        ...prev,
+        styleBibleIds: (prev.styleBibleIds ?? []).filter((item) => item !== id),
+      })),
+    [updateAndPersistProject],
+  );
+
+  const handleClearStyleBible = useCallback(
+    async (): Promise<PersistProjectResult> =>
+      updateAndPersistProject((prev) => ({
+        ...prev,
+        styleBibleIds: [],
+      })),
+    [updateAndPersistProject],
+  );
+
+  const isElementForbiddenNow = useCallback(
+    (id: string): boolean => {
+      const el = registry.getElement(id);
+      if (!el) {
+        return false;
+      }
+      return Boolean(resolveElementForbiddenReason(el, forbiddenIds, activeRecipes, locale));
+    },
+    [activeRecipes, forbiddenIds, locale, registry],
   );
 
   const handleAssetAction = useCallback(
     (id: string, action: AssetActionKind, subjectId?: string) => {
+      if (action !== "remove" && isElementForbiddenNow(id)) {
+        return;
+      }
+      if (action === "new_subject") {
+        setPendingNewSubject(false);
+      }
       setSelectionState((prev) => {
         const result = applyAssetAction(prev, id, action, subjectId);
         const activeIdx = Math.max(
@@ -840,6 +1062,7 @@ function WorkbenchInner({
         const targetLabel = t("subjectLabelIndex", { index: activeIdx + 1 });
 
         if (result.notice === "replaced_slot" && result.replacedId) {
+          setUndoSnapshot(prev);
           const prevEl = registry.getElement(result.replacedId);
           const nextEl = registry.getElement(id);
           const prevName = prevEl
@@ -855,34 +1078,147 @@ function WorkbenchInner({
           setCardinalityNotice(
             t("cardinalityReplacedToast", { previous: prevName, next: nextName }),
           );
-        } else if (result.notice === "created_subject") {
-          setCardinalityNotice(t("subjectCreatedToast", { target: targetLabel }));
-        } else if (result.notice === "missing_subject_placeholder") {
-          setCardinalityNotice(t("missingSubjectPlaceholderToast", { target: targetLabel }));
-        } else if (result.notice === "cross_species_hint") {
-          setCardinalityNotice(t("crossSpeciesHintToast", { target: targetLabel }));
+        } else {
+          setUndoSnapshot(null);
+          if (result.notice === "created_subject") {
+            setCardinalityNotice(t("subjectCreatedToast", { target: targetLabel }));
+          } else if (result.notice === "missing_subject_placeholder") {
+            setCardinalityNotice(t("missingSubjectPlaceholderToast", { target: targetLabel }));
+          } else if (result.notice === "cross_species_hint") {
+            setCardinalityNotice(t("crossSpeciesHintToast", { target: targetLabel }));
+          }
         }
         return result.nextState;
       });
     },
-    [locale, registry, t],
+    [isElementForbiddenNow, locale, registry, t],
   );
+
+  const handleUndoReplace = useCallback(() => {
+    if (!undoSnapshot) {
+      return;
+    }
+    setSelectionState(undoSnapshot);
+    setUndoSnapshot(null);
+    setCardinalityNotice(t("undoRestoredToast"));
+  }, [t, undoSnapshot]);
 
   const toggleElement = useCallback(
     (id: string) => {
-      const desc = getElementAssetRole(id);
-      const selectedInActive = isElementSelectedInActiveScope(selectionState, id);
-      let action: AssetActionKind;
-      if (selectedInActive) {
-        action = "remove";
-      } else if (desc.scope === "subject") {
-        action = desc.isSubjectEntity ? "select" : "insert";
-      } else {
-        action = desc.role === "anchor" ? "select" : "insert";
+      const resolved = resolveUnifiedElementAction(selectionState, id, {
+        isForbidden: isElementForbiddenNow(id),
+        pendingNewSubject,
+      });
+      if (resolved.blockedByForbid) {
+        return;
       }
-      handleAssetAction(id, action);
+      handleAssetAction(id, resolved.action, resolved.targetSubjectId);
     },
-    [handleAssetAction, selectionState],
+    [handleAssetAction, isElementForbiddenNow, pendingNewSubject, selectionState],
+  );
+
+  const handleLoadCharacterCopy = useCallback(
+    (pack: CharacterPack) => {
+      const allIds: string[] = [
+        ...pack.elements,
+        ...(pack.defaultVoiceId ? [pack.defaultVoiceId] : []),
+      ];
+      let skippedForbid = 0;
+      setSelectionState((prev) => {
+        let next = prev;
+        let createdTargetId: string | undefined;
+        for (const id of allIds) {
+          if (isElementForbiddenNow(id)) {
+            skippedForbid += 1;
+            continue;
+          }
+          const desc = getElementAssetRole(id);
+          if (desc.scope === "subject" && !createdTargetId) {
+            const act: AssetActionKind =
+              next.subjects.length === 0
+                ? desc.isSubjectEntity
+                  ? "select"
+                  : "insert"
+                : desc.isSubjectEntity
+                  ? "new_subject"
+                  : "insert";
+            const res = applyAssetAction(next, id, act);
+            next = res.nextState;
+            createdTargetId = next.activeSubjectId ?? next.subjects.at(-1)?.id;
+          } else if (desc.scope === "subject") {
+            next = applyAssetAction(next, id, "insert", createdTargetId).nextState;
+          } else {
+            next = applyAssetAction(next, id, desc.role === "anchor" ? "select" : "insert").nextState;
+          }
+        }
+        return next;
+      });
+      setUndoSnapshot(null);
+      const packName = locale === "en-US" ? pack.name.en : pack.name.zh;
+      setImportNotice(
+        skippedForbid > 0
+          ? t("loadedCopyBlockedForbidToast", { name: packName, count: skippedForbid })
+          : t("loadedCopyToast", { name: packName }),
+      );
+    },
+    [isElementForbiddenNow, locale, t],
+  );
+
+  const handleLoadSceneCopy = useCallback(
+    (scene: SceneSpec) => {
+      let skippedForbid = 0;
+      setSelectionState((prev) => {
+        let next = prev;
+        for (const id of scene.elements) {
+          if (isElementForbiddenNow(id)) {
+            skippedForbid += 1;
+            continue;
+          }
+          const desc = getElementAssetRole(id);
+          next = applyAssetAction(next, id, desc.role === "anchor" ? "select" : "insert").nextState;
+        }
+        return next;
+      });
+      setUndoSnapshot(null);
+      const sceneName =
+        typeof scene.name === "string"
+          ? scene.name
+          : locale === "en-US"
+            ? scene.name.en
+            : scene.name.zh;
+      setImportNotice(
+        skippedForbid > 0
+          ? t("loadedCopyBlockedForbidToast", { name: sceneName, count: skippedForbid })
+          : t("loadedCopyToast", { name: sceneName }),
+      );
+    },
+    [isElementForbiddenNow, locale, t],
+  );
+
+  const handleLoadStyleCopy = useCallback(
+    (elementIds: readonly ElementId[]) => {
+      let skippedForbid = 0;
+      setSelectionState((prev) => {
+        let next = prev;
+        for (const id of elementIds) {
+          if (isElementForbiddenNow(id)) {
+            skippedForbid += 1;
+            continue;
+          }
+          const desc = getElementAssetRole(id);
+          next = applyAssetAction(next, id, desc.role === "anchor" ? "select" : "insert").nextState;
+        }
+        return next;
+      });
+      setUndoSnapshot(null);
+      const styleLabel = t("projectBibleStyleLabel");
+      setImportNotice(
+        skippedForbid > 0
+          ? t("loadedCopyBlockedForbidToast", { name: styleLabel, count: skippedForbid })
+          : t("loadedCopyToast", { name: styleLabel }),
+      );
+    },
+    [isElementForbiddenNow, t],
   );
 
   const toggleRecipe = (id: string) => {
@@ -930,10 +1266,12 @@ function WorkbenchInner({
 
   const handleSendToNewShot = () => {
     const shouldReplaceUntouchedDemo =
+      projectOriginRef.current === "untouched_demo" &&
       !projectModifiedRef.current &&
       initialView !== "studio" &&
-      studioProject.id === "proj-cat-snow-night";
+      studioProjectRef.current.id === "proj-cat-snow-night";
     projectModifiedRef.current = true;
+    projectOriginRef.current = "persisted";
     setHasEngagedStudio(true);
     const requestedDuration = specs.duration_and_fps?.duration_sec ?? 5;
     const hasRef =
@@ -977,53 +1315,61 @@ function WorkbenchInner({
 
     if (shouldReplaceUntouchedDemo) {
       const firstShot = buildShot(1);
+      const prev = studioProjectRef.current;
       const nextAspect =
         specs.aspect_ratio && specs.aspect_ratio !== "adaptive"
           ? specs.aspect_ratio
-          : studioProject.timeline.aspectRatio;
+          : prev.timeline.aspectRatio;
+      const nextProject = alignProjectTimeline({
+        ...prev,
+        id: "proj-workbench-studio",
+        name: {
+          zh: "编译台分镜工程",
+          en: "Workbench Studio Project",
+        },
+        characters: [],
+        scenes: [],
+        shots: [firstShot],
+        timeline: {
+          ...prev.timeline,
+          aspectRatio: nextAspect,
+          clips: [],
+        },
+      });
+      studioProjectRef.current = nextProject;
+      setStudioProject(nextProject);
       setStudioSelectedShotId(firstShot.id);
       setStudioResetNonce((n) => n + 1);
-      setStudioProject((prev) =>
-        alignProjectTimeline({
-          ...prev,
-          id: "proj-workbench-studio",
-          name: {
-            zh: "编译台分镜工程",
-            en: "Workbench Studio Project",
-          },
-          characters: [],
-          scenes: [],
-          shots: [firstShot],
-          timeline: {
-            ...prev.timeline,
-            aspectRatio: nextAspect,
-            clips: [],
-          },
-        }),
-      );
+      writeActiveProjectId(nextProject.id);
+      void projectStore.saveProjectWithStatus(nextProject);
       switchRoute({ view: "studio", stageMode: "canvas2d" });
       return;
     }
 
-    setStudioProject((prev) => {
-      const existingIds = new Set(prev.shots.map((s) => s.id));
-      let idx = prev.shots.length + 1;
-      while (existingIds.has(`shot-${idx}`)) {
-        idx += 1;
-      }
-      const newShot = buildShot(idx);
-      setStudioSelectedShotId(newShot.id);
-      return alignProjectTimeline({
-        ...prev,
-        shots: [...prev.shots, newShot],
-      });
+    const prev = studioProjectRef.current;
+    const existingIds = new Set(prev.shots.map((s) => s.id));
+    let idx = prev.shots.length + 1;
+    while (existingIds.has(`shot-${idx}`)) {
+      idx += 1;
+    }
+    const newShot = buildShot(idx);
+    const nextProject = alignProjectTimeline({
+      ...prev,
+      shots: [...prev.shots, newShot],
     });
+    studioProjectRef.current = nextProject;
+    setStudioProject(nextProject);
+    setStudioSelectedShotId(newShot.id);
+    writeActiveProjectId(nextProject.id);
+    void projectStore.saveProjectWithStatus(nextProject);
 
     switchRoute({ view: "studio", stageMode: "canvas2d" });
   };
 
   const targetAppendShot =
-    hasEngagedStudio || studioProject.id !== "proj-cat-snow-night"
+    hasEngagedStudio ||
+    projectOriginRef.current === "persisted" ||
+    studioProject.id !== "proj-cat-snow-night"
       ? (studioProject.shots.find((s) => s.id === studioSelectedShotId) ??
         studioProject.shots[0] ??
         null)
@@ -1059,42 +1405,46 @@ function WorkbenchInner({
     );
     const targetShotId = targetAppendShot.id;
 
-    setStudioProject((prev) =>
-      alignProjectTimeline({
-        ...prev,
-        shots: prev.shots.map((shot) => {
-          if (shot.id !== targetShotId) {
-            return shot;
+    const prev = studioProjectRef.current;
+    const nextProject = alignProjectTimeline({
+      ...prev,
+      shots: prev.shots.map((shot) => {
+        if (shot.id !== targetShotId) {
+          return shot;
+        }
+        // Preserve existing multi-subject characters when appending new D1.ROLE roles,
+        // while letting single-slot scene/camera/audio axes replace cleanly.
+        const subjectRoleIds = validElements.filter(
+          (id) => getElementAssetRole(id).isSubjectEntity,
+        );
+        const nonRoleIds = validElements.filter(
+          (id) => !getElementAssetRole(id).isSubjectEntity,
+        );
+        let nextElements: string[] = [...shot.elements];
+        for (const roleId of subjectRoleIds) {
+          if (!nextElements.includes(roleId)) {
+            nextElements.push(roleId);
           }
-          // Preserve existing multi-subject characters when appending new D1.ROLE roles,
-          // while letting single-slot scene/camera/audio axes replace cleanly.
-          const subjectRoleIds = validElements.filter(
-            (id) => getElementAssetRole(id).isSubjectEntity,
-          );
-          const nonRoleIds = validElements.filter(
-            (id) => !getElementAssetRole(id).isSubjectEntity,
-          );
-          let nextElements: string[] = [...shot.elements];
-          for (const roleId of subjectRoleIds) {
-            if (!nextElements.includes(roleId)) {
-              nextElements.push(roleId);
-            }
-          }
-          if (nonRoleIds.length > 0) {
-            nextElements = mergeElementsWithCardinality(nextElements, nonRoleIds);
-          }
-          const mergedElements = nextElements.filter((id): id is ElementId =>
-            /^(D1|D2|D3|SND)\./.test(id),
-          );
-          return {
-            ...shot,
-            elements: mergedElements,
-            ...(!shot.recipeId && primaryRecipeId ? { recipeId: primaryRecipeId } : {}),
-          };
-        }),
+        }
+        if (nonRoleIds.length > 0) {
+          nextElements = mergeElementsWithCardinality(nextElements, nonRoleIds);
+        }
+        const mergedElements = nextElements.filter((id): id is ElementId =>
+          /^(D1|D2|D3|SND)\./.test(id),
+        );
+        return {
+          ...shot,
+          elements: mergedElements,
+          ...(!shot.recipeId && primaryRecipeId ? { recipeId: primaryRecipeId } : {}),
+        };
       }),
-    );
+    });
+    projectOriginRef.current = "persisted";
+    studioProjectRef.current = nextProject;
+    setStudioProject(nextProject);
     setStudioSelectedShotId(targetShotId);
+    writeActiveProjectId(nextProject.id);
+    void projectStore.saveProjectWithStatus(nextProject);
     switchRoute({ view: "studio", stageMode: "canvas2d" });
   };
 
@@ -1446,7 +1796,7 @@ function WorkbenchInner({
         leftDrawerLabel={t("filtersToggle")}
         rightDrawerLabel={t("compilerToggle")}
         leftFilter={
-          viewMode === "library" ? (
+          viewMode === "library" && activeTab !== "PROJECT" ? (
             <FilterSidebar
               locale={locale}
               scope={scope}
@@ -1490,6 +1840,19 @@ function WorkbenchInner({
                 onSelectActiveSubject={(subjectId) =>
                   setSelectionState((prev) => ({ ...prev, activeSubjectId: subjectId }))
                 }
+                pendingNewSubject={pendingNewSubject}
+                onStartAddNewSubject={() => {
+                  setPendingNewSubject(true);
+                  setActiveTab("D1");
+                  setScope("D1");
+                }}
+                onCancelAddNewSubject={() => setPendingNewSubject(false)}
+                canSaveCharacterPack={canSaveCharacterPack}
+                canSaveScenePack={canSaveScenePack}
+                canSaveStyleBible={canSaveStyleBible}
+                onRequestSaveCharacterPack={() => handleOpenCreatePackDialog("character")}
+                onRequestSaveScenePack={() => handleOpenCreatePackDialog("scene")}
+                onRequestSaveStyleBible={() => handleOpenCreatePackDialog("style")}
                 onRemoveElement={(id, subjectId) => handleAssetAction(id, "remove", subjectId)}
                 activeRecipes={activeRecipes}
                 onRemoveRecipe={(id) =>
@@ -1497,7 +1860,7 @@ function WorkbenchInner({
                 }
                 onInspectElement={handleInspectElementById}
                 onInspectRecipe={handleInspectRecipeById}
-                onFocusDimension={(dim) => handleSelectScope(dim)}
+                onFocusDimension={(dim) => handleSelectPrimaryTab(dim)}
                 freeText={freeText}
                 onFreeTextChange={setFreeText}
                 aiRefineSettings={userSettings.aiRefine}
@@ -1508,6 +1871,8 @@ function WorkbenchInner({
                   setSelectionState(EMPTY_ASSET_SELECTION_STATE);
                   setActiveRecipeIds([]);
                   setFreeText("");
+                  setPendingNewSubject(false);
+                  setUndoSnapshot(null);
                 }}
                 compileResult={compileResult}
                 onResolveConflicts={handleResolveConflicts}
@@ -1562,8 +1927,11 @@ function WorkbenchInner({
             project={studioProject}
             onProjectChange={(next) => {
               projectModifiedRef.current = true;
+              projectOriginRef.current = "persisted";
               setHasEngagedStudio(true);
+              studioProjectRef.current = next;
               setStudioProject(next);
+              writeActiveProjectId(next.id);
             }}
             selectedShotId={studioSelectedShotId}
             onSelectShot={setStudioSelectedShotId}
@@ -1587,11 +1955,21 @@ function WorkbenchInner({
             onImportProject={async (imported) => {
               const validated = ProjectSchema.parse(imported);
               projectModifiedRef.current = true;
+              projectOriginRef.current = "persisted";
               setHasEngagedStudio(true);
+              studioProjectRef.current = validated;
               setStudioProject(validated);
               setStudioSelectedShotId(validated.shots[0]?.id ?? null);
               setStudioResetNonce((n) => n + 1);
-              await projectStore.saveProject(validated);
+              writeActiveProjectId(validated.id);
+              const res = await projectStore.saveProjectWithStatus(validated);
+              if (!res.durable) {
+                setImportNotice(
+                  res.reason === "quota_exceeded"
+                    ? t("persistQuotaError")
+                    : t("persistUnavailableError"),
+                );
+              }
             }}
           />
         ) : viewMode === "settings" ? (
@@ -1641,15 +2019,31 @@ function WorkbenchInner({
                 className="flex shrink-0 items-center justify-between gap-2 rounded-lg border border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)] px-3 py-1.5 text-xs text-[var(--zsx-text-primary)]"
               >
                 <span>{cardinalityNotice}</span>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => setCardinalityNotice(null)}
-                  aria-label={t("closeLabel")}
-                  className="h-5 w-5"
-                >
-                  <X className="h-3 w-3" aria-hidden="true" />
-                </Button>
+                <div className="flex items-center gap-1.5">
+                  {undoSnapshot && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      data-testid="undo-cardinality-replace-btn"
+                      onClick={handleUndoReplace}
+                    >
+                      {t("undoReplaceBtn")}
+                    </Button>
+                  )}
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => {
+                      setCardinalityNotice(null);
+                      setUndoSnapshot(null);
+                    }}
+                    aria-label={t("closeLabel")}
+                    className="h-5 w-5"
+                  >
+                    <X className="h-3 w-3" aria-hidden="true" />
+                  </Button>
+                </div>
               </div>
             )}
 
@@ -1681,20 +2075,9 @@ function WorkbenchInner({
               </div>
             )}
 
-            <ProjectBibleBar
-              locale={locale}
-              project={studioProject}
-              registry={registry}
-              selectedElementIds={selectedElementIds}
-              onSaveCharacterPack={handleSaveCharacterPack}
-              onSaveScenePack={handleSaveScenePack}
-              onSaveStyleBible={handleSaveStyleBible}
-              onRemoveCharacterPack={handleRemoveCharacterPack}
-              onRemoveScenePack={handleRemoveScenePack}
-            />
-
             <LibraryFilterHeader
               locale={locale}
+              activeTab={activeTab}
               scope={scope}
               l1Key={l1Key}
               l2Key={l2Key}
@@ -1706,24 +2089,33 @@ function WorkbenchInner({
               imageApplicableOnly={imageApplicableOnly}
               activeCustomCategory={activeCustomCategory}
               searchText={searchText}
+              isCrossScopeSearch={isCrossScopeSearch}
+              hiddenExtendedSearchCount={hiddenExtendedSearchCount}
               density={density}
-              specs={specs}
-              lockedSlots={lockedSlots}
               resultCount={
                 scope === "RCP"
                   ? facets.filteredRecipes.length
                   : displayedElements.length
               }
+              projectAssetCount={
+                studioProject.characters.length +
+                studioProject.scenes.length +
+                (studioProject.styleBibleIds?.length ?? 0)
+              }
+              dimensionCounts={facets.dimensionCounts}
               l1Tree={facets.l1Tree}
               l3Options={facets.l3Options}
               recipeGroups={facets.recipeGroups}
               tierCounts={facets.tierCounts}
               supportCounts={facets.supportCounts}
+              onSelectPrimaryTab={handleSelectPrimaryTab}
               onSearchTextChange={setSearchText}
-              onSelectScope={handleSelectScope}
+              onClearSearchAndRestore={() => setSearchText("")}
+              onIncludeExtendedInSearch={() => setTierFilter("ALL")}
               onSelectL1={handleSelectL1}
               onSelectL2={handleSelectL2}
               onSelectL3={setL3Key}
+              onSelectRecipeGroup={setRecipeGroupKey}
               onTierFilterChange={setTierFilter}
               onSupportFilterChange={setSupportFilter}
               onImageApplicableOnlyChange={setImageApplicableOnly}
@@ -1733,7 +2125,42 @@ function WorkbenchInner({
               onClearAllFilters={handleClearAllFilters}
             />
 
-            {scope === "RCP" ? (
+            {activeTab === "PROJECT" ? (
+              <ProjectAssetsView
+                locale={locale}
+                project={studioProject}
+                registry={registry}
+                customCategories={customCategories}
+                selectedElementIds={selectedElementIds}
+                onLoadCharacterCopy={handleLoadCharacterCopy}
+                onLoadSceneCopy={handleLoadSceneCopy}
+                onLoadStyleCopy={handleLoadStyleCopy}
+                onEditCharacter={(pack) => {
+                  setEditingScene(null);
+                  setEditingCharacter(pack);
+                  setPackDialogMode("character");
+                }}
+                onEditScene={(scene) => {
+                  setEditingCharacter(null);
+                  setEditingScene(scene);
+                  setPackDialogMode("scene");
+                }}
+                onDeleteCharacter={handleRemoveCharacterPack}
+                onDeleteScene={handleRemoveScenePack}
+                onRemoveStyleBibleElement={handleRemoveStyleBibleElement}
+                onClearStyleBible={handleClearStyleBible}
+                onOpenStudio={() => switchRoute({ view: "studio", stageMode: "canvas2d" })}
+                onJumpToCustomCategory={(categoryId) => {
+                  setActiveCustomCategoryId(categoryId);
+                  setActiveTab(scope === "ALL" ? "D1" : scope);
+                  setScope("ALL");
+                }}
+                onCreateCustomCategory={handleCreateCustomCategory}
+                onRenameCustomCategory={handleRenameCustomCategory}
+                onDeleteCustomCategory={handleDeleteCustomCategory}
+                onAddSelectedToCustomCategory={handleAddSelectedToCustomCategory}
+              />
+            ) : scope === "RCP" ? (
               <RecipeGrid
                 locale={locale}
                 recipes={facets.filteredRecipes}
@@ -1758,7 +2185,10 @@ function WorkbenchInner({
                 activeRecipes={activeRecipes}
                 density={density}
                 showSemanticIds={userSettings.showSemanticIds}
-                groupByL3={l2Key !== null && l3Key === null}
+                showDimensionBadges={isCrossScopeSearch}
+                groupByL3={!isCrossScopeSearch && l2Key !== null && l3Key === null}
+                pendingNewSubject={pendingNewSubject}
+                onCancelPendingNewSubject={() => setPendingNewSubject(false)}
                 onToggleElement={toggleElement}
                 onAssetAction={handleAssetAction}
                 onSelectActiveSubject={(subjectId) =>
@@ -1778,7 +2208,10 @@ function WorkbenchInner({
                 activeRecipes={activeRecipes}
                 compileResult={compileResult}
                 alwaysVisible={rightCollapsed}
-                onRemoveElement={(id) => handleAssetAction(id, "remove")}
+                onRemoveElement={(id) => {
+                  const res = resolveUnifiedElementAction(selectionState, id);
+                  handleAssetAction(id, "remove", res.targetSubjectId);
+                }}
                 onRemoveRecipe={(id) =>
                   setActiveRecipeIds((prev) => prev.filter((item) => item !== id))
                 }
@@ -1788,6 +2221,8 @@ function WorkbenchInner({
                   setSelectionState(EMPTY_ASSET_SELECTION_STATE);
                   setActiveRecipeIds([]);
                   setFreeText("");
+                  setPendingNewSubject(false);
+                  setUndoSnapshot(null);
                 }}
                 onOpenCompiler={() => {
                   setRightCollapsed(false);
@@ -1795,11 +2230,50 @@ function WorkbenchInner({
                     setRightDrawerOpen(true);
                   }
                 }}
+                onOpenSavePack={
+                  canSaveCharacterPack
+                    ? () => handleOpenCreatePackDialog("character")
+                    : canSaveScenePack
+                      ? () => handleOpenCreatePackDialog("scene")
+                      : canSaveStyleBible
+                        ? () => handleOpenCreatePackDialog("style")
+                        : undefined
+                }
               />
             )}
           </div>
         )}
       </AppShell>
+
+      <SaveProjectPackDialog
+        open={packDialogMode !== null}
+        mode={packDialogMode}
+        locale={locale}
+        registry={registry}
+        editingCharacter={editingCharacter}
+        editingScene={editingScene}
+        candidateElementIds={
+          packDialogMode === "character"
+            ? activeSubjectPack.elements
+            : packDialogMode === "scene"
+              ? scenePackElements
+              : styleBibleCandidates
+        }
+        candidateDefaultVoiceId={activeSubjectPack.defaultVoiceId}
+        existingStyleBibleIds={studioProject.styleBibleIds ?? []}
+        defaultName={
+          packDialogMode === "scene" ? getDefaultPackName("scene") : getDefaultPackName("character")
+        }
+        onClose={() => {
+          setPackDialogMode(null);
+          setEditingCharacter(null);
+          setEditingScene(null);
+        }}
+        onNavigateExport={() => switchRoute({ view: "export", stageMode: "canvas2d" })}
+        onSubmitCharacter={handleSubmitCharacterPack}
+        onSubmitScene={handleSubmitScenePack}
+        onSubmitStyle={handleSubmitStyleBible}
+      />
 
       <AssetDetailDialog
         open={inspectTarget !== null}
@@ -1812,6 +2286,8 @@ function WorkbenchInner({
         modelVersion={activeModelVersion}
         modelVersions={userSettings.modelVersions}
         selectedElementIds={selectedElementIds}
+        selectionState={selectionState}
+        pendingNewSubject={pendingNewSubject}
         activeRecipeIds={activeRecipeIds}
         forbiddenReason={
           inspectTarget?.kind === "element"

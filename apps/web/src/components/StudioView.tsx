@@ -114,6 +114,7 @@ import {
 import { resolveShotCompileBindings } from "../utils/resolve-shot-assets.js";
 import { MODEL_VERSIONS_BY_MODEL } from "../utils/user-settings.js";
 import { CompilerPanel } from "./CompilerPanel.js";
+import { validateRefImageFile } from "./RefImageUploader.js";
 import { ShotDirectorControls, type ShotSpecsPatch } from "./ShotDirectorControls.js";
 import { ShotFocusDialog } from "./ShotFocusDialog.js";
 
@@ -2414,6 +2415,9 @@ export function StudioView({
       const file = event.target.files?.[0];
       event.target.value = "";
       if (!file || typeof FileReader === "undefined") {
+        return;
+      }
+      if (!validateRefImageFile(file).ok) {
         return;
       }
       const reader = new FileReader();

@@ -781,4 +781,62 @@ describe("@zsx/ui components", () => {
     expect(separators).toHaveLength(1);
     expect(separators[0]?.getAttribute("aria-hidden")).toBe("true");
   });
+
+  it("mounts Radix SelectContent inside NativeDialog Top Layer instead of document.body", () => {
+    const onValueChange = vi.fn();
+    render(
+      <NativeDialog open onClose={vi.fn()} title="Pack Dialog">
+        <Select defaultValue="adult" onValueChange={onValueChange}>
+          <SelectTrigger data-testid="modal-select-trigger" aria-label="Age Stage">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent data-testid="modal-select-content">
+            <SelectItem value="adult">Adult</SelectItem>
+            <SelectItem value="teen">Teen</SelectItem>
+          </SelectContent>
+        </Select>
+      </NativeDialog>,
+    );
+
+    const dialog = document.querySelector("dialog");
+    expect(dialog).toBeTruthy();
+
+    const trigger = screen.getByTestId("modal-select-trigger");
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+
+    const content = screen.getByTestId("modal-select-content");
+    expect(dialog?.contains(content)).toBe(true);
+    expect(screen.getByRole("option", { name: "Teen" })).toBeTruthy();
+  });
+
+  it("supports compact header inspect placement and optional dimension badge hiding on ElementCard", () => {
+    const onInspect = vi.fn();
+    render(
+      <ElementCard
+        id="D1.ROLE.HUMAN.JOB_FOOD.barista"
+        dimension="D1"
+        nameZh="咖啡师"
+        nameEn="Barista"
+        categoryLabel="人类 · 职业"
+        showDimensionBadge={false}
+        inspectPlacement="header"
+        supportLevel="native"
+        selectedModel="kling"
+        primaryActionLabel="添加"
+        onToggle={vi.fn()}
+        onInspect={onInspect}
+      />,
+    );
+
+    expect(screen.queryByText("D1")).toBeNull();
+    expect(screen.getByText("人类 · 职业")).toBeTruthy();
+    expect(screen.getByText("咖啡师")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "添加" })).toBeTruthy();
+    expect(screen.getByRole("status", { name: "kling: 原生" })).toBeTruthy();
+    const inspectBtn = screen.getByRole("button", {
+      name: /查看 D1\.ROLE\.HUMAN\.JOB_FOOD\.barista 详情/,
+    });
+    fireEvent.click(inspectBtn);
+    expect(onInspect).toHaveBeenCalledWith("D1.ROLE.HUMAN.JOB_FOOD.barista");
+  });
 });
