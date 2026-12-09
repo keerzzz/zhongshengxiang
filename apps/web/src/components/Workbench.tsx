@@ -2,6 +2,9 @@ import { createCompiler } from "@zsx/compiler";
 import { createLexiconRegistry, type LexiconBundleInput } from "@zsx/lexicon";
 import {
   ProjectSchema,
+  type CanvasAssetSpec,
+  type CanvasBindings,
+  type CanvasEdgeSpec,
   type CharacterPack,
   type ElementId,
   type Project,
@@ -18,6 +21,7 @@ import {
   AppShell,
   Badge,
   Button,
+  NativeDialog,
   Tooltip,
   TooltipContent,
   TooltipProvider,
@@ -281,6 +285,7 @@ function WorkbenchInner({
   );
   const [activeCustomCategoryId, setActiveCustomCategoryId] = useState<string | null>(null);
   const [studioResetNonce, setStudioResetNonce] = useState(0);
+  const [studioHydrationRevision, setStudioHydrationRevision] = useState(0);
   const [isSavingStudio, setIsSavingStudio] = useState(false);
   const [studioSaveToast, setStudioSaveToast] = useState<string | null>(null);
   const [cardinalityNotice, setCardinalityNotice] = useState<string | null>(null);
@@ -289,6 +294,7 @@ function WorkbenchInner({
   const [packDialogMode, setPackDialogMode] = useState<SavePackDialogMode | null>(null);
   const [editingCharacter, setEditingCharacter] = useState<CharacterPack | null>(null);
   const [editingScene, setEditingScene] = useState<SceneSpec | null>(null);
+  const [multiSubjectSendOpen, setMultiSubjectSendOpen] = useState(false);
   const [colorMode, setColorMode] = useState<"light" | "dark">(() =>
     readEffectiveColorMode(),
   );
@@ -386,7 +392,12 @@ function WorkbenchInner({
         writeActiveProjectId(restored.id);
         studioProjectRef.current = restored;
         setStudioProject(restored);
-        setStudioSelectedShotId(restored.shots[0]?.id ?? null);
+        setStudioSelectedShotId((prevSelected) =>
+          prevSelected && restored.shots.some((s) => s.id === prevSelected)
+            ? prevSelected
+            : (restored.shots[0]?.id ?? null),
+        );
+        setStudioHydrationRevision((rev) => rev + 1);
       }
     };
     void hydrate();
@@ -531,6 +542,7 @@ function WorkbenchInner({
     studioProjectRef.current = fresh;
     setStudioProject(fresh);
     setStudioSelectedShotId(fresh.shots[0]?.id ?? null);
+    setStudioHydrationRevision((rev) => rev + 1);
     setStudioResetNonce((n) => n + 1);
   };
 
@@ -879,21 +891,80 @@ function WorkbenchInner({
     setPackDialogMode(mode);
   }, []);
 
+  const ensureCanvasBindings = useCallback(
+    (prev: Project): CanvasBindings => {
+      if (prev.canvasBindings) {
+        return {
+          assets: [...prev.canvasBindings.assets],
+          edges: [...prev.canvasBindings.edges],
+        };
+      }
+      const assets: CanvasAssetSpec[] = [];
+      const edges: CanvasEdgeSpec[] = [];
+      const addedAssetIds = new Set<string>();
+      for (const shot of prev.shots) {
+        for (const packId of shot.characterPackIds ?? []) {
+          const pack = prev.characters.find((c) => c.id === packId);
+          if (!pack) {
+            continue;
+          }
+          if (!addedAssetIds.has(pack.id)) {
+            addedAssetIds.add(pack.id);
+            assets.push({
+              id: pack.id,
+              kind: "asset",
+              label: locale === "en-US" ? pack.name.en : pack.name.zh,
+              elementIds: [...pack.elements],
+              characterPackId: pack.id,
+            });
+          }
+          edges.push({
+            id: `edge:${pack.id}->${shot.id}:subject`,
+            source: pack.id,
+            target: shot.id,
+            portType: "subject",
+          });
+        }
+      }
+      return { assets, edges };
+    },
+    [locale],
+  );
+
   const handleSubmitCharacterPack = useCallback(
     async (payload: SaveCharacterPackPayload): Promise<PersistProjectResult> => {
       const res = await updateAndPersistProject((prev) => {
         if (payload.editingId) {
+          const editingId = payload.editingId;
+          const nextCharacters = prev.characters.map((existing) =>
+            existing.id === editingId
+              ? mergeUpdatedCharacterPack(existing, {
+                  name: payload.name,
+                  ageStage: payload.ageStage,
+                  refImageUri: payload.refImageUri,
+                  elementIds: payload.elementIds,
+                  defaultVoiceId: payload.defaultVoiceId,
+                })
+              : existing,
+          );
+          const nextCanvasBindings = prev.canvasBindings
+            ? {
+                ...prev.canvasBindings,
+                assets: prev.canvasBindings.assets.map((asset) =>
+                  asset.characterPackId === editingId || asset.id === editingId
+                    ? {
+                        ...asset,
+                        label: payload.name,
+                        elementIds: [...payload.elementIds],
+                      }
+                    : asset,
+                ),
+              }
+            : undefined;
           return {
             ...prev,
-            characters: prev.characters.map((existing) =>
-              existing.id === payload.editingId
-                ? mergeUpdatedCharacterPack(existing, {
-                    name: payload.name,
-                    ageStage: payload.ageStage,
-                    refImageUri: payload.refImageUri,
-                  })
-                : existing,
-            ),
+            characters: nextCharacters,
+            ...(nextCanvasBindings !== undefined ? { canvasBindings: nextCanvasBindings } : {}),
           };
         }
         const id = `char-${Date.now().toString(36)}-${prev.characters.length + 1}`;
@@ -924,6 +995,9 @@ function WorkbenchInner({
           characters: [...prev.characters, pack],
         };
       });
+      if (payload.editingId) {
+        setStudioResetNonce((n) => n + 1);
+      }
       if (res.durable) {
         setImportNotice(t("packSavedSuccessToast"));
       }
@@ -936,16 +1010,34 @@ function WorkbenchInner({
     async (payload: SaveScenePackPayload): Promise<PersistProjectResult> => {
       const res = await updateAndPersistProject((prev) => {
         if (payload.editingId) {
+          const editingId = payload.editingId;
+          const nextScenes = prev.scenes.map((existing) =>
+            existing.id === editingId
+              ? mergeUpdatedScenePack(existing, {
+                  name: payload.name,
+                  refImageUri: payload.refImageUri,
+                  elementIds: payload.elementIds,
+                })
+              : existing,
+          );
+          const nextCanvasBindings = prev.canvasBindings
+            ? {
+                ...prev.canvasBindings,
+                assets: prev.canvasBindings.assets.map((asset) =>
+                  asset.sceneSpecId === editingId || asset.id === editingId
+                    ? {
+                        ...asset,
+                        label: payload.name,
+                        elementIds: [...payload.elementIds],
+                      }
+                    : asset,
+                ),
+              }
+            : undefined;
           return {
             ...prev,
-            scenes: prev.scenes.map((existing) =>
-              existing.id === payload.editingId
-                ? mergeUpdatedScenePack(existing, {
-                    name: payload.name,
-                    refImageUri: payload.refImageUri,
-                  })
-                : existing,
-            ),
+            scenes: nextScenes,
+            ...(nextCanvasBindings !== undefined ? { canvasBindings: nextCanvasBindings } : {}),
           };
         }
         const id = `scene-${Date.now().toString(36)}-${prev.scenes.length + 1}`;
@@ -971,12 +1063,249 @@ function WorkbenchInner({
           scenes: [...prev.scenes, scene],
         };
       });
+      if (payload.editingId) {
+        setStudioResetNonce((n) => n + 1);
+      }
       if (res.durable) {
         setImportNotice(t("packSavedSuccessToast"));
       }
       return res;
     },
     [t, updateAndPersistProject],
+  );
+
+  const handleBindCharacterToShot = useCallback(
+    async (pack: CharacterPack): Promise<PersistProjectResult> => {
+      let boundShotId = studioSelectedShotId ?? "";
+      let boundShotLabel = "";
+      const packLabel = locale === "en-US" ? pack.name.en : pack.name.zh;
+      const res = await updateAndPersistProject((prev) => {
+        let baseShots = prev.shots;
+        let targetShot =
+          baseShots.find((s) => s.id === studioSelectedShotId) ?? baseShots[0] ?? null;
+        if (!targetShot) {
+          targetShot = {
+            id: "shot-1",
+            name: { zh: "镜 1：新建镜头", en: "Shot 1: New Shot" },
+            elements: [],
+            specs: {
+              input_mode: specs.input_mode ?? "t2v",
+              aspect_ratio: specs.aspect_ratio ?? "16:9",
+              duration_and_fps: { duration_sec: 5 },
+            },
+            durationSec: 5,
+            targetModel,
+            keyframes: [],
+          };
+          baseShots = [targetShot];
+        }
+        boundShotId = targetShot.id;
+        boundShotLabel =
+          typeof targetShot.name === "string"
+            ? targetShot.name
+            : targetShot.name
+              ? locale === "en-US"
+                ? targetShot.name.en
+                : targetShot.name.zh
+              : targetShot.id;
+
+        const existingPackIds = targetShot.characterPackIds ?? [];
+        const nextPackIds = existingPackIds.includes(pack.id)
+          ? existingPackIds
+          : [...existingPackIds, pack.id];
+        const nextShots = baseShots.map((shot) =>
+          shot.id === targetShot.id ? { ...shot, characterPackIds: nextPackIds } : shot,
+        );
+
+        const bindings = ensureCanvasBindings(prev);
+        const existingAsset = bindings.assets.find(
+          (a) => a.characterPackId === pack.id || a.id === pack.id,
+        );
+        const assetId = existingAsset?.id ?? pack.id;
+        const nextAssets: CanvasAssetSpec[] = existingAsset
+          ? bindings.assets.map((a) =>
+              a.id === existingAsset.id
+                ? {
+                    ...a,
+                    label: packLabel,
+                    elementIds: [...pack.elements],
+                    characterPackId: pack.id,
+                  }
+                : a,
+            )
+          : [
+              ...bindings.assets,
+              {
+                id: pack.id,
+                kind: "asset",
+                label: packLabel,
+                elementIds: [...pack.elements],
+                characterPackId: pack.id,
+              },
+            ];
+        const alreadyLinked = bindings.edges.some(
+          (e) =>
+            (e.source === assetId || e.source === pack.id) &&
+            e.target === targetShot.id &&
+            e.portType === "subject",
+        );
+        const nextEdges: CanvasEdgeSpec[] = alreadyLinked
+          ? bindings.edges
+          : [
+              ...bindings.edges,
+              {
+                id: `edge:${assetId}->${targetShot.id}:subject`,
+                source: assetId,
+                target: targetShot.id,
+                portType: "subject",
+              },
+            ];
+
+        return alignProjectTimeline({
+          ...prev,
+          shots: nextShots,
+          canvasBindings: {
+            assets: nextAssets,
+            edges: nextEdges,
+          },
+        });
+      });
+
+      setHasEngagedStudio(true);
+      if (boundShotId) {
+        setStudioSelectedShotId(boundShotId);
+      }
+      setStudioResetNonce((n) => n + 1);
+      if (res.durable) {
+        setImportNotice(
+          t("projectAssetsBoundToast", { name: packLabel, shot: boundShotLabel || boundShotId }),
+        );
+      }
+      return res;
+    },
+    [
+      ensureCanvasBindings,
+      locale,
+      specs.aspect_ratio,
+      specs.input_mode,
+      studioSelectedShotId,
+      t,
+      targetModel,
+      updateAndPersistProject,
+    ],
+  );
+
+  const handleBindSceneToShot = useCallback(
+    async (scene: SceneSpec): Promise<PersistProjectResult> => {
+      let boundShotId = studioSelectedShotId ?? "";
+      let boundShotLabel = "";
+      const sceneLabel =
+        typeof scene.name === "string"
+          ? scene.name
+          : locale === "en-US"
+            ? scene.name.en
+            : scene.name.zh;
+      const res = await updateAndPersistProject((prev) => {
+        let baseShots = prev.shots;
+        let targetShot =
+          baseShots.find((s) => s.id === studioSelectedShotId) ?? baseShots[0] ?? null;
+        if (!targetShot) {
+          targetShot = {
+            id: "shot-1",
+            name: { zh: "镜 1：新建镜头", en: "Shot 1: New Shot" },
+            elements: [],
+            specs: {
+              input_mode: specs.input_mode ?? "t2v",
+              aspect_ratio: specs.aspect_ratio ?? "16:9",
+              duration_and_fps: { duration_sec: 5 },
+            },
+            durationSec: 5,
+            targetModel,
+            keyframes: [],
+          };
+          baseShots = [targetShot];
+        }
+        boundShotId = targetShot.id;
+        boundShotLabel =
+          typeof targetShot.name === "string"
+            ? targetShot.name
+            : targetShot.name
+              ? locale === "en-US"
+                ? targetShot.name.en
+                : targetShot.name.zh
+              : targetShot.id;
+
+        const bindings = ensureCanvasBindings(prev);
+        const existingAsset = bindings.assets.find(
+          (a) => a.sceneSpecId === scene.id || a.id === scene.id,
+        );
+        const assetId = existingAsset?.id ?? scene.id;
+        const nextAssets: CanvasAssetSpec[] = existingAsset
+          ? bindings.assets.map((a) =>
+              a.id === existingAsset.id
+                ? {
+                    ...a,
+                    label: sceneLabel,
+                    elementIds: [...scene.elements],
+                    sceneSpecId: scene.id,
+                  }
+                : a,
+            )
+          : [
+              ...bindings.assets,
+              {
+                id: scene.id,
+                kind: "asset",
+                label: sceneLabel,
+                elementIds: [...scene.elements],
+                sceneSpecId: scene.id,
+              },
+            ];
+        const filteredEdges = bindings.edges.filter(
+          (e) => !(e.target === targetShot.id && e.portType === "world"),
+        );
+        const nextEdges: CanvasEdgeSpec[] = [
+          ...filteredEdges,
+          {
+            id: `edge:${assetId}->${targetShot.id}:world`,
+            source: assetId,
+            target: targetShot.id,
+            portType: "world",
+          },
+        ];
+
+        return alignProjectTimeline({
+          ...prev,
+          shots: baseShots,
+          canvasBindings: {
+            assets: nextAssets,
+            edges: nextEdges,
+          },
+        });
+      });
+
+      setHasEngagedStudio(true);
+      if (boundShotId) {
+        setStudioSelectedShotId(boundShotId);
+      }
+      setStudioResetNonce((n) => n + 1);
+      if (res.durable) {
+        setImportNotice(
+          t("projectAssetsBoundToast", { name: sceneLabel, shot: boundShotLabel || boundShotId }),
+        );
+      }
+      return res;
+    },
+    [
+      ensureCanvasBindings,
+      locale,
+      specs.aspect_ratio,
+      specs.input_mode,
+      studioSelectedShotId,
+      t,
+      targetModel,
+      updateAndPersistProject,
+    ],
   );
 
   const handleSubmitStyleBible = useCallback(
@@ -1264,7 +1593,7 @@ function WorkbenchInner({
     }
   };
 
-  const handleSendToNewShot = () => {
+  const executeFlatSendToNewShot = () => {
     const shouldReplaceUntouchedDemo =
       projectOriginRef.current === "untouched_demo" &&
       !projectModifiedRef.current &&
@@ -1364,6 +1693,194 @@ function WorkbenchInner({
     void projectStore.saveProjectWithStatus(nextProject);
 
     switchRoute({ view: "studio", stageMode: "canvas2d" });
+  };
+
+  const handleConfirmMultiSubjectAutoBind = () => {
+    setMultiSubjectSendOpen(false);
+    const shouldReplaceUntouchedDemo =
+      projectOriginRef.current === "untouched_demo" &&
+      !projectModifiedRef.current &&
+      initialView !== "studio" &&
+      studioProjectRef.current.id === "proj-cat-snow-night";
+    projectModifiedRef.current = true;
+    projectOriginRef.current = "persisted";
+    setHasEngagedStudio(true);
+
+    const requestedDuration = specs.duration_and_fps?.duration_sec ?? 5;
+    const hasRef =
+      specs.input_mode === "i2v" ||
+      specs.input_mode === "flf2v" ||
+      specs.input_mode === "r2v";
+    const clamped = clampClipDuration(requestedDuration, targetModel, {
+      hasReferenceAssets: hasRef,
+    });
+    const primaryRecipeId = activeRecipeIds.find((id): id is RecipeId =>
+      id.startsWith("RCP."),
+    );
+    const globalElements = selectionState.globalElementIds.filter((id): id is ElementId =>
+      /^(D1|D2|D3|SND)\./.test(id),
+    );
+
+    const prev = studioProjectRef.current;
+    const baseCharCount = shouldReplaceUntouchedDemo ? 0 : prev.characters.length;
+    const stamp = Date.now().toString(36);
+    const createdPacks: CharacterPack[] = [];
+
+    for (let i = 0; i < selectionState.subjects.length; i += 1) {
+      const subj = selectionState.subjects[i]!;
+      const rawIds = [subj.anchorId, ...subj.traitIds, ...subj.lookIds, ...subj.actionIds];
+      const seen = new Set<string>();
+      const packElements: ElementId[] = [];
+      for (const raw of rawIds) {
+        if (raw && /^(D1|D2|D3|SND)\./.test(raw) && !seen.has(raw)) {
+          seen.add(raw);
+          packElements.push(raw as ElementId);
+        }
+      }
+      if (packElements.length === 0) {
+        continue;
+      }
+      const validVoice = subj.voiceIds.find((id): id is ElementId =>
+        /^(D1|D2|D3|SND)\./.test(id),
+      );
+      const anchorEl = subj.anchorId ? registry.getElement(subj.anchorId) : undefined;
+      const firstTraitEl = subj.traitIds[0] ? registry.getElement(subj.traitIds[0]) : undefined;
+      const zhName = anchorEl
+        ? firstTraitEl
+          ? `${anchorEl.name.zh}·${firstTraitEl.name.zh}`
+          : `${anchorEl.name.zh} #${i + 1}`
+        : `${t("projectBibleCharDefault")} #${baseCharCount + i + 1}`;
+      const enName = anchorEl
+        ? firstTraitEl
+          ? `${anchorEl.name.en} · ${firstTraitEl.name.en}`
+          : `${anchorEl.name.en} #${i + 1}`
+        : `Character #${baseCharCount + i + 1}`;
+      createdPacks.push({
+        id: `char-${stamp}-${baseCharCount + i + 1}`,
+        name: { zh: zhName, en: enName },
+        elements: packElements,
+        ...(validVoice !== undefined ? { defaultVoiceId: validVoice } : {}),
+        refs: [],
+        vrmParams: {
+          ageStage: "adult",
+          heightMeters: AGE_STAGE_HEIGHT_MAP.adult,
+        },
+      });
+    }
+
+    const packIds = createdPacks.map((p) => p.id);
+    const buildBoundShot = (idx: number): Shot => ({
+      id: `shot-${idx}`,
+      name: {
+        zh: `镜 ${idx}：编译台导入`,
+        en: `Shot ${idx}: From Workbench`,
+      },
+      elements: globalElements,
+      characterPackIds: packIds,
+      ...(primaryRecipeId !== undefined ? { recipeId: primaryRecipeId } : {}),
+      specs: {
+        ...(specs.input_mode !== undefined ? { input_mode: specs.input_mode } : {}),
+        ...(specs.aspect_ratio !== undefined ? { aspect_ratio: specs.aspect_ratio } : {}),
+        duration_and_fps: {
+          ...specs.duration_and_fps,
+          duration_sec: clamped.durationSec,
+        },
+        ...(specs.rights_and_compliance !== undefined
+          ? { rights_and_compliance: specs.rights_and_compliance }
+          : {}),
+      },
+      durationSec: clamped.durationSec,
+      targetModel,
+      keyframes: [],
+    });
+
+    const newAssets: CanvasAssetSpec[] = createdPacks.map((pack) => ({
+      id: pack.id,
+      kind: "asset",
+      label: locale === "en-US" ? pack.name.en : pack.name.zh,
+      elementIds: [...pack.elements],
+      characterPackId: pack.id,
+    }));
+
+    if (shouldReplaceUntouchedDemo) {
+      const firstShot = buildBoundShot(1);
+      const nextAspect =
+        specs.aspect_ratio && specs.aspect_ratio !== "adaptive"
+          ? specs.aspect_ratio
+          : prev.timeline.aspectRatio;
+      const newEdges: CanvasEdgeSpec[] = createdPacks.map((pack) => ({
+        id: `edge:${pack.id}->${firstShot.id}:subject`,
+        source: pack.id,
+        target: firstShot.id,
+        portType: "subject",
+      }));
+      const nextProject = alignProjectTimeline({
+        ...prev,
+        id: "proj-workbench-studio",
+        name: {
+          zh: "编译台分镜工程",
+          en: "Workbench Studio Project",
+        },
+        characters: createdPacks,
+        scenes: [],
+        shots: [firstShot],
+        canvasBindings: {
+          assets: newAssets,
+          edges: newEdges,
+        },
+        timeline: {
+          ...prev.timeline,
+          aspectRatio: nextAspect,
+          clips: [],
+        },
+      });
+      studioProjectRef.current = nextProject;
+      setStudioProject(nextProject);
+      setStudioSelectedShotId(firstShot.id);
+      setStudioResetNonce((n) => n + 1);
+      writeActiveProjectId(nextProject.id);
+      void projectStore.saveProjectWithStatus(nextProject);
+      switchRoute({ view: "studio", stageMode: "canvas2d" });
+      return;
+    }
+
+    const existingIds = new Set(prev.shots.map((s) => s.id));
+    let idx = prev.shots.length + 1;
+    while (existingIds.has(`shot-${idx}`)) {
+      idx += 1;
+    }
+    const newShot = buildBoundShot(idx);
+    const bindings = ensureCanvasBindings(prev);
+    const newEdges: CanvasEdgeSpec[] = createdPacks.map((pack) => ({
+      id: `edge:${pack.id}->${newShot.id}:subject`,
+      source: pack.id,
+      target: newShot.id,
+      portType: "subject",
+    }));
+    const nextProject = alignProjectTimeline({
+      ...prev,
+      characters: [...prev.characters, ...createdPacks],
+      shots: [...prev.shots, newShot],
+      canvasBindings: {
+        assets: [...bindings.assets, ...newAssets],
+        edges: [...bindings.edges, ...newEdges],
+      },
+    });
+    studioProjectRef.current = nextProject;
+    setStudioProject(nextProject);
+    setStudioSelectedShotId(newShot.id);
+    setStudioResetNonce((n) => n + 1);
+    writeActiveProjectId(nextProject.id);
+    void projectStore.saveProjectWithStatus(nextProject);
+    switchRoute({ view: "studio", stageMode: "canvas2d" });
+  };
+
+  const handleSendToNewShot = () => {
+    if (selectionState.subjects.length >= 2) {
+      setMultiSubjectSendOpen(true);
+      return;
+    }
+    executeFlatSendToNewShot();
   };
 
   const targetAppendShot =
@@ -1920,6 +2437,7 @@ function WorkbenchInner({
           <StudioView
             key={studioResetNonce}
             hideToolbar
+            hydrationRevision={studioHydrationRevision}
             stageMode={studioStageMode}
             onStageModeChange={handleStudioStageModeChange}
             locale={locale}
@@ -1932,6 +2450,7 @@ function WorkbenchInner({
               studioProjectRef.current = next;
               setStudioProject(next);
               writeActiveProjectId(next.id);
+              void projectStore.saveProjectWithStatus(next);
             }}
             selectedShotId={studioSelectedShotId}
             onSelectShot={setStudioSelectedShotId}
@@ -1960,6 +2479,7 @@ function WorkbenchInner({
               studioProjectRef.current = validated;
               setStudioProject(validated);
               setStudioSelectedShotId(validated.shots[0]?.id ?? null);
+              setStudioHydrationRevision((rev) => rev + 1);
               setStudioResetNonce((n) => n + 1);
               writeActiveProjectId(validated.id);
               const res = await projectStore.saveProjectWithStatus(validated);
@@ -2135,6 +2655,8 @@ function WorkbenchInner({
                 onLoadCharacterCopy={handleLoadCharacterCopy}
                 onLoadSceneCopy={handleLoadSceneCopy}
                 onLoadStyleCopy={handleLoadStyleCopy}
+                onBindCharacterToShot={handleBindCharacterToShot}
+                onBindSceneToShot={handleBindSceneToShot}
                 onEditCharacter={(pack) => {
                   setEditingScene(null);
                   setEditingCharacter(pack);
@@ -2244,6 +2766,73 @@ function WorkbenchInner({
           </div>
         )}
       </AppShell>
+
+      <NativeDialog
+        open={multiSubjectSendOpen}
+        onClose={() => setMultiSubjectSendOpen(false)}
+        title={t("multiSubjectDialogTitle")}
+        subtitle={t("multiSubjectDialogSubtitle", { count: selectionState.subjects.length })}
+        closeLabel={t("closeLabel")}
+        maxWidthClassName="max-w-lg"
+        footer={
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-testid="multi-subject-flat-send-btn"
+              onClick={() => {
+                setMultiSubjectSendOpen(false);
+                executeFlatSendToNewShot();
+              }}
+            >
+              {t("multiSubjectFlatSendBtn")}
+            </Button>
+            <Button
+              type="button"
+              variant="default"
+              size="sm"
+              data-testid="multi-subject-auto-bind-btn"
+              onClick={handleConfirmMultiSubjectAutoBind}
+              className="gap-1.5 font-semibold"
+            >
+              <Send className="h-3.5 w-3.5" aria-hidden="true" />
+              {t("multiSubjectAutoBindBtn")}
+            </Button>
+          </div>
+        }
+      >
+        {multiSubjectSendOpen && (
+          <div className="space-y-3" data-testid="multi-subject-send-dialog">
+            <p className="text-xs leading-relaxed text-[var(--zsx-text-secondary)]">
+              {t("multiSubjectDialogDesc")}
+            </p>
+            <ul className="space-y-1.5">
+              {selectionState.subjects.map((subj, idx) => {
+                const ids = [subj.anchorId, ...subj.traitIds, ...subj.lookIds, ...subj.actionIds]
+                  .filter((id): id is string => Boolean(id));
+                const labels = ids.map((id) => {
+                  const el = registry.getElement(id);
+                  return el ? (locale === "en-US" ? el.name.en : el.name.zh) : id;
+                });
+                return (
+                  <li
+                    key={subj.id}
+                    className="flex flex-wrap items-center gap-1.5 rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-2.5 py-2 text-xs"
+                  >
+                    <Badge variant="outline" className="text-[10px]">
+                      {t("subjectLabelIndex", { index: idx + 1 })}
+                    </Badge>
+                    <span className="text-[var(--zsx-text-primary)]">
+                      {labels.join(" · ")}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+      </NativeDialog>
 
       <SaveProjectPackDialog
         open={packDialogMode !== null}

@@ -312,7 +312,7 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     expect(pageErrors).toEqual([]);
   });
 
-  test("v0.2/v0.3 studio asset bindings: quick-links ref image into Kling/Seedance prompts, locks Veo to 8s, and removes on unlink", async ({
+  test("v0.2/v0.3 studio asset bindings: cancel leaves zero placeholder, real PNG upload links into Kling/Seedance prompts, locks Veo to 8s, and removes on unlink", async ({
     page,
   }) => {
     const pageErrors = attachErrorCollector(page);
@@ -322,9 +322,27 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     await expect(linkedPanel).toBeVisible();
     await expect(linkedPanel).toContainText("橘猫");
 
-    // Link a reference image card via Inspector quick button -> Kling renders @Image1
+    // Clicking quick-link without selecting a file MUST NOT fabricate a placeholder or @Image1
     await page.getByTestId("studio-quick-link-ref-btn").click();
-    await expect(linkedPanel).toContainText("参考图 1");
+    await expect(page.getByTestId("compiled-prompt")).not.toContainText("@Image1");
+    await expect(linkedPanel).not.toContainText("参考图 1");
+
+    // Upload a real 1x1 PNG via native file chooser -> thumbnail + Kling renders @Image1
+    const samplePngBuffer = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      "base64",
+    );
+    const [fileChooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      page.getByTestId("studio-quick-link-ref-btn").click(),
+    ]);
+    await fileChooser.setFiles({
+      name: "hero-ref.png",
+      mimeType: "image/png",
+      buffer: samplePngBuffer,
+    });
+    await expect(linkedPanel).toContainText("hero-ref");
+    await expect(page.getByTestId("shot-thumb-shot-1")).toBeVisible();
     await expect(page.getByTestId("compiled-prompt")).toContainText("[Asset Roles]");
     await expect(page.getByTestId("compiled-prompt")).toContainText("@Image1");
 
@@ -937,6 +955,745 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     await expect(page.locator('[data-element-id="D3.MOVE.DOLLY.push_in"]')).toBeVisible();
     await page.getByTestId("search-restore-scope-btn").click();
     await expect(page.getByTestId("l0-tab-D2")).toHaveAttribute("aria-selected", "true");
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("Stage 2: Dual same-gender characters (man + barista, man) preserve attribution across S1 -> S2 Studio -> S4 Export and reload", async ({
+    page,
+  }) => {
+    const pageErrors = attachErrorCollector(page);
+    await page.goto("/");
+    await expect(page.getByText(/本地全量词库|公开基础词库/)).toBeVisible();
+
+    const searchInput = page.locator("#zsx-element-search");
+    // Subject 1: Man + Barista
+    await searchInput.fill("D1.ROLE.HUMAN.GENDER.man");
+    const manCard = page.locator('[data-element-id="D1.ROLE.HUMAN.GENDER.man"]');
+    await expect(manCard).toBeVisible();
+    await manCard.locator("button[aria-pressed]").click();
+
+    await searchInput.fill("D1.ROLE.HUMAN.JOB_FOOD.barista");
+    const baristaCard = page.locator('[data-element-id="D1.ROLE.HUMAN.JOB_FOOD.barista"]');
+    await expect(baristaCard).toBeVisible();
+    await baristaCard.locator("button[aria-pressed]").click();
+
+    // Subject 2: Man (same gender anchor, without barista)
+    await page.getByTestId("add-new-subject-btn").click();
+    await searchInput.fill("D1.ROLE.HUMAN.GENDER.man");
+    await expect(manCard).toBeVisible();
+    await manCard.locator("button[aria-pressed]").click();
+
+    const expectedDual = "主体1：一个男人（系着围裙的咖啡师）；主体2：一个男人";
+    await expect(page.getByTestId("compiled-prompt")).toContainText(expectedDual);
+
+    // Send to Studio -> Auto-pack & bind both subjects
+    await page.getByTestId("send-to-studio-btn").click();
+    await expect(page.getByTestId("multi-subject-send-dialog")).toBeVisible();
+    await page.getByTestId("multi-subject-auto-bind-btn").click();
+
+    // S2 Studio preview preserves dual attribution
+    await expect(page.getByTestId("studio-view")).toBeVisible();
+    await expect(page.getByTestId("compiled-prompt")).toContainText(expectedDual);
+
+    // S4 Export preserves dual attribution and zero D4 leakage across reload
+    await page.getByTestId("view-tab-export").click();
+    await expect(page.getByTestId("export-view")).toBeVisible();
+    await expect(page.getByTestId("export-shot-matrix")).toContainText(expectedDual);
+
+    await page.reload();
+    await expect(page.getByTestId("export-view")).toBeVisible();
+    await expect(page.getByTestId("export-shot-matrix")).toContainText(expectedDual);
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("Stage 2: Legacy edge.source binding syncs across S2 and S4 after in-place CharacterPack edit & reload while element copy stays unchanged", async ({
+    page,
+  }) => {
+    const pageErrors = attachErrorCollector(page);
+    await page.goto("/export");
+    await expect(page.getByTestId("export-view")).toBeVisible();
+
+    const legacySyncProject = {
+      id: "proj-e2e-stage2-legacy-sync",
+      name: { zh: "旧绑定联动与副本隔离工程", en: "Legacy Sync vs Copy Isolation" },
+      version: "0.1.0",
+      characters: [
+        {
+          id: "char-legacy-sync",
+          name: { zh: "旧格式主角卡", en: "Legacy Lead Pack" },
+          elements: ["D1.ROLE.HUMAN.GENDER.man"],
+          refs: [],
+          vrmParams: { ageStage: "adult", heightMeters: 1.72 },
+        },
+      ],
+      scenes: [],
+      shots: [
+        {
+          id: "shot-bound",
+          name: { zh: "镜 1：旧格式连线绑定", en: "Shot 1: Legacy Bound" },
+          elements: [],
+          durationSec: 5,
+          targetModel: "kling",
+          specs: {
+            input_mode: "t2v",
+            aspect_ratio: "16:9",
+            duration_and_fps: { duration_sec: 5 },
+          },
+          keyframes: [],
+        },
+        {
+          id: "shot-copy",
+          name: { zh: "镜 2：独立词条副本", en: "Shot 2: Element Copy" },
+          elements: ["D1.ROLE.HUMAN.GENDER.man"],
+          durationSec: 5,
+          targetModel: "kling",
+          specs: {
+            input_mode: "t2v",
+            aspect_ratio: "16:9",
+            duration_and_fps: { duration_sec: 5 },
+          },
+          keyframes: [],
+        },
+      ],
+      timeline: {
+        fps: 24,
+        aspectRatio: "16:9",
+        tracks: [{ index: 0, kind: "video", label: "Video Track" }],
+        clips: [
+          { shotId: "shot-bound", startSec: 0, durationSec: 5, trackIndex: 0 },
+          { shotId: "shot-copy", startSec: 5, durationSec: 5, trackIndex: 0 },
+        ],
+      },
+      canvasBindings: {
+        assets: [
+          // Legacy format: NO characterPackId
+          {
+            id: "char-legacy-sync",
+            kind: "asset",
+            label: "旧格式主角卡",
+            elementIds: ["D1.ROLE.HUMAN.GENDER.man"],
+          },
+        ],
+        edges: [
+          {
+            id: "edge:char-legacy-sync->shot-bound:subject",
+            source: "char-legacy-sync",
+            target: "shot-bound",
+            portType: "subject",
+          },
+        ],
+      },
+    };
+
+    await page.getByTestId("export-import-archive-input").setInputFiles({
+      name: "legacy-sync.zsx.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(legacySyncProject), "utf8"),
+    });
+    await expect(page.getByTestId("export-shot-row-shot-bound")).toContainText("一个男人");
+    await expect(page.getByTestId("export-shot-row-shot-copy")).toContainText("一个男人");
+
+    // Reload first to confirm legacy project persists cleanly
+    await page.reload();
+    await expect(page.getByTestId("export-shot-row-shot-bound")).toContainText("一个男人");
+
+    // Go to S1, select D1.ROLE.HUMAN.GENDER.woman in compiler, then edit char-legacy-sync in-place
+    await page.getByTestId("view-tab-library").click();
+    await expect(page.getByTestId("l0-tab-D1")).toBeVisible();
+    await page.locator("#zsx-element-search").fill("D1.ROLE.HUMAN.GENDER.woman");
+    const womanCard = page.locator('[data-element-id="D1.ROLE.HUMAN.GENDER.woman"]');
+    await expect(womanCard).toBeVisible();
+    await womanCard.locator("button[aria-pressed]").click();
+
+    await page.getByTestId("l0-tab-PROJECT").click();
+    await page.getByTestId("edit-char-char-legacy-sync").click();
+    const dialog = page.locator("dialog[open]");
+    await expect(dialog).toBeVisible();
+    await page.getByTestId("pack-replace-elements-btn").click();
+    await page.getByTestId("pack-confirm-btn").click();
+    await expect(dialog).toBeHidden();
+
+    // Full reload to verify durable live-sync across S2 Studio and S4 Export
+    await page.reload();
+    await page.getByTestId("view-tab-studio").click();
+    await expect(page.getByTestId("studio-view")).toBeVisible();
+
+    await page.getByTestId("shot-node-shot-bound").click();
+    await expect(page.getByTestId("compiled-prompt")).toContainText("一个女人");
+    await expect(page.getByTestId("compiled-prompt")).not.toContainText("一个男人");
+
+    await page.getByTestId("shot-node-shot-copy").click();
+    await expect(page.getByTestId("compiled-prompt")).toContainText("一个男人");
+    await expect(page.getByTestId("compiled-prompt")).not.toContainText("一个女人");
+
+    await page.getByTestId("view-tab-export").click();
+    await expect(page.getByTestId("export-shot-row-shot-bound")).toContainText("一个女人");
+    await expect(page.getByTestId("export-shot-row-shot-bound")).not.toContainText("一个男人");
+    await expect(page.getByTestId("export-shot-row-shot-copy")).toContainText("一个男人");
+    await expect(page.getByTestId("export-shot-row-shot-copy")).not.toContainText("一个女人");
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("Phase 1A acceptance (2-scene 20-shot): real frame upload/cancel, canvas character SSOT, 2-scene 4-col grouping, explicit reorder + undo, 3D PiP camera persistence, reload & export parity", async ({
+    page,
+  }) => {
+    test.setTimeout(90000);
+    const pageErrors = attachErrorCollector(page);
+    const samplePngBase64 =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    const samplePngBuffer = Buffer.from(samplePngBase64, "base64");
+    const samplePngDataUrl = `data:image/png;base64,${samplePngBase64}`;
+
+    const shots = Array.from({ length: 20 }, (_, i) => {
+      const idx = i + 1;
+      const isScene1 = idx <= 10;
+      return {
+        id: `shot-${idx}`,
+        name: {
+          zh: isScene1 ? `场1-镜${idx}` : `场2-镜${idx}`,
+          en: isScene1 ? `Scene1-Shot${idx}` : `Scene2-Shot${idx}`,
+        },
+        narrativeSceneId: isScene1 ? "ns-1" : "ns-2",
+        characterPackIds: ["char-lead"],
+        elements: [
+          "D1.ROLE.ANIMAL.cat_orange",
+          "D3.SHOT.STD.medium",
+          "D3.MOVE.DOLLY.push_in",
+        ],
+        specs: {
+          input_mode: idx === 1 ? "i2v" : "t2v",
+          aspect_ratio: "9:16",
+          duration_and_fps: { duration_sec: 5 },
+        },
+        durationSec: 5,
+        targetModel: "kling",
+        keyframes: [],
+      };
+    });
+
+    const acceptanceProject = {
+      id: "proj-e2e-phase1a-20shots",
+      name: { zh: "两场二十镜验收工程", en: "2-Scene 20-Shot Acceptance" },
+      version: "0.1.0",
+      narrativeScenes: [
+        { id: "ns-1", name: { zh: "第 1 场 · 客厅清晨", en: "Scene 1 · Morning" }, order: 0 },
+        { id: "ns-2", name: { zh: "第 2 场 · 客厅深夜", en: "Scene 2 · Midnight" }, order: 1 },
+      ],
+      characters: [
+        {
+          id: "char-lead",
+          name: { zh: "主角橘猫", en: "Lead Cat" },
+          elements: ["D1.ROLE.ANIMAL.cat_orange"],
+          defaultVoiceId: "SND.AMB.SNOW_CHIME",
+          refs: [
+            {
+              id: "ref-lead-front",
+              kind: "image",
+              uri: samplePngDataUrl,
+              role: "front",
+              label: "主角正面定妆",
+            },
+          ],
+          vrmParams: { ageStage: "adult", heightMeters: 1.72 },
+        },
+      ],
+      scenes: [
+        {
+          id: "scene-living-room",
+          name: { zh: "共用客厅场景包", en: "Shared Living Room" },
+          elements: ["D2.LOC.INT.apartment_living_room"],
+          refs: [],
+        },
+      ],
+      shots,
+      timeline: {
+        fps: 24,
+        aspectRatio: "9:16",
+        tracks: [{ index: 0, kind: "video", label: "Video Track" }],
+        clips: shots.map((shot, idx) => ({
+          shotId: shot.id,
+          startSec: idx * 5,
+          durationSec: 5,
+          trackIndex: 0,
+        })),
+      },
+      canvasBindings: {
+        assets: [
+          {
+            id: "scene:scene-living-room",
+            kind: "asset",
+            label: "共用客厅场景包",
+            sceneSpecId: "scene-living-room",
+            elementIds: ["D2.LOC.INT.apartment_living_room"],
+          },
+        ],
+        edges: shots.map((shot) => ({
+          id: `edge:scene:scene-living-room->${shot.id}:world`,
+          source: "scene:scene-living-room",
+          target: shot.id,
+          portType: "world",
+        })),
+      },
+    };
+
+    // 1. Import 2-scene 20-shot project in /export
+    await page.goto("/export");
+    await expect(page.getByTestId("export-view")).toBeVisible();
+    await page.getByTestId("export-import-archive-input").setInputFiles({
+      name: "phase1a-20shots.zsx.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(acceptanceProject), "utf8"),
+    });
+    await expect(page.getByTestId("export-shot-row-shot-1")).toBeVisible();
+    await expect(page.getByTestId("export-shot-row-shot-20")).toBeVisible();
+
+    // 2. Navigate to 2D Studio -> verify 2 independent narrative scene groups despite shared SceneSpec
+    await page.getByTestId("view-tab-studio").click();
+    await expect(page.getByTestId("storyboard-canvas")).toBeVisible();
+    await expect(page.getByTestId("scene-group-ns-1")).toBeVisible();
+    await expect(page.getByTestId("scene-group-ns-2")).toBeVisible();
+
+    // 3. Cancel without file -> zero placeholder; Upload real PNG first frame -> thumbnail visible
+    await page.getByTestId("shot-node-shot-1").click();
+    await page.getByTestId("studio-bind-first-frame-btn").click();
+    await expect(page.getByTestId("shot-thumb-shot-1")).toHaveCount(0);
+
+    const [firstFrameChooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      page.getByTestId("studio-bind-first-frame-btn").click(),
+    ]);
+    await firstFrameChooser.setFiles({
+      name: "scene1-shot1-first.png",
+      mimeType: "image/png",
+      buffer: samplePngBuffer,
+    });
+    await expect(page.getByTestId("shot-thumb-shot-1")).toBeVisible();
+
+    // 4. Create CharacterPack on 2D Canvas -> lands directly in project.characters (visible in S1)
+    await page.getByTestId("canvas-add-pack-btn").click();
+    await page.getByTestId("view-tab-library").click();
+    await page.getByTestId("l0-tab-PROJECT").click();
+    await expect(page.getByTestId("project-char-card-char-pack-2")).toBeVisible();
+
+    // 5. Return to Studio & test explicit reorder + diff dialog + 1-step undo
+    await page.getByTestId("view-tab-studio").click();
+    await expect(page.getByTestId("storyboard-canvas")).toBeVisible();
+
+    const shot1Box = await page.getByTestId("shot-node-shot-1").boundingBox();
+    const shot2Box = await page.getByTestId("shot-node-shot-2").boundingBox();
+    expect(shot1Box).not.toBeNull();
+    expect(shot2Box).not.toBeNull();
+    if (shot1Box && shot2Box) {
+      // Drag shot-2 to the left of shot-1: layout changes, timeline order MUST NOT silently change
+      await page.mouse.move(shot2Box.x + shot2Box.width / 2, shot2Box.y + shot2Box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(shot1Box.x, shot1Box.y + shot1Box.height / 2, { steps: 12 });
+      await page.mouse.up();
+    }
+
+    // Before clicking Apply, timeline order is still unchanged (shot-1 is still #1)
+    await expect(page.getByTestId("shot-node-shot-1")).toContainText("#1");
+    const applyOrderBtn = page.getByTestId("canvas-apply-order-btn");
+    await expect(applyOrderBtn).toBeEnabled();
+    await applyOrderBtn.click();
+
+    await expect(page.getByTestId("reorder-confirm-dialog")).toBeVisible();
+    await expect(page.getByTestId("reorder-diff-row-shot-2")).toBeVisible();
+    await page.getByTestId("reorder-confirm-btn").click();
+    await expect(page.getByTestId("reorder-confirm-dialog")).toBeHidden();
+    await expect(page.getByTestId("shot-node-shot-2")).toContainText("#1");
+    await expect(page.getByTestId("shot-node-shot-1")).toContainText("#2");
+
+    // Verify undo works and restores original order, then re-apply reorder via drag so reload verifies swapped order
+    const undoBtn = page.getByTestId("canvas-undo-reorder-btn");
+    await expect(undoBtn).toBeVisible();
+    await undoBtn.click();
+    await expect(undoBtn).toHaveCount(0);
+    await expect(page.getByTestId("shot-node-shot-1")).toContainText("#1");
+
+    // Drag shot-2 left of shot-1 again and apply so reload + export verifies persisted new order
+    const shot1BoxAfterUndo = await page.getByTestId("shot-node-shot-1").boundingBox();
+    const shot2BoxAfterUndo = await page.getByTestId("shot-node-shot-2").boundingBox();
+    if (shot1BoxAfterUndo && shot2BoxAfterUndo) {
+      await page.mouse.move(
+        shot2BoxAfterUndo.x + shot2BoxAfterUndo.width / 2,
+        shot2BoxAfterUndo.y + shot2BoxAfterUndo.height / 2,
+      );
+      await page.mouse.down();
+      await page.mouse.move(shot1BoxAfterUndo.x, shot1BoxAfterUndo.y + shot1BoxAfterUndo.height / 2, {
+        steps: 12,
+      });
+      await page.mouse.up();
+    }
+    await expect(applyOrderBtn).toBeEnabled();
+    await applyOrderBtn.click();
+    await page.getByTestId("reorder-confirm-btn").click();
+
+    // 6. Enter 3D Director Stage -> verify swappable PiP, 2D schematic label, save custom camera & shot switch persistence
+    await page.getByTestId("shot-node-shot-1").click();
+    await page.getByTestId("view-tab-stage3d").click();
+    await expect(page.getByTestId("stage3d-viewport")).toBeVisible();
+    await expect(page.getByTestId("stage3d-pip-monitor")).toBeVisible();
+    await expect(page.getByTestId("control-pack-schematic-badge")).toContainText("2D 投影示意图");
+
+    // Swap PiP <-> Main into Director framing mode
+    await page.getByTestId("stage3d-pip-swap-btn").click();
+    await expect(page.getByTestId("stage3d-pip-monitor")).toHaveAttribute("data-pip-role", "observer");
+    await expect(page.getByTestId("stage3d-pip-monitor")).toContainText("观察俯视图");
+
+    // Set exact camera position, target, and FOV, then save to First Keyframe
+    await page.getByTestId("director-cam-pos-x").fill("1.8");
+    await page.getByTestId("director-cam-pos-y").fill("2.1");
+    await page.getByTestId("director-cam-pos-z").fill("4.9");
+    await page.getByTestId("director-cam-target-x").fill("0.2");
+    await page.getByTestId("director-cam-target-y").fill("1.3");
+    await page.getByTestId("director-cam-target-z").fill("-0.4");
+    await page.getByTestId("director-cam-fov-slider").fill("38");
+    await page.getByTestId("set-first-keyframe-btn").click();
+    await expect(page.getByTestId("director-cam-save-notice")).toBeVisible();
+
+    // Switch to another shot and back -> camera position, target & FOV must be preserved
+    await page.getByTestId("stage3d-next-shot-btn").click();
+    await page.getByTestId("stage3d-prev-shot-btn").click();
+    await expect(page.getByTestId("director-cam-pos-x")).toHaveValue("1.8");
+    await expect(page.getByTestId("director-cam-pos-z")).toHaveValue("4.9");
+    await expect(page.getByTestId("director-cam-fov-readout")).toContainText("38°");
+
+    // 7. Full page reload -> verify 3D camera, uploaded thumbnail, canvas character, and reordered export sequence all persist
+    await page.reload();
+    await expect(page.getByTestId("stage3d-viewport")).toBeVisible();
+    // After reload, select shot-1 via stage3d shot switcher or canvas and verify camera
+    await page.getByTestId("view-tab-studio").click();
+    await expect(page.getByTestId("shot-thumb-shot-1")).toBeVisible();
+    await page.getByTestId("shot-node-shot-1").click();
+    await page.getByTestId("view-tab-stage3d").click();
+    await expect(page.getByTestId("director-cam-pos-x")).toHaveValue("1.8");
+    await expect(page.getByTestId("director-cam-pos-z")).toHaveValue("4.9");
+    await expect(page.getByTestId("director-cam-fov-readout")).toContainText("38°");
+
+    // Verify S1 character persists
+    await page.getByTestId("view-tab-library").click();
+    await page.getByTestId("l0-tab-PROJECT").click();
+    await expect(page.getByTestId("project-char-card-char-pack-2")).toBeVisible();
+
+    // Verify S4 Export matches reordered sequence (shot-2 before shot-1) and keeps character refs
+    await page.getByTestId("view-tab-export").click();
+    await expect(page.getByTestId("export-view")).toBeVisible();
+    const rowIds = await page
+      .locator('[data-testid^="export-shot-row-"]')
+      .evaluateAll((els) => els.map((el) => el.getAttribute("data-testid")));
+    expect(rowIds[0]).toBe("export-shot-row-shot-2");
+    expect(rowIds[1]).toBe("export-shot-row-shot-1");
+    expect(rowIds).toHaveLength(20);
+    await expect(page.getByTestId("export-shot-row-shot-1")).toContainText("橘猫");
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("Phase 1A F1 & F8 acceptance: default project reload restores bound blue first frame, rejects 8-byte corrupt PNG, and preserves original frame after adding ref image", async ({
+    page,
+  }) => {
+    const pageErrors = attachErrorCollector(page);
+    const redPngBuffer = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      "base64",
+    );
+    const bluePngBase64 =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgcPgPAAGDAUDj26nXAAAAAElFTkSuQmCC";
+    const bluePngBuffer = Buffer.from(bluePngBase64, "base64");
+    const bluePngDataUrl = `data:image/png;base64,${bluePngBase64}`;
+    const corrupt8BytePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+    // Open default project (/studio) without importing any other ID
+    await page.goto("/studio");
+    await expect(page.getByTestId("storyboard-canvas")).toBeVisible();
+    await page.getByTestId("shot-node-shot-1").click();
+
+    // Switch shot-1 to I2V so first frame slot is active
+    await page.getByTestId("studio-d4-mode").click();
+    await page.getByRole("option", { name: /图生视频|I2V/i }).click();
+
+    // Upload red first frame, then replace with blue first frame
+    const [redChooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      page.getByTestId("studio-bind-first-frame-btn").click(),
+    ]);
+    await redChooser.setFiles({ name: "red-first.png", mimeType: "image/png", buffer: redPngBuffer });
+    await expect(page.getByTestId("shot-thumb-shot-1")).toBeVisible();
+
+    const [blueChooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      page.getByTestId("studio-bind-first-frame-btn").click(),
+    ]);
+    await blueChooser.setFiles({ name: "blue-first.png", mimeType: "image/png", buffer: bluePngBuffer });
+    await expect(page.getByTestId("studio-linked-assets")).toContainText("blue-first");
+
+    // F8: Attempt to replace valid blue PNG with 8-byte corrupt PNG header -> rejected & blue preserved
+    const [corruptChooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      page.getByTestId("studio-bind-first-frame-btn").click(),
+    ]);
+    await corruptChooser.setFiles({
+      name: "corrupt-8bytes.png",
+      mimeType: "image/png",
+      buffer: corrupt8BytePng,
+    });
+    await expect(page.getByTestId("studio-drop-guardrail-alert")).toBeVisible();
+    await expect(page.getByTestId("studio-linked-assets")).toContainText("blue-first");
+    await expect(page.getByTestId("studio-linked-assets")).not.toContainText("corrupt-8bytes");
+    const naturalWidthBeforeReload = await page
+      .locator('[data-testid="shot-thumb-shot-1"] img')
+      .first()
+      .evaluate((el: HTMLImageElement) => el.naturalWidth);
+    expect(naturalWidthBeforeReload).toBeGreaterThan(0);
+
+    // F1: Reload default project -> blue first frame MUST remain bound and renderable (not "未绑定")
+    await page.reload();
+    await expect(page.getByTestId("storyboard-canvas")).toBeVisible();
+    await expect(page.getByTestId("shot-thumb-shot-1")).toBeVisible();
+    await expect(page.getByTestId("studio-linked-assets")).toContainText("blue-first");
+    const naturalWidthAfterReload = await page
+      .locator('[data-testid="shot-thumb-shot-1"] img')
+      .first()
+      .evaluate((el: HTMLImageElement) => el.naturalWidth);
+    expect(naturalWidthAfterReload).toBeGreaterThan(0);
+
+    // Add a reference image AFTER reload -> original blue first frame MUST survive in UI and Export!
+    const [refChooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      page.getByTestId("studio-quick-link-ref-btn").click(),
+    ]);
+    await refChooser.setFiles({ name: "extra-ref.png", mimeType: "image/png", buffer: redPngBuffer });
+    await expect(page.getByTestId("studio-linked-assets")).toContainText("blue-first");
+    await expect(page.getByTestId("studio-linked-assets")).toContainText("extra-ref");
+
+    // Reload a second time and inspect /export to confirm durable persistence of BOTH images
+    await page.reload();
+    await expect(page.getByTestId("shot-thumb-shot-1")).toBeVisible();
+    await page.getByTestId("view-tab-export").click();
+    await expect(page.getByTestId("export-shot-row-shot-1")).toBeVisible();
+    const imgSrcAfterSecondReload = await page
+      .getByTestId("view-tab-studio")
+      .click()
+      .then(() =>
+        page
+          .locator('[data-testid="shot-thumb-shot-1"] img')
+          .first()
+          .getAttribute("src"),
+      );
+    expect(imgSrcAfterSecondReload).toBe(bluePngDataUrl);
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("Phase 1A F2, F3, F4 & F7 acceptance: continuity uses latest blue last_frame, project defaultSpecs I2V matches S2/S4, 3D spawns only bound CharacterPack, and legacy placeholder never emits @Image1", async ({
+    page,
+  }) => {
+    const pageErrors = attachErrorCollector(page);
+    const redPngDataUrl =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    const bluePngDataUrl =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgcPgPAAGDAUDj26nXAAAAAElFTkSuQmCC";
+
+    const testProject = {
+      id: "proj-e2e-f2-f3-f4-f7",
+      name: { zh: "契约一致性验收工程", en: "Contract Parity Acceptance" },
+      version: "0.1.0",
+      defaultSpecs: {
+        input_mode: "i2v",
+        aspect_ratio: "9:16",
+      },
+      characters: [
+        {
+          id: "aa",
+          name: { zh: "角色甲", en: "Role Alpha" },
+          elements: ["D1.ROLE.ANIMAL.cat_orange"],
+          refs: [],
+          vrmParams: { ageStage: "adult", heightMeters: 1.78 },
+        },
+        {
+          id: "bb",
+          name: { zh: "角色乙", en: "Role Beta" },
+          elements: ["D1.ROLE.ANIMAL.cat_orange"],
+          refs: [],
+          vrmParams: { ageStage: "teen", heightMeters: 1.56 },
+        },
+      ],
+      scenes: [],
+      shots: [
+        {
+          id: "shot-f3-f4",
+          name: { zh: "镜1：继承I2V与单绑乙", en: "Shot 1: Inherit I2V & Role B" },
+          elements: ["D3.SHOT.STD.medium"],
+          specs: {},
+          durationSec: 5,
+          targetModel: "kling",
+          keyframes: [],
+        },
+        {
+          id: "shot-f2-src",
+          name: { zh: "镜2：旧红控制包+蓝尾帧", en: "Shot 2: Red ControlPack + Blue Last" },
+          elements: ["D1.ROLE.ANIMAL.cat_orange"],
+          specs: { input_mode: "flf2v" },
+          durationSec: 5,
+          targetModel: "kling",
+          controlPack: {
+            width: 720,
+            height: 1280,
+            aspectRatio: "9:16",
+            firstFrameUri: redPngDataUrl,
+            lastFrameUri: redPngDataUrl,
+          },
+          keyframes: [],
+        },
+        {
+          id: "shot-f2-next",
+          name: { zh: "镜3：续镜2尾帧", en: "Shot 3: Continues Shot 2" },
+          elements: ["D1.ROLE.ANIMAL.cat_orange"],
+          specs: {},
+          durationSec: 5,
+          targetModel: "kling",
+          keyframes: [],
+        },
+        {
+          id: "shot-f7-legacy",
+          name: { zh: "镜4：旧占位地址", en: "Shot 4: Legacy Placeholder" },
+          elements: ["D1.ROLE.ANIMAL.cat_orange"],
+          specs: {},
+          durationSec: 5,
+          targetModel: "kling",
+          keyframes: [],
+        },
+      ],
+      timeline: {
+        fps: 24,
+        aspectRatio: "9:16",
+        tracks: [{ index: 0, kind: "video", label: "Video Track" }],
+        clips: [
+          { shotId: "shot-f3-f4", startSec: 0, durationSec: 5, trackIndex: 0 },
+          { shotId: "shot-f2-src", startSec: 5, durationSec: 5, trackIndex: 0 },
+          { shotId: "shot-f2-next", startSec: 10, durationSec: 5, trackIndex: 0 },
+          { shotId: "shot-f7-legacy", startSec: 15, durationSec: 5, trackIndex: 0 },
+        ],
+      },
+      canvasBindings: {
+        assets: [
+          {
+            id: "card-for-b",
+            kind: "asset",
+            label: "独立卡片-乙",
+            characterPackId: "bb",
+            elementIds: ["D1.ROLE.ANIMAL.cat_orange"],
+          },
+          {
+            id: "img-blue-first",
+            kind: "image",
+            label: "蓝首帧",
+            imageUri: bluePngDataUrl,
+          },
+          {
+            id: "img-blue-last",
+            kind: "image",
+            label: "蓝尾帧",
+            imageUri: bluePngDataUrl,
+          },
+          {
+            id: "img-old-placeholder",
+            kind: "image",
+            label: "旧占位卡",
+            imageUri: "zsx://canvas-asset/old-img",
+          },
+        ],
+        edges: [
+          { id: "e-card-b", source: "card-for-b", target: "shot-f3-f4", portType: "subject" },
+          { id: "e-first-1", source: "img-blue-first", target: "shot-f3-f4", portType: "first_frame" },
+          { id: "e-last-2", source: "img-blue-last", target: "shot-f2-src", portType: "last_frame" },
+          { id: "e-cont-3", source: "shot-f2-src", target: "shot-f2-next", portType: "first_frame" },
+          { id: "e-old-4", source: "img-old-placeholder", target: "shot-f7-legacy", portType: "first_frame" },
+        ],
+      },
+    };
+
+    await page.goto("/export");
+    await expect(page.getByTestId("export-view")).toBeVisible();
+    await page.getByTestId("export-import-archive-input").setInputFiles({
+      name: "f2-f3-f4-f7.zsx.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(testProject), "utf8"),
+    });
+
+    // F3 & F7 on S4 Export
+    await expect(page.getByTestId("export-shot-row-shot-f3-f4")).toContainText("@Image1");
+    await expect(page.getByTestId("export-shot-row-shot-f7-legacy")).not.toContainText("@Image1");
+
+    // Navigate to S2 Studio
+    await page.getByTestId("view-tab-studio").click();
+    await expect(page.getByTestId("storyboard-canvas")).toBeVisible();
+
+    // F3 on S2 Studio: Shot 1 inherits I2V, shows thumbnail and @Image1
+    await page.getByTestId("shot-node-shot-f3-f4").click();
+    await expect(page.getByTestId("studio-d4-mode")).toHaveAttribute("data-value", "i2v");
+    await expect(page.getByTestId("shot-thumb-shot-f3-f4")).toBeVisible();
+    await expect(page.getByTestId("compiled-prompt")).toContainText("@Image1");
+
+    // F2 on S2 Studio: Shot 3 inherits Shot 2's latest blue last_frame (not stale red controlPack)
+    const shot3ThumbSrc = await page
+      .locator('[data-testid="shot-thumb-shot-f2-next"] img')
+      .first()
+      .getAttribute("src");
+    expect(shot3ThumbSrc).toBe(bluePngDataUrl);
+
+    // F7 on S2 Studio: Shot 4 with zsx://canvas-asset/old-img shows rebind badge, no thumbnail, no @Image1
+    await page.getByTestId("shot-node-shot-f7-legacy").click();
+    await expect(page.getByTestId("shot-thumb-shot-f7-legacy")).toHaveCount(0);
+    await expect(page.getByTestId("linked-asset-rebind-img-old-placeholder")).toBeVisible();
+    await expect(page.getByTestId("compiled-prompt")).not.toContainText("@Image1");
+
+    // F4 on S3 3D Stage: Shot 1 bound ONLY to card-for-b -> only 角色乙 on stage (NOT 角色甲)
+    await page.getByTestId("shot-node-shot-f3-f4").click();
+    await page.getByTestId("view-tab-stage3d").click();
+    await expect(page.getByTestId("stage3d-viewport")).toBeVisible();
+    await expect(page.getByTestId("stage3d-viewport")).toContainText("角色乙");
+    await expect(page.getByTestId("stage3d-viewport")).not.toContainText("角色甲");
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("Phase 1A F5 & F6 acceptance: 1440x900 Director safe frame renders full inscribed 9:16 rect and PiP projects exact 9:16 viewBox", async ({
+    page,
+  }) => {
+    const pageErrors = attachErrorCollector(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/stage3d");
+    await expect(page.getByTestId("stage3d-viewport")).toBeVisible();
+
+    // F6: In default Observer mode, 9:16 Director PiP SVG has exact 9:16 viewBox & CSS aspect ratio
+    const pipSvg = page.getByTestId("stage3d-pip-svg");
+    await expect(pipSvg).toBeVisible();
+    const viewBox = await pipSvg.getAttribute("viewBox");
+    expect(viewBox).toBe("0 0 108 192");
+    const pipBox = await pipSvg.boundingBox();
+    expect(pipBox).not.toBeNull();
+    if (pipBox) {
+      expect(pipBox.width).toBeGreaterThan(70);
+      expect(pipBox.height).toBeGreaterThan(120);
+      expect(Math.abs(pipBox.width / pipBox.height - 9 / 16)).toBeLessThan(0.02);
+    }
+
+    // F5: Swap to Director Main mode -> safe frame has substantial non-collapsed 9:16 inscribed dimensions
+    await page.getByTestId("stage3d-pip-swap-btn").click();
+    const safeFrameBox = page.getByTestId("stage3d-director-safeframe-box");
+    await expect(safeFrameBox).toBeVisible();
+    const rect = await safeFrameBox.boundingBox();
+    expect(rect).not.toBeNull();
+    if (rect) {
+      expect(rect.width).toBeGreaterThan(200);
+      expect(rect.height).toBeGreaterThan(350);
+      expect(Math.abs(rect.width / rect.height - 9 / 16)).toBeLessThan(0.02);
+    }
 
     expect(pageErrors).toEqual([]);
   });

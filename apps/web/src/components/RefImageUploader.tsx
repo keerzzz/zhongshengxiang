@@ -23,7 +23,8 @@ export type RefImageValidationError =
   | "unsupported_type"
   | "file_too_large"
   | "invalid_uri"
-  | "read_failed";
+  | "read_failed"
+  | "corrupt_image";
 
 export interface RefImageValidationResult {
   readonly ok: boolean;
@@ -94,6 +95,144 @@ export function isExternalHttpUrl(uri: string | undefined): boolean {
   return /^https?:\/\//i.test(uri.trim());
 }
 
+function decodeBase64Bytes(dataUrl: string): { mime: string; bytes: Uint8Array } | null {
+  const match = /^data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/=\s]+)$/i.exec(dataUrl.trim());
+  if (!match) {
+    return null;
+  }
+  const mime = (match[1] ?? "").toLowerCase();
+  const base64Body = (match[2] ?? "").replace(/\s+/g, "");
+  if (!base64Body) {
+    return null;
+  }
+  try {
+    const binary = atob(base64Body);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return { mime, bytes };
+  } catch {
+    return null;
+  }
+}
+
+function hasValidBinaryImageStructure(mime: string, bytes: Uint8Array): boolean {
+  if (mime === "image/png") {
+    // Signature (8) + IHDR (25) minimum; must also include valid non-zero dimensions + IDAT + IEND
+    if (bytes.length < 45) {
+      return false;
+    }
+    const pngSig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+    if (!pngSig.every((b, idx) => bytes[idx] === b)) {
+      return false;
+    }
+    if (
+      bytes[12] !== 0x49 ||
+      bytes[13] !== 0x48 ||
+      bytes[14] !== 0x44 ||
+      bytes[15] !== 0x52
+    ) {
+      return false;
+    }
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const width = view.getUint32(16, false);
+    const height = view.getUint32(20, false);
+    if (width <= 0 || height <= 0) {
+      return false;
+    }
+    let hasIdat = false;
+    let hasIend = false;
+    let offset = 8;
+    while (offset + 12 <= bytes.length) {
+      const chunkLen = view.getUint32(offset, false);
+      const t0 = bytes[offset + 4];
+      const t1 = bytes[offset + 5];
+      const t2 = bytes[offset + 6];
+      const t3 = bytes[offset + 7];
+      const nextOffset = offset + 12 + chunkLen;
+      if (nextOffset > bytes.length) {
+        return false;
+      }
+      if (t0 === 0x49 && t1 === 0x44 && t2 === 0x41 && t3 === 0x54 && chunkLen > 0) {
+        hasIdat = true;
+      } else if (t0 === 0x49 && t1 === 0x45 && t2 === 0x4e && t3 === 0x44) {
+        hasIend = true;
+        break;
+      }
+      offset = nextOffset;
+    }
+    return hasIdat && hasIend;
+  }
+
+  if (mime === "image/jpeg") {
+    return bytes.length >= 32 && bytes[0] === 0xff && bytes[1] === 0xd8;
+  }
+
+  if (mime === "image/gif") {
+    if (bytes.length < 14) {
+      return false;
+    }
+    const header = String.fromCharCode(...bytes.slice(0, 6));
+    if (header !== "GIF87a" && header !== "GIF89a") {
+      return false;
+    }
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    return view.getUint16(6, true) > 0 && view.getUint16(8, true) > 0;
+  }
+
+  if (mime === "image/webp") {
+    if (bytes.length < 20) {
+      return false;
+    }
+    const riff = String.fromCharCode(...bytes.slice(0, 4));
+    const webp = String.fromCharCode(...bytes.slice(8, 12));
+    return riff === "RIFF" && webp === "WEBP";
+  }
+
+  return false;
+}
+
+/**
+ * Verifies that a selected local image File + Data URL is structurally valid and decodable
+ * to non-zero pixel dimensions before committing any binding or replacing an existing frame.
+ */
+export async function verifyDecodableImageFile(file: File, dataUrl: string): Promise<boolean> {
+  if (!validateRefImageFile(file).ok) {
+    return false;
+  }
+  const decoded = decodeBase64Bytes(dataUrl);
+  if (!decoded || !hasValidBinaryImageStructure(decoded.mime, decoded.bytes)) {
+    return false;
+  }
+  if (typeof globalThis.createImageBitmap === "function") {
+    try {
+      const bitmap = await globalThis.createImageBitmap(file);
+      const valid = bitmap.width > 0 && bitmap.height > 0;
+      bitmap.close?.();
+      return valid;
+    } catch {
+      return false;
+    }
+  }
+  const isJsdom =
+    typeof navigator !== "undefined" && /jsdom/i.test(navigator.userAgent ?? "");
+  if (!isJsdom && typeof Image !== "undefined") {
+    try {
+      const valid = await new Promise<boolean>((resolve) => {
+        const img = new Image();
+        img.onload = () => resolve(img.naturalWidth > 0 && img.naturalHeight > 0);
+        img.onerror = () => resolve(false);
+        img.src = dataUrl;
+      });
+      return valid;
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
 export interface RefImageUploaderProps {
   readonly value: string;
   readonly onChange: (nextUri: string) => void;
@@ -145,15 +284,22 @@ export function RefImageUploader({
     }
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result === "string") {
+      if (typeof reader.result !== "string") {
+        setErrorCode("read_failed");
+        return;
+      }
+      const dataUrl = reader.result;
+      void verifyDecodableImageFile(file, dataUrl).then((decodable) => {
+        if (!decodable) {
+          setErrorCode("corrupt_image");
+          return;
+        }
         setErrorCode(null);
         setSizeNotice(
           file.size > RECOMMENDED_REF_IMAGE_BYTES ? t("refUploadLargeHint") : null,
         );
-        onChange(reader.result);
-      } else {
-        setErrorCode("read_failed");
-      }
+        onChange(dataUrl);
+      });
     };
     reader.onerror = () => {
       setErrorCode("read_failed");

@@ -16,6 +16,8 @@ import {
   clampVrmBodyParams,
   computeActorOpenPoseJoints,
   computeActorSubjectBounds,
+  computeInscribedFrameRect,
+  computePipProjectionSize,
   computeVrmBoneScales,
   createStage3DStore,
   decodeDataUrlDimensions,
@@ -427,5 +429,47 @@ describe("@zsx/stage3d engineering guardrails: GPU dispose, WebGL context listen
       const content = readFileSync(path.join(srcDir, file), "utf8");
       expect(content).not.toMatch(forbiddenImportRe);
     }
+  });
+
+  it("F5 & F6 regression: computes exact inscribed Director safe frame and exact-ratio PiP viewBox for portrait 9:16", () => {
+    // F5: Inscribed rect inside 652x624 container for 9:16 and 16:9
+    const portraitRect = computeInscribedFrameRect(652, 624, 9 / 16);
+    expect(portraitRect.height).toBeCloseTo(624, 2);
+    expect(portraitRect.width).toBeCloseTo(351, 2);
+    expect(portraitRect.width / portraitRect.height).toBeCloseTo(9 / 16, 4);
+
+    const landscapeRect = computeInscribedFrameRect(652, 624, 16 / 9);
+    expect(landscapeRect.width).toBeCloseTo(652, 2);
+    expect(landscapeRect.height).toBeCloseTo(366.75, 2);
+    expect(landscapeRect.width / landscapeRect.height).toBeCloseTo(16 / 9, 4);
+
+    // F6: Portrait 9:16 PiP projection must stay exact 9:16 (108x192), never clamped to 120x180 (2:3)
+    const pip916 = computePipProjectionSize(9 / 16);
+    expect(pip916).toEqual({ width: 108, height: 192 });
+    expect(pip916.width / pip916.height).toBeCloseTo(9 / 16, 4);
+
+    const pip169 = computePipProjectionSize(16 / 9);
+    expect(pip169).toEqual({ width: 240, height: 135 });
+    expect(pip169.width / pip169.height).toBeCloseTo(16 / 9, 4);
+
+    // Rendered Stage3DViewport PiP SVG for 9:16 uses exact viewBox="0 0 108 192"
+    const store = createStage3DStore();
+    render(
+      <Stage3DViewport
+        actors={[...store.getState().actors]}
+        cameraPath={[...store.getState().cameraPath]}
+        previewTimeSec={0}
+        aspectRatio="9:16"
+        locale="zh"
+      />,
+    );
+    const pipSvg = screen.getByTestId("stage3d-pip-svg");
+    expect(pipSvg.getAttribute("viewBox")).toBe("0 0 108 192");
+
+    // Swapping to Director POV renders non-collapsed safe frame box
+    fireEvent.click(screen.getByTestId("stage3d-pip-swap-btn"));
+    const safeBox = screen.getByTestId("stage3d-director-safeframe-box");
+    expect(safeBox).toBeTruthy();
+    expect(safeBox.getAttribute("style")).toContain("height: 100%");
   });
 });

@@ -17,6 +17,7 @@ export {
   type CanvasEdgeLike,
   type CanvasPortType,
   type DropElementValidationResult,
+  type SceneGroupNodeData,
   type ShotReadinessStatus,
   type StoryboardNodeData,
   type StoryboardNodeKind,
@@ -24,6 +25,11 @@ export {
 } from "./rules.js";
 
 export {
+  DEFAULT_GRID_COLUMNS,
+  UNASSIGNED_NARRATIVE_SCENE_ID,
+  computeGroupedShotLayout,
+  computeShotOrderDiff,
+  computeSpatialShotOrder,
   computeSwimlaneAssetPosition,
   computeSwimlaneShotPosition,
   createStoryboardStore,
@@ -32,7 +38,11 @@ export {
   type CanvasGuardrailAlert,
   type CanvasPosition,
   type ConnectNodesInput,
+  type GroupedShotLayoutResult,
+  type NarrativeSceneLayoutGroup,
   type SharedCanvasAsset,
+  type ShotOrderDiffEntry,
+  type ShotOrderDiffResult,
   type StoryboardInitialState,
   type StoryboardStoreApi,
   type StoryboardStoreState,
@@ -40,9 +50,11 @@ export {
 
 export {
   STORYBOARD_NODE_TYPES,
+  SceneGroupNodeCard,
   SharedAssetNodeCard,
   ShotNodeCard,
   StoryboardNodeContext,
+  type SceneGroupFlowNode,
   type SharedAssetFlowNode,
   type ShotFlowNode,
   type StoryboardFlowNode,
@@ -51,5 +63,6 @@ export {
 
 export {
   StoryboardCanvas,
+  type ShotThumbnailInfo,
   type StoryboardCanvasProps,
 } from "./components/StoryboardCanvas.js";

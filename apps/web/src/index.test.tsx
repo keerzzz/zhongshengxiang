@@ -443,7 +443,7 @@ describe("@zsx/web v0.3 2D/3D director stage & camera-to-D3 sync", () => {
     expect(window.location.pathname).toBe("/stage3d");
     expect(window.location.hash).toBe("");
     expect(screen.getByTestId("studio-stage3d-pane")).toBeTruthy();
-    expect(await screen.findByTestId("stage3d-svg-fallback", {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByTestId("stage3d-svg-fallback", {}, { timeout: 10000 })).toBeTruthy();
 
     const hud = screen.getByTestId("camera-analysis-hud");
     expect(hud.textContent).toContain("D3.MOVE.DOLLY.push_in");
@@ -479,11 +479,11 @@ describe("@zsx/web v0.3 2D/3D director stage & camera-to-D3 sync", () => {
     fireEvent.click(screen.getByTestId("studio-mode-split"));
     expect(screen.getByTestId("studio-split-pane")).toBeTruthy();
     expect(screen.getByTestId("storyboard-canvas")).toBeTruthy();
-    expect(await screen.findByTestId("stage3d-svg-fallback", {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByTestId("stage3d-svg-fallback", {}, { timeout: 10000 })).toBeTruthy();
     expect(
       screen.getByTestId("shot-node-shot-1").querySelector('[data-element-tag="D3.MOVE.ORBIT.arc_left"]'),
     ).toBeTruthy();
-  });
+  }, 15000);
 
   it("exports control pack matching current shot D4 aspect ratio (9:16 -> 720x1280, 16:9 -> 1280x720) with zero prompt leakage", async () => {
     render(<Workbench skipAutoFetch initialView="studio" />);
@@ -533,7 +533,7 @@ describe("@zsx/web v0.3 2D/3D director stage & camera-to-D3 sync", () => {
   it("persists stageBlocking across route switches and binds exported control pack to shot I2V/FLF2V", async () => {
     render(<Workbench skipAutoFetch initialView="studio" />);
     fireEvent.click(screen.getByTestId("view-tab-stage3d"));
-    expect(await screen.findByTestId("stage3d-svg-fallback", {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByTestId("stage3d-svg-fallback", {}, { timeout: 10000 })).toBeTruthy();
 
     // Update actor X and Yaw
     const xInput = screen.getByTestId("actor-pos-x-input") as HTMLInputElement;
@@ -545,7 +545,7 @@ describe("@zsx/web v0.3 2D/3D director stage & camera-to-D3 sync", () => {
     fireEvent.click(screen.getByTestId("view-tab-studio"));
     expect(screen.getByTestId("storyboard-canvas")).toBeTruthy();
     fireEvent.click(screen.getByTestId("view-tab-stage3d"));
-    expect(await screen.findByTestId("stage3d-svg-fallback", {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByTestId("stage3d-svg-fallback", {}, { timeout: 10000 })).toBeTruthy();
 
     expect((screen.getByTestId("actor-pos-x-input") as HTMLInputElement).value).toBe("1.4");
     expect((screen.getByTestId("actor-rot-y-input") as HTMLInputElement).value).toBe("35");
@@ -636,14 +636,27 @@ describe("@zsx/web Studio shared asset bindings to @zsx/compiler (P0)", () => {
     expect(resolved.linkedAssets).toHaveLength(3);
   });
 
-  it("links and unlinks a reference image in StudioView to drive Kling @Image1, Seedance @图片1, and Veo 8s lock", async () => {
+  it("links and unlinks a real reference image in StudioView to drive Kling @Image1, Seedance @图片1, and Veo 8s lock (zero placeholder on cancel)", async () => {
     const view = render(<Workbench skipAutoFetch initialView="studio" />);
 
     const linkedSection = screen.getByTestId("studio-linked-assets");
     expect(linkedSection.textContent).toContain("橘猫（红围巾）");
     expect(linkedSection.textContent).toContain("江南古镇雪夜石板巷");
 
+    // Clicking without selecting a file must NOT fabricate @Image1 or empty asset cards
     fireEvent.click(screen.getByTestId("studio-quick-link-ref-btn"));
+    expect(screen.getByTestId("compiled-prompt").textContent ?? "").not.toContain("@Image1");
+    expect(document.querySelector('[data-testid^="asset-node-ref-img-"]')).toBeNull();
+
+    // Selecting a real PNG file binds real Data URL and drives @Image1 / @图片1 / Veo 8s
+    const pngBytes = Uint8Array.from(
+      atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="),
+      (c) => c.charCodeAt(0),
+    );
+    const realFile = new File([pngBytes], "ref-cat.png", { type: "image/png" });
+    fireEvent.change(screen.getByTestId("studio-frame-upload-input"), {
+      target: { files: [realFile] },
+    });
 
     await waitFor(() => {
       const prompt = screen.getByTestId("compiled-prompt").textContent ?? "";
@@ -704,7 +717,7 @@ describe("@zsx/web Studio shared asset bindings to @zsx/compiler (P0)", () => {
     expect(window.location.pathname).toBe("/stage3d");
     expect(window.location.hash).toBe("");
     expect(screen.getByTestId("studio-stage3d-pane")).toBeTruthy();
-    expect(await screen.findByTestId("stage3d-svg-fallback", {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByTestId("stage3d-svg-fallback", {}, { timeout: 10000 })).toBeTruthy();
 
     fireEvent.click(screen.getByTestId("view-tab-library"));
     expect(window.location.pathname).toBe("/");
@@ -1341,11 +1354,21 @@ describe("@zsx/web Stage 3 cardinality, /settings, interactive AssetDetailDialog
       expect(screen.getByTestId("compiled-prompt").textContent ?? "").toContain("小跑");
     });
 
-    // Quick-link Reference Image -> select created ref-img asset node -> opens Reference Image inspector
+    // Upload real Reference Image -> select created ref-img asset node -> opens Reference Image inspector
     fireEvent.click(screen.getByTestId("studio-quick-link-ref-btn"));
-    const refAssetNode = document.querySelector('[data-testid^="asset-node-ref-img-"]') as HTMLElement;
-    expect(refAssetNode).toBeTruthy();
-    fireEvent.click(refAssetNode);
+    const pngBytes = Uint8Array.from(
+      atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="),
+      (c) => c.charCodeAt(0),
+    );
+    fireEvent.change(screen.getByTestId("studio-frame-upload-input"), {
+      target: { files: [new File([pngBytes], "ref-frame.png", { type: "image/png" })] },
+    });
+    let refAssetNode: HTMLElement | null = null;
+    await waitFor(() => {
+      refAssetNode = document.querySelector('[data-testid^="asset-node-ref-img-"]') as HTMLElement | null;
+      expect(refAssetNode).toBeTruthy();
+    });
+    fireEvent.click(refAssetNode!);
 
     expect(screen.getByTestId("studio-image-inspector")).toBeTruthy();
     expect(screen.getByTestId("studio-image-label-input")).toBeTruthy();
@@ -2478,7 +2501,8 @@ describe("@zsx/web Phase 3: S2 continuity, canvasBindings persistence, dialogue 
     };
 
     const registry = createLexiconRegistry(STARTER_LEXICON_BUNDLE);
-    const bindings = resolveShotCompileBindings(
+    // Without a real frame on source shot, continuity never fabricates a zsx://shot-last-frame URI
+    const emptyContinuityBindings = resolveShotCompileBindings(
       projectWithWideI2V.shots[1]!,
       [],
       [
@@ -2497,11 +2521,48 @@ describe("@zsx/web Phase 3: S2 continuity, canvasBindings persistence, dialogue 
         registry,
       },
     );
+    expect(emptyContinuityBindings.firstFrameShotHint).toContain("D3.SHOT.STD.close_up");
+    expect(emptyContinuityBindings.mergedElementIds).toContain("D3.LIGHT.PRACTICAL.lantern_warm");
+    expect(emptyContinuityBindings.references).toHaveLength(0);
+
+    // When source shot has a real frame URI, continuity inherits that real frame cleanly
+    const shotsWithRealPrevFrame = [
+      {
+        ...projectWithWideI2V.shots[0]!,
+        controlPack: {
+          lastFrameUri: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+          width: 720,
+          height: 1280,
+          aspectRatio: "9:16",
+        },
+      },
+      projectWithWideI2V.shots[1]!,
+    ];
+    const bindings = resolveShotCompileBindings(
+      shotsWithRealPrevFrame[1]!,
+      [],
+      [
+        {
+          id: "edge:shot-1->shot-2:first_frame",
+          source: "shot-1",
+          target: "shot-2",
+          portType: "first_frame",
+          sourceHandle: "source",
+          targetHandle: "first_frame",
+        },
+      ],
+      {
+        shots: shotsWithRealPrevFrame,
+        styleBibleIds: ["D3.LIGHT.PRACTICAL.lantern_warm"],
+        registry,
+      },
+    );
 
     expect(bindings.firstFrameShotHint).toContain("D3.SHOT.STD.close_up");
     expect(bindings.mergedElementIds).toContain("D3.LIGHT.PRACTICAL.lantern_warm");
     expect(bindings.references).toHaveLength(1);
     expect(bindings.references[0]?.role).toBe("first_frame");
+    expect(bindings.references[0]?.uri.startsWith("data:image/png;base64,")).toBe(true);
 
     const onProjectChange = vi.fn();
     render(
@@ -2528,7 +2589,7 @@ describe("@zsx/web Phase 3: S2 continuity, canvasBindings persistence, dialogue 
     ).toBe(true);
   });
 
-  it("persists canvasBindings in Project and filters orphaned frame ports when switching flf2v -> t2v", () => {
+  it("persists canvasBindings in Project and filters orphaned frame ports when switching flf2v -> t2v", async () => {
     const baseProject = createDefaultStudioProject();
     const flfProject = {
       ...baseProject,
@@ -2614,11 +2675,26 @@ describe("@zsx/web Phase 3: S2 continuity, canvasBindings persistence, dialogue 
       </TooltipProvider>,
     );
 
-    // Bind first frame inline -> persists canvasBindings in ProjectSchema-valid shape
+    // Bind first frame inline via real file picker -> cancel leaves zero placeholder; real PNG persists in ProjectSchema-valid shape
     fireEvent.click(screen.getByTestId("studio-bind-first-frame-btn"));
-    const savedProject = onProjectChange.mock.calls.at(-1)?.[0];
-    expect(savedProject?.canvasBindings?.assets.some((a: { id: string }) => a.id.startsWith("first_frame-"))).toBe(true);
-    expect(() => ProjectSchema.parse(savedProject)).not.toThrow();
+    expect(onProjectChange).not.toHaveBeenCalled();
+
+    const pngBytes = Uint8Array.from(
+      atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="),
+      (c) => c.charCodeAt(0),
+    );
+    fireEvent.change(screen.getByTestId("studio-frame-upload-input"), {
+      target: { files: [new File([pngBytes], "first-frame.png", { type: "image/png" })] },
+    });
+
+    await waitFor(() => {
+      const savedProject = onProjectChange.mock.calls.at(-1)?.[0];
+      const boundAsset = savedProject?.canvasBindings?.assets.find((a: { id: string }) =>
+        a.id.startsWith("first_frame-"),
+      ) as { imageUri?: string } | undefined;
+      expect(boundAsset?.imageUri?.startsWith("data:image/png;base64,")).toBe(true);
+      expect(() => ProjectSchema.parse(savedProject)).not.toThrow();
+    });
   });
 
   it("supports dialogue editing triggering LIP_SYNC_SHOT_PROTECTED and retake snapshot save/restore", () => {

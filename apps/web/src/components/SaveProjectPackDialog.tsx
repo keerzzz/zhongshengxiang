@@ -11,7 +11,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@zsx/ui";
-import { AlertTriangle, Download, Loader2, Save } from "lucide-react";
+import { AlertTriangle, Download, Loader2, Save, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Locale } from "../i18n.js";
@@ -97,6 +97,7 @@ export function SaveProjectPackDialog({
   const [name, setName] = useState("");
   const [ageStage, setAgeStage] = useState<VrmBodyParams["ageStage"]>("adult");
   const [refImageUri, setRefImageUri] = useState("");
+  const [editedElementIds, setEditedElementIds] = useState<ElementId[]>([]);
   const [styleStrategy, setStyleStrategy] = useState<StyleBibleSaveStrategy>("append");
   const [submitting, setSubmitting] = useState(false);
   const [persistError, setPersistError] = useState<string | null>(null);
@@ -115,23 +116,32 @@ export function SaveProjectPackDialog({
       setName(getBilingualText(editingCharacter.name, locale));
       setAgeStage(editingCharacter.vrmParams?.ageStage ?? "adult");
       setRefImageUri(getPrimaryRefImageUri(editingCharacter.refs) ?? "");
+      setEditedElementIds([...editingCharacter.elements]);
     } else if (mode === "scene" && editingScene) {
       setName(getBilingualText(editingScene.name, locale));
       setRefImageUri(getPrimaryRefImageUri(editingScene.refs) ?? "");
+      setEditedElementIds([...editingScene.elements]);
     } else {
       setName(defaultName);
       setAgeStage("adult");
       setRefImageUri("");
+      setEditedElementIds([...candidateElementIds]);
       setStyleStrategy(existingStyleBibleIds.length > 0 ? "append" : "replace");
     }
-  }, [defaultName, editingCharacter, editingScene, existingStyleBibleIds.length, locale, mode, open]);
+  }, [
+    candidateElementIds,
+    defaultName,
+    editingCharacter,
+    editingScene,
+    existingStyleBibleIds.length,
+    locale,
+    mode,
+    open,
+  ]);
 
-  const effectiveElementIds: readonly ElementId[] =
-    mode === "character" && editingCharacter
-      ? editingCharacter.elements
-      : mode === "scene" && editingScene
-        ? editingScene.elements
-        : candidateElementIds;
+  const effectiveElementIds: readonly ElementId[] = isEditing
+    ? editedElementIds
+    : candidateElementIds;
 
   const effectiveVoiceId: ElementId | undefined =
     mode === "character" && editingCharacter
@@ -414,9 +424,9 @@ export function SaveProjectPackDialog({
           </div>
         )}
 
-        {/* Included elements preview */}
-        <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-3">
-          <div className="flex items-center justify-between gap-2 text-xs">
+        {/* Included elements preview (+ in-place element edit actions when editing an existing pack) */}
+        <div className="flex flex-col gap-2 rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-medium text-[var(--zsx-text-secondary)]">
               {mode === "style"
                 ? t("packDialogStylePreviewCount", { count: stylePreviewNextIds.length })
@@ -430,11 +440,50 @@ export function SaveProjectPackDialog({
           </div>
           <div className="flex flex-wrap gap-1.5">
             {(mode === "style" ? stylePreviewNextIds : effectiveElementIds).map((id) => (
-              <Badge key={id} variant="muted" className="text-[11px]">
-                {resolveElementName(id)}
+              <Badge key={id} variant="muted" className="gap-1 text-[11px]">
+                <span>{resolveElementName(id)}</span>
+                {isEditing && effectiveElementIds.length > 1 && (
+                  <button
+                    type="button"
+                    data-testid={`pack-remove-el-${id}`}
+                    aria-label={t("activeChipRemoveAria", { label: resolveElementName(id) })}
+                    onClick={() =>
+                      setEditedElementIds((prev) => prev.filter((item) => item !== id))
+                    }
+                    className="rounded-sm p-0.5 hover:bg-[var(--zsx-bg-elevated)]"
+                  >
+                    <X className="h-2.5 w-2.5" aria-hidden="true" />
+                  </button>
+                )}
               </Badge>
             ))}
           </div>
+          {isEditing && candidateElementIds.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--zsx-border-subtle)] pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                data-testid="pack-replace-elements-btn"
+                onClick={() => setEditedElementIds([...candidateElementIds])}
+              >
+                {t("packEditReplaceFromCompilerBtn", { count: candidateElementIds.length })}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                data-testid="pack-append-elements-btn"
+                onClick={() =>
+                  setEditedElementIds((prev) =>
+                    Array.from(new Set([...prev, ...candidateElementIds])),
+                  )
+                }
+              >
+                {t("packEditAppendFromCompilerBtn", { count: candidateElementIds.length })}
+              </Button>
+            </div>
+          )}
         </div>
       </div>
       )}

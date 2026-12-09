@@ -37,6 +37,8 @@ export interface ShotFocusDialogProps {
   readonly locale: Locale;
   readonly registry: LexiconRegistry;
   readonly targetModel: TargetModelId;
+  readonly effectiveAspect?: string | undefined;
+  readonly effectiveMode?: InputMode | undefined;
   readonly compileResult: CompileResult | null;
   readonly linkedAssetLabels?: readonly string[] | undefined;
   readonly linkedAssets?: readonly LinkedAssetSummary[] | undefined;
@@ -91,6 +93,8 @@ export function ShotFocusDialog({
   locale,
   registry,
   targetModel,
+  effectiveAspect,
+  effectiveMode,
   compileResult,
   linkedAssetLabels = [],
   linkedAssets = [],
@@ -126,8 +130,9 @@ export function ShotFocusDialog({
     typeof lockedSlots["aspect_ratio"] === "string" ? lockedSlots["aspect_ratio"] : undefined;
   const lockedInputMode =
     typeof lockedSlots["input_mode"] === "string" ? lockedSlots["input_mode"] : undefined;
-  const currentAspect = lockedAspect ?? shot.specs.aspect_ratio ?? "16:9";
-  const currentMode = (lockedInputMode as InputMode | undefined) ?? shot.specs.input_mode ?? "t2v";
+  const currentAspect = lockedAspect ?? shot.specs.aspect_ratio ?? effectiveAspect ?? "16:9";
+  const currentMode =
+    (lockedInputMode as InputMode | undefined) ?? shot.specs.input_mode ?? effectiveMode ?? "t2v";
 
   const handleCopy = () => {
     onCopyPrompt(shot.id);

@@ -2461,3 +2461,439 @@ describe("@zsx/compiler Phase 1C sequence compiler & exporters", () => {
     expect(() => toBatchPromptsText(seq)).toThrow(/Fail-closed batch prompt export blocked/);
   });
 });
+
+describe("Stage 2: Multi-subject CharacterPack attribution & legacy canvas live-binding resolution", () => {
+  function buildStage2Registry(): LexiconRegistry {
+    const rawFixture = JSON.parse(readFileSync(GOLDEN_FIXTURE_PATH, "utf8")) as {
+      elements: Element[];
+      specs: SpecItem[];
+      recipes: Recipe[];
+      models: ModelProfile[];
+    };
+    const stage2Elements: Element[] = [
+      makeTestElement({
+        id: "D1.ROLE.HUMAN.GENDER.man",
+        dimension: "D1",
+        field: "1.1_role",
+        name: { zh: "男性", en: "man" },
+        prompt: { zh: "一个男人", en: "a man" },
+      }),
+      makeTestElement({
+        id: "D1.ROLE.HUMAN.GENDER.woman",
+        dimension: "D1",
+        field: "1.1_role",
+        name: { zh: "女性", en: "woman" },
+        prompt: { zh: "一个女人", en: "a woman" },
+      }),
+      makeTestElement({
+        id: "D1.ROLE.HUMAN.JOB_FOOD.barista",
+        dimension: "D1",
+        field: "1.1_role",
+        name: { zh: "咖啡师", en: "barista" },
+        prompt: { zh: "一位系着围裙的咖啡师", en: "a barista wearing an apron" },
+      }),
+      makeTestElement({
+        id: "D2.SCENE.CAFE.interior",
+        dimension: "D2",
+        field: "2.1_scene",
+        name: { zh: "咖啡馆室内", en: "cafe interior" },
+        prompt: { zh: "温暖木质咖啡馆室内", en: "warm wooden cafe interior" },
+      }),
+      makeTestElement({
+        id: "D2.SCENE.ALLEY.rainy_night",
+        dimension: "D2",
+        field: "2.1_scene",
+        name: { zh: "雨夜小巷", en: "rainy night alley" },
+        prompt: { zh: "霓虹倒影的雨夜小巷", en: "neon-lit rainy night alley" },
+      }),
+    ];
+    const existingIds = new Set(rawFixture.elements.map((e) => e.id));
+    const mergedElements = [
+      ...rawFixture.elements,
+      ...stage2Elements.filter((e) => !existingIds.has(e.id)),
+    ];
+    return createLexiconRegistry({
+      elements: mergedElements,
+      specs: rawFixture.specs,
+      recipes: rawFixture.recipes,
+      models: rawFixture.models,
+    });
+  }
+
+  it("preserves dual same-gender character attribution identically between S1 and S4 Kling export (via characterPackIds & canvas edges)", () => {
+    const stage2Reg = buildStage2Registry();
+    const stage2Compiler = createCompiler(stage2Reg);
+
+    // S1 direct compilation with 2 subjects sharing D1.ROLE.HUMAN.GENDER.man
+    let s1State = applyAssetAction(
+      EMPTY_ASSET_SELECTION_STATE,
+      "D1.ROLE.HUMAN.GENDER.man",
+      "select",
+    ).nextState;
+    s1State = applyAssetAction(
+      s1State,
+      "D1.ROLE.HUMAN.JOB_FOOD.barista",
+      "insert",
+      s1State.activeSubjectId ?? undefined,
+    ).nextState;
+    s1State = applyAssetAction(s1State, "D1.ROLE.HUMAN.GENDER.man", "new_subject").nextState;
+
+    const s1Compiled = stage2Compiler.compile({
+      elementIds: flattenSelectionStateToIds(s1State),
+      subjectGroups: s1State.subjects,
+      specs: makeBaseSpec({ aspect_ratio: "16:9", duration_and_fps: { duration_sec: 5 } }),
+      targetModel: "kling",
+      language: "zh",
+    });
+    expect(s1Compiled.blocked).toEqual([]);
+    expect(s1Compiled.prompt).toContain("主体1：一个男人（系着围裙的咖啡师）；主体2：一个男人");
+
+    // S4 sequence compilation: shot-1 bound via characterPackIds, shot-2 bound via canvas subject edges
+    const dualProject: Project = {
+      id: "proj-stage2-dual-man",
+      name: { zh: "双男性归属测试", en: "Dual Man Attribution Test" },
+      version: "0.1.0",
+      characters: [
+        {
+          id: "char-man-barista",
+          name: { zh: "男性·咖啡师", en: "Man · Barista" },
+          elements: ["D1.ROLE.HUMAN.GENDER.man", "D1.ROLE.HUMAN.JOB_FOOD.barista"],
+          refs: [],
+        },
+        {
+          id: "char-man-guest",
+          name: { zh: "男性 #2", en: "Man #2" },
+          elements: ["D1.ROLE.HUMAN.GENDER.man"],
+          refs: [],
+        },
+      ],
+      scenes: [],
+      defaultSpecs: {
+        aspect_ratio: "16:9",
+        duration_and_fps: { duration_sec: 5 },
+      },
+      shots: [
+        {
+          id: "shot-via-pack-ids",
+          name: { zh: "镜 1：PackIds 绑定", en: "Shot 1: PackIds" },
+          elements: [],
+          characterPackIds: ["char-man-barista", "char-man-guest"],
+          specs: { input_mode: "t2v" },
+          durationSec: 5,
+          targetModel: "kling",
+          keyframes: [],
+        },
+        {
+          id: "shot-via-canvas-edges",
+          name: { zh: "镜 2：画布连线绑定", en: "Shot 2: Canvas Edges" },
+          elements: [],
+          specs: { input_mode: "t2v" },
+          durationSec: 5,
+          targetModel: "kling",
+          keyframes: [],
+        },
+      ],
+      timeline: {
+        fps: 24,
+        aspectRatio: "16:9",
+        clips: [
+          { shotId: "shot-via-pack-ids", startSec: 0, durationSec: 5 },
+          { shotId: "shot-via-canvas-edges", startSec: 5, durationSec: 5 },
+        ],
+      },
+      canvasBindings: {
+        assets: [
+          {
+            id: "char-man-barista",
+            kind: "asset",
+            label: "男性·咖啡师",
+            elementIds: ["D1.ROLE.HUMAN.GENDER.man", "D1.ROLE.HUMAN.JOB_FOOD.barista"],
+            characterPackId: "char-man-barista",
+          },
+          {
+            id: "char-man-guest",
+            kind: "asset",
+            label: "男性 #2",
+            elementIds: ["D1.ROLE.HUMAN.GENDER.man"],
+            characterPackId: "char-man-guest",
+          },
+        ],
+        edges: [
+          {
+            id: "edge:char-man-barista->shot-via-canvas-edges:subject",
+            source: "char-man-barista",
+            target: "shot-via-canvas-edges",
+            portType: "subject",
+          },
+          {
+            id: "edge:char-man-guest->shot-via-canvas-edges:subject",
+            source: "char-man-guest",
+            target: "shot-via-canvas-edges",
+            portType: "subject",
+          },
+        ],
+      },
+    };
+
+    const seq = compileProjectSequence(dualProject, stage2Reg, { language: "zh" });
+    expect(seq.diagnostics.canExport).toBe(true);
+    expect(seq.shots[0]!.compileResult.prompt).toContain(
+      "主体1：一个男人（系着围裙的咖啡师）；主体2：一个男人",
+    );
+    expect(seq.shots[1]!.compileResult.prompt).toContain(
+      "主体1：一个男人（系着围裙的咖啡师）；主体2：一个男人",
+    );
+    expect(seq.shots[0]!.compileResult.prompt).not.toContain("16:9");
+  });
+
+  it("resolves live CharacterPack/SceneSpec elements on legacy edge.source bindings (ignoring stale asset.elementIds) while leaving unbound element copies untouched", () => {
+    const stage2Reg = buildStage2Registry();
+
+    const legacyProject: Project = {
+      id: "proj-stage2-legacy-sync",
+      name: { zh: "旧画布活绑定与副本隔离", en: "Legacy Live Binding vs Copy Isolation" },
+      version: "0.1.0",
+      characters: [
+        {
+          id: "char-legacy-1",
+          name: { zh: "已更新主角", en: "Updated Lead" },
+          // Edited in-place from man -> woman
+          elements: ["D1.ROLE.HUMAN.GENDER.woman"],
+          refs: [],
+        },
+      ],
+      scenes: [
+        {
+          id: "scene-legacy-1",
+          name: { zh: "已更新场景", en: "Updated Scene" },
+          // Edited in-place from cafe -> rainy alley
+          elements: ["D2.SCENE.ALLEY.rainy_night"],
+        },
+      ],
+      defaultSpecs: {
+        aspect_ratio: "16:9",
+        duration_and_fps: { duration_sec: 5 },
+      },
+      shots: [
+        {
+          id: "shot-legacy-bound",
+          name: { zh: "旧格式绑定镜", en: "Legacy Bound Shot" },
+          elements: [],
+          specs: { input_mode: "t2v" },
+          durationSec: 5,
+          targetModel: "kling",
+          keyframes: [],
+        },
+        {
+          id: "shot-bare-edge-bound",
+          name: { zh: "裸边旧绑定镜", en: "Bare Edge Legacy Bound Shot" },
+          elements: [],
+          specs: { input_mode: "t2v" },
+          durationSec: 5,
+          targetModel: "kling",
+          keyframes: [],
+        },
+        {
+          id: "shot-unbound-copy",
+          name: { zh: "独立词条副本镜", en: "Unbound Element Copy Shot" },
+          elements: ["D1.ROLE.HUMAN.GENDER.man", "D2.SCENE.CAFE.interior"],
+          specs: { input_mode: "t2v" },
+          durationSec: 5,
+          targetModel: "kling",
+          keyframes: [],
+        },
+      ],
+      timeline: {
+        fps: 24,
+        aspectRatio: "16:9",
+        clips: [
+          { shotId: "shot-legacy-bound", startSec: 0, durationSec: 5 },
+          { shotId: "shot-bare-edge-bound", startSec: 5, durationSec: 5 },
+          { shotId: "shot-unbound-copy", startSec: 10, durationSec: 5 },
+        ],
+      },
+      canvasBindings: {
+        assets: [
+          // Legacy asset format: NO characterPackId / sceneSpecId, and STALE elementIds snapshot!
+          {
+            id: "char-legacy-1",
+            kind: "asset",
+            label: "旧主角名",
+            elementIds: ["D1.ROLE.HUMAN.GENDER.man"],
+          },
+          {
+            id: "scene-legacy-1",
+            kind: "asset",
+            label: "旧场景名",
+            elementIds: ["D2.SCENE.CAFE.interior"],
+          },
+        ],
+        edges: [
+          {
+            id: "edge:char-legacy-1->shot-legacy-bound:subject",
+            source: "char-legacy-1",
+            target: "shot-legacy-bound",
+            portType: "subject",
+          },
+          {
+            id: "edge:scene-legacy-1->shot-legacy-bound:world",
+            source: "scene-legacy-1",
+            target: "shot-legacy-bound",
+            portType: "world",
+          },
+          {
+            id: "edge:char-legacy-1->shot-bare-edge-bound:subject",
+            source: "char-legacy-1",
+            target: "shot-bare-edge-bound",
+            portType: "subject",
+          },
+        ],
+      },
+    };
+
+    const seq = compileProjectSequence(legacyProject, stage2Reg, { language: "zh" });
+    expect(seq.diagnostics.canExport).toBe(true);
+
+    // Bound legacy shot uses live CharacterPack + SceneSpec, NOT stale snapshot elements
+    const boundPrompt = seq.shots[0]!.compileResult.prompt;
+    expect(boundPrompt).toContain("一个女人");
+    expect(boundPrompt).toContain("霓虹倒影的雨夜小巷");
+    expect(boundPrompt).not.toContain("一个男人");
+    expect(boundPrompt).not.toContain("温暖木质咖啡馆室内");
+
+    // Bare edge shot also follows live CharacterPack
+    const barePrompt = seq.shots[1]!.compileResult.prompt;
+    expect(barePrompt).toContain("一个女人");
+    expect(barePrompt).not.toContain("一个男人");
+
+    // Unbound element copy shot remains completely unchanged
+    const copyPrompt = seq.shots[2]!.compileResult.prompt;
+    expect(copyPrompt).toContain("一个男人");
+    expect(copyPrompt).toContain("温暖木质咖啡馆室内");
+    expect(copyPrompt).not.toContain("一个女人");
+    expect(copyPrompt).not.toContain("霓虹倒影的雨夜小巷");
+  });
+
+  it("F2 & F7 regression: continuity prefers latest explicit last_frame over stale controlPack and rejects legacy placeholder URIs", () => {
+    const redPng =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    const bluePng =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgcPgPAAGDAUDj26nXAAAAAElFTkSuQmCC";
+
+    const proj = {
+      id: "proj-f2-f7-regression",
+      name: { zh: "续镜尾帧与旧占位回归", en: "Continuity & Legacy Placeholder Regression" },
+      version: "0.1.0",
+      characters: [],
+      scenes: [],
+      shots: [
+        {
+          id: "shot-a",
+          name: { zh: "A 镜", en: "Shot A" },
+          elements: ["D1.ROLE.ANIMAL.cat_orange"],
+          durationSec: 5,
+          targetModel: "kling" as const,
+          specs: {
+            input_mode: "flf2v" as const,
+            aspect_ratio: "9:16",
+            duration_and_fps: { duration_sec: 5 },
+          },
+          controlPack: {
+            width: 720,
+            height: 1280,
+            aspectRatio: "9:16",
+            firstFrameUri: redPng,
+            lastFrameUri: redPng,
+          },
+          keyframes: [],
+        },
+        {
+          id: "shot-b",
+          name: { zh: "B 镜（续 A 镜）", en: "Shot B (Continues A)" },
+          elements: ["D1.ROLE.ANIMAL.cat_orange"],
+          durationSec: 5,
+          targetModel: "kling" as const,
+          specs: {
+            input_mode: "i2v" as const,
+            aspect_ratio: "9:16",
+            duration_and_fps: { duration_sec: 5 },
+          },
+          keyframes: [],
+        },
+        {
+          id: "shot-c",
+          name: { zh: "C 镜（旧占位图）", en: "Shot C (Legacy Placeholder)" },
+          elements: ["D1.ROLE.ANIMAL.cat_orange"],
+          durationSec: 5,
+          targetModel: "kling" as const,
+          specs: {
+            input_mode: "i2v" as const,
+            aspect_ratio: "9:16",
+            duration_and_fps: { duration_sec: 5 },
+          },
+          keyframes: [],
+        },
+      ],
+      timeline: {
+        fps: 24,
+        aspectRatio: "9:16",
+        tracks: [{ index: 0, kind: "video" as const, label: "Video Track" }],
+        clips: [
+          { shotId: "shot-a", startSec: 0, durationSec: 5, trackIndex: 0 },
+          { shotId: "shot-b", startSec: 5, durationSec: 5, trackIndex: 0 },
+          { shotId: "shot-c", startSec: 10, durationSec: 5, trackIndex: 0 },
+        ],
+      },
+      canvasBindings: {
+        assets: [
+          {
+            id: "img-blue-last",
+            kind: "image" as const,
+            label: "蓝色尾帧",
+            imageUri: bluePng,
+          },
+          {
+            id: "img-legacy-placeholder",
+            kind: "image" as const,
+            label: "旧占位图",
+            imageUri: "zsx://canvas-asset/old-img",
+          },
+        ],
+        edges: [
+          {
+            id: "edge:blue->shot-a:last_frame",
+            source: "img-blue-last",
+            target: "shot-a",
+            portType: "last_frame" as const,
+          },
+          {
+            id: "edge:shot-a->shot-b:first_frame",
+            source: "shot-a",
+            target: "shot-b",
+            portType: "first_frame" as const,
+          },
+          {
+            id: "edge:legacy->shot-c:first_frame",
+            source: "img-legacy-placeholder",
+            target: "shot-c",
+            portType: "first_frame" as const,
+          },
+        ],
+      },
+    };
+
+    const seq = compileProjectSequence(proj, registry, { language: "zh" });
+    const shotARes = seq.shots.find((s) => s.shotId === "shot-a")!;
+    const shotBRes = seq.shots.find((s) => s.shotId === "shot-b")!;
+    const shotCRes = seq.shots.find((s) => s.shotId === "shot-c")!;
+
+    // F2: Both Shot A last_frame and Shot B inherited first_frame resolve to the latest blue PNG
+    expect(shotARes.references.find((r) => r.role === "last_frame")?.uri).toBe(bluePng);
+    expect(shotBRes.references.find((r) => r.role === "first_frame")?.uri).toBe(bluePng);
+
+    // F7: Legacy zsx://canvas-asset/old-img does NOT produce @Image1 or references and is flagged unresolved
+    expect(shotCRes.references).toHaveLength(0);
+    expect(shotCRes.compileResult.prompt).not.toContain("@Image1");
+    expect(seq.diagnostics.unresolvedReferenceUris).toContain("zsx://canvas-asset/old-img");
+  });
+});

@@ -43,6 +43,11 @@ const NEAR_CLIP_METERS = 0.05;
 const DEPTH_NEAR_METERS = 0.5;
 const DEPTH_FAR_METERS = 10.0;
 
+export interface FrameRectSize {
+  readonly width: number;
+  readonly height: number;
+}
+
 /**
  * Parses an aspect ratio string like `"16:9"`, `"21:9"`, or `"3:4"` into a numeric width/height ratio.
  * Falls back to `16 / 9` when missing or invalid.
@@ -57,6 +62,51 @@ export function parseAspectRatio(aspectRatio?: string): number {
     return 16 / 9;
   }
   return w / h;
+}
+
+/**
+ * Computes the largest inscribed rectangle with the exact target `aspectRatio`
+ * that fits within `availWidth × availHeight`.
+ */
+export function computeInscribedFrameRect(
+  availWidth: number,
+  availHeight: number,
+  aspectRatio: number,
+): FrameRectSize {
+  if (
+    !Number.isFinite(availWidth) ||
+    !Number.isFinite(availHeight) ||
+    availWidth <= 0 ||
+    availHeight <= 0 ||
+    !Number.isFinite(aspectRatio) ||
+    aspectRatio <= 0
+  ) {
+    return { width: 0, height: 0 };
+  }
+  const containerRatio = availWidth / availHeight;
+  if (containerRatio > aspectRatio) {
+    const height = availHeight;
+    return { width: height * aspectRatio, height };
+  }
+  const width = availWidth;
+  return { width, height: width / aspectRatio };
+}
+
+/**
+ * Computes exact-aspect integer projection dimensions for the Director PiP viewport
+ * without clamping one axis independently (e.g., 9:16 -> 108×192, 16:9 -> 240×135).
+ */
+export function computePipProjectionSize(
+  aspectRatio: number,
+  maxWidth = 240,
+  maxHeight = 192,
+): FrameRectSize {
+  const safeRatio = Number.isFinite(aspectRatio) && aspectRatio > 0 ? aspectRatio : 16 / 9;
+  const rect = computeInscribedFrameRect(maxWidth, maxHeight, safeRatio);
+  return {
+    width: Math.max(1, Math.round(rect.width)),
+    height: Math.max(1, Math.round(rect.height)),
+  };
 }
 
 // RGB color tuples (never literal hex codes) for OpenPose joints/limbs and stage rendering

@@ -3,8 +3,25 @@ import {
   type CanvasEdgeRecord,
   type SharedCanvasAsset,
 } from "@zsx/canvas";
+import {
+  buildSubjectGroupFromCharacterPack,
+  isLegacyPlaceholderImageUri,
+  isUsableImageUri,
+  resolveShotContinuityFrameUri,
+  type SubjectGroupInput,
+} from "@zsx/compiler";
 import type { LexiconRegistry } from "@zsx/lexicon";
-import type { CanonicalReference, ElementId, Shot } from "@zsx/spec";
+import type {
+  CanonicalReference,
+  CharacterPack,
+  ElementId,
+  InputMode,
+  Project,
+  SceneSpec,
+  Shot,
+} from "@zsx/spec";
+
+export { isLegacyPlaceholderImageUri, isUsableImageUri };
 
 export interface LinkedAssetSummary {
   readonly edgeId: string;
@@ -15,16 +32,23 @@ export interface LinkedAssetSummary {
   readonly addedElementCount: number;
   readonly referenceRole?: CanonicalReference["role"] | undefined;
   readonly recipeId?: string | undefined;
+  readonly imageUri?: string | undefined;
+  readonly needsRebind?: boolean | undefined;
 }
 
 export interface ResolveShotCompileBindingsOptions {
   readonly shots?: readonly Shot[] | undefined;
+  readonly characters?: readonly CharacterPack[] | undefined;
+  readonly scenes?: readonly SceneSpec[] | undefined;
   readonly styleBibleIds?: readonly ElementId[] | undefined;
+  readonly defaultSpecs?: Project["defaultSpecs"] | undefined;
   readonly registry?: LexiconRegistry | undefined;
+  readonly locale?: "zh-CN" | "en-US" | undefined;
 }
 
 export interface ResolvedShotCompileBindings {
   readonly mergedElementIds: ElementId[];
+  readonly subjectGroups: SubjectGroupInput[];
   readonly inheritedElementIds: string[];
   readonly mergedRecipeIds: string[];
   readonly references: CanonicalReference[];
@@ -32,6 +56,22 @@ export interface ResolvedShotCompileBindings {
   readonly linkedAssets: LinkedAssetSummary[];
   readonly firstFrameShotHint?: string | undefined;
   readonly continuitySourceShotIds: string[];
+  readonly firstFrameThumbnailUri?: string | undefined;
+  readonly lastFrameThumbnailUri?: string | undefined;
+  readonly firstFrameIsSchematic?: boolean | undefined;
+}
+
+export function isRenderableThumbnailUri(uri: string | undefined): uri is string {
+  if (!isUsableImageUri(uri)) {
+    return false;
+  }
+  const trimmed = uri.trim();
+  return (
+    trimmed.startsWith("data:image/") ||
+    trimmed.startsWith("http://") ||
+    trimmed.startsWith("https://") ||
+    trimmed.startsWith("blob:")
+  );
 }
 
 function mapPortToReferenceRole(portType: CanvasEdgeRecord["portType"]): CanonicalReference["role"] {
@@ -44,15 +84,19 @@ function mapPortToReferenceRole(portType: CanvasEdgeRecord["portType"]): Canonic
   return "reference_image";
 }
 
-function hasBuiltinShotReferenceAssets(shot: Shot): boolean {
-  const mode = shot.specs.input_mode ?? "t2v";
-  if (mode === "t2v" || mode === "t2i") {
+function hasBuiltinShotReferenceAssets(shot: Shot, effectiveInputMode: InputMode): boolean {
+  if (effectiveInputMode === "t2v" || effectiveInputMode === "t2i") {
     return false;
   }
-  if (mode === "i2v" || mode === "flf2v" || mode === "r2v" || mode === "i2i") {
+  if (
+    effectiveInputMode === "i2v" ||
+    effectiveInputMode === "flf2v" ||
+    effectiveInputMode === "r2v" ||
+    effectiveInputMode === "i2i"
+  ) {
     return true;
   }
-  return shot.keyframes.some((kf) => Boolean(kf.imageUri));
+  return shot.keyframes.some((kf) => isUsableImageUri(kf.imageUri));
 }
 
 function deriveFirstFrameShotHint(
@@ -80,10 +124,15 @@ function resolveShotDisplayLabel(shot: Shot): string {
   return shot.name.zh || shot.name.en || shot.id;
 }
 
+function resolveCharacterLabel(char: CharacterPack, locale: "zh-CN" | "en-US"): string {
+  return locale === "en-US" ? char.name.en || char.name.zh : char.name.zh || char.name.en;
+}
+
 /**
  * Resolves all incoming storyboard canvas edges targeting `shot.id` (including
- * `shot -> shot` continuity edges), `project.styleBibleIds`, and active port availability
- * into concrete `@zsx/compiler` inputs without mutating `shot`.
+ * `shot -> shot` continuity edges), bound `CharacterPack`s (`elements`, `defaultVoiceId`,
+ * and real image `refs`), `project.styleBibleIds`, and active port availability
+ * into concrete `@zsx/compiler` inputs — matching `compileProjectSequence` rules exactly.
  */
 export function resolveShotCompileBindings(
   shot: Shot,
@@ -91,6 +140,7 @@ export function resolveShotCompileBindings(
   edges: readonly CanvasEdgeRecord[],
   options?: ResolveShotCompileBindingsOptions,
 ): ResolvedShotCompileBindings {
+  const locale = options?.locale ?? "zh-CN";
   const assetById = new Map<string, SharedCanvasAsset>();
   for (const asset of sharedAssets) {
     assetById.set(asset.id, asset);
@@ -99,28 +149,100 @@ export function resolveShotCompileBindings(
   for (const candidate of options?.shots ?? []) {
     shotById.set(candidate.id, candidate);
   }
+  const characterById = new Map<string, CharacterPack>();
+  for (const char of options?.characters ?? []) {
+    characterById.set(char.id, char);
+  }
+  const sceneById = new Map<string, SceneSpec>();
+  for (const scene of options?.scenes ?? []) {
+    sceneById.set(scene.id, scene);
+  }
 
-  const portAvailability = resolveShotPortAvailability(shot);
+  const portAvailability = resolveShotPortAvailability(shot, options?.defaultSpecs);
+  const inputMode: InputMode = shot.specs.input_mode ?? options?.defaultSpecs?.input_mode ?? "t2v";
   const incomingEdges = edges.filter((edge) => edge.target === shot.id);
-  const mergedElementIds: ElementId[] = [...shot.elements];
-  const elementSet = new Set<string>(shot.elements);
+  const mergedElementIds: ElementId[] = [];
+  const subjectGroups: SubjectGroupInput[] = [];
+  const elementSet = new Set<string>();
   const inheritedElementIds: string[] = [];
 
-  for (const styleId of options?.styleBibleIds ?? []) {
-    if (!elementSet.has(styleId)) {
-      elementSet.add(styleId);
-      mergedElementIds.push(styleId);
-      inheritedElementIds.push(styleId);
+  const pushElement = (elId: string, inherited: boolean) => {
+    if (!elementSet.has(elId)) {
+      elementSet.add(elId);
+      mergedElementIds.push(elId as ElementId);
+      if (inherited) {
+        inheritedElementIds.push(elId);
+      }
+      return true;
     }
+    return false;
+  };
+
+  const references: CanonicalReference[] = [];
+  const pushReferenceUnique = (ref: CanonicalReference) => {
+    if (!references.some((existing) => existing.role === ref.role && existing.uri === ref.uri)) {
+      references.push(ref);
+    }
+  };
+
+  const appliedCharacterIds = new Set<string>();
+  const applyCharacterPack = (charPack: CharacterPack): number => {
+    if (appliedCharacterIds.has(charPack.id)) {
+      return 0;
+    }
+    appliedCharacterIds.add(charPack.id);
+    let added = 0;
+    for (const elId of charPack.elements) {
+      if (pushElement(elId, true)) {
+        added += 1;
+      }
+    }
+    if (charPack.defaultVoiceId && pushElement(charPack.defaultVoiceId, true)) {
+      added += 1;
+    }
+    const group = buildSubjectGroupFromCharacterPack(charPack);
+    if (group) {
+      subjectGroups.push(group);
+    }
+    if (inputMode !== "t2i") {
+      const charLabel = resolveCharacterLabel(charPack, locale);
+      for (const ref of charPack.refs) {
+        if (ref.kind === "image" && isUsableImageUri(ref.uri)) {
+          pushReferenceUnique({
+            role: "reference_image",
+            uri: ref.uri.trim(),
+            label: charLabel,
+            keep: charLabel,
+          });
+        }
+      }
+    }
+    return added;
+  };
+
+  // Match compileProjectSequence ordering: styleBible -> shot.characterPackIds -> shot.elements -> canvas edges
+  for (const styleId of options?.styleBibleIds ?? []) {
+    pushElement(styleId, true);
+  }
+  for (const charId of shot.characterPackIds ?? []) {
+    const charPack = characterById.get(charId);
+    if (charPack) {
+      applyCharacterPack(charPack);
+    }
+  }
+  for (const elId of shot.elements) {
+    pushElement(elId, false);
   }
 
   const mergedRecipeIds: string[] = shot.recipeId ? [shot.recipeId] : [];
   const recipeSet = new Set<string>(mergedRecipeIds);
 
-  const references: CanonicalReference[] = [];
   const linkedAssets: LinkedAssetSummary[] = [];
   const continuitySourceShotIds: string[] = [];
   let firstFrameShotHint: string | undefined;
+  let boundFirstFrameThumb: string | undefined;
+  let boundLastFrameThumb: string | undefined;
+  let boundRefImageThumb: string | undefined;
 
   for (const edge of incomingEdges) {
     const asset = assetById.get(edge.source);
@@ -128,13 +250,33 @@ export function resolveShotCompileBindings(
       let addedElementCount = 0;
       let referenceRole: CanonicalReference["role"] | undefined;
       let linkedRecipeId: string | undefined;
+      let resolvedImageUri: string | undefined;
+      let needsRebind = false;
 
-      if ((asset.kind === "asset" || asset.kind === "prompt") && asset.elementIds) {
+      const linkedChar =
+        asset.kind === "asset"
+          ? characterById.get(asset.characterPackId ?? asset.id)
+          : undefined;
+      const linkedScene =
+        asset.kind === "asset"
+          ? sceneById.get(asset.sceneSpecId ?? asset.id)
+          : undefined;
+
+      if (linkedChar) {
+        addedElementCount += applyCharacterPack(linkedChar);
+      }
+      if (linkedScene) {
+        for (const elId of linkedScene.elements) {
+          if (pushElement(elId, true)) {
+            addedElementCount += 1;
+          }
+        }
+      }
+      // Authoritative live-binding rule: only use node's static `asset.elementIds` snapshot
+      // when the node is NOT bound to a live CharacterPack or SceneSpec.
+      if (!linkedChar && !linkedScene && (asset.kind === "asset" || asset.kind === "prompt") && asset.elementIds) {
         for (const elId of asset.elementIds) {
-          if (!elementSet.has(elId)) {
-            elementSet.add(elId);
-            mergedElementIds.push(elId as ElementId);
-            inheritedElementIds.push(elId);
+          if (pushElement(elId, true)) {
             addedElementCount += 1;
           }
         }
@@ -150,50 +292,125 @@ export function resolveShotCompileBindings(
 
       if (
         asset.kind === "image" &&
-        (edge.portType === "ref_image" || portAvailability[edge.portType])
+        ((edge.portType === "ref_image" && inputMode !== "t2i") ||
+          portAvailability[edge.portType])
       ) {
-        referenceRole = mapPortToReferenceRole(edge.portType);
-        const uri = asset.imageUri?.trim() || `zsx://canvas-asset/${asset.id}`;
-        references.push({
-          role: referenceRole,
-          uri,
-          label: asset.label,
-          keep: asset.label,
-        });
+        const rawUri: string | undefined = asset.imageUri?.trim() || undefined;
+        if (isUsableImageUri(rawUri)) {
+          const uri = rawUri;
+          resolvedImageUri = uri;
+          referenceRole = mapPortToReferenceRole(edge.portType);
+          pushReferenceUnique(
+            referenceRole === "reference_image"
+              ? {
+                  role: referenceRole,
+                  uri,
+                  label: asset.label,
+                  keep: asset.label,
+                }
+              : {
+                  role: referenceRole,
+                  uri,
+                  label: asset.label,
+                },
+          );
+          if (isRenderableThumbnailUri(uri)) {
+            if (edge.portType === "first_frame" && !boundFirstFrameThumb) {
+              boundFirstFrameThumb = uri;
+            } else if (edge.portType === "last_frame" && !boundLastFrameThumb) {
+              boundLastFrameThumb = uri;
+            } else if (edge.portType === "ref_image" && !boundRefImageThumb) {
+              boundRefImageThumb = uri;
+            }
+          }
+        } else if (!rawUri || isLegacyPlaceholderImageUri(rawUri)) {
+          needsRebind = true;
+        }
       }
+
+      const liveLabel = linkedChar
+        ? resolveCharacterLabel(linkedChar, locale)
+        : linkedScene
+          ? typeof linkedScene.name === "string"
+            ? linkedScene.name
+            : locale === "en-US"
+              ? linkedScene.name.en
+              : linkedScene.name.zh
+          : asset.label;
 
       linkedAssets.push({
         edgeId: edge.id,
         assetId: asset.id,
         kind: asset.kind,
-        label: asset.label,
+        label: liveLabel,
         portType: edge.portType,
         addedElementCount,
         ...(referenceRole !== undefined ? { referenceRole } : {}),
         ...(linkedRecipeId !== undefined ? { recipeId: linkedRecipeId } : {}),
+        ...(resolvedImageUri !== undefined ? { imageUri: resolvedImageUri } : {}),
+        ...(needsRebind ? { needsRebind: true } : {}),
+      });
+      continue;
+    }
+
+    // Legacy direct edge.source === characterPackId / sceneSpecId without canvasBindings.assets record
+    const directChar = characterById.get(edge.source);
+    if (directChar) {
+      const added = applyCharacterPack(directChar);
+      linkedAssets.push({
+        edgeId: edge.id,
+        assetId: directChar.id,
+        kind: "asset",
+        label: resolveCharacterLabel(directChar, locale),
+        portType: edge.portType,
+        addedElementCount: added,
+      });
+      continue;
+    }
+
+    const directScene = sceneById.get(edge.source);
+    if (directScene) {
+      let added = 0;
+      for (const elId of directScene.elements) {
+        if (pushElement(elId, true)) {
+          added += 1;
+        }
+      }
+      linkedAssets.push({
+        edgeId: edge.id,
+        assetId: directScene.id,
+        kind: "asset",
+        label:
+          typeof directScene.name === "string"
+            ? directScene.name
+            : locale === "en-US"
+              ? directScene.name.en
+              : directScene.name.zh,
+        portType: edge.portType,
+        addedElementCount: added,
       });
       continue;
     }
 
     const sourceShot = shotById.get(edge.source);
     if (sourceShot) {
+      let continuityUri: string | undefined;
       if (edge.portType === "first_frame") {
         const derivedHint = deriveFirstFrameShotHint(sourceShot, options?.registry);
         if (derivedHint) {
           firstFrameShotHint = derivedHint;
         }
         if (portAvailability.first_frame) {
-          const continuityUri =
-            sourceShot.controlPack?.lastFrameUri ??
-            sourceShot.controlPack?.firstFrameUri ??
-            sourceShot.keyframes.at(-1)?.imageUri ??
-            `zsx://shot-last-frame/${sourceShot.id}`;
-          if (!references.some((r) => r.role === "first_frame")) {
+          continuityUri = resolveShotContinuityFrameUri(sourceShot, assetById, edges);
+          if (continuityUri && !references.some((r) => r.role === "first_frame")) {
             references.push({
               role: "first_frame",
               uri: continuityUri,
               label: `continuity:${sourceShot.id}`,
             });
+          }
+          if (isRenderableThumbnailUri(continuityUri) && !boundFirstFrameThumb) {
+            boundFirstFrameThumb = continuityUri;
           }
         }
       } else if (edge.portType === "canonical_prompt") {
@@ -209,16 +426,32 @@ export function resolveShotCompileBindings(
         label: resolveShotDisplayLabel(sourceShot),
         portType: edge.portType,
         addedElementCount: 0,
-        ...(edge.portType === "first_frame" ? { referenceRole: "first_frame" } : {}),
+        ...(edge.portType === "first_frame" && continuityUri
+          ? { referenceRole: "first_frame" as const, imageUri: continuityUri }
+          : {}),
       });
     }
   }
 
+  const controlPackFirstThumb = isRenderableThumbnailUri(shot.controlPack?.firstFrameUri)
+    ? shot.controlPack.firstFrameUri.trim()
+    : undefined;
+  const controlPackLastThumb = isRenderableThumbnailUri(shot.controlPack?.lastFrameUri)
+    ? shot.controlPack.lastFrameUri.trim()
+    : undefined;
+
+  const firstFrameThumbnailUri =
+    boundFirstFrameThumb ?? boundRefImageThumb ?? controlPackFirstThumb;
+  const firstFrameIsSchematic =
+    !boundFirstFrameThumb && !boundRefImageThumb && Boolean(controlPackFirstThumb);
+  const lastFrameThumbnailUri = boundLastFrameThumb ?? controlPackLastThumb;
+
   const hasReferenceAssets =
-    references.length > 0 || hasBuiltinShotReferenceAssets(shot);
+    references.length > 0 || hasBuiltinShotReferenceAssets(shot, inputMode);
 
   return {
     mergedElementIds,
+    subjectGroups,
     inheritedElementIds,
     mergedRecipeIds,
     references,
@@ -226,5 +459,8 @@ export function resolveShotCompileBindings(
     linkedAssets,
     ...(firstFrameShotHint !== undefined ? { firstFrameShotHint } : {}),
     continuitySourceShotIds,
+    ...(firstFrameThumbnailUri !== undefined ? { firstFrameThumbnailUri } : {}),
+    ...(lastFrameThumbnailUri !== undefined ? { lastFrameThumbnailUri } : {}),
+    ...(firstFrameIsSchematic ? { firstFrameIsSchematic: true } : {}),
   };
 }

@@ -9,6 +9,7 @@ import {
   CopyPlus,
   FolderPlus,
   Image as ImageIcon,
+  Link2,
   MapPin,
   Palette,
   Pencil,
@@ -39,6 +40,8 @@ export interface ProjectAssetsViewProps {
   readonly onLoadCharacterCopy: (pack: CharacterPack) => void;
   readonly onLoadSceneCopy: (scene: SceneSpec) => void;
   readonly onLoadStyleCopy: (elementIds: readonly ElementId[]) => void;
+  readonly onBindCharacterToShot?: ((pack: CharacterPack) => Promise<PersistProjectResult>) | undefined;
+  readonly onBindSceneToShot?: ((scene: SceneSpec) => Promise<PersistProjectResult>) | undefined;
   readonly onEditCharacter: (pack: CharacterPack) => void;
   readonly onEditScene: (scene: SceneSpec) => void;
   readonly onDeleteCharacter: (id: string) => Promise<PersistProjectResult>;
@@ -84,6 +87,8 @@ export function ProjectAssetsView({
   onLoadCharacterCopy,
   onLoadSceneCopy,
   onLoadStyleCopy,
+  onBindCharacterToShot,
+  onBindSceneToShot,
   onEditCharacter,
   onEditScene,
   onDeleteCharacter,
@@ -277,7 +282,7 @@ export function ProjectAssetsView({
                     )}
                   </div>
 
-                  <div className="flex items-center gap-1.5 border-t border-[var(--zsx-border-subtle)] pt-2">
+                  <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--zsx-border-subtle)] pt-2">
                     <Button
                       type="button"
                       variant="secondary"
@@ -289,6 +294,19 @@ export function ProjectAssetsView({
                       <CopyPlus className="h-3 w-3" aria-hidden="true" />
                       <span>{t("projectAssetsLoadCopyBtn")}</span>
                     </Button>
+                    {onBindCharacterToShot && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        data-testid={`bind-char-shot-${char.id}`}
+                        onClick={() => void onBindCharacterToShot(char)}
+                        className="gap-1 border-[var(--zsx-accent)] text-[var(--zsx-accent)] hover:bg-[var(--zsx-accent-soft)]"
+                      >
+                        <Link2 className="h-3 w-3" aria-hidden="true" />
+                        <span>{t("projectAssetsBindShotBtn")}</span>
+                      </Button>
+                    )}
                     <Button
                       type="button"
                       variant="outline"
@@ -397,7 +415,7 @@ export function ProjectAssetsView({
                     )}
                   </div>
 
-                  <div className="flex items-center gap-1.5 border-t border-[var(--zsx-border-subtle)] pt-2">
+                  <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--zsx-border-subtle)] pt-2">
                     <Button
                       type="button"
                       variant="secondary"
@@ -409,6 +427,19 @@ export function ProjectAssetsView({
                       <CopyPlus className="h-3 w-3" aria-hidden="true" />
                       <span>{t("projectAssetsLoadCopyBtn")}</span>
                     </Button>
+                    {onBindSceneToShot && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        data-testid={`bind-scene-shot-${scene.id}`}
+                        onClick={() => void onBindSceneToShot(scene)}
+                        className="gap-1 border-[var(--zsx-accent)] text-[var(--zsx-accent)] hover:bg-[var(--zsx-accent-soft)]"
+                      >
+                        <Link2 className="h-3 w-3" aria-hidden="true" />
+                        <span>{t("projectAssetsBindShotBtn")}</span>
+                      </Button>
+                    )}
                     <Button
                       type="button"
                       variant="outline"
