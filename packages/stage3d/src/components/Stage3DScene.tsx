@@ -13,7 +13,7 @@ import {
   type Vec3,
 } from "@zsx/camera";
 import * as THREE from "three";
-import { parseAspectRatio } from "../control-pack.js";
+import { computeCanvasFovForSafeFrame, parseAspectRatio } from "../control-pack.js";
 import { disposeObject3D } from "../dispose.js";
 import { loadVrmFromUrl } from "../vrm-loader.js";
 import {
@@ -34,6 +34,9 @@ export interface Stage3DSceneProps {
   readonly aspectRatio?: string | undefined;
   readonly cameraMode?: Stage3DCameraMode | undefined;
   readonly transformMode?: Stage3DTransformMode | undefined;
+  readonly directorCamera?: CameraKeyframe | undefined;
+  readonly directorSyncNonce?: number | undefined;
+  readonly onDirectorCameraMove?: ((camera: CameraKeyframe) => void) | undefined;
   readonly onActorTransformChange?:
     | ((
         actorId: string,
@@ -44,6 +47,7 @@ export interface Stage3DSceneProps {
   readonly ghostActors?: readonly StageActor[] | undefined;
   readonly ghostCamera?: CameraKeyframe | undefined;
   readonly observerCameraSnapshotRef?: MutableRefObject<(() => CameraKeyframe | null) | null> | undefined;
+  readonly directorCameraSnapshotRef?: MutableRefObject<(() => CameraKeyframe | null) | null> | undefined;
 }
 
 const COLOR_ACCENT = new THREE.Color(0.357, 0.424, 1.0);
@@ -550,66 +554,184 @@ function CameraRigPreview({
 
 interface DirectorCameraControllerProps {
   readonly cameraMode: Stage3DCameraMode;
-  readonly cameraPath: readonly CameraKeyframe[];
-  readonly previewTimeSec: number;
-  readonly orbitTargetRef: MutableRefObject<THREE.Vector3>;
+  readonly aspectRatio: string;
+  readonly directorCamera: CameraKeyframe;
+  readonly directorSyncNonce: number;
+  readonly orbitControlsRef: MutableRefObject<{ target: THREE.Vector3; update: () => void } | null>;
   readonly observerCameraSnapshotRef?:
+    | MutableRefObject<(() => CameraKeyframe | null) | null>
+    | undefined;
+  readonly directorCameraSnapshotRef?:
     | MutableRefObject<(() => CameraKeyframe | null) | null>
     | undefined;
 }
 
 function DirectorCameraController({
   cameraMode,
-  cameraPath,
-  previewTimeSec,
-  orbitTargetRef,
+  aspectRatio,
+  directorCamera,
+  directorSyncNonce,
+  orbitControlsRef,
   observerCameraSnapshotRef,
+  directorCameraSnapshotRef,
 }: DirectorCameraControllerProps) {
   const camera = useThree((s) => s.camera);
+  const size = useThree((s) => s.size);
+  const targetAspect = parseAspectRatio(aspectRatio);
+  const prevModeRef = useRef<Stage3DCameraMode>(cameraMode);
+  const observerPoseRef = useRef<{ position: Vec3; target: Vec3; fovDeg: number }>({
+    position: [3.2, 2.2, 4.4],
+    target: [0, 1.0, 0],
+    fovDeg: 45,
+  });
 
-  useEffect(() => {
-    if (!observerCameraSnapshotRef) return;
-    observerCameraSnapshotRef.current = () => {
-      const fov = camera instanceof THREE.PerspectiveCamera ? camera.fov : 45;
-      const t = orbitTargetRef.current;
-      return {
-        timeSec: 0,
-        position: [
-          Number(camera.position.x.toFixed(2)),
-          Number(camera.position.y.toFixed(2)),
-          Number(camera.position.z.toFixed(2)),
-        ],
-        target: [
-          Number(t.x.toFixed(2)),
-          Number(t.y.toFixed(2)),
-          Number(t.z.toFixed(2)),
-        ],
-        fovDeg: Number(fov.toFixed(1)),
-        rollDeg: 0,
-      };
-    };
-    return () => {
-      observerCameraSnapshotRef.current = null;
-    };
-  }, [camera, observerCameraSnapshotRef, orbitTargetRef]);
-
-  useFrame(() => {
-    if (cameraMode !== "director") return;
-    const active = interpolateCameraPath(cameraPath, previewTimeSec);
-    camera.position.set(active.position[0], active.position[1], active.position[2]);
-    camera.up.set(0, 1, 0);
-    camera.lookAt(active.target[0], active.target[1], active.target[2]);
-    if (active.rollDeg) {
-      camera.rotateZ(-degToRad(sanitizeFinite(active.rollDeg, 0)));
+  const applyCameraPose = (
+    pose: {
+      readonly position: Vec3;
+      readonly target: Vec3;
+      readonly fovDeg: number;
+      readonly rollDeg?: number | undefined;
+    },
+    useSafeFrameCompensation: boolean,
+  ) => {
+    camera.position.set(pose.position[0], pose.position[1], pose.position[2]);
+    const rollRad = degToRad(sanitizeFinite(pose.rollDeg ?? 0, 0));
+    if (Math.abs(rollRad) > 1e-4) {
+      const basis = computeCameraBasis(pose.position, pose.target);
+      const cosR = Math.cos(rollRad);
+      const sinR = Math.sin(rollRad);
+      camera.up.set(
+        basis.up[0] * cosR - basis.right[0] * sinR,
+        basis.up[1] * cosR - basis.right[1] * sinR,
+        basis.up[2] * cosR - basis.right[2] * sinR,
+      );
+    } else {
+      camera.up.set(0, 1, 0);
+    }
+    if (orbitControlsRef.current) {
+      orbitControlsRef.current.target.set(pose.target[0], pose.target[1], pose.target[2]);
+      orbitControlsRef.current.update();
+    } else {
+      camera.lookAt(pose.target[0], pose.target[1], pose.target[2]);
     }
     if (camera instanceof THREE.PerspectiveCamera) {
-      const nextFov = sanitizeFinite(active.fovDeg, 50);
+      const nextFov = useSafeFrameCompensation
+        ? computeCanvasFovForSafeFrame(pose.fovDeg, targetAspect, size.width, size.height)
+        : sanitizeFinite(pose.fovDeg, 45);
       if (Math.abs(camera.fov - nextFov) > 1e-3) {
         camera.fov = nextFov;
         camera.updateProjectionMatrix();
       }
     }
-  });
+  };
+
+  useEffect(() => {
+    const prevMode = prevModeRef.current;
+    if (prevMode !== cameraMode) {
+      if (prevMode === "observer" && cameraMode === "director") {
+        const t = orbitControlsRef.current?.target ?? new THREE.Vector3(0, 1.0, 0);
+        observerPoseRef.current = {
+          position: [camera.position.x, camera.position.y, camera.position.z],
+          target: [t.x, t.y, t.z],
+          fovDeg: camera instanceof THREE.PerspectiveCamera ? camera.fov : 45,
+        };
+        applyCameraPose(directorCamera, true);
+      } else if (prevMode === "director" && cameraMode === "observer") {
+        applyCameraPose({ ...observerPoseRef.current, rollDeg: 0 }, false);
+      }
+      prevModeRef.current = cameraMode;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cameraMode]);
+
+  useEffect(() => {
+    if (cameraMode === "director") {
+      applyCameraPose(directorCamera, true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [directorSyncNonce, directorCamera.fovDeg, directorCamera.rollDeg]);
+
+  // Keep Director canvas FOV locked to the exact target safe-frame projection across aspect/window resizes
+  useEffect(() => {
+    if (cameraMode !== "director" || !(camera instanceof THREE.PerspectiveCamera)) {
+      return;
+    }
+    const nextFov = computeCanvasFovForSafeFrame(
+      directorCamera.fovDeg,
+      targetAspect,
+      size.width,
+      size.height,
+    );
+    if (Math.abs(camera.fov - nextFov) > 1e-3) {
+      camera.fov = nextFov;
+      camera.updateProjectionMatrix();
+    }
+  }, [camera, cameraMode, directorCamera.fovDeg, size.height, size.width, targetAspect]);
+
+  useEffect(() => {
+    if (observerCameraSnapshotRef) {
+      observerCameraSnapshotRef.current = () => {
+        if (cameraMode === "director") {
+          return {
+            timeSec: 0,
+            position: [...observerPoseRef.current.position],
+            target: [...observerPoseRef.current.target],
+            fovDeg: observerPoseRef.current.fovDeg,
+            rollDeg: 0,
+          };
+        }
+        const fov = camera instanceof THREE.PerspectiveCamera ? camera.fov : 45;
+        const t = orbitControlsRef.current?.target ?? new THREE.Vector3(0, 1.0, 0);
+        return {
+          timeSec: 0,
+          position: [
+            Number(camera.position.x.toFixed(2)),
+            Number(camera.position.y.toFixed(2)),
+            Number(camera.position.z.toFixed(2)),
+          ],
+          target: [Number(t.x.toFixed(2)), Number(t.y.toFixed(2)), Number(t.z.toFixed(2))],
+          fovDeg: Number(fov.toFixed(1)),
+          rollDeg: 0,
+        };
+      };
+    }
+    if (directorCameraSnapshotRef) {
+      directorCameraSnapshotRef.current = () => {
+        if (cameraMode !== "director") {
+          return {
+            ...directorCamera,
+            position: [...directorCamera.position],
+            target: [...directorCamera.target],
+          };
+        }
+        // Preserve logical target FOV (never leak widened canvas overscan FOV back into directorCamera.fovDeg)
+        const logicalFov = sanitizeFinite(directorCamera.fovDeg, 45);
+        const t = orbitControlsRef.current?.target ?? new THREE.Vector3(...directorCamera.target);
+        return {
+          timeSec: directorCamera.timeSec,
+          position: [
+            Number(camera.position.x.toFixed(2)),
+            Number(camera.position.y.toFixed(2)),
+            Number(camera.position.z.toFixed(2)),
+          ],
+          target: [Number(t.x.toFixed(2)), Number(t.y.toFixed(2)), Number(t.z.toFixed(2))],
+          fovDeg: Number(logicalFov.toFixed(1)),
+          rollDeg: directorCamera.rollDeg ?? 0,
+        };
+      };
+    }
+    return () => {
+      if (observerCameraSnapshotRef) observerCameraSnapshotRef.current = null;
+      if (directorCameraSnapshotRef) directorCameraSnapshotRef.current = null;
+    };
+  }, [
+    camera,
+    cameraMode,
+    directorCamera,
+    directorCameraSnapshotRef,
+    observerCameraSnapshotRef,
+    orbitControlsRef,
+  ]);
 
   return null;
 }
@@ -642,24 +764,34 @@ export function Stage3DScene({
   aspectRatio = "16:9",
   cameraMode = "observer",
   transformMode = "translate",
+  directorCamera,
+  directorSyncNonce = 0,
+  onDirectorCameraMove,
   onActorTransformChange,
   onVrmLoadError,
   ghostActors,
   ghostCamera,
   observerCameraSnapshotRef,
+  directorCameraSnapshotRef,
 }: Stage3DSceneProps) {
   const [isDraggingActor, setIsDraggingActor] = useState(false);
-  const orbitTargetRef = useRef(new THREE.Vector3(0, 1.0, 0));
+  const orbitControlsRef = useRef<{ target: THREE.Vector3; update: () => void } | null>(null);
+  const effectiveDirectorCamera = useMemo(
+    () => directorCamera ?? interpolateCameraPath(cameraPath, previewTimeSec),
+    [cameraPath, directorCamera, previewTimeSec],
+  );
 
   return (
     <>
       <Stage3DLifecycleGuard />
       <DirectorCameraController
         cameraMode={cameraMode}
-        cameraPath={cameraPath}
-        previewTimeSec={previewTimeSec}
-        orbitTargetRef={orbitTargetRef}
+        aspectRatio={aspectRatio}
+        directorCamera={effectiveDirectorCamera}
+        directorSyncNonce={directorSyncNonce}
+        orbitControlsRef={orbitControlsRef}
         observerCameraSnapshotRef={observerCameraSnapshotRef}
+        directorCameraSnapshotRef={directorCameraSnapshotRef}
       />
       <color attach="background" args={[COLOR_BG]} />
       <ambientLight intensity={0.65} />
@@ -709,14 +841,20 @@ export function Stage3DScene({
         ghostCamera={ghostCamera}
       />
       <OrbitControls
+        ref={(inst: unknown) => {
+          orbitControlsRef.current =
+            (inst as { target: THREE.Vector3; update: () => void } | null) ?? null;
+        }}
         makeDefault
-        enabled={!isDraggingActor && cameraMode === "observer"}
+        enabled={!isDraggingActor}
         enableDamping
         dampingFactor={0.08}
-        onChange={(e?: { target?: unknown }) => {
-          const ctrl = e?.target as { target?: THREE.Vector3 } | undefined;
-          if (ctrl?.target) {
-            orbitTargetRef.current.copy(ctrl.target);
+        onEnd={() => {
+          if (cameraMode === "director" && onDirectorCameraMove) {
+            const snap = directorCameraSnapshotRef?.current?.();
+            if (snap) {
+              onDirectorCameraMove(snap);
+            }
           }
         }}
       />

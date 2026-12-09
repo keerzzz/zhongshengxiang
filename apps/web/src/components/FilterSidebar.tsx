@@ -1,13 +1,9 @@
 import {
-  Badge,
   Button,
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
   Input,
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
 } from "@zsx/ui";
 import { Check, ChevronDown, ChevronRight, FolderPlus, Pencil, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -90,78 +86,33 @@ export function FilterSidebar({
     }
   }, [l1Key]);
 
-  const scopePills: readonly {
-    readonly key: LibraryScope;
-    readonly label: string;
-    readonly tooltip: string;
-    readonly isRecipe?: boolean;
-  }[] = [
-    { key: "ALL", label: t("scopeAll"), tooltip: t("dimTooltipAll") },
-    { key: "RCP", label: t("scopeRecipes"), tooltip: t("dimTooltipRCP"), isRecipe: true },
-    { key: "D1", label: t("scopeD1"), tooltip: t("dimTooltipD1") },
-    { key: "D2", label: t("scopeD2"), tooltip: t("dimTooltipD2") },
-    { key: "D3", label: t("scopeD3"), tooltip: t("dimTooltipD3") },
-    { key: "SND", label: t("scopeSND"), tooltip: t("dimTooltipSND") },
-  ];
+  // Auto-expand the first L1 node when focused on a single creator dimension so L2 options are 1 click away.
+  useEffect(() => {
+    if (scope !== "ALL" && scope !== "RCP" && l1Tree.length > 0 && l1Tree.length <= 3) {
+      setExpandedL1((prev) => {
+        const next = { ...prev };
+        for (const node of l1Tree) {
+          if (next[node.key] === undefined) {
+            next[node.key] = true;
+          }
+        }
+        return next;
+      });
+    }
+  }, [l1Tree, scope]);
+
+  const scopeHeadingMap: Record<LibraryScope, string> = {
+    ALL: t("taxonomyDirectoryLabel"),
+    RCP: t("recipeGroupsLabel"),
+    D1: t("navTabCharacters"),
+    D2: t("navTabScenes"),
+    D3: t("navTabCameraStyle"),
+    SND: t("navTabAudio"),
+  };
 
   return (
     <div className="flex flex-col gap-3 p-3">
-        {/* Top L0 Dimension Scope Pills */}
-        <section aria-label={t("dimensionFilterLabel")} className="flex flex-col gap-1.5">
-          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[var(--zsx-text-secondary)]">
-            {t("dimensionFilterLabel")}
-          </h2>
-          <div className="grid grid-cols-2 gap-1.5">
-            {scopePills.map((pill) => {
-              const active = scope === pill.key;
-              const dimColor = SCOPE_DIM_ACCENT[pill.key];
-              const count = dimensionCounts[pill.key];
-              return (
-                <Tooltip key={pill.key}>
-                  <TooltipTrigger asChild>
-                    <button
-                      type="button"
-                      data-testid={`dim-tab-${pill.key}`}
-                      aria-pressed={active}
-                      onClick={() => onSelectScope(pill.key)}
-                      className={`flex items-center justify-between gap-1 rounded-md border px-2 py-1.5 text-left text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--zsx-accent)] ${
-                        active
-                          ? "border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)] text-[var(--zsx-text-primary)]"
-                          : "border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] text-[var(--zsx-text-secondary)] hover:border-[var(--zsx-border-strong)] hover:text-[var(--zsx-text-primary)]"
-                      }`}
-                    >
-                      <span className="flex min-w-0 items-center gap-1.5 truncate">
-                        {dimColor && (
-                          <span
-                            className="h-1.5 w-1.5 shrink-0 rounded-full"
-                            style={{ backgroundColor: dimColor }}
-                            aria-hidden="true"
-                          />
-                        )}
-                        <span className="truncate">{pill.label}</span>
-                      </span>
-                      {pill.isRecipe ? (
-                        <Badge
-                          variant="muted"
-                          className="zsx-mono px-1 py-0 text-[10px] tabular-nums"
-                        >
-                          {count}
-                        </Badge>
-                      ) : (
-                        <span className="zsx-mono text-[10px] tabular-nums text-[var(--zsx-text-muted)]">
-                          {count}
-                        </span>
-                      )}
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent side="right">{pill.tooltip}</TooltipContent>
-                </Tooltip>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* Middle L1 -> L2 Strictly 2-Level Collapsible Tree OR Recipe Theme Groups */}
+        {/* Focused L1 -> L2 Directory for the Active L0 Tab OR Recipe Theme Groups */}
         {scope === "RCP" ? (
           <section aria-label={t("recipeGroupsLabel")} className="flex flex-col gap-1">
             <h2 className="mb-0.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--zsx-text-secondary)]">
@@ -208,10 +159,21 @@ export function FilterSidebar({
             })}
           </section>
         ) : (
-          <section aria-label={t("taxonomyDirectoryLabel")} className="flex flex-col gap-1">
-            <h2 className="mb-0.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--zsx-text-secondary)]">
-              {t("taxonomyDirectoryLabel")}
-            </h2>
+          <section aria-label={scopeHeadingMap[scope]} className="flex flex-col gap-1">
+            <div className="mb-0.5 flex items-center justify-between gap-2">
+              <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[var(--zsx-text-secondary)]">
+                {scopeHeadingMap[scope]}
+              </h2>
+              {l1Key !== null && (
+                <button
+                  type="button"
+                  onClick={() => onSelectScope(scope)}
+                  className="text-[10px] font-medium text-[var(--zsx-accent)] hover:underline"
+                >
+                  {t("breadcrumbAll")}
+                </button>
+              )}
+            </div>
             {l1Tree.map((node) => {
               const isSelectedL1 = l1Key === node.key;
               const isExpanded = Boolean(expandedL1[node.key]);

@@ -4,7 +4,11 @@ export { AppShell, type AppShellProps } from "./components/AppShell.js";
 export { DimensionBadge, type DimensionBadgeProps } from "./components/DimensionBadge.js";
 export { ElementCard, type ElementCardProps, type ElementCardSecondaryAction } from "./components/ElementCard.js";
 export { GuardrailBadge, type GuardrailBadgeProps } from "./components/GuardrailBadge.js";
-export { NativeDialog, type NativeDialogProps } from "./components/NativeDialog.js";
+export {
+  NativeDialog,
+  useNativeDialogPortalContainer,
+  type NativeDialogProps,
+} from "./components/NativeDialog.js";
 export { SupportLevelDot, type SupportLevelDotProps } from "./components/SupportLevelDot.js";
 export {
   SupportMatrixBadge,

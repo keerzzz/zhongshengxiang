@@ -58,8 +58,13 @@ export { getModelAdapter, listModelAdapters, MODEL_ADAPTERS } from "./adapters/i
 export { createCompiler, renderModel } from "./compile.js";
 export {
   buildProductionManifest,
+  buildSubjectGroupFromCharacterPack,
   compileProjectSequence,
   formatSequenceExports,
+  isLegacyPlaceholderImageUri,
+  isUsableImageUri,
+  resolveEffectiveShotSpecs,
+  resolveShotContinuityFrameUri,
   toBasicFcpxml,
   toBatchPromptsText,
   toDirectorShotSheetCsv,

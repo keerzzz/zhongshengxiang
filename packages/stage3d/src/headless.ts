@@ -16,10 +16,14 @@ export {
 } from "./vrm.js";
 
 export {
+  computeCanvasFovForSafeFrame,
+  computeInscribedFrameRect,
+  computePipProjectionSize,
   decodeDataUrlDimensions,
   exportControlPack,
   parseAspectRatio,
   projectPointToScreen,
+  type FrameRectSize,
   type ProjectedPoint,
   type StageExportResult,
 } from "./control-pack.js";

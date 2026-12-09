@@ -4,6 +4,66 @@ import type { LocalProjectStore } from "../index.js";
 const IDB_STORE_NAME = "projects";
 const IDB_VERSION = 1;
 
+export const ACTIVE_PROJECT_STORAGE_KEY = "zsx-active-project-id-v1";
+
+export type PersistStorageBackend = "indexeddb" | "localstorage" | "memory";
+
+export interface PersistProjectResult {
+  readonly ok: boolean;
+  readonly durable: boolean;
+  readonly backend: PersistStorageBackend;
+  readonly reason?: "quota_exceeded" | "storage_unavailable" | undefined;
+  readonly errorMessage?: string | undefined;
+}
+
+export interface LocalProjectStoreWithStatus extends LocalProjectStore {
+  saveProjectWithStatus(project: Project): Promise<PersistProjectResult>;
+}
+
+export function readActiveProjectId(): string | null {
+  if (typeof window === "undefined" || !window.localStorage) {
+    return null;
+  }
+  try {
+    const raw = window.localStorage.getItem(ACTIVE_PROJECT_STORAGE_KEY);
+    const trimmed = raw?.trim();
+    return trimmed && trimmed.length > 0 ? trimmed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeActiveProjectId(projectId: string | null): void {
+  if (typeof window === "undefined" || !window.localStorage) {
+    return;
+  }
+  try {
+    if (projectId && projectId.trim().length > 0) {
+      window.localStorage.setItem(ACTIVE_PROJECT_STORAGE_KEY, projectId.trim());
+    } else {
+      window.localStorage.removeItem(ACTIVE_PROJECT_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore restricted localStorage errors
+  }
+}
+
+function isQuotaError(err: unknown): boolean {
+  if (!err || typeof err !== "object") {
+    return false;
+  }
+  const maybeErr = err as { readonly name?: unknown; readonly code?: unknown; readonly message?: unknown };
+  const name = typeof maybeErr.name === "string" ? maybeErr.name : "";
+  const message = typeof maybeErr.message === "string" ? maybeErr.message : "";
+  return (
+    name === "QuotaExceededError" ||
+    name === "NS_ERROR_DOM_QUOTA_REACHED" ||
+    maybeErr.code === 22 ||
+    maybeErr.code === 1014 ||
+    /quota/i.test(message)
+  );
+}
+
 function canUseIndexedDb(): boolean {
   return typeof indexedDB !== "undefined" && typeof indexedDB.open === "function";
 }
@@ -52,7 +112,7 @@ function writeFallbackMap(
   namespace: string,
   memoryMap: Map<string, Project>,
   nextMap: Map<string, Project>,
-): void {
+): PersistProjectResult {
   memoryMap.clear();
   for (const [k, v] of nextMap.entries()) {
     memoryMap.set(k, v);
@@ -64,10 +124,27 @@ function writeFallbackMap(
         obj[k] = v;
       }
       window.localStorage.setItem(namespace, JSON.stringify(obj));
-    } catch {
-      // Ignore storage quota or restricted context errors; memoryMap remains authoritative
+      return {
+        ok: true,
+        durable: true,
+        backend: "localstorage",
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        durable: false,
+        backend: "memory",
+        reason: isQuotaError(err) ? "quota_exceeded" : "storage_unavailable",
+        errorMessage: err instanceof Error ? err.message : String(err),
+      };
     }
   }
+  return {
+    ok: false,
+    durable: false,
+    backend: "memory",
+    reason: "storage_unavailable",
+  };
 }
 
 /**
@@ -75,7 +152,9 @@ function writeFallbackMap(
  * gracefully degrading to `localStorage` or an in-memory `Map` in jsdom / restricted contexts.
  * Every read and write is validated through `@zsx/spec` `ProjectSchema.parse`.
  */
-export function createLocalProjectStore(namespace = "zsx-projects-v1"): LocalProjectStore {
+export function createLocalProjectStore(
+  namespace = "zsx-projects-v1",
+): LocalProjectStoreWithStatus {
   const memoryMap = new Map<string, Project>();
 
   async function withIdb<T>(
@@ -133,19 +212,27 @@ export function createLocalProjectStore(namespace = "zsx-projects-v1"): LocalPro
       return found === undefined ? undefined : ProjectSchema.parse(found);
     },
 
-    async saveProject(project: Project): Promise<void> {
+    async saveProjectWithStatus(project: Project): Promise<PersistProjectResult> {
       const validated = ProjectSchema.parse(project);
       if (canUseIndexedDb()) {
         try {
           await withIdb("readwrite", (store) => store.put(validated));
-          return;
+          return {
+            ok: true,
+            durable: true,
+            backend: "indexeddb",
+          };
         } catch {
-          // Fallback to localStorage / memory Map
+          // Fallback to localStorage / memory Map and report actual durability
         }
       }
       const map = readFallbackMap(namespace, memoryMap);
       map.set(validated.id, validated);
-      writeFallbackMap(namespace, memoryMap, map);
+      return writeFallbackMap(namespace, memoryMap, map);
+    },
+
+    async saveProject(project: Project): Promise<void> {
+      await this.saveProjectWithStatus(project);
     },
 
     async deleteProject(id: string): Promise<void> {

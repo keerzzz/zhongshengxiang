@@ -1,5 +1,5 @@
 import type { LexiconRegistry } from "@zsx/lexicon";
-import type { Shot } from "@zsx/spec";
+import type { NarrativeSceneGroup, Project, Shot } from "@zsx/spec";
 import { GuardrailBadge } from "@zsx/ui";
 import {
   Background,
@@ -17,7 +17,7 @@ import {
   type EdgeChange,
   type ReactFlowInstance,
 } from "@xyflow/react";
-import { ImagePlus, LayoutGrid, Plus, UserPlus, X } from "lucide-react";
+import { ArrowDownUp, FolderPlus, ImagePlus, LayoutGrid, Plus, Undo2, UserPlus, X } from "lucide-react";
 import { useCallback, useMemo, useRef, type CSSProperties } from "react";
 import {
   CANVAS_PORT_LABELS,
@@ -30,6 +30,10 @@ import {
   type StoryboardNodeKind,
 } from "../rules.js";
 import {
+  DEFAULT_GRID_COLUMNS,
+  computeGroupedShotLayout,
+  computeShotOrderDiff,
+  computeSpatialShotOrder,
   computeSwimlaneAssetPosition,
   computeSwimlaneShotPosition,
   createStoryboardStore,
@@ -46,13 +50,22 @@ import {
   type StoryboardFlowNode,
 } from "./StoryboardNodes.js";
 
+export interface ShotThumbnailInfo {
+  readonly firstFrameUri?: string | undefined;
+  readonly lastFrameUri?: string | undefined;
+  readonly isSchematic?: boolean | undefined;
+}
+
 export interface StoryboardCanvasProps {
   readonly projectId: string;
   readonly shots?: readonly Shot[] | undefined;
+  readonly defaultSpecs?: Project["defaultSpecs"] | undefined;
+  readonly narrativeScenes?: readonly NarrativeSceneGroup[] | undefined;
   readonly sharedAssets?: readonly SharedCanvasAsset[] | undefined;
   readonly edges?: readonly CanvasEdgeRecord[] | undefined;
   readonly shotPositions?: Readonly<Record<string, CanvasPosition>> | undefined;
   readonly shotReadinessById?: Readonly<Record<string, ShotReadinessStatus>> | undefined;
+  readonly shotThumbnailsById?: Readonly<Record<string, ShotThumbnailInfo>> | undefined;
   readonly playingShotId?: string | null | undefined;
   readonly selectedShotId?: string | null | undefined;
   readonly selectedAssetId?: string | null | undefined;
@@ -62,6 +75,7 @@ export interface StoryboardCanvasProps {
   readonly readOnly?: boolean | undefined;
   readonly showSemanticIds?: boolean | undefined;
   readonly colorMode?: ColorMode | undefined;
+  readonly canUndoReorder?: boolean | undefined;
   readonly className?: string | undefined;
   readonly onSelectShot?: ((shotId: string | null) => void) | undefined;
   readonly onSelectAsset?: ((assetId: string | null) => void) | undefined;
@@ -69,6 +83,10 @@ export interface StoryboardCanvasProps {
   readonly onSharedAssetsChange?: ((assets: SharedCanvasAsset[]) => void) | undefined;
   readonly onEdgesChange?: ((edges: CanvasEdgeRecord[]) => void) | undefined;
   readonly onShotPositionsChange?: ((positions: Record<string, CanvasPosition>) => void) | undefined;
+  readonly onAddSharedAsset?: ((kind: "asset" | "image") => void) | undefined;
+  readonly onAddNarrativeScene?: (() => void) | undefined;
+  readonly onRequestApplyCanvasOrder?: ((orderedShotIds: string[]) => void) | undefined;
+  readonly onUndoReorder?: (() => void) | undefined;
   readonly onAddElementToShot?: ((shotId: string, elementId: string) => void) | undefined;
   readonly onGuardrailBlocked?: ((issue: CanvasGuardrailAlert) => void) | undefined;
   readonly onCopyShotPrompt?: ((shotId: string) => void) | undefined;
@@ -114,10 +132,13 @@ function nextUniqueId(prefix: string, existingIds: ReadonlySet<string>): string 
 function StoryboardCanvasInner({
   projectId,
   shots: controlledShots,
+  defaultSpecs,
+  narrativeScenes,
   sharedAssets: controlledAssets,
   edges: controlledEdges,
   shotPositions: controlledShotPositions,
   shotReadinessById,
+  shotThumbnailsById,
   playingShotId,
   selectedShotId: controlledSelectedShotId,
   selectedAssetId,
@@ -127,6 +148,7 @@ function StoryboardCanvasInner({
   readOnly = false,
   showSemanticIds = false,
   colorMode = "dark",
+  canUndoReorder = false,
   className,
   onSelectShot,
   onSelectAsset,
@@ -134,6 +156,10 @@ function StoryboardCanvasInner({
   onSharedAssetsChange,
   onEdgesChange,
   onShotPositionsChange,
+  onAddSharedAsset,
+  onAddNarrativeScene,
+  onRequestApplyCanvasOrder,
+  onUndoReorder,
   onAddElementToShot,
   onGuardrailBlocked,
   onCopyShotPrompt,
@@ -198,7 +224,61 @@ function StoryboardCanvasInner({
     return map;
   }, [activeEdges]);
 
+  const groupedLayout = useMemo(
+    () =>
+      computeGroupedShotLayout(activeShots, narrativeScenes, {
+        columns: DEFAULT_GRID_COLUMNS,
+        locale,
+      }),
+    [activeShots, locale, narrativeScenes],
+  );
+
+  const effectiveShotPositions = useMemo<Record<string, CanvasPosition>>(() => {
+    const out: Record<string, CanvasPosition> = {};
+    activeShots.forEach((shot, index) => {
+      out[shot.id] =
+        controlledShotPositions?.[shot.id] ??
+        groupedLayout.shotPositions[shot.id] ??
+        storeShotPositions[shot.id] ??
+        computeSwimlaneShotPosition(index);
+    });
+    return out;
+  }, [activeShots, controlledShotPositions, groupedLayout.shotPositions, storeShotPositions]);
+
+  const spatialOrderDiff = useMemo(() => {
+    const orderedIds = computeSpatialShotOrder(activeShots, effectiveShotPositions);
+    return computeShotOrderDiff(activeShots, orderedIds);
+  }, [activeShots, effectiveShotPositions]);
+
+  const narrativeLabelById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const group of groupedLayout.groups) {
+      map.set(group.id, group.label);
+    }
+    return map;
+  }, [groupedLayout.groups]);
+
   const flowNodes = useMemo<StoryboardFlowNode[]>(() => {
+    const sceneGroupNodes: StoryboardFlowNode[] = groupedLayout.groups.map((group) => ({
+      id: `scene-group:${group.id}`,
+      type: "scene_group",
+      position: { x: group.x, y: group.y },
+      draggable: false,
+      selectable: false,
+      connectable: false,
+      focusable: false,
+      zIndex: -1,
+      style: { pointerEvents: "none" },
+      data: {
+        id: group.id,
+        label: group.label,
+        shotCount: group.shotIds.length,
+        isUnassigned: group.isUnassigned,
+        width: group.width,
+        height: group.height,
+      },
+    }));
+
     const assetNodes: StoryboardFlowNode[] = activeAssets.map((asset, index) => {
       const overridePos = assetPositionsRef.current[asset.id];
       const position = overridePos ?? asset.position ?? computeSwimlaneAssetPosition(index);
@@ -227,12 +307,13 @@ function StoryboardCanvasInner({
       const durationSec = shot.durationSec ?? shot.specs.duration_and_fps?.duration_sec ?? 5;
       const endSec = Math.round((startSec + durationSec) * 100) / 100;
       timeCursorSec = endSec;
-      const position =
-        controlledShotPositions?.[shot.id] ??
-        storeShotPositions[shot.id] ??
-        computeSwimlaneShotPosition(index);
+      const position = effectiveShotPositions[shot.id] ?? computeSwimlaneShotPosition(index);
       const connectedPorts = connectedPortsByShot.get(shot.id);
       const readiness = shotReadinessById?.[shot.id];
+      const thumb = shotThumbnailsById?.[shot.id];
+      const sceneLabel = shot.narrativeSceneId
+        ? narrativeLabelById.get(shot.narrativeSceneId)
+        : undefined;
       const data: StoryboardNodeData = {
         id: shot.id,
         kind: "shot",
@@ -246,6 +327,12 @@ function StoryboardCanvasInner({
         ...(readiness !== undefined ? { readiness } : {}),
         ...(connectedPorts !== undefined ? { connectedPorts } : {}),
         ...(shot.recipeId !== undefined ? { recipeId: shot.recipeId } : {}),
+        ...(thumb?.firstFrameUri !== undefined ? { thumbnailUri: thumb.firstFrameUri } : {}),
+        ...(thumb?.lastFrameUri !== undefined
+          ? { lastFrameThumbnailUri: thumb.lastFrameUri }
+          : {}),
+        ...(thumb?.isSchematic ? { thumbnailIsSchematic: true } : {}),
+        ...(sceneLabel !== undefined ? { narrativeSceneLabel: sceneLabel } : {}),
       };
       return {
         id: shot.id,
@@ -253,23 +340,25 @@ function StoryboardCanvasInner({
         position,
         selected: shot.id === activeSelectedShotId,
         initialWidth: 300,
-        initialHeight: 224,
+        initialHeight: 260,
         data,
       };
     });
 
-    return [...assetNodes, ...shotNodes];
+    return [...sceneGroupNodes, ...assetNodes, ...shotNodes];
   }, [
     activeAssets,
     activeShots,
     activeSelectedShotId,
     connectedPortsByShot,
-    controlledShotPositions,
+    effectiveShotPositions,
+    groupedLayout.groups,
     locale,
+    narrativeLabelById,
     playingShotId,
     selectedAssetId,
     shotReadinessById,
-    storeShotPositions,
+    shotThumbnailsById,
   ]);
 
   const flowEdges = useMemo<Edge[]>(() => {
@@ -379,6 +468,7 @@ function StoryboardCanvasInner({
         targetId: connection.target,
         targetKind,
         ...(targetShot ? { targetShot } : {}),
+        ...(defaultSpecs ? { defaultSpecs } : {}),
         portType: connection.targetHandle,
         existingEdges: activeEdges.map((e) => ({
           source: e.source,
@@ -388,7 +478,7 @@ function StoryboardCanvasInner({
       });
       return verdict.valid;
     },
-    [activeEdges, assetElementMap, nodeKindMap, shotById],
+    [activeEdges, assetElementMap, defaultSpecs, nodeKindMap, shotById],
   );
 
   const handleConnect = useCallback(
@@ -419,6 +509,7 @@ function StoryboardCanvasInner({
         targetId: connection.target,
         targetKind,
         ...(targetShot ? { targetShot } : {}),
+        ...(defaultSpecs ? { defaultSpecs } : {}),
         portType,
         existingEdges: activeEdges.map((e) => ({
           source: e.source,
@@ -461,6 +552,7 @@ function StoryboardCanvasInner({
       activeStore,
       assetElementMap,
       controlledEdges,
+      defaultSpecs,
       nodeKindMap,
       onEdgesChange,
       onGuardrailBlocked,
@@ -591,6 +683,10 @@ function StoryboardCanvasInner({
       if (readOnly) {
         return;
       }
+      if (onAddSharedAsset) {
+        onAddSharedAsset(kind);
+        return;
+      }
       const existingIds = new Set(activeAssets.map((a) => a.id));
       const prefix = kind === "asset" ? "pack" : "img";
       const newId = nextUniqueId(prefix, existingIds);
@@ -616,16 +712,28 @@ function StoryboardCanvasInner({
         onSharedAssetsChange?.([...activeAssets, asset]);
       }
     },
-    [activeAssets, activeStore, controlledAssets, locale, onSharedAssetsChange, readOnly],
+    [
+      activeAssets,
+      activeStore,
+      controlledAssets,
+      locale,
+      onAddSharedAsset,
+      onSharedAssetsChange,
+      readOnly,
+    ],
   );
 
   const handleAutoLayout = useCallback(() => {
     if (readOnly) {
       return;
     }
+    const layout = computeGroupedShotLayout(activeShots, narrativeScenes, {
+      columns: DEFAULT_GRID_COLUMNS,
+      locale,
+    });
     const nextPositions: Record<string, CanvasPosition> = {};
     activeShots.forEach((shot, index) => {
-      const pos = computeSwimlaneShotPosition(index);
+      const pos = layout.shotPositions[shot.id] ?? computeSwimlaneShotPosition(index);
       nextPositions[shot.id] = pos;
       activeStore.getState().setShotPosition(shot.id, pos);
     });
@@ -649,6 +757,8 @@ function StoryboardCanvasInner({
     activeShots,
     activeStore,
     controlledAssets,
+    locale,
+    narrativeScenes,
     onSharedAssetsChange,
     onShotPositionsChange,
     readOnly,
@@ -659,6 +769,7 @@ function StoryboardCanvasInner({
       locale,
       readOnly,
       showSemanticIds,
+      defaultSpecs,
       registry,
       onRemoveElement: handleRemoveElement,
       onDropElement: handleDropElement,
@@ -668,6 +779,7 @@ function StoryboardCanvasInner({
       onOpenShotStage3D,
     }),
     [
+      defaultSpecs,
       handleDropElement,
       handleRemoveElement,
       locale,
@@ -694,8 +806,105 @@ function StoryboardCanvasInner({
         data-project-id={projectId}
         data-testid="storyboard-canvas"
         style={containerStyle}
-        className={className}
+        className={`flex flex-col overflow-hidden ${className ?? ""}`.trim()}
       >
+        <div
+          data-testid="storyboard-canvas-toolbar"
+          style={{
+            backgroundColor: "var(--zsx-bg-panel)",
+            borderColor: "var(--zsx-border-subtle)",
+            color: "var(--zsx-text-primary)",
+          }}
+          className="flex shrink-0 flex-wrap items-center gap-1.5 border-b px-2.5 py-1.5 text-xs"
+        >
+          <button
+            type="button"
+            disabled={readOnly}
+            onClick={handleAddShot}
+            className="inline-flex items-center gap-1 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-2 py-1 font-medium transition-colors hover:border-[var(--zsx-accent)] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Plus className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+            <span>{locale === "en-US" ? "Add Shot" : "新建镜头卡"}</span>
+          </button>
+          <button
+            type="button"
+            disabled={readOnly}
+            data-testid="canvas-add-pack-btn"
+            onClick={() => handleAddAsset("asset")}
+            className="inline-flex items-center gap-1 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-2 py-1 font-medium transition-colors hover:border-[var(--zsx-dim-d1)] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <UserPlus className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+            <span>{locale === "en-US" ? "Add Pack" : "新增角色包"}</span>
+          </button>
+          <button
+            type="button"
+            disabled={readOnly}
+            data-testid="canvas-add-image-btn"
+            onClick={() => handleAddAsset("image")}
+            className="inline-flex items-center gap-1 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-2 py-1 font-medium transition-colors hover:border-[var(--zsx-accent)] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <ImagePlus className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+            <span>{locale === "en-US" ? "Add Image" : "新增参考图"}</span>
+          </button>
+          {onAddNarrativeScene && (
+            <button
+              type="button"
+              disabled={readOnly}
+              data-testid="canvas-add-scene-group-btn"
+              onClick={onAddNarrativeScene}
+              className="inline-flex items-center gap-1 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-2 py-1 font-medium transition-colors hover:border-[var(--zsx-accent)] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <FolderPlus className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+              <span>{locale === "en-US" ? "Add Scene" : "新增场次"}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={readOnly}
+            data-testid="canvas-auto-layout-btn"
+            onClick={handleAutoLayout}
+            className="inline-flex items-center gap-1 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-2 py-1 font-medium transition-colors hover:border-[var(--zsx-border-strong)] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <LayoutGrid className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+            <span>{locale === "en-US" ? "Auto Layout" : "自动排布"}</span>
+          </button>
+          {onRequestApplyCanvasOrder && (
+            <button
+              type="button"
+              disabled={readOnly || !spatialOrderDiff.changed}
+              data-testid="canvas-apply-order-btn"
+              onClick={() => onRequestApplyCanvasOrder(spatialOrderDiff.orderedShotIds)}
+              style={
+                spatialOrderDiff.changed
+                  ? {
+                      borderColor: "var(--zsx-accent)",
+                      backgroundColor: "var(--zsx-accent-soft)",
+                      color: "var(--zsx-text-primary)",
+                    }
+                  : undefined
+              }
+              className="inline-flex items-center gap-1 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-2 py-1 font-medium transition-colors hover:border-[var(--zsx-accent)] disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <ArrowDownUp className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+              <span>
+                {locale === "en-US" ? "Apply Order to Timeline" : "将此排列应用到时间轴"}
+              </span>
+            </button>
+          )}
+          {canUndoReorder && onUndoReorder && (
+            <button
+              type="button"
+              disabled={readOnly}
+              data-testid="canvas-undo-reorder-btn"
+              onClick={onUndoReorder}
+              className="inline-flex items-center gap-1 rounded border border-[var(--zsx-warning)] bg-[var(--zsx-warning-soft)] px-2 py-1 font-medium text-[var(--zsx-warning)] transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <Undo2 className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+              <span>{locale === "en-US" ? "Undo Reorder" : "撤销改序"}</span>
+            </button>
+          )}
+        </div>
+        <div className="relative min-h-0 flex-1">
         <ReactFlow
           nodes={flowNodes}
           edges={flowEdges}
@@ -710,6 +919,9 @@ function StoryboardCanvasInner({
           onNodesChange={handleNodesChange}
           onEdgesChange={handleEdgesChange}
           onNodeClick={(_event, node) => {
+            if (node.type === "scene_group") {
+              return;
+            }
             if (node.type === "shot") {
               activeStore.getState().selectShot(node.id);
               onSelectAsset?.(null);
@@ -750,7 +962,10 @@ function StoryboardCanvasInner({
             stroke: "var(--zsx-accent)",
             strokeWidth: 1.75,
           }}
+          minZoom={0.18}
+          maxZoom={2}
           fitView
+          fitViewOptions={{ padding: 0.16, minZoom: 0.18, maxZoom: 1 }}
         >
           <Background
             variant={BackgroundVariant.Dots}
@@ -771,58 +986,16 @@ function StoryboardCanvasInner({
             maskColor="var(--zsx-bg-canvas)"
             maskStrokeColor="var(--zsx-border-strong)"
             nodeColor={(node) =>
-              node.type === "shot" ? "var(--zsx-accent)" : "var(--zsx-dim-d1)"
+              node.type === "scene_group"
+                ? "transparent"
+                : node.type === "shot"
+                  ? "var(--zsx-accent)"
+                  : "var(--zsx-dim-d1)"
             }
-            nodeStrokeColor="var(--zsx-border-subtle)"
+            nodeStrokeColor={(node) =>
+              node.type === "scene_group" ? "transparent" : "var(--zsx-border-subtle)"
+            }
           />
-
-          <Panel position="top-left">
-            <div
-              style={{
-                backgroundColor: "var(--zsx-bg-panel)",
-                borderColor: "var(--zsx-border-subtle)",
-                color: "var(--zsx-text-primary)",
-              }}
-              className="flex flex-wrap items-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs shadow-sm"
-            >
-              <button
-                type="button"
-                disabled={readOnly}
-                onClick={handleAddShot}
-                className="inline-flex items-center gap-1 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-2 py-1 font-medium transition-colors hover:border-[var(--zsx-accent)] disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <Plus className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
-                <span>{locale === "en-US" ? "Add Shot" : "新建镜头卡"}</span>
-              </button>
-              <button
-                type="button"
-                disabled={readOnly}
-                onClick={() => handleAddAsset("asset")}
-                className="inline-flex items-center gap-1 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-2 py-1 font-medium transition-colors hover:border-[var(--zsx-dim-d1)] disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <UserPlus className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
-                <span>{locale === "en-US" ? "Add Pack" : "新增角色包"}</span>
-              </button>
-              <button
-                type="button"
-                disabled={readOnly}
-                onClick={() => handleAddAsset("image")}
-                className="inline-flex items-center gap-1 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-2 py-1 font-medium transition-colors hover:border-[var(--zsx-accent)] disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <ImagePlus className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
-                <span>{locale === "en-US" ? "Add Image" : "新增参考图"}</span>
-              </button>
-              <button
-                type="button"
-                disabled={readOnly}
-                onClick={handleAutoLayout}
-                className="inline-flex items-center gap-1 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-2 py-1 font-medium transition-colors hover:border-[var(--zsx-border-strong)] disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <LayoutGrid className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
-                <span>{locale === "en-US" ? "Auto Layout" : "自动排布"}</span>
-              </button>
-            </div>
-          </Panel>
 
           {lastAlert && (
             <Panel position="top-right">
@@ -843,6 +1016,7 @@ function StoryboardCanvasInner({
             </Panel>
           )}
         </ReactFlow>
+        </div>
       </div>
     </StoryboardNodeContext.Provider>
   );

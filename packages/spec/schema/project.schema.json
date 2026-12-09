@@ -654,6 +654,54 @@
         "additionalProperties": false
       }
     },
+    "narrativeScenes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "zh": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "en": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "zh",
+                  "en"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "order": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
     "shots": {
       "type": "array",
       "items": {
@@ -688,6 +736,10 @@
                 "additionalProperties": false
               }
             ]
+          },
+          "narrativeSceneId": {
+            "type": "string",
+            "minLength": 1
           },
           "elements": {
             "type": "array",
@@ -1294,6 +1346,44 @@
                 },
                 "vrmUrl": {
                   "type": "string"
+                },
+                "bodyParams": {
+                  "type": "object",
+                  "properties": {
+                    "ageStage": {
+                      "type": "string",
+                      "enum": [
+                        "child",
+                        "teen",
+                        "adult",
+                        "elder"
+                      ]
+                    },
+                    "heightMeters": {
+                      "type": "number",
+                      "minimum": 0.4,
+                      "maximum": 2.6
+                    },
+                    "shoulderRatio": {
+                      "type": "number",
+                      "minimum": 0.5,
+                      "maximum": 2
+                    },
+                    "bodyMassRatio": {
+                      "type": "number",
+                      "minimum": 0.5,
+                      "maximum": 2.5
+                    },
+                    "vrmUrl": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "ageStage",
+                    "heightMeters"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [

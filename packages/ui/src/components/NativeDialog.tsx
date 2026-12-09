@@ -1,6 +1,25 @@
 import { X } from "lucide-react";
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { cn } from "../utils/cn.js";
+
+const NativeDialogPortalContext = createContext<HTMLElement | null>(null);
+
+/**
+ * Returns the nearest ancestor `NativeDialog`'s `<dialog>` DOM element so Radix Portals
+ * (`Select`, `Popover`, etc.) can render inside the browser Top Layer when opened within a modal dialog.
+ */
+export function useNativeDialogPortalContainer(): HTMLElement | null {
+  return useContext(NativeDialogPortalContext);
+}
 
 export interface NativeDialogProps {
   readonly open: boolean;
@@ -34,8 +53,14 @@ export function NativeDialog({
 }: NativeDialogProps) {
   const titleId = useId();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const [portalContainer, setPortalContainer] = useState<HTMLDialogElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+
+  const setDialogRef = useCallback((node: HTMLDialogElement | null) => {
+    dialogRef.current = node;
+    setPortalContainer(node);
+  }, []);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -64,14 +89,23 @@ export function NativeDialog({
       return;
     }
 
+    const handleNativeCancel = (event: Event) => {
+      // Keep the outer dialog open when Escape is meant to dismiss an open nested Radix listbox/popper.
+      if (dialog.querySelector('[role="listbox"], [data-radix-popper-content-wrapper]')) {
+        event.preventDefault();
+      }
+    };
+
     const handleNativeClose = () => {
       const rv = dialog.returnValue;
       dialog.returnValue = "";
       onCloseRef.current(rv);
     };
 
+    dialog.addEventListener("cancel", handleNativeCancel);
     dialog.addEventListener("close", handleNativeClose);
     return () => {
+      dialog.removeEventListener("cancel", handleNativeCancel);
       dialog.removeEventListener("close", handleNativeClose);
     };
   }, []);
@@ -87,6 +121,9 @@ export function NativeDialog({
 
     let pressedOutside = false;
     const isOutside = (event: PointerEvent): boolean => {
+      if (event.target instanceof Node && event.target !== dialog && dialog.contains(event.target)) {
+        return false;
+      }
       const rect = dialog.getBoundingClientRect();
       return (
         event.clientX < rect.left ||
@@ -136,7 +173,7 @@ export function NativeDialog({
 
   return (
     <dialog
-      ref={dialogRef}
+      ref={setDialogRef}
       aria-labelledby={titleId}
       {...({ closedby: "any" } as Record<string, unknown>)}
       className={cn(
@@ -146,38 +183,40 @@ export function NativeDialog({
         className,
       )}
     >
-      <header className="flex shrink-0 items-start justify-between gap-4 border-b border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-5 py-3.5">
-        <div className="min-w-0 flex-1">
-          <h1
-            id={titleId}
-            className="truncate text-base font-semibold leading-snug text-[var(--zsx-text-primary)]"
-          >
-            {title}
-          </h1>
-          {subtitle && (
-            <div className="mt-0.5 truncate text-xs text-[var(--zsx-text-secondary)]">
-              {subtitle}
-            </div>
-          )}
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {headerActions}
-          <button
-            type="button"
-            onClick={handleCloseButton}
-            aria-label={closeLabel}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] text-[var(--zsx-text-secondary)] transition-colors hover:border-[var(--zsx-border-strong)] hover:text-[var(--zsx-text-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--zsx-accent)]"
-          >
-            <X className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-          </button>
-        </div>
-      </header>
-      <div className="zsx-scroll min-h-0 flex-1 overflow-y-auto p-5">{children}</div>
-      {footer && (
-        <footer className="shrink-0 border-t border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-5 py-3">
-          {footer}
-        </footer>
-      )}
+      <NativeDialogPortalContext.Provider value={portalContainer}>
+        <header className="flex shrink-0 items-start justify-between gap-4 border-b border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-5 py-3.5">
+          <div className="min-w-0 flex-1">
+            <h1
+              id={titleId}
+              className="truncate text-base font-semibold leading-snug text-[var(--zsx-text-primary)]"
+            >
+              {title}
+            </h1>
+            {subtitle && (
+              <div className="mt-0.5 truncate text-xs text-[var(--zsx-text-secondary)]">
+                {subtitle}
+              </div>
+            )}
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            {headerActions}
+            <button
+              type="button"
+              onClick={handleCloseButton}
+              aria-label={closeLabel}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] text-[var(--zsx-text-secondary)] transition-colors hover:border-[var(--zsx-border-strong)] hover:text-[var(--zsx-text-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--zsx-accent)]"
+            >
+              <X className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          </div>
+        </header>
+        <div className="zsx-scroll min-h-0 flex-1 overflow-y-auto p-5">{children}</div>
+        {footer && (
+          <footer className="shrink-0 border-t border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-5 py-3">
+            {footer}
+          </footer>
+        )}
+      </NativeDialogPortalContext.Provider>
     </dialog>
   );
 }

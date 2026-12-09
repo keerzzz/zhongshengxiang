@@ -15,11 +15,11 @@ import { useTranslation } from "react-i18next";
 import { MODEL_CATALOG } from "../data/starter-lexicon.js";
 import type { Locale } from "../i18n.js";
 import {
+  EMPTY_ASSET_SELECTION_STATE,
   getElementAssetRole,
   getExclusiveSlotGroup,
   isElementApplicableToModality,
-  isElementSelectedInActiveScope,
-  isEnsembleInteractionElement,
+  resolveUnifiedElementAction,
   type AssetActionKind,
   type AssetSelectionState,
 } from "../utils/selection-cardinality.js";
@@ -38,9 +38,14 @@ export interface ElementGridProps {
   readonly activeRecipes: readonly Recipe[];
   readonly density: LibraryViewDensity;
   readonly showSemanticIds?: boolean | undefined;
+  readonly showDimensionBadges?: boolean | undefined;
   readonly groupByL3?: boolean | undefined;
+  readonly pendingNewSubject?: boolean | undefined;
+  readonly onCancelPendingNewSubject?: (() => void) | undefined;
   readonly onToggleElement: (id: string) => void;
-  readonly onAssetAction?: ((id: string, action: AssetActionKind) => void) | undefined;
+  readonly onAssetAction?:
+    | ((id: string, action: AssetActionKind, targetSubjectId?: string) => void)
+    | undefined;
   readonly onSelectActiveSubject?: ((subjectId: string) => void) | undefined;
   readonly onInspectElement: (id: string) => void;
   readonly onResetFilters: () => void;
@@ -152,7 +157,10 @@ export function ElementGrid({
   activeRecipes,
   density,
   showSemanticIds = false,
+  showDimensionBadges = false,
   groupByL3 = false,
+  pendingNewSubject = false,
+  onCancelPendingNewSubject,
   onToggleElement,
   onAssetAction,
   onSelectActiveSubject,
@@ -325,78 +333,39 @@ export function ElementGrid({
     );
   }, [selectionState]);
 
-  const activeSubjectDisplayLabel = useMemo(() => {
-    if (!selectionState || !activeSubject) {
-      return undefined;
-    }
-    const idx = selectionState.subjects.findIndex((s) => s.id === activeSubject.id);
-    const base = t("subjectLabelIndex", { index: idx + 1 });
-    if (!activeSubject.anchorId) {
-      return `${base}（${t("subjectUnassignedAnchor")}）`;
-    }
-    const anchorEl = registry?.getElement(activeSubject.anchorId);
-    const anchorName = anchorEl
-      ? locale === "en-US"
-        ? anchorEl.name.en
-        : anchorEl.name.zh
-      : activeSubject.anchorId;
-    return `${base}（${anchorName}）`;
-  }, [activeSubject, locale, registry, selectionState, t]);
-
-  const resolvePresentation = (el: Element) => {
+  const resolvePresentation = (el: Element, isForbidden: boolean) => {
     const title = locale === "en-US" ? el.name.en : el.name.zh;
-    const desc = getElementAssetRole(el.id);
+    const effectiveState = selectionState ?? EMPTY_ASSET_SELECTION_STATE;
+    const resolved = selectionState
+      ? resolveUnifiedElementAction(effectiveState, el.id, {
+          isForbidden,
+          pendingNewSubject,
+        })
+      : null;
+
+    const desc = resolved ? resolved.desc : getElementAssetRole(el.id);
     const slotGroup = desc.exclusiveSlot;
     const selectionMode: "single" | "multi" = slotGroup ? "single" : "multi";
-
-    const selected = selectionState
-      ? isElementSelectedInActiveScope(selectionState, el.id)
-      : selectedSet.has(el.id);
-
-    let willReplace = false;
-    if (!selected) {
-      if (selectionState) {
-        if (desc.scope === "subject" && activeSubject) {
-          // D1.ROLE primary button is "选择" (creates a new independent subject),
-          // so only subject attachments (D1.LOOK/ACT/SND.VOICE) show "替换" on slot collision.
-          if (!desc.isSubjectEntity && slotGroup) {
-            const activeIds = [
-              activeSubject.anchorId,
-              ...activeSubject.traitIds,
-              ...activeSubject.lookIds,
-              ...activeSubject.actionIds,
-              ...activeSubject.voiceIds,
-            ].filter((x): x is string => Boolean(x));
-            willReplace = activeIds.some((aid) => getExclusiveSlotGroup(aid) === slotGroup);
-          }
-        } else if (desc.scope !== "subject" && slotGroup) {
-          willReplace = selectionState.globalElementIds.some(
-            (gid) => getExclusiveSlotGroup(gid) === slotGroup,
-          );
-        }
-      } else {
-        willReplace = Boolean(slotGroup && selectedSlotGroups.has(slotGroup));
-      }
-    }
-
-    let actionToDispatch: AssetActionKind;
-    if (selected) {
-      actionToDispatch = "remove";
-    } else if (desc.scope === "subject") {
-      actionToDispatch = desc.isSubjectEntity ? "select" : "insert";
-    } else {
-      actionToDispatch = desc.role === "anchor" ? "select" : "insert";
-    }
+    const selected = resolved ? resolved.selectedInActive : selectedSet.has(el.id);
+    const willReplace = resolved
+      ? resolved.willReplace
+      : Boolean(!selected && slotGroup && selectedSlotGroups.has(slotGroup));
+    const actionToDispatch: AssetActionKind = resolved
+      ? resolved.action
+      : selected
+        ? "remove"
+        : desc.role === "anchor"
+          ? "select"
+          : "insert";
+    const targetSubjectId = resolved?.targetSubjectId;
 
     let primaryActionLabel: string;
     if (selected) {
       primaryActionLabel = t("recipeSelected");
     } else if (willReplace) {
       primaryActionLabel = t("cardReplaceAction");
-    } else if (actionToDispatch === "insert") {
-      primaryActionLabel = t("cardAttachmentInsert");
     } else {
-      primaryActionLabel = t("cardAnchorSelect");
+      primaryActionLabel = t("cardAddAction");
     }
 
     const taxonomy = getElementTaxonomy(el);
@@ -407,59 +376,36 @@ export function ElementGrid({
         : taxonomy.l3.labelZh
       : undefined;
     const categoryParts = [l2Label, l3Label].filter(
-      (part, idx, arr): part is string =>
-        Boolean(part) && arr.indexOf(part) === idx,
+      (part, idx, arr): part is string => Boolean(part) && arr.indexOf(part) === idx,
     );
     const categoryLabel = categoryParts.length > 0 ? categoryParts.join(" · ") : undefined;
-    const assetRoleBadge: "anchor" | "attachment" | "hybrid" = desc.isRoleTrait
-      ? "hybrid"
-      : desc.role;
-
-    let attachTargetHint: string | undefined;
-    if (!selected) {
-      if (desc.isSubjectEntity) {
-        attachTargetHint = activeSubjectDisplayLabel
-          ? t("cardRoleWithSubjectHint", { target: activeSubjectDisplayLabel })
-          : t("cardRoleNoSubjectHint");
-      } else if (actionToDispatch === "insert") {
-        if (isEnsembleInteractionElement(el.id)) {
-          attachTargetHint = t("cardAttachToInteractHint");
-        } else if (desc.scope === "subject") {
-          attachTargetHint = activeSubjectDisplayLabel
-            ? t("cardAttachToSubjectHint", { target: activeSubjectDisplayLabel })
-            : t("cardAttachToPlaceholderHint");
-        } else if (desc.scope === "scene") {
-          attachTargetHint = t("cardAttachToSceneHint");
-        } else if (desc.scope === "audio") {
-          attachTargetHint = t("cardAttachToAudioHint");
-        } else {
-          attachTargetHint = t("cardAttachToCameraHint");
-        }
-      } else if (desc.scope === "audio") {
-        attachTargetHint = t("cardAttachToAudioHint");
-      }
-    }
 
     const hasAnySubject = Boolean(selectionState && selectionState.subjects.length > 0);
     const secondaryAction: ElementCardSecondaryAction | undefined =
-      desc.isSubjectEntity && !selected && onAssetAction
+      desc.isSubjectEntity &&
+      hasAnySubject &&
+      !isForbidden &&
+      !pendingNewSubject &&
+      onAssetAction
         ? {
-            label: t("cardInsertIntoActiveAction"),
-            disabled: !hasAnySubject,
-            ariaLabel: activeSubjectDisplayLabel
-              ? t("cardInsertIntoActiveTitle", { name: title, target: activeSubjectDisplayLabel })
-              : t("cardInsertNeedAnchorTitle"),
-            title: activeSubjectDisplayLabel
-              ? t("cardInsertIntoActiveTitle", { name: title, target: activeSubjectDisplayLabel })
-              : t("cardInsertNeedAnchorTitle"),
-            testId: `insert-into-subject-${el.id}`,
-            onClick: () => onAssetAction(el.id, "insert"),
+            label: t("cardNewSubjectOverflowAction"),
+            ariaLabel: t("cardNewSubjectOverflowTitle", { name: title }),
+            title: t("cardNewSubjectOverflowTitle", { name: title }),
+            testId: `new-subject-action-${el.id}`,
+            onClick: () => {
+              if (!isForbidden) {
+                onAssetAction(el.id, "new_subject");
+              }
+            },
           }
         : undefined;
 
     const handlePrimaryAction = () => {
+      if (isForbidden) {
+        return;
+      }
       if (onAssetAction) {
-        onAssetAction(el.id, actionToDispatch);
+        onAssetAction(el.id, actionToDispatch, targetSubjectId);
       } else {
         onToggleElement(el.id);
       }
@@ -468,14 +414,12 @@ export function ElementGrid({
     return {
       title,
       categoryLabel,
-      assetRoleBadge,
       desc,
       selectionMode,
       selected,
       willReplace,
       actionToDispatch,
       primaryActionLabel,
-      attachTargetHint,
       secondaryAction,
       handlePrimaryAction,
     };
@@ -483,9 +427,30 @@ export function ElementGrid({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2.5">
+      {pendingNewSubject && (
+        <div
+          role="status"
+          data-testid="pending-new-subject-banner"
+          className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)] px-3 py-1.5 text-xs text-[var(--zsx-text-primary)]"
+        >
+          <span className="font-medium">{t("pendingNewSubjectBanner")}</span>
+          {onCancelPendingNewSubject && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              data-testid="cancel-pending-new-subject-btn"
+              onClick={onCancelPendingNewSubject}
+            >
+              {t("pendingNewSubjectCancel")}
+            </Button>
+          )}
+        </div>
+      )}
+
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 text-xs text-[var(--zsx-text-secondary)]">
         <span className="zsx-mono">{t("elementsCount", { count: elements.length })}</span>
-        {selectionState && selectionState.subjects.length > 0 && (
+        {selectionState && selectionState.subjects.length >= 2 && (
           <div
             data-testid="active-subject-bar"
             className="flex flex-wrap items-center gap-1 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-2 py-1"
@@ -608,7 +573,7 @@ export function ElementGrid({
                       const modalityNotice = !isElementApplicableToModality(el, targetModality)
                         ? t("videoOnlyModalityBadge")
                         : undefined;
-                      const pres = resolvePresentation(el);
+                      const pres = resolvePresentation(el, isForbidden);
                       return (
                         <article
                           key={el.id}
@@ -767,7 +732,8 @@ export function ElementGrid({
                           : undefined;
                         const previewImage = (el as { readonly preview_image?: string })
                           .preview_image;
-                        const pres = resolvePresentation(el);
+                        const isForbidden = Boolean(forbiddenReason);
+                        const pres = resolvePresentation(el, isForbidden);
                         return (
                           <ElementCard
                             key={el.id}
@@ -775,9 +741,8 @@ export function ElementGrid({
                             dimension={el.dimension}
                             nameZh={el.name.zh}
                             nameEn={el.name.en}
-                            tier={el.tier}
+                            tier={showSemanticIds ? el.tier : undefined}
                             categoryLabel={pres.categoryLabel}
-                            assetRoleBadge={pres.assetRoleBadge}
                             support={el.support}
                             selectedModel={targetModel}
                             selected={pres.selected}
@@ -788,11 +753,12 @@ export function ElementGrid({
                             willReplace={pres.willReplace}
                             primaryActionLabel={pres.primaryActionLabel}
                             secondaryAction={pres.secondaryAction}
-                            attachTargetHint={pres.attachTargetHint}
                             modalityNotice={modalityNotice}
                             promptPreview={locale === "en-US" ? el.prompt.en : el.prompt.zh}
                             previewImage={previewImage}
                             showSemanticId={showSemanticIds}
+                            showDimensionBadge={showDimensionBadges || showSemanticIds}
+                            inspectPlacement="header"
                             locale={locale}
                             onToggle={() => pres.handlePrimaryAction()}
                             onInspect={onInspectElement}

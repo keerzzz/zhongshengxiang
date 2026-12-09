@@ -2,6 +2,7 @@ import * as SelectPrimitive from "@radix-ui/react-select";
 import { Check, ChevronDown } from "lucide-react";
 import type { ComponentPropsWithRef } from "react";
 import { cn } from "../../utils/cn.js";
+import { useNativeDialogPortalContainer } from "../NativeDialog.js";
 
 export const Select = SelectPrimitive.Root;
 export const SelectGroup = SelectPrimitive.Group;
@@ -34,7 +35,13 @@ export function SelectTrigger({ className, children, ref, ...props }: SelectTrig
   );
 }
 
-export type SelectContentProps = ComponentPropsWithRef<typeof SelectPrimitive.Content>;
+export interface SelectContentProps extends ComponentPropsWithRef<typeof SelectPrimitive.Content> {
+  /**
+   * Optional Portal mount target. When omitted inside a `NativeDialog`,
+   * automatically mounts inside the modal `<dialog>` so options stay interactive in the Top Layer.
+   */
+  readonly container?: HTMLElement | null | undefined;
+}
 
 /**
  * Portal-safe Radix Select dropdown content themed with `--zsx-bg-elevated` and `--zsx-border-strong`.
@@ -44,11 +51,15 @@ export function SelectContent({
   children,
   position = "popper",
   sideOffset = 4,
+  container,
   ref,
   ...props
 }: SelectContentProps) {
+  const dialogContainer = useNativeDialogPortalContainer();
+  const portalContainer = container !== undefined ? container : dialogContainer;
+
   return (
-    <SelectPrimitive.Portal>
+    <SelectPrimitive.Portal {...(portalContainer ? { container: portalContainer } : {})}>
       <SelectPrimitive.Content
         ref={ref}
         position={position}
