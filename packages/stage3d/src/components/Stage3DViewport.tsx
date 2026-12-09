@@ -802,8 +802,8 @@ export function Stage3DViewport({
     }
     const updateSize = () => {
       const rect = el.getBoundingClientRect();
-      const width = rect.width > 0 ? rect.width : el.clientWidth;
-      const height = rect.height > 0 ? rect.height : el.clientHeight;
+      const width = el.clientWidth > 0 ? el.clientWidth : rect.width;
+      const height = el.clientHeight > 0 ? el.clientHeight : rect.height;
       setStageViewportSize((prev) =>
         Math.abs(prev.width - width) < 0.5 && Math.abs(prev.height - height) < 0.5
           ? prev

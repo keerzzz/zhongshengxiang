@@ -109,6 +109,43 @@ export function computePipProjectionSize(
   };
 }
 
+/**
+ * Computes the Three.js `PerspectiveCamera` vertical FOV (covering the full WebGL canvas height)
+ * required so the inscribed `targetAspectRatio` safe frame projects with exact vertical `targetFovDeg`
+ * and exact horizontal span `targetAspectRatio * tan(targetFovDeg / 2)` — matching `projectPointToScreen`.
+ *
+ * - Height-limited canvas (`canvasAspect >= targetAspect`, e.g. 9:16 in landscape): returns `targetFovDeg`.
+ * - Width-limited canvas (`canvasAspect < targetAspect`, e.g. 16:9 / 21:9 in near-square stage):
+ *   widens canvas vertical FOV by `targetAspect / canvasAspect` so top/bottom overscan stays outside the safe frame
+ *   while the safe frame interior matches the exact target framing.
+ */
+export function computeCanvasFovForSafeFrame(
+  targetFovDeg: number,
+  targetAspectRatio: number,
+  canvasWidth: number,
+  canvasHeight: number,
+): number {
+  const safeFov = clamp(sanitizeFinite(targetFovDeg, 45), 5, 170);
+  if (
+    !Number.isFinite(targetAspectRatio) ||
+    targetAspectRatio <= 0 ||
+    !Number.isFinite(canvasWidth) ||
+    !Number.isFinite(canvasHeight) ||
+    canvasWidth <= 0 ||
+    canvasHeight <= 0
+  ) {
+    return safeFov;
+  }
+  const canvasAspect = canvasWidth / canvasHeight;
+  const verticalScale = Math.max(1, targetAspectRatio / canvasAspect);
+  if (verticalScale <= 1 + 1e-6) {
+    return safeFov;
+  }
+  const halfRad = degToRad(safeFov) * 0.5;
+  // Overscan is a renderer FOV, not a shot FOV: capping it would crop valid wide lenses.
+  return (2 * Math.atan(Math.tan(halfRad) * verticalScale) * 180) / Math.PI;
+}
+
 // RGB color tuples (never literal hex codes) for OpenPose joints/limbs and stage rendering
 const OPENPOSE_LIMB_RGB: readonly (readonly [number, number, number])[] = [
   [255, 85, 0], // RShoulder

@@ -1697,4 +1697,173 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
 
     expect(pageErrors).toEqual([]);
   });
+
+  test("Phase 1A P1 Director framing parity: 16:9 and 9:16 edge actors match between Director PiP and Main safe frame without FOV leakage", async ({
+    page,
+  }) => {
+    const pageErrors = attachErrorCollector(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    const fixedCam = {
+      keyframes: [
+        { timeSec: 0, position: [0, 1.2, 4], target: [0, 1.2, 0], fovDeg: 45, rollDeg: 0 },
+        { timeSec: 5, position: [0, 1.2, 4], target: [0, 1.2, 0], fovDeg: 45, rollDeg: 0 },
+      ],
+    };
+
+    const compositionProject = {
+      id: "qa-16x9-and-9x16-camera-landmarks",
+      name: { zh: "主副取景边界一致回归工程", en: "Director Main vs PiP Framing Parity" },
+      version: "0.1.0",
+      characters: [],
+      scenes: [],
+      shots: [
+        {
+          id: "edge-16x9",
+          name: { zh: "16:9 边缘入画 (x=2.3m)", en: "16:9 Edge In-Frame" },
+          elements: ["D1.ROLE.ANIMAL.cat_orange"],
+          specs: { input_mode: "t2v", aspect_ratio: "16:9" },
+          durationSec: 5,
+          targetModel: "kling",
+          keyframes: [],
+          cameraPath: fixedCam,
+          stageBlocking: [
+            { actorId: "cast-a", position: [0, 0, 0], rotationYDeg: 0, poseId: "idle" },
+            { actorId: "cast-b", position: [2.3, 0, 0], rotationYDeg: 0, poseId: "idle" },
+          ],
+        },
+        {
+          id: "outside-16x9",
+          name: { zh: "16:9 出画对照 (x=10m)", en: "16:9 Outside Control" },
+          elements: ["D1.ROLE.ANIMAL.cat_orange"],
+          specs: { input_mode: "t2v", aspect_ratio: "16:9" },
+          durationSec: 5,
+          targetModel: "kling",
+          keyframes: [],
+          cameraPath: fixedCam,
+          stageBlocking: [
+            { actorId: "cast-a", position: [0, 0, 0], rotationYDeg: 0, poseId: "idle" },
+            { actorId: "cast-b", position: [10, 0, 0], rotationYDeg: 0, poseId: "idle" },
+          ],
+        },
+        {
+          id: "edge-9x16",
+          name: { zh: "9:16 边缘入画 (x=0.75m)", en: "9:16 Edge In-Frame" },
+          elements: ["D1.ROLE.ANIMAL.cat_orange"],
+          specs: { input_mode: "t2v", aspect_ratio: "9:16" },
+          durationSec: 5,
+          targetModel: "kling",
+          keyframes: [],
+          cameraPath: fixedCam,
+          stageBlocking: [
+            { actorId: "cast-a", position: [0, 0, 0], rotationYDeg: 0, poseId: "idle" },
+            { actorId: "cast-b", position: [0.75, 0, 0], rotationYDeg: 0, poseId: "idle" },
+          ],
+        },
+        {
+          id: "outside-9x16",
+          name: { zh: "9:16 出画对照 (x=2.3m)", en: "9:16 Outside Control" },
+          elements: ["D1.ROLE.ANIMAL.cat_orange"],
+          specs: { input_mode: "t2v", aspect_ratio: "9:16" },
+          durationSec: 5,
+          targetModel: "kling",
+          keyframes: [],
+          cameraPath: fixedCam,
+          stageBlocking: [
+            { actorId: "cast-a", position: [0, 0, 0], rotationYDeg: 0, poseId: "idle" },
+            { actorId: "cast-b", position: [2.3, 0, 0], rotationYDeg: 0, poseId: "idle" },
+          ],
+        },
+      ],
+      timeline: {
+        fps: 24,
+        aspectRatio: "16:9",
+        tracks: [{ index: 0, kind: "video", label: "Video Track" }],
+        clips: [
+          { shotId: "edge-16x9", startSec: 0, durationSec: 5, trackIndex: 0 },
+          { shotId: "outside-16x9", startSec: 5, durationSec: 5, trackIndex: 0 },
+          { shotId: "edge-9x16", startSec: 10, durationSec: 5, trackIndex: 0 },
+          { shotId: "outside-9x16", startSec: 15, durationSec: 5, trackIndex: 0 },
+        ],
+      },
+    };
+
+    await page.goto("/export");
+    await expect(page.getByTestId("export-view")).toBeVisible();
+    await page.getByTestId("export-import-archive-input").setInputFiles({
+      name: "composition-parity.zsx.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(compositionProject), "utf8"),
+    });
+    await expect(page.getByTestId("export-shot-row-edge-16x9")).toBeVisible();
+
+    await page.getByTestId("view-tab-stage3d").click();
+    await expect(page.getByTestId("stage3d-viewport")).toBeVisible();
+
+    // 1. 16:9 edge-16x9 in Observer mode: verify PiP shows cast-b head near 89% width (inside frame)
+    const pipSvg = page.getByTestId("stage3d-pip-svg");
+    await expect(pipSvg).toBeVisible();
+    expect(await pipSvg.getAttribute("viewBox")).toBe("0 0 240 135");
+    const pip16x9HeadXs = await pipSvg
+      .locator("circle")
+      .evaluateAll((els) => els.map((el) => Number(el.getAttribute("cx") ?? "0") / 240));
+    expect(pip16x9HeadXs).toHaveLength(2);
+    expect(pip16x9HeadXs[1]!).toBeGreaterThan(0.84);
+    expect(pip16x9HeadXs[1]!).toBeLessThan(0.95);
+
+    // 2. Swap to Director Main mode -> capture safe-frame right-edge strip for edge-16x9 vs outside-16x9
+    await page.getByTestId("stage3d-pip-swap-btn").click();
+    const safeBox = page.getByTestId("stage3d-director-safeframe-box");
+    await expect(safeBox).toBeVisible();
+    await expect(page.getByTestId("director-cam-fov-readout")).toContainText("45°");
+
+    // Wait a couple of animation frames so WebGL renders with compensated FOV
+    await page.waitForTimeout(300);
+    const box16x9 = await safeBox.boundingBox();
+    expect(box16x9).not.toBeNull();
+    expect(Math.abs(box16x9!.width / box16x9!.height - 16 / 9)).toBeLessThan(0.02);
+
+    // Clip to right 30% of safe frame (where cast-b at x=2.3m sits around 89% width, away from PiP overlay)
+    const rightStrip16x9 = {
+      x: Math.round(box16x9!.x + box16x9!.width * 0.72),
+      y: Math.round(box16x9!.y + box16x9!.height * 0.25),
+      width: Math.round(box16x9!.width * 0.25),
+      height: Math.round(box16x9!.height * 0.65),
+    };
+    const edge16x9Buf = await page.screenshot({ clip: rightStrip16x9 });
+
+    // Switch to outside-16x9 (cast-b moved to x=10m) while staying in Director Main mode
+    await page.getByTestId("stage3d-next-shot-btn").click();
+    await page.waitForTimeout(300);
+    const outside16x9Buf = await page.screenshot({ clip: rightStrip16x9 });
+
+    // Crucial P1 assertion: cast-b at x=2.3m MUST be visibly inside the 16:9 safe frame, so pixels MUST differ from x=10m
+    expect(Buffer.compare(edge16x9Buf, outside16x9Buf)).not.toBe(0);
+
+    // Verify logical FOV did not leak to canvas overscan FOV (~70.5°) on save
+    await page.getByTestId("set-first-keyframe-btn").click();
+    await expect(page.getByTestId("director-cam-fov-readout")).toContainText("45°");
+
+    // 3. Switch to 9:16 portrait pair: edge-9x16 (x=0.75m) vs outside-9x16 (x=2.3m)
+    await page.getByTestId("stage3d-next-shot-btn").click();
+    await page.waitForTimeout(300);
+    const box9x16 = await safeBox.boundingBox();
+    expect(box9x16).not.toBeNull();
+    expect(Math.abs(box9x16!.width / box9x16!.height - 9 / 16)).toBeLessThan(0.02);
+
+    const rightStrip9x16 = {
+      x: Math.round(box9x16!.x + box9x16!.width * 0.72),
+      y: Math.round(box9x16!.y + box9x16!.height * 0.25),
+      width: Math.round(box9x16!.width * 0.25),
+      height: Math.round(box9x16!.height * 0.65),
+    };
+    const edge9x16Buf = await page.screenshot({ clip: rightStrip9x16 });
+
+    await page.getByTestId("stage3d-next-shot-btn").click();
+    await page.waitForTimeout(300);
+    const outside9x16Buf = await page.screenshot({ clip: rightStrip9x16 });
+    expect(Buffer.compare(edge9x16Buf, outside9x16Buf)).not.toBe(0);
+
+    expect(pageErrors).toEqual([]);
+  });
 });

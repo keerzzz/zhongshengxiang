@@ -16,6 +16,7 @@ export {
 } from "./vrm.js";
 
 export {
+  computeCanvasFovForSafeFrame,
   computeInscribedFrameRect,
   computePipProjectionSize,
   decodeDataUrlDimensions,
