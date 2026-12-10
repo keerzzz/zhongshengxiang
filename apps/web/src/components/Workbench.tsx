@@ -46,6 +46,7 @@ import {
   Send,
   Settings,
   Sparkles,
+  Upload,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
@@ -288,6 +289,7 @@ function WorkbenchInner({
   const [studioHydrationRevision, setStudioHydrationRevision] = useState(0);
   const [isSavingStudio, setIsSavingStudio] = useState(false);
   const [studioSaveToast, setStudioSaveToast] = useState<string | null>(null);
+  const [studioImportError, setStudioImportError] = useState<string | null>(null);
   const [cardinalityNotice, setCardinalityNotice] = useState<string | null>(null);
   const [undoSnapshot, setUndoSnapshot] = useState<AssetSelectionState | null>(null);
   const [pendingNewSubject, setPendingNewSubject] = useState(false);
@@ -357,6 +359,7 @@ function WorkbenchInner({
   const [rightDrawerOpen, setRightDrawerOpen] = useState(false);
   const [rightCollapsed, setRightCollapsed] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const projectArchiveInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setAppLocale(locale);
@@ -430,6 +433,14 @@ function WorkbenchInner({
     const timer = window.setTimeout(() => setStudioSaveToast(null), 2400);
     return () => window.clearTimeout(timer);
   }, [studioSaveToast]);
+
+  useEffect(() => {
+    if (!studioImportError) {
+      return;
+    }
+    const timer = window.setTimeout(() => setStudioImportError(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [studioImportError]);
 
   useEffect(() => {
     if (!cardinalityNotice) {
@@ -544,6 +555,63 @@ function WorkbenchInner({
     setStudioSelectedShotId(fresh.shots[0]?.id ?? null);
     setStudioHydrationRevision((rev) => rev + 1);
     setStudioResetNonce((n) => n + 1);
+  };
+
+  const handleImportProject = useCallback(
+    async (imported: Project) => {
+      const validated = ProjectSchema.parse(imported);
+      projectModifiedRef.current = true;
+      projectOriginRef.current = "persisted";
+      setHasEngagedStudio(true);
+      studioProjectRef.current = validated;
+      setStudioProject(validated);
+      setStudioSelectedShotId(validated.shots[0]?.id ?? null);
+      setStudioHydrationRevision((rev) => rev + 1);
+      setStudioResetNonce((n) => n + 1);
+      writeActiveProjectId(validated.id);
+      const res = await projectStore.saveProjectWithStatus(validated);
+      if (!res.durable) {
+        setImportNotice(
+          res.reason === "quota_exceeded"
+            ? t("persistQuotaError")
+            : t("persistUnavailableError"),
+        );
+      }
+    },
+    [projectStore, t],
+  );
+
+  const handleTopBarImportProjectFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) {
+      return;
+    }
+    try {
+      const text = await file.text();
+      const raw: unknown = JSON.parse(text);
+      const parsed = ProjectSchema.parse(raw);
+      await handleImportProject(parsed);
+      const importedTitle =
+        typeof parsed.name === "string"
+          ? parsed.name
+          : locale === "en-US"
+            ? parsed.name.en
+            : parsed.name.zh;
+      if (viewMode !== "studio") {
+        switchRoute({ view: "studio", stageMode: "canvas2d" });
+      }
+      setStudioImportError(null);
+      setStudioSaveToast(
+        t("exportImportSuccess", { title: importedTitle, shots: parsed.shots.length }),
+      );
+    } catch (err) {
+      setStudioImportError(
+        t("exportImportFailed", {
+          reason: err instanceof Error ? err.message : "Invalid project JSON",
+        }),
+      );
+    }
   };
 
   const registry = useMemo(() => createLexiconRegistry(bundle), [bundle]);
@@ -2191,6 +2259,23 @@ function WorkbenchInner({
       </div>
 
       <div className="flex items-center gap-1.5">
+        <input
+          ref={projectArchiveInputRef}
+          type="file"
+          accept=".zsx.json,.json,application/json"
+          data-testid="topbar-import-project-input"
+          className="hidden"
+          onChange={(e) => void handleTopBarImportProjectFile(e)}
+        />
+        {studioImportError && (
+          <div
+            role="alert"
+            data-testid="studio-import-error-toast"
+            className="inline-flex items-center gap-1 rounded-md border border-[var(--zsx-blocked)] bg-[var(--zsx-bg-elevated)] px-2 py-1 text-xs font-medium text-[var(--zsx-blocked)]"
+          >
+            <span>{studioImportError}</span>
+          </div>
+        )}
         {viewMode === "studio" && (
           <>
             {studioSaveToast && (
@@ -2233,19 +2318,33 @@ function WorkbenchInner({
               <FolderPlus className="h-3.5 w-3.5" aria-hidden="true" />
               <span className="hidden md:inline">{t("studioNewDefaultProject")}</span>
             </Button>
-
-            <Button
-              variant="default"
-              size="sm"
-              data-testid="studio-save-project-btn"
-              disabled={isSavingStudio}
-              onClick={() => void handleSaveStudioProject()}
-              className="font-semibold"
-            >
-              <Save className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{isSavingStudio ? t("studioSaving") : t("studioSaveProject")}</span>
-            </Button>
           </>
+        )}
+
+        {viewMode !== "export" && (
+          <Button
+            variant="outline"
+            size="sm"
+            data-testid="topbar-import-project-btn"
+            onClick={() => projectArchiveInputRef.current?.click()}
+          >
+            <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="hidden md:inline">{t("studioImportProject")}</span>
+          </Button>
+        )}
+
+        {viewMode === "studio" && (
+          <Button
+            variant="default"
+            size="sm"
+            data-testid="studio-save-project-btn"
+            disabled={isSavingStudio}
+            onClick={() => void handleSaveStudioProject()}
+            className="font-semibold"
+          >
+            <Save className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{isSavingStudio ? t("studioSaving") : t("studioSaveProject")}</span>
+          </Button>
         )}
 
         <Button
@@ -2471,26 +2570,7 @@ function WorkbenchInner({
               setStudioSelectedShotId(shotId);
               switchRoute({ view: "studio", stageMode });
             }}
-            onImportProject={async (imported) => {
-              const validated = ProjectSchema.parse(imported);
-              projectModifiedRef.current = true;
-              projectOriginRef.current = "persisted";
-              setHasEngagedStudio(true);
-              studioProjectRef.current = validated;
-              setStudioProject(validated);
-              setStudioSelectedShotId(validated.shots[0]?.id ?? null);
-              setStudioHydrationRevision((rev) => rev + 1);
-              setStudioResetNonce((n) => n + 1);
-              writeActiveProjectId(validated.id);
-              const res = await projectStore.saveProjectWithStatus(validated);
-              if (!res.durable) {
-                setImportNotice(
-                  res.reason === "quota_exceeded"
-                    ? t("persistQuotaError")
-                    : t("persistUnavailableError"),
-                );
-              }
-            }}
+            onImportProject={handleImportProject}
           />
         ) : viewMode === "settings" ? (
           <SettingsView
