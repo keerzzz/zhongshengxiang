@@ -1,7 +1,7 @@
 import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { LexiconRegistry } from "@zsx/lexicon";
-import type { RecipeId, Shot } from "@zsx/spec";
+import type { NarrativeSceneGroup, RecipeId, Shot } from "@zsx/spec";
 import {
   applyCanvasEdgeWithCardinality,
   validateCanvasConnection,
@@ -25,6 +25,8 @@ export interface SharedCanvasAsset {
   readonly elementIds?: readonly string[] | undefined;
   readonly recipeId?: string | undefined;
   readonly imageUri?: string | undefined;
+  readonly characterPackId?: string | undefined;
+  readonly sceneSpecId?: string | undefined;
   readonly position: CanvasPosition;
 }
 
@@ -97,10 +99,228 @@ export interface StoryboardStoreState {
 
 export type StoryboardStoreApi = StoreApi<StoryboardStoreState>;
 
-export function computeSwimlaneShotPosition(index: number): CanvasPosition {
+export const DEFAULT_GRID_COLUMNS = 4;
+export const UNASSIGNED_NARRATIVE_SCENE_ID = "__unassigned__";
+
+const SHOT_GRID_ORIGIN_X = 340;
+const SHOT_GRID_COL_STEP = 340;
+const SHOT_GRID_ROW_STEP = 330;
+const GROUP_HEADER_HEIGHT = 48;
+const GROUP_PADDING_X = 20;
+const GROUP_PADDING_BOTTOM = 24;
+const GROUP_GAP_Y = 36;
+
+export interface NarrativeSceneLayoutGroup {
+  readonly id: string;
+  readonly label: string;
+  readonly isUnassigned: boolean;
+  readonly shotIds: readonly string[];
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface GroupedShotLayoutResult {
+  readonly shotPositions: Record<string, CanvasPosition>;
+  readonly groups: NarrativeSceneLayoutGroup[];
+}
+
+export interface ShotOrderDiffEntry {
+  readonly shotId: string;
+  readonly oldIndex: number;
+  readonly newIndex: number;
+}
+
+export interface ShotOrderDiffResult {
+  readonly changed: boolean;
+  readonly orderedShotIds: string[];
+  readonly entries: ShotOrderDiffEntry[];
+}
+
+function resolveNarrativeSceneTitle(
+  group: NarrativeSceneGroup,
+  locale: "zh-CN" | "en-US",
+): string {
+  if (typeof group.name === "string") {
+    return group.name;
+  }
+  return locale === "en-US" ? group.name.en || group.name.zh : group.name.zh || group.name.en;
+}
+
+export function computeSwimlaneShotPosition(index: number, columns = DEFAULT_GRID_COLUMNS): CanvasPosition {
+  const safeCols = Math.max(1, Math.floor(columns));
+  const col = index % safeCols;
+  const row = Math.floor(index / safeCols);
   return {
-    x: 360 + index * 360,
-    y: 80,
+    x: SHOT_GRID_ORIGIN_X + col * SHOT_GRID_COL_STEP,
+    y: 80 + row * SHOT_GRID_ROW_STEP,
+  };
+}
+
+/**
+ * Computes a 4-column desktop storyboard grid grouped strictly by `shot.narrativeSceneId`.
+ * Two narrative scenes sharing the same `SceneSpec` remain separate groups.
+ * Legacy shots without a matching `narrativeSceneId` are grouped under «未分场 / Unassigned».
+ */
+export function computeGroupedShotLayout(
+  shots: readonly Shot[],
+  narrativeScenes?: readonly NarrativeSceneGroup[] | undefined,
+  options?: {
+    readonly columns?: number | undefined;
+    readonly locale?: "zh-CN" | "en-US" | undefined;
+  },
+): GroupedShotLayoutResult {
+  const columns = Math.max(1, Math.floor(options?.columns ?? DEFAULT_GRID_COLUMNS));
+  const locale = options?.locale ?? "zh-CN";
+  const orderedDefs = [...(narrativeScenes ?? [])].sort(
+    (a, b) => (a.order ?? Number.MAX_SAFE_INTEGER) - (b.order ?? Number.MAX_SAFE_INTEGER),
+  );
+  const validGroupIds = new Set(orderedDefs.map((g) => g.id));
+
+  const buckets = new Map<string, Shot[]>();
+  for (const def of orderedDefs) {
+    buckets.set(def.id, []);
+  }
+  const unassignedShots: Shot[] = [];
+
+  for (const shot of shots) {
+    const groupId = shot.narrativeSceneId;
+    if (groupId && validGroupIds.has(groupId)) {
+      buckets.get(groupId)!.push(shot);
+    } else {
+      unassignedShots.push(shot);
+    }
+  }
+
+  const groupEntries: Array<{
+    readonly id: string;
+    readonly label: string;
+    readonly isUnassigned: boolean;
+    readonly shots: readonly Shot[];
+  }> = [];
+
+  for (const def of orderedDefs) {
+    const list = buckets.get(def.id) ?? [];
+    if (list.length > 0 || orderedDefs.length > 0) {
+      groupEntries.push({
+        id: def.id,
+        label: resolveNarrativeSceneTitle(def, locale),
+        isUnassigned: false,
+        shots: list,
+      });
+    }
+  }
+
+  if (unassignedShots.length > 0) {
+    groupEntries.push({
+      id: UNASSIGNED_NARRATIVE_SCENE_ID,
+      label: locale === "en-US" ? "Unassigned Scene" : "未分场",
+      isUnassigned: true,
+      shots: unassignedShots,
+    });
+  }
+
+  const shotPositions: Record<string, CanvasPosition> = {};
+  const groups: NarrativeSceneLayoutGroup[] = [];
+  let cursorY = 48;
+
+  for (const entry of groupEntries) {
+    const count = entry.shots.length;
+    const rows = Math.max(1, Math.ceil(count / columns));
+    const colsUsed = Math.max(1, Math.min(columns, count || 1));
+    const groupX = SHOT_GRID_ORIGIN_X - GROUP_PADDING_X;
+    const groupY = cursorY;
+    const groupWidth = colsUsed * SHOT_GRID_COL_STEP - 40 + GROUP_PADDING_X * 2;
+    const groupHeight =
+      GROUP_HEADER_HEIGHT +
+      (count > 0 ? rows * SHOT_GRID_ROW_STEP - 30 : 120) +
+      GROUP_PADDING_BOTTOM;
+
+    entry.shots.forEach((shot, idx) => {
+      const col = idx % columns;
+      const row = Math.floor(idx / columns);
+      shotPositions[shot.id] = {
+        x: SHOT_GRID_ORIGIN_X + col * SHOT_GRID_COL_STEP,
+        y: groupY + GROUP_HEADER_HEIGHT + row * SHOT_GRID_ROW_STEP,
+      };
+    });
+
+    groups.push({
+      id: entry.id,
+      label: entry.label,
+      isUnassigned: entry.isUnassigned,
+      shotIds: entry.shots.map((s) => s.id),
+      x: groupX,
+      y: groupY,
+      width: groupWidth,
+      height: groupHeight,
+    });
+
+    cursorY = groupY + groupHeight + GROUP_GAP_Y;
+  }
+
+  return { shotPositions, groups };
+}
+
+/**
+ * Derives a deterministic left-to-right, top-to-bottom reading order from 2D canvas positions.
+ * Shots within 130px vertically are clustered into the same visual row.
+ */
+export function computeSpatialShotOrder(
+  shots: readonly Shot[],
+  shotPositions: Readonly<Record<string, CanvasPosition>>,
+): string[] {
+  if (shots.length <= 1) {
+    return shots.map((s) => s.id);
+  }
+  const positioned = shots.map((shot, index) => {
+    const pos = shotPositions[shot.id] ?? computeSwimlaneShotPosition(index);
+    return { id: shot.id, x: pos.x, y: pos.y, index };
+  });
+
+  const byY = [...positioned].sort((a, b) => (a.y !== b.y ? a.y - b.y : a.x - b.x));
+  const rows: Array<{ anchorY: number; items: typeof positioned }> = [];
+  for (const item of byY) {
+    const lastRow = rows[rows.length - 1];
+    if (lastRow && Math.abs(item.y - lastRow.anchorY) <= 130) {
+      lastRow.items.push(item);
+    } else {
+      rows.push({ anchorY: item.y, items: [item] });
+    }
+  }
+
+  const ordered: string[] = [];
+  for (const row of rows) {
+    row.items.sort((a, b) => (a.x !== b.x ? a.x - b.x : a.index - b.index));
+    for (const item of row.items) {
+      ordered.push(item.id);
+    }
+  }
+  return ordered;
+}
+
+export function computeShotOrderDiff(
+  shots: readonly Shot[],
+  orderedShotIds: readonly string[],
+): ShotOrderDiffResult {
+  const currentIndexById = new Map(shots.map((s, idx) => [s.id, idx + 1]));
+  const entries: ShotOrderDiffEntry[] = [];
+  let changed = false;
+
+  orderedShotIds.forEach((shotId, idx) => {
+    const oldIndex = currentIndexById.get(shotId) ?? idx + 1;
+    const newIndex = idx + 1;
+    if (oldIndex !== newIndex) {
+      changed = true;
+    }
+    entries.push({ shotId, oldIndex, newIndex });
+  });
+
+  return {
+    changed,
+    orderedShotIds: [...orderedShotIds],
+    entries,
   };
 }
 

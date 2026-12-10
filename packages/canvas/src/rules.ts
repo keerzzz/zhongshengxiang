@@ -7,7 +7,7 @@ import {
   type TargetModelId,
 } from "@zsx/compiler";
 import type { LexiconRegistry } from "@zsx/lexicon";
-import type { Element, Shot, Spec } from "@zsx/spec";
+import type { Element, Project, Shot, Spec } from "@zsx/spec";
 
 export type StoryboardNodeKind = "asset" | "image" | "prompt" | "shot" | "recipe";
 export type AssetDimensionCategory = "subject" | "world" | "style" | "sound" | "mixed";
@@ -59,12 +59,25 @@ export interface StoryboardNodeData extends Record<string, unknown> {
   readonly connectedPorts?: readonly CanvasPortType[] | undefined;
   readonly recipeId?: string | undefined;
   readonly imageUrl?: string | undefined;
+  readonly thumbnailUri?: string | undefined;
+  readonly lastFrameThumbnailUri?: string | undefined;
+  readonly thumbnailIsSchematic?: boolean | undefined;
+  readonly narrativeSceneLabel?: string | undefined;
   readonly lockReason?: string | undefined;
   readonly sequenceIndex?: number | undefined;
   readonly startSec?: number | undefined;
   readonly endSec?: number | undefined;
   readonly readiness?: ShotReadinessStatus | undefined;
   readonly isPlaying?: boolean | undefined;
+}
+
+export interface SceneGroupNodeData extends Record<string, unknown> {
+  readonly id: string;
+  readonly label: string;
+  readonly shotCount: number;
+  readonly isUnassigned?: boolean | undefined;
+  readonly width: number;
+  readonly height: number;
 }
 
 export interface CanvasConnectionRule {
@@ -140,18 +153,27 @@ export function resolveAllowedAssetPorts(
  */
 export function resolveShotPortAvailability(
   shot?: Shot | undefined,
+  defaultSpecs?: Project["defaultSpecs"] | undefined,
 ): Readonly<Record<CanvasPortType, boolean>> {
-  const modelId = shot?.targetModel ?? shot?.specs.model_compatibility?.primary_routed_model ?? "kling";
+  const modelId =
+    shot?.targetModel ??
+    shot?.specs.model_compatibility?.primary_routed_model ??
+    defaultSpecs?.model_compatibility?.primary_routed_model ??
+    "kling";
   const adapter = getModelAdapter(modelId as TargetModelId);
   const isImageModel = adapter?.modality === "image";
-  const inputMode = shot?.specs.input_mode ?? "t2v";
+  const inputMode = shot?.specs.input_mode ?? defaultSpecs?.input_mode ?? "t2v";
 
   return {
     subject: true,
     world: true,
     style: true,
     sound: !isImageModel,
-    first_frame: inputMode === "i2v" || inputMode === "flf2v" || inputMode === "i2i",
+    first_frame:
+      inputMode === "i2v" ||
+      inputMode === "flf2v" ||
+      inputMode === "i2i" ||
+      inputMode === "edit",
     last_frame: inputMode === "flf2v",
     ref_image: inputMode !== "t2v" && inputMode !== "t2i",
     canonical_prompt: true,
@@ -192,6 +214,7 @@ export interface ValidateCanvasConnectionInput {
   readonly targetId: string;
   readonly targetKind: StoryboardNodeKind;
   readonly targetShot?: Shot | undefined;
+  readonly defaultSpecs?: Project["defaultSpecs"] | undefined;
   readonly portType: CanvasPortType | string;
   readonly existingEdges?: readonly CanvasEdgeLike[] | undefined;
   readonly registry?: LexiconRegistry | undefined;
@@ -303,7 +326,7 @@ export function validateCanvasConnection(
   }
 
   if (input.targetShot) {
-    const portAvailability = resolveShotPortAvailability(input.targetShot);
+    const portAvailability = resolveShotPortAvailability(input.targetShot, input.defaultSpecs);
     if (portAvailability[portType as CanvasPortType] === false) {
       return {
         valid: false,

@@ -1,6 +1,6 @@
 import { getModelAdapter, type TargetModelId } from "@zsx/compiler";
 import type { LexiconRegistry } from "@zsx/lexicon";
-import type { Shot } from "@zsx/spec";
+import type { Project, Shot } from "@zsx/spec";
 import {
   Handle,
   Position,
@@ -33,6 +33,7 @@ import {
   resolveShotPortAvailability,
   type AssetDimensionCategory,
   type CanvasPortType,
+  type SceneGroupNodeData,
   type ShotReadinessStatus,
   type StoryboardNodeData,
   type StoryboardNodeKind,
@@ -43,12 +44,14 @@ export type SharedAssetFlowNode = Node<
   StoryboardNodeData,
   Exclude<StoryboardNodeKind, "shot">
 >;
-export type StoryboardFlowNode = ShotFlowNode | SharedAssetFlowNode;
+export type SceneGroupFlowNode = Node<SceneGroupNodeData, "scene_group">;
+export type StoryboardFlowNode = ShotFlowNode | SharedAssetFlowNode | SceneGroupFlowNode;
 
 export interface StoryboardNodeContextValue {
   readonly locale: "zh-CN" | "en-US";
   readonly readOnly: boolean;
   readonly showSemanticIds: boolean;
+  readonly defaultSpecs?: Project["defaultSpecs"] | undefined;
   readonly registry?: LexiconRegistry | undefined;
   readonly onRemoveElement?: ((shotId: string, elementId: string) => void) | undefined;
   readonly onDropElement?: ((shotId: string, elementId: string) => void) | undefined;
@@ -173,12 +176,13 @@ function resolveShotModeBadge(
   shot: Shot | undefined,
   modelLabel: string,
   locale: "zh-CN" | "en-US",
+  defaultSpecs?: Project["defaultSpecs"] | undefined,
 ): string {
   const isImageModel = getModelAdapter(modelLabel as TargetModelId)?.modality === "image";
   if (isImageModel) {
     return locale === "en-US" ? "IMG" : "IMG 静帧";
   }
-  const inputMode = shot?.specs.input_mode ?? "t2v";
+  const inputMode = shot?.specs.input_mode ?? defaultSpecs?.input_mode ?? "t2v";
   switch (inputMode) {
     case "i2v":
       return locale === "en-US" ? "I2V" : "I2V 首帧";
@@ -243,6 +247,7 @@ export function ShotNodeCard({ data, selected }: NodeProps<ShotFlowNode>) {
     locale,
     readOnly,
     showSemanticIds,
+    defaultSpecs,
     registry,
     onRemoveElement,
     onDropElement,
@@ -257,19 +262,22 @@ export function ShotNodeCard({ data, selected }: NodeProps<ShotFlowNode>) {
   const shotId = shot?.id ?? data.id;
   const title = resolveShotTitle(shot, data.label, locale);
   const modelLabel =
-    shot?.targetModel ?? shot?.specs.model_compatibility?.primary_routed_model ?? "kling";
+    shot?.targetModel ??
+    shot?.specs.model_compatibility?.primary_routed_model ??
+    defaultSpecs?.model_compatibility?.primary_routed_model ??
+    "kling";
   const durationSec = shot?.durationSec ?? shot?.specs.duration_and_fps?.duration_sec ?? 5;
   const recipeId = shot?.recipeId ?? data.recipeId;
   const rawElementIds = shot?.elements ?? data.elementIds ?? [];
   const elementIds = [...rawElementIds].sort(
     (a, b) => getElementDimensionMeta(a).order - getElementDimensionMeta(b).order,
   );
-  const portAvailability = resolveShotPortAvailability(shot);
+  const portAvailability = resolveShotPortAvailability(shot, defaultSpecs);
   const connectedSet = new Set(data.connectedPorts ?? []);
   const visiblePorts = SHOT_TARGET_PORTS.filter(
     (port) => portAvailability[port.id] || connectedSet.has(port.id),
   );
-  const modeBadgeLabel = resolveShotModeBadge(shot, modelLabel, locale);
+  const modeBadgeLabel = resolveShotModeBadge(shot, modelLabel, locale, defaultSpecs);
   const isPlaying = Boolean(data.isPlaying);
   const readiness = data.readiness;
   const readinessMeta: Record<
@@ -471,6 +479,60 @@ export function ShotNodeCard({ data, selected }: NodeProps<ShotFlowNode>) {
           </span>
         </div>
       </div>
+
+      {data.thumbnailUri && (
+        <div
+          data-testid={`shot-thumb-${shotId}`}
+          className="relative mb-2 ml-1 overflow-hidden rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-canvas)]"
+        >
+          {data.lastFrameThumbnailUri ? (
+            <div className="grid grid-cols-2 gap-0.5">
+              <div className="relative h-20 overflow-hidden bg-[var(--zsx-bg-muted)]">
+                <img
+                  src={data.thumbnailUri}
+                  alt={locale === "en-US" ? `${title} first frame` : `${title} 首帧`}
+                  className="h-full w-full object-cover"
+                />
+                <span className="absolute bottom-0.5 left-0.5 rounded bg-black/65 px-1 text-[9px] text-white">
+                  {locale === "en-US" ? "First" : "首帧"}
+                </span>
+              </div>
+              <div className="relative h-20 overflow-hidden bg-[var(--zsx-bg-muted)]">
+                <img
+                  src={data.lastFrameThumbnailUri}
+                  alt={locale === "en-US" ? `${title} last frame` : `${title} 尾帧`}
+                  className="h-full w-full object-cover"
+                />
+                <span className="absolute bottom-0.5 left-0.5 rounded bg-black/65 px-1 text-[9px] text-white">
+                  {locale === "en-US" ? "Last" : "尾帧"}
+                </span>
+              </div>
+            </div>
+          ) : (
+            <img
+              src={data.thumbnailUri}
+              alt={locale === "en-US" ? `${title} frame preview` : `${title} 画面预览`}
+              className="h-24 w-full object-cover"
+            />
+          )}
+          {data.thumbnailIsSchematic && (
+            <span
+              data-testid={`shot-thumb-schematic-${shotId}`}
+              className="absolute right-1 top-1 rounded bg-black/75 px-1.5 py-0.5 text-[9px] font-medium text-amber-300"
+            >
+              {locale === "en-US" ? "3D Schematic" : "3D 示意图"}
+            </span>
+          )}
+        </div>
+      )}
+
+      {data.narrativeSceneLabel && (
+        <div className="mb-1.5 ml-1 flex items-center gap-1 text-[10px] text-[var(--zsx-text-muted)]">
+          <span className="rounded bg-[var(--zsx-bg-muted)] px-1.5 py-0.5">
+            {data.narrativeSceneLabel}
+          </span>
+        </div>
+      )}
 
       {recipeId && (
         <div
@@ -698,10 +760,40 @@ export function SharedAssetNodeCard({ data, selected }: NodeProps<SharedAssetFlo
   );
 }
 
+/**
+ * Non-interactive background narrative scene container banner rendered behind grouped shot rows.
+ */
+export function SceneGroupNodeCard({ data }: NodeProps<SceneGroupFlowNode>) {
+  const { locale } = useContext(StoryboardNodeContext);
+  return (
+    <div
+      data-testid={`scene-group-${data.id}`}
+      data-unassigned={data.isUnassigned ? "true" : "false"}
+      style={{
+        width: data.width,
+        height: data.height,
+        borderColor: data.isUnassigned
+          ? "var(--zsx-border-subtle)"
+          : "color-mix(in srgb, var(--zsx-accent) 30%, var(--zsx-border-subtle))",
+        backgroundColor: "color-mix(in srgb, var(--zsx-bg-panel) 55%, transparent)",
+      }}
+      className="pointer-events-none rounded-xl border border-dashed px-3.5 py-2.5"
+    >
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span className="font-semibold text-[var(--zsx-text-primary)]">{data.label}</span>
+        <span className="zsx-mono rounded bg-[var(--zsx-bg-muted)] px-1.5 py-0.5 text-[10px] text-[var(--zsx-text-secondary)]">
+          {locale === "en-US" ? `${data.shotCount} shots` : `${data.shotCount} 镜`}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 export const STORYBOARD_NODE_TYPES: NodeTypes = {
   shot: ShotNodeCard,
   asset: SharedAssetNodeCard,
   image: SharedAssetNodeCard,
   prompt: SharedAssetNodeCard,
   recipe: SharedAssetNodeCard,
+  scene_group: SceneGroupNodeCard,
 };

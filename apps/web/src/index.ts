@@ -28,11 +28,32 @@ export {
 } from "./components/StudioView.js";
 export {
   ACTIVE_PROJECT_ID_STORAGE_KEY,
+  ACTIVE_PROJECT_STORAGE_KEY,
+  MAX_IMPORT_JSON_BYTES,
+  MAX_UPLOAD_IMAGE_BYTES,
   createDefaultStudioProject,
   createLocalProjectStore,
   readActiveProjectId,
   writeActiveProjectId,
+  type LocalProjectStoreWithStatus,
+  type PersistProjectResult,
+  type PersistStorageBackend,
 } from "./store/local-project-store.js";
+export {
+  AGE_STAGE_HEIGHT_MAP,
+  extractActiveSubjectPackElements,
+  extractScenePackElements,
+  extractStyleBibleElements,
+  getPrimaryRefImageUri,
+  inspectAssetUsages,
+  mergeUpdatedCharacterPack,
+  mergeUpdatedScenePack,
+  type ActiveSubjectPackExtraction,
+  type AssetUsageReference,
+  type ProjectAssetKind,
+  type UpdateCharacterPackPatch,
+  type UpdateScenePackPatch,
+} from "./utils/project-asset-refs.js";
 export {
   resolveShotCompileBindings,
   type LinkedAssetSummary,
@@ -121,6 +142,7 @@ export {
   isGlobalVoiceElement,
   mergeElementSelections,
   mergeElementsWithCardinality,
+  resolveUnifiedElementAction,
   toggleElementSelection,
   toggleElementWithCardinality,
   type ApplyAssetActionResult,
@@ -134,11 +156,37 @@ export {
   type SelectionToggleResult,
   type SubjectGroupState,
   type ToggleCardinalityResult,
+  type UnifiedElementActionResolution,
 } from "./utils/selection-cardinality.js";
 export {
   ExportView,
   type ExportViewProps,
 } from "./components/ExportView.js";
+export {
+  ProjectAssetsView,
+  type ProjectAssetsViewProps,
+} from "./components/ProjectAssetsView.js";
+export {
+  SaveProjectPackDialog,
+  type SaveCharacterPackPayload,
+  type SavePackDialogMode,
+  type SaveScenePackPayload,
+  type SaveStyleBiblePayload,
+  type StyleBibleSaveStrategy,
+} from "./components/SaveProjectPackDialog.js";
+export {
+  ALLOWED_REF_IMAGE_MIMES,
+  MAX_REF_IMAGE_BYTES,
+  RECOMMENDED_REF_IMAGE_BYTES,
+  RefImageUploader,
+  isAllowedRefImageMime,
+  isExternalHttpUrl,
+  validateRefImageFile,
+  validateRefImageUri,
+  type RefImageUploaderProps,
+  type RefImageValidationError,
+  type RefImageValidationResult,
+} from "./components/RefImageUploader.js";
 export {
   ProjectBibleBar,
   type ProjectBibleBarProps,

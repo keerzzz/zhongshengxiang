@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   Check,
   Copy,
+  FolderHeart,
   PanelRightOpen,
   Trash2,
   X,
@@ -27,6 +28,7 @@ export interface SelectionDockProps {
   readonly onInspectRecipe: (id: string) => void;
   readonly onClearAll: () => void;
   readonly onOpenCompiler: () => void;
+  readonly onOpenSavePack?: (() => void) | undefined;
 }
 
 interface DockPreviewItem {
@@ -54,6 +56,7 @@ export function SelectionDock({
   onInspectRecipe,
   onClearAll,
   onOpenCompiler,
+  onOpenSavePack,
 }: SelectionDockProps) {
   const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
@@ -218,6 +221,17 @@ export function SelectionDock({
             )}
             <span>{copied ? t("detailCopied") : t("copyPrompt")}</span>
           </Button>
+          {onOpenSavePack && (
+            <Button
+              variant="outline"
+              size="xs"
+              data-testid="dock-save-pack-btn"
+              onClick={onOpenSavePack}
+            >
+              <FolderHeart className="h-3 w-3" aria-hidden="true" />
+              <span>{t("dockSavePackBtn")}</span>
+            </Button>
+          )}
           <Button
             variant="secondary"
             size="xs"

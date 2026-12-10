@@ -62,6 +62,8 @@ export interface ElementCardProps {
   readonly promptPreview?: string | undefined;
   readonly previewImage?: string | undefined;
   readonly showSemanticId?: boolean | undefined;
+  readonly showDimensionBadge?: boolean | undefined;
+  readonly inspectPlacement?: "footer" | "header" | undefined;
   readonly locale?: "zh-CN" | "en-US" | undefined;
   readonly onToggle?: ((id: string) => void) | undefined;
   readonly onInspect?: ((id: string) => void) | undefined;
@@ -96,6 +98,8 @@ export function ElementCard({
   promptPreview,
   previewImage,
   showSemanticId = false,
+  showDimensionBadge = true,
+  inspectPlacement = "footer",
   locale = "zh-CN",
   onToggle,
   onInspect,
@@ -167,6 +171,23 @@ export function ElementCard({
     onToggle?.(id);
   };
 
+  const inspectButton = onInspect ? (
+    <button
+      type="button"
+      onClick={() => onInspect(id)}
+      aria-label={locale === "en-US" ? `Inspect ${id}` : `查看 ${id} 详情`}
+      title={locale === "en-US" ? "Details" : "详情"}
+      className={cn(
+        "inline-flex shrink-0 items-center justify-center rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] leading-normal text-[var(--zsx-text-secondary)] transition-colors hover:border-[var(--zsx-border-strong)] hover:text-[var(--zsx-text-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--zsx-accent)]",
+        inspectPlacement === "header" ? "h-6 w-6 p-0" : "p-1.5",
+      )}
+    >
+      <Eye className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+    </button>
+  ) : null;
+
+  const isCompactHeader = inspectPlacement === "header";
+
   return (
     <article
       data-element-id={id}
@@ -186,7 +207,16 @@ export function ElementCard({
       <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <DimensionBadge dimension={dimension} />
+            {showDimensionBadge && <DimensionBadge dimension={dimension} />}
+            {isCompactHeader && categoryLabel && (
+              <span
+                data-category-label="true"
+                title={categoryLabel}
+                className="truncate text-[11px] font-medium leading-tight text-[var(--zsx-text-muted)]"
+              >
+                {categoryLabel}
+              </span>
+            )}
             {tierLabel && (
               <span
                 title={tierTitle}
@@ -223,14 +253,17 @@ export function ElementCard({
               </span>
             )}
           </div>
-          {resolvedSupport && (
-            <SupportLevelDot
-              level={resolvedSupport}
-              modelName={selectedModel}
-              locale={locale}
-              compact
-            />
-          )}
+          <div className="flex shrink-0 items-center gap-1">
+            {resolvedSupport && (
+              <SupportLevelDot
+                level={resolvedSupport}
+                modelName={selectedModel}
+                locale={locale}
+                compact
+              />
+            )}
+            {isCompactHeader && inspectButton}
+          </div>
         </div>
 
         {safePreviewImage && (
@@ -244,7 +277,7 @@ export function ElementCard({
         )}
 
         <div className="min-w-0">
-          {categoryLabel && (
+          {!isCompactHeader && categoryLabel && (
             <div
               data-category-label="true"
               title={categoryLabel}
@@ -389,17 +422,7 @@ export function ElementCard({
           </button>
         )}
 
-        {onInspect && (
-          <button
-            type="button"
-            onClick={() => onInspect(id)}
-            aria-label={locale === "en-US" ? `Inspect ${id}` : `查看 ${id} 详情`}
-            title={locale === "en-US" ? "Details" : "详情"}
-            className="inline-flex shrink-0 items-center justify-center rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-1.5 leading-normal text-[var(--zsx-text-secondary)] transition-colors hover:border-[var(--zsx-border-strong)] hover:text-[var(--zsx-text-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--zsx-accent)]"
-          >
-            <Eye className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-          </button>
-        )}
+        {!isCompactHeader && inspectButton}
       </div>
     </article>
   );

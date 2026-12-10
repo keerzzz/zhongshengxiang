@@ -8,8 +8,9 @@ import {
   StoryboardCanvas,
   ZSX_ELEMENT_DRAG_MIME,
   applyCanvasEdgeWithCardinality,
+  computeGroupedShotLayout,
+  computeShotOrderDiff,
   computeSwimlaneAssetPosition,
-  computeSwimlaneShotPosition,
   validateDropElementOnShot,
   type CanvasEdgeRecord,
   type CanvasGuardrailAlert,
@@ -17,15 +18,23 @@ import {
   type DropElementValidationResult,
   type SharedCanvasAsset,
   type ShotReadinessStatus,
+  type ShotThumbnailInfo,
 } from "@zsx/canvas";
-import { createCompiler, type CompileResult, type CompileWarning } from "@zsx/compiler";
+import {
+  createCompiler,
+  resolveEffectiveShotSpecs,
+  type CompileResult,
+  type CompileWarning,
+} from "@zsx/compiler";
 import { createLexiconRegistry, type LexiconRegistry } from "@zsx/lexicon";
 import type {
   CanonicalPrompt,
   CanvasBindings,
+  CharacterPack,
   DialogueLine,
   ElementId,
   InputMode,
+  NarrativeSceneGroup,
   Project,
   RecipeId,
   Shot,
@@ -61,6 +70,7 @@ import {
   DimensionBadge,
   GuardrailBadge,
   Input,
+  NativeDialog,
   Select,
   SelectContent,
   SelectItem,
@@ -103,6 +113,7 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
 import { MODEL_CATALOG, STARTER_LEXICON_BUNDLE } from "../data/starter-lexicon.js";
@@ -115,9 +126,10 @@ import {
 } from "../store/local-project-store.js";
 import { stripLeakedD4Tokens } from "../utils/ai-refine-client.js";
 import { alignProjectTimeline, type StudioStageMode } from "../utils/project-timeline.js";
-import { resolveShotCompileBindings } from "../utils/resolve-shot-assets.js";
+import { isUsableImageUri, resolveShotCompileBindings } from "../utils/resolve-shot-assets.js";
 import { MODEL_VERSIONS_BY_MODEL, type AiRefineSettings } from "../utils/user-settings.js";
 import { CompilerPanel } from "./CompilerPanel.js";
+import { validateRefImageFile, verifyDecodableImageFile } from "./RefImageUploader.js";
 import { ShotDirectorControls, type ShotSpecsPatch } from "./ShotDirectorControls.js";
 import { ShotFocusDialog } from "./ShotFocusDialog.js";
 
@@ -128,10 +140,27 @@ const LazyStage3DViewport = lazy(async () => {
   return { default: mod.Stage3DViewport };
 });
 
+/**
+ * Skips React reconciliation for CSS-hidden studio panes (`StoryboardCanvas` in
+ * 3D mode, `Stage3DViewport` in 2D mode) while preserving live instances across
+ * 2D / 3D / Split switches so neither React Flow nor Three.js leaks on unmount.
+ */
+const HiddenAwarePane = memo(
+  function HiddenAwarePane({
+    children,
+  }: {
+    readonly hidden: boolean;
+    readonly children: ReactNode;
+  }) {
+    return <>{children}</>;
+  },
+  (prev, next) => prev.hidden && next.hidden,
+);
 export interface StudioViewProps {
   readonly locale?: Locale | undefined;
   readonly registry?: LexiconRegistry | undefined;
   readonly project?: Project | undefined;
+  readonly hydrationRevision?: number | undefined;
   readonly onProjectChange?: ((next: Project) => void) | undefined;
   readonly selectedShotId?: string | null | undefined;
   readonly onSelectShot?: ((shotId: string | null) => void) | undefined;
@@ -151,6 +180,7 @@ export interface StudioViewProps {
 }
 
 const NO_RECIPE_VALUE = "__none__";
+const UNASSIGNED_SCENE_VALUE = "__unassigned__";
 
 const ASPECT_RATIO_OPTIONS = ["16:9", "9:16", "1:1", "21:9", "4:3", "3:4", "adaptive"] as const;
 const CAMERA_POOL_PREFIXES = ["D3.MOVE.", "D3.SHOT.", "D3.ANGLE.", "D3.LIGHT.", "SND."] as const;
@@ -464,6 +494,8 @@ function toCanvasBindings(
       ...(a.elementIds ? { elementIds: [...a.elementIds] } : {}),
       ...(a.recipeId ? { recipeId: a.recipeId as RecipeId } : {}),
       ...(a.imageUri ? { imageUri: a.imageUri } : {}),
+      ...(a.characterPackId ? { characterPackId: a.characterPackId } : {}),
+      ...(a.sceneSpecId ? { sceneSpecId: a.sceneSpecId } : {}),
     })),
     edges: edges.map((e) => ({
       id: e.id,
@@ -476,15 +508,39 @@ function toCanvasBindings(
 
 function hydrateSharedAssets(project: Project, locale: Locale): SharedCanvasAsset[] {
   if (project.canvasBindings) {
-    return project.canvasBindings.assets.map((asset, idx) => ({
-      id: asset.id,
-      kind: asset.kind,
-      label: asset.label,
-      ...(asset.elementIds ? { elementIds: asset.elementIds } : {}),
-      ...(asset.recipeId ? { recipeId: asset.recipeId } : {}),
-      ...(asset.imageUri ? { imageUri: asset.imageUri } : {}),
-      position: computeSwimlaneAssetPosition(idx),
-    }));
+    const charsById = new Map(project.characters.map((c) => [c.id, c]));
+    const scenesById = new Map(project.scenes.map((s) => [s.id, s]));
+    return project.canvasBindings.assets.map((asset, idx) => {
+      const linkedChar = charsById.get(asset.characterPackId ?? asset.id);
+      const linkedScene = scenesById.get(asset.sceneSpecId ?? asset.id);
+      const liveLabel = linkedChar
+        ? locale === "en-US"
+          ? linkedChar.name.en
+          : linkedChar.name.zh
+        : linkedScene
+          ? typeof linkedScene.name === "string"
+            ? linkedScene.name
+            : locale === "en-US"
+              ? linkedScene.name.en
+              : linkedScene.name.zh
+          : asset.label;
+      const liveElements = linkedChar
+        ? [...linkedChar.elements]
+        : linkedScene
+          ? [...linkedScene.elements]
+          : asset.elementIds;
+      return {
+        id: asset.id,
+        kind: asset.kind,
+        label: liveLabel,
+        ...(liveElements ? { elementIds: liveElements } : {}),
+        ...(asset.recipeId ? { recipeId: asset.recipeId } : {}),
+        ...(asset.imageUri ? { imageUri: asset.imageUri } : {}),
+        ...(asset.characterPackId ? { characterPackId: asset.characterPackId } : {}),
+        ...(asset.sceneSpecId ? { sceneSpecId: asset.sceneSpecId } : {}),
+        position: computeSwimlaneAssetPosition(idx),
+      };
+    });
   }
   return deriveSharedAssets(project, locale);
 }
@@ -509,6 +565,7 @@ function deriveSharedAssets(project: Project, locale: Locale): SharedCanvasAsset
     kind: "asset",
     label: locale === "en-US" ? char.name.en : char.name.zh,
     elementIds: char.elements,
+    characterPackId: char.id,
     position: { x: 48, y: 60 + idx * 180 },
   }));
   const sceneAssets: SharedCanvasAsset[] = project.scenes.map((scene, idx) => ({
@@ -521,6 +578,7 @@ function deriveSharedAssets(project: Project, locale: Locale): SharedCanvasAsset
           ? scene.name.en
           : scene.name.zh,
     elementIds: scene.elements,
+    sceneSpecId: scene.id,
     position: { x: 48, y: 60 + (project.characters.length + idx) * 180 },
   }));
   return [...charAssets, ...sceneAssets];
@@ -559,6 +617,7 @@ function deriveStageActorsForShot(
   shot: Shot | null,
   locale: Locale,
   canvasEdges: readonly CanvasEdgeRecord[] = [],
+  sharedAssets: readonly SharedCanvasAsset[] = [],
 ): StageActor[] {
   const defaultPose = mapD1ActionToStagePose(shot?.elements ?? []);
 
@@ -568,25 +627,26 @@ function deriveStageActorsForShot(
         (c) => c.id === (sb.characterPackId ?? sb.actorId),
       );
       const vrmRef = char?.refs.find((r) => r.kind === "vrm")?.uri;
-      const rawParams = char?.vrmParams
+      const sourceBody = sb.bodyParams ?? char?.vrmParams;
+      const rawParams = sourceBody
         ? {
-            ageStage: char.vrmParams.ageStage,
-            heightMeters: char.vrmParams.heightMeters,
-            ...(char.vrmParams.shoulderRatio !== undefined
-              ? { shoulderRatio: char.vrmParams.shoulderRatio }
+            ageStage: sourceBody.ageStage,
+            heightMeters: sourceBody.heightMeters,
+            ...(sourceBody.shoulderRatio !== undefined
+              ? { shoulderRatio: sourceBody.shoulderRatio }
               : {}),
-            ...(char.vrmParams.bodyMassRatio !== undefined
-              ? { bodyMassRatio: char.vrmParams.bodyMassRatio }
+            ...(sourceBody.bodyMassRatio !== undefined
+              ? { bodyMassRatio: sourceBody.bodyMassRatio }
               : {}),
-            ...(char.vrmParams.vrmUrl !== undefined
-              ? { vrmUrl: char.vrmParams.vrmUrl }
+            ...(sourceBody.vrmUrl !== undefined
+              ? { vrmUrl: sourceBody.vrmUrl }
               : {}),
           }
         : AGE_STAGE_PRESETS.adult;
       return {
         id: sb.actorId,
         name: char ? (locale === "en-US" ? char.name.en : char.name.zh) : sb.actorId,
-        vrmUrl: sb.vrmUrl ?? char?.vrmParams?.vrmUrl ?? vrmRef ?? "",
+        vrmUrl: sb.vrmUrl ?? sourceBody?.vrmUrl ?? vrmRef ?? "",
         bodyParams: clampVrmBodyParams(rawParams),
         position: [sb.position[0], sb.position[1], sb.position[2]],
         rotationYDeg: sb.rotationYDeg,
@@ -595,19 +655,28 @@ function deriveStageActorsForShot(
     });
   }
 
+  const assetById = new Map<string, SharedCanvasAsset>();
+  for (const asset of sharedAssets) {
+    assetById.set(asset.id, asset);
+  }
   const edgeSubjectIds = shot
     ? canvasEdges
         .filter((e) => e.target === shot.id && e.portType === "subject")
-        .map((e) => e.source)
+        .map((e) => {
+          const asset =
+            assetById.get(e.source) ??
+            project.canvasBindings?.assets.find((a) => a.id === e.source);
+          return asset?.characterPackId ?? e.source;
+        })
     : [];
   const combinedIds = Array.from(new Set([...(shot?.characterPackIds ?? []), ...edgeSubjectIds]));
-  const matchedChars =
-    combinedIds.length > 0
-      ? combinedIds
-          .map((id) => project.characters.find((c) => c.id === id))
-          .filter((c): c is NonNullable<typeof c> => c !== undefined)
-      : project.characters;
-  const sourceChars = matchedChars.length > 0 ? matchedChars : project.characters;
+  const hasExplicitBinding = combinedIds.length > 0;
+  const matchedChars = hasExplicitBinding
+    ? combinedIds
+        .map((id) => project.characters.find((c) => c.id === id))
+        .filter((c): c is NonNullable<typeof c> => c !== undefined)
+    : [];
+  const sourceChars = hasExplicitBinding ? matchedChars : project.characters;
 
   if (sourceChars.length === 0) {
     return [
@@ -683,6 +752,7 @@ export function StudioView({
   locale = "zh-CN",
   registry: providedRegistry,
   project: controlledProject,
+  hydrationRevision = 0,
   onProjectChange,
   selectedShotId: controlledSelectedShotId,
   onSelectShot,
@@ -713,16 +783,21 @@ export function StudioView({
   );
   const project = controlledProject ?? internalProject;
 
+  const lastEmittedBindingsRef = useRef<CanvasBindings | undefined>(project.canvasBindings);
+
   const updateProject = useCallback(
     (updater: Project | ((prev: Project) => Project)) => {
       if (controlledProject !== undefined) {
         const next =
           typeof updater === "function" ? updater(controlledProject) : updater;
-        onProjectChange?.(alignProjectTimeline(next));
+        const aligned = alignProjectTimeline(next);
+        lastEmittedBindingsRef.current = aligned.canvasBindings;
+        onProjectChange?.(aligned);
       } else {
         setInternalProject((prev) => {
           const next = typeof updater === "function" ? updater(prev) : updater;
           const aligned = alignProjectTimeline(next);
+          lastEmittedBindingsRef.current = aligned.canvasBindings;
           onProjectChange?.(aligned);
           return aligned;
         });
@@ -796,6 +871,8 @@ export function StudioView({
     [controlledSelectedShotId, onSelectShot],
   );
 
+  const [hydratedSyncId, setHydratedSyncId] = useState<number>(0);
+  const pendingSyncIdRef = useRef<number>(0);
   const [sharedAssets, setSharedAssets] = useState<SharedCanvasAsset[]>(() =>
     hydrateSharedAssets(project, locale),
   );
@@ -826,12 +903,27 @@ export function StudioView({
   );
 
   const prevProjectIdRef = useRef(project.id);
+  const prevHydrationRevisionRef = useRef(hydrationRevision);
+  const prevBindingsRef = useRef<CanvasBindings | undefined>(project.canvasBindings);
 
-  // Sync derived asset labels when locale or project metadata changes while keeping custom canvas assets
+  // Sync derived asset labels when locale or project metadata changes while keeping custom canvas assets.
+  // Re-hydrate from persisted snapshot on project switch, explicit hydrationRevision bump (same-ID restore),
+  // or external canvasBindings replacement (never overwriting local Studio edits).
   useEffect(() => {
     const projectChanged = prevProjectIdRef.current !== project.id;
+    const revisionChanged = prevHydrationRevisionRef.current !== hydrationRevision;
+    const externalBindingsChanged =
+      project.canvasBindings !== prevBindingsRef.current &&
+      project.canvasBindings !== lastEmittedBindingsRef.current;
+
     prevProjectIdRef.current = project.id;
-    if (projectChanged) {
+    prevHydrationRevisionRef.current = hydrationRevision;
+    prevBindingsRef.current = project.canvasBindings;
+
+    if (projectChanged || revisionChanged || externalBindingsChanged) {
+      const nextSyncId = pendingSyncIdRef.current + 1;
+      pendingSyncIdRef.current = nextSyncId;
+      setHydratedSyncId(nextSyncId);
       setShotPositions(readShotPositionsFromStorage(project.id));
       setSharedAssets(hydrateSharedAssets(project, locale));
       setCanvasEdges(hydrateCanvasEdges(project));
@@ -840,18 +932,49 @@ export function StudioView({
     setSharedAssets((prev) => {
       const nextDerived = deriveSharedAssets(project, locale);
       const derivedIds = new Set(nextDerived.map((a) => a.id));
+      const existingCharRefs = new Set(
+        prev.map((a) => a.characterPackId).filter((id): id is string => Boolean(id)),
+      );
+      const existingSceneRefs = new Set(
+        prev.map((a) => a.sceneSpecId).filter((id): id is string => Boolean(id)),
+      );
       const prevPosMap = new Map(prev.map((a) => [a.id, a.position]));
-      const syncedDerived = nextDerived.map((asset) => ({
-        ...asset,
-        position: prevPosMap.get(asset.id) ?? asset.position,
-      }));
+      const syncedDerived = nextDerived
+        .filter((asset) => {
+          if (prevPosMap.has(asset.id)) {
+            return true;
+          }
+          if (asset.characterPackId && existingCharRefs.has(asset.characterPackId)) {
+            return false;
+          }
+          if (asset.sceneSpecId && existingSceneRefs.has(asset.sceneSpecId)) {
+            return false;
+          }
+          return true;
+        })
+        .map((asset) => ({
+          ...asset,
+          position: prevPosMap.get(asset.id) ?? asset.position,
+        }));
       const customAssets = prev.filter((asset) => !derivedIds.has(asset.id));
       return [...syncedDerived, ...customAssets];
     });
-  }, [locale, project, project.id, project.characters, project.scenes]);
+  }, [
+    hydrationRevision,
+    locale,
+    project,
+    project.id,
+    project.canvasBindings,
+    project.characters,
+    project.scenes,
+  ]);
 
-  // Keep edges clean when shots are added/removed externally (while preserving shot -> shot continuity edges)
+  // Keep edges clean when shots are added/removed externally (while preserving shot -> shot continuity edges).
+  // Guard on hydratedSyncId === pendingSyncIdRef.current so async hydration never prunes new edges with stale assets.
   useEffect(() => {
+    if (hydratedSyncId !== pendingSyncIdRef.current) {
+      return;
+    }
     setCanvasEdges((prev) => {
       const shotIds = new Set(project.shots.map((s) => s.id));
       const assetIds = new Set(sharedAssets.map((a) => a.id));
@@ -863,12 +986,26 @@ export function StudioView({
       }
       return validPrev;
     });
-  }, [project.shots, sharedAssets]);
+  }, [hydratedSyncId, project.id, project.shots, sharedAssets]);
 
   const [internalStageMode, setInternalStageMode] = useState<StudioStageMode>(
     controlledStageMode ?? initialStageMode,
   );
   const stageMode = controlledStageMode ?? internalStageMode;
+  const [hasMountedCanvas2D, setHasMountedCanvas2D] = useState(
+    () => (controlledStageMode ?? initialStageMode) !== "stage3d",
+  );
+  const [hasMountedStage3D, setHasMountedStage3D] = useState(
+    () => (controlledStageMode ?? initialStageMode) !== "canvas2d",
+  );
+  useEffect(() => {
+    if (stageMode !== "stage3d" && !hasMountedCanvas2D) {
+      setHasMountedCanvas2D(true);
+    }
+    if (stageMode !== "canvas2d" && !hasMountedStage3D) {
+      setHasMountedStage3D(true);
+    }
+  }, [hasMountedCanvas2D, hasMountedStage3D, stageMode]);
   const setStageMode = useCallback(
     (next: StudioStageMode) => {
       if (controlledStageMode === undefined) {
@@ -888,7 +1025,19 @@ export function StudioView({
   const [cameraSyncToast, setCameraSyncToast] = useState<string | null>(null);
   const [focusedShotId, setFocusedShotId] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [pendingReorderIds, setPendingReorderIds] = useState<string[] | null>(null);
+  const [previousShotOrder, setPreviousShotOrder] = useState<Shot[] | null>(null);
   const imageUploadInputRef = useRef<HTMLInputElement | null>(null);
+  const frameUploadInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingUploadTargetRef = useRef<
+    | {
+        readonly mode: "bind_slot";
+        readonly shotId: string;
+        readonly portType: "first_frame" | "last_frame" | "ref_image";
+      }
+    | { readonly mode: "add_canvas_image" }
+    | null
+  >(null);
 
   useEffect(() => {
     if (!saveToast) {
@@ -915,7 +1064,15 @@ export function StudioView({
     () =>
       project.shots.map((shot) => {
         const model = resolveTargetModel(shot);
-        const hasRef = resolveShotCompileBindings(shot, sharedAssets, canvasEdges).hasReferenceAssets;
+        const hasRef = resolveShotCompileBindings(shot, sharedAssets, canvasEdges, {
+          shots: project.shots,
+          characters: project.characters,
+          scenes: project.scenes,
+          styleBibleIds: project.styleBibleIds,
+          defaultSpecs: project.defaultSpecs,
+          registry,
+          locale,
+        }).hasReferenceAssets;
         const rule = getDurationRuleForModel(model, { hasReferenceAssets: hasRef });
         return {
           shotId: shot.id,
@@ -932,7 +1089,17 @@ export function StudioView({
           keyframes: shot.keyframes.map((kf, idx) => toTimelineKeyframe(kf, idx)),
         };
       }),
-    [canvasEdges, locale, project.shots, sharedAssets],
+    [
+      canvasEdges,
+      locale,
+      project.characters,
+      project.defaultSpecs,
+      project.scenes,
+      project.shots,
+      project.styleBibleIds,
+      registry,
+      sharedAssets,
+    ],
   );
 
   const totalDurationSec = useMemo(
@@ -1036,13 +1203,16 @@ export function StudioView({
             characters: project.characters,
             scenes: project.scenes,
             styleBibleIds: project.styleBibleIds,
+            defaultSpecs: project.defaultSpecs,
             registry,
-            canvasAuthoritative: true,
+            locale,
           })
         : null,
     [
       canvasEdges,
+      locale,
       project.characters,
+      project.defaultSpecs,
       project.scenes,
       project.shots,
       project.styleBibleIds,
@@ -1052,8 +1222,13 @@ export function StudioView({
     ],
   );
 
+  const selectedShotEffectiveSpecs = useMemo(
+    () => (selectedShot ? resolveEffectiveShotSpecs(project, selectedShot) : null),
+    [project, selectedShot],
+  );
+
   const rawCompileResult = useMemo<CompileResult | null>(() => {
-    if (!selectedShot || !resolvedBindings) {
+    if (!selectedShot || !resolvedBindings || !selectedShotEffectiveSpecs) {
       return null;
     }
     const sanitizedShotId = selectedShot.id.replace(/[^A-Za-z0-9_]/g, "_") || "ACTIVE";
@@ -1074,21 +1249,23 @@ export function StudioView({
       ...(dialogue.length > 0 ? { dialogue } : {}),
       ...(shotFreeText ? { freeText: shotFreeText } : {}),
     };
+    const effectiveSubjectGroups =
+      selectedShot.subjectGroups && selectedShot.subjectGroups.length > 0
+        ? selectedShot.subjectGroups
+        : resolvedBindings.subjectGroups;
     return compiler.compile({
       elementIds: resolvedBindings.mergedElementIds,
-      ...(selectedShot.subjectGroups && selectedShot.subjectGroups.length > 0
-        ? { subjectGroups: selectedShot.subjectGroups }
-        : {}),
+      ...(effectiveSubjectGroups.length > 0 ? { subjectGroups: effectiveSubjectGroups } : {}),
       ...(resolvedBindings.mergedRecipeIds.length > 0
         ? { recipeIds: resolvedBindings.mergedRecipeIds }
         : {}),
       specs: {
-        ...selectedShot.specs,
-        id: selectedShot.specs.id ?? `SPC.SHOT.${sanitizedShotId}`,
+        ...selectedShotEffectiveSpecs.specs,
+        id: selectedShotEffectiveSpecs.specs.id ?? `SPC.SHOT.${sanitizedShotId}`,
         layer: "spec",
         prompt_injection_allowed: false,
         duration_and_fps: {
-          ...selectedShot.specs.duration_and_fps,
+          ...selectedShotEffectiveSpecs.specs.duration_and_fps,
           duration_sec: selectedShot.durationSec,
         },
       },
@@ -1101,20 +1278,41 @@ export function StudioView({
       hasReferenceAssets: resolvedBindings.hasReferenceAssets,
       language: locale === "zh-CN" ? "zh" : "en",
     });
-  }, [compiler, locale, resolvedBindings, selectedShot, selectedShotModel, selectedShotVersion]);
+  }, [
+    compiler,
+    locale,
+    resolvedBindings,
+    selectedShot,
+    selectedShotEffectiveSpecs,
+    selectedShotModel,
+    selectedShotVersion,
+  ]);
 
-  const shotReadinessById = useMemo<Record<string, ShotReadinessStatus>>(() => {
-    const map: Record<string, ShotReadinessStatus> = {};
+  const { shotReadinessById, shotThumbnailsById } = useMemo(() => {
+    const readinessMap: Record<string, ShotReadinessStatus> = {};
+    const thumbMap: Record<string, ShotThumbnailInfo> = {};
     for (const shot of project.shots) {
       const bindings = resolveShotCompileBindings(shot, sharedAssets, canvasEdges, {
         shots: project.shots,
         characters: project.characters,
         scenes: project.scenes,
         styleBibleIds: project.styleBibleIds,
+        defaultSpecs: project.defaultSpecs,
         registry,
-        canvasAuthoritative: true,
+        locale,
       });
-      const mode = shot.specs.input_mode ?? "t2v";
+      if (bindings.firstFrameThumbnailUri || bindings.lastFrameThumbnailUri) {
+        thumbMap[shot.id] = {
+          ...(bindings.firstFrameThumbnailUri !== undefined
+            ? { firstFrameUri: bindings.firstFrameThumbnailUri }
+            : {}),
+          ...(bindings.lastFrameThumbnailUri !== undefined
+            ? { lastFrameUri: bindings.lastFrameThumbnailUri }
+            : {}),
+          ...(bindings.firstFrameIsSchematic ? { isSchematic: true } : {}),
+        };
+      }
+      const { specs: effectiveSpecs, inputMode: mode } = resolveEffectiveShotSpecs(project, shot);
       const missingFirstFrame =
         (mode === "i2v" || mode === "flf2v" || mode === "i2i") &&
         !bindings.references.some((r) => r.role === "first_frame") &&
@@ -1143,19 +1341,23 @@ export function StudioView({
         ...(dialogue.length > 0 ? { dialogue } : {}),
         ...(shotFreeText ? { freeText: shotFreeText } : {}),
       };
+      const shotEffectiveSubjectGroups =
+        shot.subjectGroups && shot.subjectGroups.length > 0
+          ? shot.subjectGroups
+          : bindings.subjectGroups;
       const compiled = compiler.compile({
         elementIds: bindings.mergedElementIds,
-        ...(shot.subjectGroups && shot.subjectGroups.length > 0
-          ? { subjectGroups: shot.subjectGroups }
+        ...(shotEffectiveSubjectGroups.length > 0
+          ? { subjectGroups: shotEffectiveSubjectGroups }
           : {}),
         ...(bindings.mergedRecipeIds.length > 0 ? { recipeIds: bindings.mergedRecipeIds } : {}),
         specs: {
-          ...shot.specs,
-          id: shot.specs.id ?? `SPC.SHOT.${sanitizedShotId}`,
+          ...effectiveSpecs,
+          id: effectiveSpecs.id ?? `SPC.SHOT.${sanitizedShotId}`,
           layer: "spec",
           prompt_injection_allowed: false,
           duration_and_fps: {
-            ...shot.specs.duration_and_fps,
+            ...effectiveSpecs.duration_and_fps,
             duration_sec: shot.durationSec,
           },
         },
@@ -1170,25 +1372,22 @@ export function StudioView({
       });
 
       if (compiled.blocked.length > 0) {
-        map[shot.id] = "blocked";
+        readinessMap[shot.id] = "blocked";
       } else if (missingFrame) {
-        map[shot.id] = "missing_frame";
+        readinessMap[shot.id] = "missing_frame";
       } else if (compiled.warnings.length > 0) {
-        map[shot.id] = "warnings";
+        readinessMap[shot.id] = "warnings";
       } else {
-        map[shot.id] = "ready";
+        readinessMap[shot.id] = "ready";
       }
     }
-    return map;
+    return { shotReadinessById: readinessMap, shotThumbnailsById: thumbMap };
   }, [
     activeModelVersions,
     canvasEdges,
     compiler,
     locale,
-    project.characters,
-    project.scenes,
-    project.shots,
-    project.styleBibleIds,
+    project,
     registry,
     sharedAssets,
   ]);
@@ -1289,8 +1488,9 @@ export function StudioView({
             characters: prev.characters,
             scenes: prev.scenes,
             styleBibleIds: prev.styleBibleIds,
+            defaultSpecs: prev.defaultSpecs,
             registry,
-            canvasAuthoritative: true,
+            locale,
           }).hasReferenceAssets;
           const clamped = clampClipDuration(shot.durationSec, model, {
             hasReferenceAssets: hasRef,
@@ -1356,47 +1556,21 @@ export function StudioView({
     [sharedAssets, syncShotDurationsForBindings],
   );
 
-  const handleQuickLinkReferenceImage = useCallback(() => {
-    if (!selectedShot) {
-      return;
-    }
-    const nextIndex = sharedAssets.filter((asset) => asset.kind === "image").length + 1;
-    const assetId = `ref-img-${nextIndex}-${Date.now().toString(36)}`;
-    const newAsset: SharedCanvasAsset = {
-      id: assetId,
-      kind: "image",
-      label: t("studioRefImageLabel", { index: nextIndex }),
-      imageUri: `zsx://studio/ref-${nextIndex}.png`,
-      position: computeSwimlaneAssetPosition(sharedAssets.length),
-    };
-    const newEdge: CanvasEdgeRecord = {
-      id: `edge:${assetId}->${selectedShot.id}:ref_image`,
-      source: assetId,
-      target: selectedShot.id,
-      portType: "ref_image",
-      sourceHandle: "source",
-      targetHandle: "ref_image",
-    };
-    const nextAssets = [...sharedAssets, newAsset];
-    const nextEdges = [...canvasEdges, newEdge];
-    setSharedAssets(nextAssets);
-    setCanvasEdges(nextEdges);
-    syncShotDurationsForBindings(nextAssets, nextEdges);
-  }, [canvasEdges, selectedShot, sharedAssets, syncShotDurationsForBindings, t]);
-
-  const handleBindFrameSlot = useCallback(
+  const commitBoundImageToShot = useCallback(
     (
+      shotId: string,
       portType: "first_frame" | "last_frame" | "ref_image",
+      imageUri: string,
       label?: string,
-      imageUri?: string,
     ) => {
-      if (!selectedShot) {
+      if (!isUsableImageUri(imageUri)) {
         return;
       }
       const nextIndex = sharedAssets.filter((asset) => asset.kind === "image").length + 1;
-      const assetId = `${portType}-${nextIndex}-${Date.now().toString(36)}`;
+      const prefix = portType === "ref_image" ? "ref-img" : portType;
+      const assetId = `${prefix}-${nextIndex}-${Date.now().toString(36)}`;
       const resolvedLabel =
-        label ??
+        label?.trim() ||
         (portType === "first_frame"
           ? `${t("studioFirstFrameLabel")} #${nextIndex}`
           : portType === "last_frame"
@@ -1406,13 +1580,13 @@ export function StudioView({
         id: assetId,
         kind: "image",
         label: resolvedLabel,
-        imageUri: imageUri ?? `zsx://studio/${portType}-${nextIndex}.png`,
+        imageUri,
         position: computeSwimlaneAssetPosition(sharedAssets.length),
       };
       const newEdge: CanvasEdgeRecord = {
-        id: `edge:${assetId}->${selectedShot.id}:${portType}`,
+        id: `edge:${assetId}->${shotId}:${portType}`,
         source: assetId,
-        target: selectedShot.id,
+        target: shotId,
         portType,
         sourceHandle: "source",
         targetHandle: portType,
@@ -1423,8 +1597,293 @@ export function StudioView({
       setCanvasEdges(nextEdges);
       syncShotDurationsForBindings(nextAssets, nextEdges);
     },
-    [canvasEdges, selectedShot, sharedAssets, syncShotDurationsForBindings, t],
+    [canvasEdges, sharedAssets, syncShotDurationsForBindings, t],
   );
+
+  const handleQuickLinkReferenceImage = useCallback(() => {
+    if (!selectedShot) {
+      return;
+    }
+    pendingUploadTargetRef.current = {
+      mode: "bind_slot",
+      shotId: selectedShot.id,
+      portType: "ref_image",
+    };
+    frameUploadInputRef.current?.click();
+  }, [selectedShot]);
+
+  const handleBindFrameSlot = useCallback(
+    (
+      portType: "first_frame" | "last_frame" | "ref_image",
+      label?: string,
+      imageUri?: string,
+    ) => {
+      if (!selectedShot) {
+        return;
+      }
+      if (imageUri && isUsableImageUri(imageUri)) {
+        commitBoundImageToShot(selectedShot.id, portType, imageUri, label);
+        return;
+      }
+      pendingUploadTargetRef.current = {
+        mode: "bind_slot",
+        shotId: selectedShot.id,
+        portType,
+      };
+      frameUploadInputRef.current?.click();
+    },
+    [commitBoundImageToShot, selectedShot],
+  );
+
+  const handleFrameFileSelected = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      const file = event.target.files?.[0];
+      event.target.value = "";
+      const target = pendingUploadTargetRef.current;
+      pendingUploadTargetRef.current = null;
+      if (!file || !target) {
+        return;
+      }
+      if (!validateRefImageFile(file).ok) {
+        setDropAlert({
+          ruleId: "INVALID_IMAGE_FILE",
+          message: t("studioFrameUploadInvalidError"),
+        });
+        return;
+      }
+      if (typeof FileReader === "undefined") {
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result !== "string" || !isUsableImageUri(reader.result)) {
+          setDropAlert({
+            ruleId: "INVALID_IMAGE_FILE",
+            message: t("studioFrameUploadInvalidError"),
+          });
+          return;
+        }
+        const dataUrl = reader.result;
+        void verifyDecodableImageFile(file, dataUrl).then((decodable) => {
+          if (!decodable) {
+            setDropAlert({
+              ruleId: "INVALID_IMAGE_FILE",
+              message: t("studioFrameUploadInvalidError"),
+            });
+            return;
+          }
+          setDropAlert(null);
+          const cleanFileName = file.name.replace(/\.[^.]+$/, "").trim();
+          if (target.mode === "bind_slot") {
+            commitBoundImageToShot(
+              target.shotId,
+              target.portType,
+              dataUrl,
+              cleanFileName || undefined,
+            );
+            return;
+          }
+          const nextIndex = sharedAssets.filter((asset) => asset.kind === "image").length + 1;
+          const assetId = `img-${nextIndex}-${Date.now().toString(36)}`;
+          const newAsset: SharedCanvasAsset = {
+            id: assetId,
+            kind: "image",
+            label: cleanFileName || t("studioRefImageLabel", { index: nextIndex }),
+            imageUri: dataUrl,
+            position: computeSwimlaneAssetPosition(sharedAssets.length),
+          };
+          const nextAssets = [...sharedAssets, newAsset];
+          setSharedAssets(nextAssets);
+          syncCanvasBindingsToProject(nextAssets, canvasEdges);
+          handleSelectAsset(assetId);
+        });
+      };
+      reader.readAsDataURL(file);
+    },
+    [
+      canvasEdges,
+      commitBoundImageToShot,
+      handleSelectAsset,
+      sharedAssets,
+      syncCanvasBindingsToProject,
+      t,
+    ],
+  );
+
+  const handleCanvasAddSharedAsset = useCallback(
+    (kind: "asset" | "image") => {
+      if (kind === "image") {
+        pendingUploadTargetRef.current = { mode: "add_canvas_image" };
+        frameUploadInputRef.current?.click();
+        return;
+      }
+      const existingCharIds = new Set(project.characters.map((c) => c.id));
+      let idx = project.characters.length + 1;
+      while (existingCharIds.has(`char-pack-${idx}`)) {
+        idx += 1;
+      }
+      const newCharId = `char-pack-${idx}`;
+      const newChar: CharacterPack = {
+        id: newCharId,
+        name: {
+          zh: `角色资产包 ${idx}`,
+          en: `Character Pack ${idx}`,
+        },
+        elements: [],
+        refs: [],
+        vrmParams: {
+          ageStage: AGE_STAGE_PRESETS.adult.ageStage,
+          heightMeters: AGE_STAGE_PRESETS.adult.heightMeters,
+          shoulderRatio: AGE_STAGE_PRESETS.adult.shoulderRatio,
+          bodyMassRatio: AGE_STAGE_PRESETS.adult.bodyMassRatio,
+        },
+      };
+      const newCanvasAsset: SharedCanvasAsset = {
+        id: newCharId,
+        kind: "asset",
+        label: locale === "en-US" ? newChar.name.en : newChar.name.zh,
+        elementIds: [],
+        characterPackId: newCharId,
+        position: computeSwimlaneAssetPosition(sharedAssets.length),
+      };
+      const nextAssets = [...sharedAssets, newCanvasAsset];
+      const nextBindings = toCanvasBindings(nextAssets, canvasEdges);
+      setSharedAssets(nextAssets);
+      updateProject((prev) => ({
+        ...prev,
+        characters: [...prev.characters, newChar],
+        canvasBindings: nextBindings,
+      }));
+      handleSelectAsset(newCharId);
+    },
+    [
+      canvasEdges,
+      handleSelectAsset,
+      locale,
+      project.characters,
+      sharedAssets,
+      updateProject,
+    ],
+  );
+
+  const handleAddNarrativeScene = useCallback(() => {
+    const existing = project.narrativeScenes ?? [];
+    const existingIds = new Set(existing.map((s) => s.id));
+    let idx = existing.length + 1;
+    while (existingIds.has(`narrative-scene-${idx}`)) {
+      idx += 1;
+    }
+    const newGroup: NarrativeSceneGroup = {
+      id: `narrative-scene-${idx}`,
+      name: {
+        zh: `第 ${idx} 场`,
+        en: `Scene ${idx}`,
+      },
+      order: existing.length,
+    };
+    updateProject((prev) => ({
+      ...prev,
+      narrativeScenes: [...(prev.narrativeScenes ?? []), newGroup],
+    }));
+  }, [project.narrativeScenes, updateProject]);
+
+  const handleChangeShotNarrativeScene = useCallback(
+    (shotId: string, nextSceneId: string | undefined) => {
+      updateProject((prev) => {
+        const nextShots = prev.shots.map((shot) => {
+          if (shot.id !== shotId) {
+            return shot;
+          }
+          if (!nextSceneId) {
+            const { narrativeSceneId: _omitted, ...rest } = shot;
+            return rest;
+          }
+          return { ...shot, narrativeSceneId: nextSceneId };
+        });
+        const grouped = computeGroupedShotLayout(nextShots, prev.narrativeScenes, { locale });
+        handleShotPositionsChange(grouped.shotPositions);
+        return {
+          ...prev,
+          shots: nextShots,
+        };
+      });
+    },
+    [handleShotPositionsChange, locale, updateProject],
+  );
+
+  const pendingReorderDiff = useMemo(() => {
+    if (!pendingReorderIds) {
+      return null;
+    }
+    return computeShotOrderDiff(project.shots, pendingReorderIds);
+  }, [pendingReorderIds, project.shots]);
+
+  const handleRequestApplyCanvasOrder = useCallback((orderedShotIds: string[]) => {
+    setPendingReorderIds(orderedShotIds);
+  }, []);
+
+  const handleConfirmApplyCanvasOrder = useCallback(() => {
+    if (!pendingReorderIds) {
+      return;
+    }
+    const shotMap = new Map(project.shots.map((s) => [s.id, s]));
+    const reorderedShots = pendingReorderIds
+      .map((id) => shotMap.get(id))
+      .filter((s): s is Shot => s !== undefined);
+    for (const s of project.shots) {
+      if (!reorderedShots.some((existing) => existing.id === s.id)) {
+        reorderedShots.push(s);
+      }
+    }
+    setPreviousShotOrder([...project.shots]);
+    updateProject((prev) => ({
+      ...prev,
+      shots: reorderedShots,
+    }));
+    const layout = computeGroupedShotLayout(reorderedShots, project.narrativeScenes, { locale });
+    handleShotPositionsChange(layout.shotPositions);
+    setPendingReorderIds(null);
+    setCameraSyncToast(t("studioReorderAppliedToast"));
+  }, [
+    handleShotPositionsChange,
+    locale,
+    pendingReorderIds,
+    project.narrativeScenes,
+    project.shots,
+    t,
+    updateProject,
+  ]);
+
+  const handleUndoReorder = useCallback(() => {
+    if (!previousShotOrder || previousShotOrder.length === 0) {
+      return;
+    }
+    const currentById = new Map(project.shots.map((s) => [s.id, s]));
+    const restoredOrder = previousShotOrder
+      .map((prevShot) => currentById.get(prevShot.id))
+      .filter((s): s is Shot => s !== undefined);
+    for (const s of project.shots) {
+      if (!restoredOrder.some((existing) => existing.id === s.id)) {
+        restoredOrder.push(s);
+      }
+    }
+    updateProject((prev) => ({
+      ...prev,
+      shots: restoredOrder,
+    }));
+    const layout = computeGroupedShotLayout(restoredOrder, project.narrativeScenes, { locale });
+    handleShotPositionsChange(layout.shotPositions);
+    setPreviousShotOrder(null);
+    setCameraSyncToast(t("studioReorderUndoneToast"));
+  }, [
+    handleShotPositionsChange,
+    locale,
+    previousShotOrder,
+    project.narrativeScenes,
+    project.shots,
+    t,
+    updateProject,
+  ]);
 
   const selectedShotIndex = useMemo(
     () => (selectedShotId ? project.shots.findIndex((s) => s.id === selectedShotId) : -1),
@@ -1472,11 +1931,15 @@ export function StudioView({
       if (!selectedShot) {
         return;
       }
-      const hasRef = resolveShotCompileBindings(
-        selectedShot,
-        sharedAssets,
-        canvasEdges,
-      ).hasReferenceAssets;
+      const hasRef = resolveShotCompileBindings(selectedShot, sharedAssets, canvasEdges, {
+        shots: project.shots,
+        characters: project.characters,
+        scenes: project.scenes,
+        styleBibleIds: project.styleBibleIds,
+        defaultSpecs: project.defaultSpecs,
+        registry,
+        locale,
+      }).hasReferenceAssets;
       const clamped = clampClipDuration(selectedShot.durationSec, nextModel, {
         hasReferenceAssets: hasRef,
       });
@@ -1556,8 +2019,12 @@ export function StudioView({
           const model = resolveTargetModel(candidateShot);
           const hasRef = resolveShotCompileBindings(candidateShot, sharedAssets, canvasEdges, {
             shots: project.shots,
+            characters: project.characters,
+            scenes: project.scenes,
             styleBibleIds: project.styleBibleIds,
+            defaultSpecs: project.defaultSpecs,
             registry,
+            locale,
           }).hasReferenceAssets;
           const clamped = clampClipDuration(candidateShot.durationSec, model, {
             hasReferenceAssets: hasRef,
@@ -1687,7 +2154,16 @@ export function StudioView({
       }
       const existingAsset = sharedAssets.find((a) => a.id === packId);
       const nextAssets = existingAsset
-        ? sharedAssets
+        ? sharedAssets.map((a) =>
+            a.id === packId
+              ? {
+                  ...a,
+                  label,
+                  elementIds: [...elementIds],
+                  ...(portType === "subject" ? { characterPackId: packId } : { sceneSpecId: packId }),
+                }
+              : a,
+          )
         : [
             ...sharedAssets,
             {
@@ -1695,6 +2171,7 @@ export function StudioView({
               kind: "asset" as const,
               label,
               elementIds: [...elementIds],
+              ...(portType === "subject" ? { characterPackId: packId } : { sceneSpecId: packId }),
               position: computeSwimlaneAssetPosition(sharedAssets.length),
             },
           ];
@@ -1799,7 +2276,15 @@ export function StudioView({
         return;
       }
       const model = resolveTargetModel(target);
-      const hasRef = resolveShotCompileBindings(target, sharedAssets, canvasEdges).hasReferenceAssets;
+      const hasRef = resolveShotCompileBindings(target, sharedAssets, canvasEdges, {
+        shots: project.shots,
+        characters: project.characters,
+        scenes: project.scenes,
+        styleBibleIds: project.styleBibleIds,
+        defaultSpecs: project.defaultSpecs,
+        registry,
+        locale,
+      }).hasReferenceAssets;
       const clamped = clampClipDuration(nextDurationSec, model, {
         hasReferenceAssets: hasRef,
       });
@@ -1845,11 +2330,8 @@ export function StudioView({
       const [movedShot] = reorderedShots.splice(fromIndex, 1);
       if (movedShot) {
         reorderedShots.splice(toIndex, 0, movedShot);
-        const nextPositions: Record<string, CanvasPosition> = {};
-        reorderedShots.forEach((s, idx) => {
-          nextPositions[s.id] = computeSwimlaneShotPosition(idx);
-        });
-        handleShotPositionsChange(nextPositions);
+        const layout = computeGroupedShotLayout(reorderedShots, project.narrativeScenes, { locale });
+        handleShotPositionsChange(layout.shotPositions);
       }
       updateProject((prev) => {
         if (
@@ -1977,8 +2459,8 @@ export function StudioView({
   );
 
   const stageActors = useMemo<StageActor[]>(() => {
-    return deriveStageActorsForShot(project, selectedShot, locale, canvasEdges);
-  }, [canvasEdges, locale, project, selectedShot]);
+    return deriveStageActorsForShot(project, selectedShot, locale, canvasEdges, sharedAssets);
+  }, [canvasEdges, locale, project, selectedShot, sharedAssets]);
 
   const activeCameraPath = useMemo<readonly CameraKeyframe[]>(() => {
     if (selectedShot?.cameraPath?.keyframes && selectedShot.cameraPath.keyframes.length > 0) {
@@ -2028,7 +2510,13 @@ export function StudioView({
     const prevKeyframes = prevShot.cameraPath?.keyframes ?? [];
     const sortedPrev = [...prevKeyframes].sort((a, b) => a.timeSec - b.timeSec);
     const lastKf = sortedPrev[sortedPrev.length - 1];
-    const prevActors = deriveStageActorsForShot(project, prevShot, locale, canvasEdges);
+    const prevActors = deriveStageActorsForShot(
+      project,
+      prevShot,
+      locale,
+      canvasEdges,
+      sharedAssets,
+    );
     return {
       ...(lastKf
         ? {
@@ -2043,7 +2531,7 @@ export function StudioView({
         : {}),
       actors: prevActors,
     };
-  }, [canvasEdges, locale, project, selectedShotIndex]);
+  }, [canvasEdges, locale, project, selectedShotIndex, sharedAssets]);
 
   const handleStagePreviewTimeChange = useCallback(
     (stageTimeSec: number) => {
@@ -2084,6 +2572,13 @@ export function StudioView({
           rotationYDeg: actor.rotationYDeg,
           ...(actor.poseId ? { poseId: actor.poseId } : {}),
           ...(actor.vrmUrl ? { vrmUrl: actor.vrmUrl } : {}),
+          bodyParams: {
+            ageStage: actor.bodyParams.ageStage,
+            heightMeters: actor.bodyParams.heightMeters,
+            shoulderRatio: actor.bodyParams.shoulderRatio,
+            bodyMassRatio: actor.bodyParams.bodyMassRatio,
+            ...(actor.vrmUrl ? { vrmUrl: actor.vrmUrl } : {}),
+          },
         }));
         const actorById = new Map(nextActors.map((a) => [a.id, a]));
         return {
@@ -2408,9 +2903,14 @@ export function StudioView({
       }
       const bindings = resolveShotCompileBindings(shot, sharedAssets, canvasEdges, {
         shots: project.shots,
+        characters: project.characters,
+        scenes: project.scenes,
         styleBibleIds: project.styleBibleIds,
+        defaultSpecs: project.defaultSpecs,
         registry,
+        locale,
       });
+      const { specs: effectiveSpecs } = resolveEffectiveShotSpecs(project, shot);
       const model = resolveTargetModel(shot);
       const version =
         activeModelVersions[model] ?? MODEL_VERSIONS_BY_MODEL[model]?.[0];
@@ -2422,16 +2922,17 @@ export function StudioView({
       };
       const result = compiler.compile({
         elementIds: bindings.mergedElementIds,
+        ...(bindings.subjectGroups.length > 0 ? { subjectGroups: bindings.subjectGroups } : {}),
         ...(bindings.mergedRecipeIds.length > 0
           ? { recipeIds: bindings.mergedRecipeIds }
           : {}),
         specs: {
-          ...shot.specs,
-          id: shot.specs.id ?? `SPC.SHOT.${sanitizedShotId}`,
+          ...effectiveSpecs,
+          id: effectiveSpecs.id ?? `SPC.SHOT.${sanitizedShotId}`,
           layer: "spec",
           prompt_injection_allowed: false,
           duration_and_fps: {
-            ...shot.specs.duration_and_fps,
+            ...effectiveSpecs.duration_and_fps,
             duration_sec: shot.durationSec,
           },
         },
@@ -2650,19 +3151,41 @@ export function StudioView({
         });
         return;
       }
+      if (!validateRefImageFile(file).ok) {
+        setDropAlert({
+          ruleId: "INVALID_IMAGE_FILE",
+          message: t("studioFrameUploadInvalidError"),
+        });
+        return;
+      }
       const reader = new FileReader();
       reader.onload = () => {
-        if (typeof reader.result === "string") {
-          const dataUrl = reader.result;
+        if (typeof reader.result !== "string" || !isUsableImageUri(reader.result)) {
+          setDropAlert({
+            ruleId: "INVALID_IMAGE_FILE",
+            message: t("studioFrameUploadInvalidError"),
+          });
+          return;
+        }
+        const dataUrl = reader.result;
+        void verifyDecodableImageFile(file, dataUrl).then((decodable) => {
+          if (!decodable) {
+            setDropAlert({
+              ruleId: "INVALID_IMAGE_FILE",
+              message: t("studioFrameUploadInvalidError"),
+            });
+            return;
+          }
+          setDropAlert(null);
           updateSelectedAsset(assetId, (asset) => ({
             ...asset,
             imageUri: dataUrl,
           }));
-        }
+        });
       };
       reader.readAsDataURL(file);
     },
-    [updateSelectedAsset],
+    [t, updateSelectedAsset],
   );
 
   const handleImageEdgePortChange = useCallback(
@@ -2707,9 +3230,10 @@ export function StudioView({
     typeof lockedSlots["aspect_ratio"] === "string" ? lockedSlots["aspect_ratio"] : undefined;
   const lockedInputMode =
     typeof lockedSlots["input_mode"] === "string" ? lockedSlots["input_mode"] : undefined;
-  const currentStudioAspect = lockedAspect ?? selectedShot?.specs.aspect_ratio ?? "16:9";
+  const currentStudioAspect =
+    lockedAspect ?? selectedShotEffectiveSpecs?.specs.aspect_ratio ?? "16:9";
   const currentStudioMode =
-    (lockedInputMode as InputMode | undefined) ?? selectedShot?.specs.input_mode ?? "t2v";
+    (lockedInputMode as InputMode | undefined) ?? selectedShotEffectiveSpecs?.inputMode ?? "t2v";
   const studioLockDetails = [
     lockedAspect ? t("lockedSlotAspect", { value: lockedAspect }) : "",
     lockedInputMode ? t("lockedSlotMode", { value: lockedInputMode }) : "",
@@ -2937,6 +3461,7 @@ export function StudioView({
 
               {dropAlert && (
                 <div
+                  role="alert"
                   data-testid="studio-drop-guardrail-alert"
                   className="flex items-start gap-1.5 border-b border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-2"
                 >
@@ -3145,166 +3670,206 @@ export function StudioView({
               <span className="truncate">{cameraSyncToast}</span>
             </div>
           )}
-          {stageMode === "canvas2d" && (
-            <div className="relative min-h-0 flex-1 overflow-hidden">
-              <StoryboardCanvas
-                projectId={project.id}
-                shots={project.shots}
-                sharedAssets={sharedAssets}
-                edges={canvasEdges}
-                shotPositions={shotPositions}
-                shotReadinessById={shotReadinessById}
-                playingShotId={isPlaying ? playingShotId : null}
-                selectedShotId={selectedShotId}
-                selectedAssetId={selectedAssetId}
-                registry={registry}
-                locale={locale}
-                showSemanticIds={showSemanticIds}
-                colorMode={colorMode}
-                onSelectShot={handleSelectShot}
-                onSelectAsset={handleSelectAsset}
-                onShotsChange={(nextShots) => {
-                  updateProject((prev) => ({
-                    ...prev,
-                    shots: nextShots,
-                  }));
-                }}
-                onSharedAssetsChange={handleSharedAssetsChange}
-                onEdgesChange={handleCanvasEdgesChange}
-                onShotPositionsChange={handleShotPositionsChange}
-                onAddElementToShot={() => {
-                  setDropAlert(null);
-                }}
-                onGuardrailBlocked={(issue) => {
-                  setDropAlert(issue);
-                }}
-                onCopyShotPrompt={(shotId) => void handleCopyShotPrompt(shotId)}
-                onDuplicateShot={handleDuplicateShot}
-                onDeleteShot={handleDeleteShot}
-                onOpenShotStage3D={handleOpenShotStage3D}
-                onDoubleClickShot={(shotId) => {
-                  handleSelectShot(shotId);
-                  setFocusedShotId(shotId);
-                }}
-              />
-            </div>
-          )}
-
-          {stageMode === "stage3d" && (
-            <div
-              data-testid="studio-stage3d-pane"
-              className="flex min-h-0 flex-1 flex-col overflow-hidden p-2"
-            >
-              {selectedShot ? (
-                <Suspense fallback={stage3dSuspenseFallback}>
-                  <LazyStage3DViewport
-                    key={selectedShot.id}
-                    actors={stageActors}
-                    cameraPath={activeCameraPath}
-                    previewTimeSec={stagePreviewTimeSec}
-                    aspectRatio={selectedShot.specs.aspect_ratio}
-                    locale={locale === "zh-CN" ? "zh" : "en"}
-                    selectedPresetId={matchedPresetId}
-                    previousShotEndState={previousShotEndState}
-                    onActorsChange={handleStageActorsChange}
-                    onCameraPathChange={handleCameraPathChange}
-                    onPreviewTimeChange={handleStagePreviewTimeChange}
-                    onApplyCameraElements={handleApplyCameraElements}
-                    onExportControlPack={handleExportControlPack}
-                    onBindControlPackToShot={handleBindControlPackToShot}
-                    className="h-full min-h-0 flex-1"
+          <div
+            data-testid={
+              stageMode === "split"
+                ? "studio-split-pane"
+                : stageMode === "stage3d"
+                  ? "studio-stage3d-pane"
+                  : undefined
+            }
+            className={
+              stageMode === "split"
+                ? "grid min-h-0 flex-1 grid-rows-2 gap-2 overflow-hidden p-2"
+                : stageMode === "stage3d"
+                  ? "flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2"
+                  : "flex min-h-0 flex-1 flex-col overflow-hidden"
+            }
+          >
+            {/* Lazy-mounted persistent StoryboardCanvas: mounts only when visible (so fitView measures real dimensions) and stays reused across 2D/3D/Split */}
+            {(hasMountedCanvas2D || stageMode !== "stage3d") && (
+              <div
+                key="shared-canvas2d-host"
+                aria-hidden={stageMode === "stage3d" ? true : undefined}
+                className={
+                  stageMode === "stage3d"
+                    ? "hidden"
+                    : stageMode === "split"
+                      ? "relative min-h-0 overflow-hidden rounded-xl border border-[var(--zsx-border-subtle)]"
+                      : "relative min-h-0 flex-1 overflow-hidden"
+                }
+              >
+                <HiddenAwarePane hidden={stageMode === "stage3d"}>
+                  <StoryboardCanvas
+                    projectId={project.id}
+                    shots={project.shots}
+                    defaultSpecs={project.defaultSpecs}
+                    narrativeScenes={project.narrativeScenes}
+                    sharedAssets={sharedAssets}
+                    edges={canvasEdges}
+                    shotPositions={shotPositions}
+                    shotReadinessById={shotReadinessById}
+                    shotThumbnailsById={shotThumbnailsById}
+                    playingShotId={isPlaying ? playingShotId : null}
+                    selectedShotId={selectedShotId}
+                    selectedAssetId={selectedAssetId}
+                    registry={registry}
+                    locale={locale}
+                    showSemanticIds={showSemanticIds}
+                    colorMode={colorMode}
+                    canUndoReorder={Boolean(previousShotOrder && previousShotOrder.length > 0)}
+                    onSelectShot={handleSelectShot}
+                    onSelectAsset={handleSelectAsset}
+                    onShotsChange={(nextShots) => {
+                      updateProject((prev) => ({
+                        ...prev,
+                        shots: nextShots,
+                      }));
+                    }}
+                    onSharedAssetsChange={handleSharedAssetsChange}
+                    onEdgesChange={handleCanvasEdgesChange}
+                    onShotPositionsChange={handleShotPositionsChange}
+                    onAddSharedAsset={handleCanvasAddSharedAsset}
+                    onAddNarrativeScene={handleAddNarrativeScene}
+                    onRequestApplyCanvasOrder={handleRequestApplyCanvasOrder}
+                    onUndoReorder={handleUndoReorder}
+                    onAddElementToShot={() => {
+                      setDropAlert(null);
+                    }}
+                    onGuardrailBlocked={(issue) => {
+                      setDropAlert(issue);
+                    }}
+                    onCopyShotPrompt={(shotId) => void handleCopyShotPrompt(shotId)}
+                    onDuplicateShot={handleDuplicateShot}
+                    onDeleteShot={handleDeleteShot}
+                    onOpenShotStage3D={handleOpenShotStage3D}
+                    onDoubleClickShot={(shotId) => {
+                      handleSelectShot(shotId);
+                      setFocusedShotId(shotId);
+                    }}
                   />
-                </Suspense>
-              ) : (
-                <div className="flex h-full min-h-[240px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-6 text-center">
-                  <Box className="h-6 w-6 text-[var(--zsx-text-muted)]" aria-hidden="true" />
-                  <p className="text-xs text-[var(--zsx-text-secondary)]">
-                    {t("studioStageSelectShotHint")}
-                  </p>
+                </HiddenAwarePane>
+              </div>
+            )}
+
+            {stageMode === "stage3d" && project.shots.length > 0 && (
+              <div
+                key="stage3d-shot-switcher-bar"
+                data-testid="stage3d-shot-switcher"
+                className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-2.5 py-1.5 text-xs"
+              >
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-medium text-[var(--zsx-text-secondary)]">
+                    {t("studioStage3DShotSwitcherLabel")}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    data-testid="stage3d-prev-shot-btn"
+                    disabled={selectedShotIndex <= 0}
+                    onClick={() => {
+                      const prevShot = project.shots[selectedShotIndex - 1];
+                      if (prevShot) handleSelectShot(prevShot.id);
+                    }}
+                  >
+                    <ChevronLeft className="h-3 w-3" aria-hidden="true" />
+                    <span>{t("studioStage3DPrevShot")}</span>
+                  </Button>
+                  <Select
+                    value={selectedShot?.id ?? ""}
+                    onValueChange={(val) => handleSelectShot(val)}
+                  >
+                    <SelectTrigger
+                      data-testid="stage3d-shot-select"
+                      className="h-7 min-w-[180px] bg-[var(--zsx-bg-elevated)] text-xs"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {project.shots.map((shot, idx) => (
+                        <SelectItem key={shot.id} value={shot.id}>
+                          #{idx + 1} · {getShotTitle(shot, locale)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    data-testid="stage3d-next-shot-btn"
+                    disabled={selectedShotIndex < 0 || selectedShotIndex >= project.shots.length - 1}
+                    onClick={() => {
+                      const nextShot = project.shots[selectedShotIndex + 1];
+                      if (nextShot) handleSelectShot(nextShot.id);
+                    }}
+                  >
+                    <span>{t("studioStage3DNextShot")}</span>
+                    <ChevronRight className="h-3 w-3" aria-hidden="true" />
+                  </Button>
                 </div>
-              )}
-            </div>
-          )}
-
-          {stageMode === "split" && (
-            <div
-              data-testid="studio-split-pane"
-              className="grid min-h-0 flex-1 grid-rows-2 gap-2 overflow-hidden p-2"
-            >
-              <div className="relative min-h-0 overflow-hidden rounded-xl border border-[var(--zsx-border-subtle)]">
-                <StoryboardCanvas
-                  projectId={project.id}
-                  shots={project.shots}
-                  sharedAssets={sharedAssets}
-                  edges={canvasEdges}
-                  shotPositions={shotPositions}
-                  shotReadinessById={shotReadinessById}
-                  playingShotId={isPlaying ? playingShotId : null}
-                  selectedShotId={selectedShotId}
-                  selectedAssetId={selectedAssetId}
-                  registry={registry}
-                  locale={locale}
-                  showSemanticIds={showSemanticIds}
-                  colorMode={colorMode}
-                  onSelectShot={handleSelectShot}
-                  onSelectAsset={handleSelectAsset}
-                  onShotsChange={(nextShots) => {
-                    updateProject((prev) => ({
-                      ...prev,
-                      shots: nextShots,
-                    }));
-                  }}
-                  onSharedAssetsChange={handleSharedAssetsChange}
-                  onEdgesChange={handleCanvasEdgesChange}
-                  onShotPositionsChange={handleShotPositionsChange}
-                  onAddElementToShot={() => {
-                    setDropAlert(null);
-                  }}
-                  onGuardrailBlocked={(issue) => {
-                    setDropAlert(issue);
-                  }}
-                  onCopyShotPrompt={(shotId) => void handleCopyShotPrompt(shotId)}
-                  onDuplicateShot={handleDuplicateShot}
-                  onDeleteShot={handleDeleteShot}
-                  onOpenShotStage3D={handleOpenShotStage3D}
-                  onDoubleClickShot={(shotId) => {
-                    handleSelectShot(shotId);
-                    setFocusedShotId(shotId);
-                  }}
-                />
               </div>
+            )}
 
-              <div className="zsx-scroll min-h-0 overflow-y-auto">
-                {selectedShot ? (
-                  <Suspense fallback={stage3dSuspenseFallback}>
-                    <LazyStage3DViewport
-                      key={selectedShot.id}
-                      actors={stageActors}
-                      cameraPath={activeCameraPath}
-                      previewTimeSec={stagePreviewTimeSec}
-                      aspectRatio={selectedShot.specs.aspect_ratio}
-                      locale={locale === "zh-CN" ? "zh" : "en"}
-                      selectedPresetId={matchedPresetId}
-                      previousShotEndState={previousShotEndState}
-                      onActorsChange={handleStageActorsChange}
-                      onCameraPathChange={handleCameraPathChange}
-                      onPreviewTimeChange={handleStagePreviewTimeChange}
-                      onApplyCameraElements={handleApplyCameraElements}
-                      onExportControlPack={handleExportControlPack}
-                      onBindControlPackToShot={handleBindControlPackToShot}
-                    />
-                  </Suspense>
-                ) : (
-                  <div className="flex h-full min-h-[180px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-4 text-center">
-                    <Box className="h-5 w-5 text-[var(--zsx-text-muted)]" aria-hidden="true" />
-                    <p className="text-xs text-[var(--zsx-text-secondary)]">
-                      {t("studioStageSelectShotHint")}
-                    </p>
-                  </div>
-                )}
+            {/* Lazy-mounted persistent Stage3D host reused across stage3d / split / canvas2d (<= 1 live WebGL context) */}
+            {(hasMountedStage3D || stageMode !== "canvas2d") && (
+              <div
+                key="shared-stage3d-host"
+                aria-hidden={stageMode === "canvas2d" ? true : undefined}
+                className={
+                  stageMode === "canvas2d"
+                    ? "hidden"
+                    : stageMode === "split"
+                      ? "zsx-scroll min-h-0 overflow-y-auto"
+                      : "flex min-h-0 flex-1 flex-col"
+                }
+              >
+                <HiddenAwarePane hidden={stageMode === "canvas2d"}>
+                  {selectedShot ? (
+                    <Suspense fallback={stage3dSuspenseFallback}>
+                      <LazyStage3DViewport
+                        shotId={selectedShot.id}
+                        actors={stageActors}
+                        cameraPath={activeCameraPath}
+                        previewTimeSec={stagePreviewTimeSec}
+                        aspectRatio={currentStudioAspect}
+                        locale={locale === "zh-CN" ? "zh" : "en"}
+                        selectedPresetId={matchedPresetId}
+                        previousShotEndState={previousShotEndState}
+                        isPlaying={stageMode !== "canvas2d" && isPlaying}
+                        onActorsChange={handleStageActorsChange}
+                        onCameraPathChange={handleCameraPathChange}
+                        onPreviewTimeChange={handleStagePreviewTimeChange}
+                        onApplyCameraElements={handleApplyCameraElements}
+                        onExportControlPack={handleExportControlPack}
+                        onBindControlPackToShot={handleBindControlPackToShot}
+                        className={stageMode === "stage3d" ? "h-full min-h-0 flex-1" : undefined}
+                      />
+                    </Suspense>
+                  ) : (
+                    <div
+                      className={
+                        stageMode === "split"
+                          ? "flex h-full min-h-[180px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-4 text-center"
+                          : "flex h-full min-h-[240px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-6 text-center"
+                      }
+                    >
+                      <Box
+                        className={
+                          stageMode === "split"
+                            ? "h-5 w-5 text-[var(--zsx-text-muted)]"
+                            : "h-6 w-6 text-[var(--zsx-text-muted)]"
+                        }
+                        aria-hidden="true"
+                      />
+                      <p className="text-xs text-[var(--zsx-text-secondary)]">
+                        {t("studioStageSelectShotHint")}
+                      </p>
+                    </div>
+                  )}
+                </HiddenAwarePane>
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
 
         {/* Right Differentiated Inspector (360px) */}
@@ -3650,6 +4215,57 @@ export function StudioView({
                   </div>
                 </div>
 
+                {/* Narrative Scene Assignment (Independent from reusable SceneSpec) */}
+                <div className="flex flex-col gap-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="zsx-studio-narrative-scene"
+                      className="text-[11px] font-medium text-[var(--zsx-text-secondary)]"
+                    >
+                      {t("studioNarrativeSceneLabel")}
+                    </label>
+                    <button
+                      type="button"
+                      data-testid="studio-inspector-add-scene-btn"
+                      onClick={handleAddNarrativeScene}
+                      className="text-[10px] font-medium text-[var(--zsx-accent)] hover:underline"
+                    >
+                      {t("studioAddNarrativeSceneBtn")}
+                    </button>
+                  </div>
+                  <Select
+                    value={selectedShot.narrativeSceneId ?? UNASSIGNED_SCENE_VALUE}
+                    onValueChange={(val) =>
+                      handleChangeShotNarrativeScene(
+                        selectedShot.id,
+                        val === UNASSIGNED_SCENE_VALUE ? undefined : val,
+                      )
+                    }
+                  >
+                    <SelectTrigger
+                      id="zsx-studio-narrative-scene"
+                      data-testid="studio-narrative-scene-select"
+                      className="h-8 bg-[var(--zsx-bg-elevated)] text-xs"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={UNASSIGNED_SCENE_VALUE}>
+                        {t("studioNarrativeSceneUnassigned")}
+                      </SelectItem>
+                      {(project.narrativeScenes ?? []).map((group) => (
+                        <SelectItem key={group.id} value={group.id}>
+                          {typeof group.name === "string"
+                            ? group.name
+                            : locale === "en-US"
+                              ? group.name.en
+                              : group.name.zh}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
                 {/* Recipe Switcher */}
                 <div className="flex flex-col gap-1">
                   <label
@@ -3814,6 +4430,15 @@ export function StudioView({
                           <Badge variant="muted" className="zsx-mono shrink-0 text-[10px]">
                             {t(`portType.${item.referenceRole ?? item.portType}`)}
                           </Badge>
+                          {item.needsRebind && (
+                            <Badge
+                              variant="warning"
+                              data-testid={`linked-asset-rebind-${item.assetId}`}
+                              className="shrink-0 text-[10px]"
+                            >
+                              {t("studioNeedsRebindBadge")}
+                            </Badge>
+                          )}
                           {item.addedElementCount > 0 && (
                             <span className="zsx-mono shrink-0 text-[10px] text-[var(--zsx-accent)]">
                               +{item.addedElementCount}
@@ -3964,12 +4589,89 @@ export function StudioView({
         onRemoveKeyframe={handleTimelineRemoveKeyframe}
       />
 
+      {/* Real Local Image File Picker for Frame Slots & Canvas Image Cards */}
+      <input
+        ref={frameUploadInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/gif"
+        data-testid="studio-frame-upload-input"
+        className="hidden"
+        onChange={handleFrameFileSelected}
+      />
+
+      {/* Explicit Reorder Confirmation Dialog (Old vs New Shot Numbers) */}
+      <NativeDialog
+        open={Boolean(pendingReorderDiff)}
+        onClose={() => setPendingReorderIds(null)}
+        title={t("studioReorderDialogTitle")}
+        maxWidthClassName="max-w-lg"
+        closeLabel={t("studioReorderCancelBtn")}
+        footer={
+          <div className="flex w-full items-center justify-end gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              data-testid="reorder-cancel-btn"
+              onClick={() => setPendingReorderIds(null)}
+            >
+              <span>{t("studioReorderCancelBtn")}</span>
+            </Button>
+            <Button
+              variant="default"
+              size="sm"
+              data-testid="reorder-confirm-btn"
+              onClick={handleConfirmApplyCanvasOrder}
+            >
+              <span>{t("studioReorderConfirmBtn")}</span>
+            </Button>
+          </div>
+        }
+      >
+        {pendingReorderDiff && (
+          <div data-testid="reorder-confirm-dialog" className="flex flex-col gap-3">
+            <p className="text-xs leading-relaxed text-[var(--zsx-text-secondary)]">
+              {t("studioReorderDialogDesc")}
+            </p>
+            <div className="zsx-scroll max-h-64 overflow-y-auto rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)]">
+              <ul className="divide-y divide-[var(--zsx-border-subtle)] text-xs">
+                {pendingReorderDiff.entries.map((entry) => {
+                  const shot = project.shots.find((s) => s.id === entry.shotId);
+                  const moved = entry.oldIndex !== entry.newIndex;
+                  return (
+                    <li
+                      key={entry.shotId}
+                      data-testid={`reorder-diff-row-${entry.shotId}`}
+                      className="flex items-center justify-between gap-2 px-3 py-1.5"
+                    >
+                      <span className="truncate font-medium text-[var(--zsx-text-primary)]">
+                        {shot ? getShotTitle(shot, locale) : entry.shotId}
+                      </span>
+                      <span
+                        className={
+                          moved
+                            ? "zsx-mono shrink-0 font-semibold text-[var(--zsx-accent)]"
+                            : "zsx-mono shrink-0 text-[var(--zsx-text-muted)]"
+                        }
+                      >
+                        #{entry.oldIndex} → #{entry.newIndex}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          </div>
+        )}
+      </NativeDialog>
+
       <ShotFocusDialog
         open={Boolean(focusedShotId && selectedShot && focusedShotId === selectedShot.id)}
         shot={selectedShot}
         locale={locale}
         registry={registry}
         targetModel={selectedShotModel}
+        effectiveAspect={currentStudioAspect}
+        effectiveMode={currentStudioMode}
         compileResult={effectiveCompileResult}
         linkedAssetLabels={resolvedBindings?.linkedAssets.map((a) => a.label) ?? []}
         linkedAssets={resolvedBindings?.linkedAssets ?? []}

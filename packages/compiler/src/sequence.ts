@@ -5,6 +5,7 @@ import type {
   CanonicalReference,
   CanvasAssetSpec,
   CanvasEdgeSpec,
+  CharacterPack,
   DialogueLine,
   InputMode,
   Project,
@@ -14,7 +15,51 @@ import type {
   TargetModelId,
 } from "@zsx/spec";
 import { createCompiler } from "./compile.js";
-import type { CompileResult } from "./types.js";
+import {
+  EMPTY_ASSET_SELECTION_STATE,
+  applyAssetAction,
+  getElementAssetRole,
+  type AssetSelectionState,
+} from "./pipeline/cardinality.js";
+import type { CompileResult, SubjectGroupInput } from "./types.js";
+
+/**
+ * Reconstructs a single structured `SubjectGroupInput` from a persisted `CharacterPack`
+ * using the same `applyAssetAction` state machine as S1 workbench, preserving distinct
+ * per-character attribution (anchor, traits, look, actions, defaultVoiceId) even when
+ * multiple characters share common elements (e.g. two men where only one is a barista).
+ */
+export function buildSubjectGroupFromCharacterPack(
+  charPack: Pick<CharacterPack, "id" | "elements" | "defaultVoiceId">,
+): SubjectGroupInput | null {
+  let state: AssetSelectionState = EMPTY_ASSET_SELECTION_STATE;
+  for (const id of charPack.elements) {
+    const desc = getElementAssetRole(id);
+    if (desc.scope !== "subject") {
+      continue;
+    }
+    const action = state.subjects.length === 0 && desc.isSubjectEntity ? "select" : "insert";
+    state = applyAssetAction(state, id, action).nextState;
+  }
+  if (charPack.defaultVoiceId) {
+    const voiceDesc = getElementAssetRole(charPack.defaultVoiceId);
+    if (voiceDesc.scope === "subject") {
+      state = applyAssetAction(state, charPack.defaultVoiceId, "insert").nextState;
+    }
+  }
+  const group = state.subjects[0];
+  if (!group) {
+    return null;
+  }
+  return {
+    id: charPack.id,
+    anchorId: group.anchorId,
+    traitIds: group.traitIds,
+    lookIds: group.lookIds,
+    actionIds: group.actionIds,
+    voiceIds: group.voiceIds,
+  };
+}
 
 export interface CompileProjectSequenceOptions {
   readonly defaultTargetModel?: TargetModelId;
@@ -189,10 +234,10 @@ function alignTimelineShots(project: Project): AlignedShotClip[] {
   });
 }
 
-function mergeShotSpecs(
-  project: Project,
+export function resolveEffectiveShotSpecs(
+  project: Pick<Project, "defaultSpecs" | "timeline">,
   shot: Shot,
-  alignedDurationSec: number,
+  alignedDurationSec?: number,
 ): { specs: Spec; inputMode: InputMode } {
   const def = project.defaultSpecs ?? {};
   const cur = shot.specs ?? {};
@@ -200,7 +245,10 @@ function mergeShotSpecs(
   const aspectRatio = cur.aspect_ratio ?? def.aspect_ratio ?? project.timeline.aspectRatio;
   const fps = cur.duration_and_fps?.fps ?? def.duration_and_fps?.fps ?? project.timeline.fps;
   const durationSec =
-    cur.duration_and_fps?.duration_sec ?? def.duration_and_fps?.duration_sec ?? alignedDurationSec;
+    cur.duration_and_fps?.duration_sec ??
+    def.duration_and_fps?.duration_sec ??
+    alignedDurationSec ??
+    shot.durationSec;
 
   const mergedDurationAndFps = {
     ...def.duration_and_fps,
@@ -315,10 +363,69 @@ function isCanvasPortSupported(
     case "last_frame":
       return inputMode === "flf2v";
     case "ref_image":
-      return inputMode !== "t2v" && inputMode !== "t2i";
+      return inputMode !== "t2i";
     default:
       return true;
   }
+}
+
+const LEGACY_PLACEHOLDER_URI_PREFIXES = [
+  "unresolved://",
+  "zsx://studio/",
+  "zsx://canvas-asset/",
+  "zsx://shot-last-frame/",
+] as const;
+
+export function isLegacyPlaceholderImageUri(uri: string | undefined): boolean {
+  const trimmed = uri?.trim() ?? "";
+  if (trimmed.length === 0) {
+    return false;
+  }
+  return LEGACY_PLACEHOLDER_URI_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
+}
+
+export function isUsableImageUri(uri: string | undefined): uri is string {
+  const trimmed = uri?.trim() ?? "";
+  return trimmed.length > 0 && !isLegacyPlaceholderImageUri(trimmed);
+}
+
+export function resolveShotContinuityFrameUri(
+  sourceShot: Shot,
+  assetsById: ReadonlyMap<string, Pick<CanvasAssetSpec, "kind" | "imageUri">>,
+  allEdges: readonly Pick<CanvasEdgeSpec, "source" | "target" | "portType">[],
+): string | undefined {
+  // 1. Prefer source shot's latest explicitly bound last_frame edge over stale controlPack
+  for (let i = allEdges.length - 1; i >= 0; i -= 1) {
+    const edge = allEdges[i]!;
+    if (edge.target === sourceShot.id && edge.portType === "last_frame") {
+      const asset = assetsById.get(edge.source);
+      if (asset?.kind === "image" && isUsableImageUri(asset.imageUri)) {
+        return asset.imageUri.trim();
+      }
+    }
+  }
+  // 2. Fall back to source shot's controlPack lastFrameUri
+  if (isUsableImageUri(sourceShot.controlPack?.lastFrameUri)) {
+    return sourceShot.controlPack.lastFrameUri.trim();
+  }
+  // 3. Next prefer explicit first_frame edge over stale controlPack firstFrameUri
+  for (let i = allEdges.length - 1; i >= 0; i -= 1) {
+    const edge = allEdges[i]!;
+    if (edge.target === sourceShot.id && edge.portType === "first_frame") {
+      const asset = assetsById.get(edge.source);
+      if (asset?.kind === "image" && isUsableImageUri(asset.imageUri)) {
+        return asset.imageUri.trim();
+      }
+    }
+  }
+  if (isUsableImageUri(sourceShot.controlPack?.firstFrameUri)) {
+    return sourceShot.controlPack.firstFrameUri.trim();
+  }
+  const lastKfUri = sourceShot.keyframes.at(-1)?.imageUri;
+  if (isUsableImageUri(lastKfUri)) {
+    return lastKfUri.trim();
+  }
+  return undefined;
 }
 
 function deriveFirstFrameShotHint(
@@ -504,7 +611,7 @@ export function compileProjectSequence(
     const clip = alignedClips[index]!;
     const { shot, startSec, endSec, durationSec, transitionIn, transitionOut } = clip;
 
-    const { specs, inputMode } = mergeShotSpecs(project, shot, durationSec);
+    const { specs, inputMode } = resolveEffectiveShotSpecs(project, shot, durationSec);
     const targetModel = (shot.targetModel ??
       options?.defaultTargetModel ??
       (specs.model_compatibility?.primary_routed_model as TargetModelId | undefined) ??
@@ -512,6 +619,7 @@ export function compileProjectSequence(
     const modelVersion = options?.modelVersions?.[targetModel];
 
     const elementIds: string[] = [];
+    const subjectGroups: SubjectGroupInput[] = [];
     const recipeIds: string[] = [];
     const references: CanonicalReference[] = [];
     const freeTextPartsZh: string[] = [];
@@ -521,30 +629,59 @@ export function compileProjectSequence(
     let firstFrameShotHint: string | undefined;
 
     // 1. Project-wide style bible & shot elements / character packs / sceneSpecId
-    // When canvasBindings exists, respect explicit canvas edges for shared characters/scenes if canvas assets represent them
-    const canvasManagesCharacters =
-      project.canvasBindings !== undefined &&
-      (project.canvasBindings.assets ?? []).some((a) => Boolean(a.characterPackId));
-    const canvasManagesScenes =
-      project.canvasBindings !== undefined &&
-      (project.canvasBindings.assets ?? []).some((a) => Boolean(a.sceneSpecId));
-
-    pushUnique(elementIds, project.styleBibleIds);
-    if (!canvasManagesCharacters) {
-      for (const charId of shot.characterPackIds ?? []) {
-        const charPack = charactersById.get(charId);
-        if (charPack) {
-          pushUnique(elementIds, charPack.elements);
-          if (charPack.defaultVoiceId) {
-            pushUnique(elementIds, [charPack.defaultVoiceId]);
+    const appliedCharacterIds = new Set<string>();
+    const appliedSceneIds = new Set<string>();
+    const pushReferenceUnique = (ref: CanonicalReference) => {
+      if (!references.some((existing) => existing.role === ref.role && existing.uri === ref.uri)) {
+        references.push(ref);
+      }
+    };
+    const applyCharacterPack = (charPack: Project["characters"][number]) => {
+      if (appliedCharacterIds.has(charPack.id)) {
+        return;
+      }
+      appliedCharacterIds.add(charPack.id);
+      pushUnique(elementIds, charPack.elements);
+      if (charPack.defaultVoiceId) {
+        pushUnique(elementIds, [charPack.defaultVoiceId]);
+      }
+      const group = buildSubjectGroupFromCharacterPack(charPack);
+      if (group) {
+        subjectGroups.push(group);
+      }
+      if (isCanvasPortSupported("ref_image", inputMode)) {
+        const charLabel = resolveBilingualLabel(charPack.name, charPack.id, preferEn);
+        for (const ref of charPack.refs) {
+          if (ref.kind === "image" && isUsableImageUri(ref.uri)) {
+            pushReferenceUnique({
+              role: "reference_image",
+              uri: ref.uri.trim(),
+              label: charLabel,
+              keep: charLabel,
+            });
           }
         }
       }
+    };
+    const applySceneSpec = (sceneSpec: Project["scenes"][number]) => {
+      if (appliedSceneIds.has(sceneSpec.id)) {
+        return;
+      }
+      appliedSceneIds.add(sceneSpec.id);
+      pushUnique(elementIds, sceneSpec.elements);
+    };
+
+    pushUnique(elementIds, project.styleBibleIds);
+    for (const charId of shot.characterPackIds ?? []) {
+      const charPack = charactersById.get(charId);
+      if (charPack) {
+        applyCharacterPack(charPack);
+      }
     }
-    if (!canvasManagesScenes && shot.sceneSpecId) {
+    if (shot.sceneSpecId) {
       const sceneSpec = scenesById.get(shot.sceneSpecId);
       if (sceneSpec) {
-        pushUnique(elementIds, sceneSpec.elements);
+        applySceneSpec(sceneSpec);
       }
     }
     pushUnique(elementIds, shot.elements);
@@ -569,7 +706,7 @@ export function compileProjectSequence(
             continue;
           }
           const uri = asset.imageUri?.trim() ?? "";
-          if (!uri || uri.startsWith("unresolved://")) {
+          if (!isUsableImageUri(uri)) {
             const badRef = uri || `canvas:${asset.id}`;
             pushUnique(unresolvedReferenceUris, [badRef]);
             pushUnique(shotUnresolvedUris, [badRef]);
@@ -581,41 +718,59 @@ export function compileProjectSequence(
               : edge.portType === "last_frame"
                 ? "last_frame"
                 : "reference_image";
-          references.push({
-            role,
-            uri,
-            label: asset.label,
-          });
+          pushReferenceUnique(
+            role === "reference_image"
+              ? {
+                  role,
+                  uri,
+                  label: asset.label,
+                  keep: asset.label,
+                }
+              : {
+                  role,
+                  uri,
+                  label: asset.label,
+                },
+          );
           continue;
         }
 
-        // asset / prompt / recipe nodes (filter elements by port dimension when port is typed)
-        const filteredAssetElementIds = (asset.elementIds ?? []).filter((eid) =>
-          isElementAllowedForPort(eid, edge.portType, registry),
-        );
-        pushUnique(elementIds, filteredAssetElementIds);
+        // asset / prompt / recipe nodes
         if (asset.recipeId) {
           pushUnique(recipeIds, [asset.recipeId]);
         }
-        if (asset.characterPackId) {
-          const charPack = charactersById.get(asset.characterPackId);
-          if (charPack) {
-            pushUnique(elementIds, charPack.elements);
-            if (charPack.defaultVoiceId) {
-              pushUnique(elementIds, [charPack.defaultVoiceId]);
-            }
-          }
+        const linkedCharPack = charactersById.get(asset.characterPackId ?? asset.id);
+        if (linkedCharPack) {
+          applyCharacterPack(linkedCharPack);
         }
-        if (asset.sceneSpecId) {
-          const sceneSpec = scenesById.get(asset.sceneSpecId);
-          if (sceneSpec) {
-            pushUnique(elementIds, sceneSpec.elements);
-          }
+        const linkedSceneSpec = scenesById.get(asset.sceneSpecId ?? asset.id);
+        if (linkedSceneSpec) {
+          applySceneSpec(linkedSceneSpec);
+        }
+        // Authoritative live-binding rule: only use node's static `asset.elementIds` snapshot
+        // when the node is NOT bound to a live project CharacterPack or SceneSpec.
+        if (!linkedCharPack && !linkedSceneSpec) {
+          const filteredAssetElementIds = (asset.elementIds ?? []).filter((eid) =>
+            isElementAllowedForPort(eid, edge.portType, registry),
+          );
+          pushUnique(elementIds, filteredAssetElementIds);
         }
         if (asset.kind === "prompt" && asset.promptText?.trim()) {
           freeTextPartsZh.push(asset.promptText.trim());
           freeTextPartsEn.push(asset.promptText.trim());
         }
+        continue;
+      }
+
+      // Legacy direct edge.source === characterPackId / sceneSpecId without canvasBindings.assets record
+      const directCharPack = charactersById.get(edge.source);
+      if (directCharPack) {
+        applyCharacterPack(directCharPack);
+        continue;
+      }
+      const directSceneSpec = scenesById.get(edge.source);
+      if (directSceneSpec) {
+        applySceneSpec(directSceneSpec);
         continue;
       }
 
@@ -634,10 +789,7 @@ export function compileProjectSequence(
             firstFrameShotHint = derivedHint;
           }
           if (isCanvasPortSupported("first_frame", inputMode)) {
-            const continuityUri =
-              sourceShot.controlPack?.lastFrameUri ??
-              sourceShot.controlPack?.firstFrameUri ??
-              sourceShot.keyframes.at(-1)?.imageUri;
+            const continuityUri = resolveShotContinuityFrameUri(sourceShot, assetsById, allEdges);
             if (continuityUri && !references.some((r) => r.role === "first_frame")) {
               references.push({
                 role: "first_frame",
@@ -678,11 +830,12 @@ export function compileProjectSequence(
         r.role === "element",
     );
 
+    const effectiveSubjectGroups: SubjectGroupInput[] =
+      shot.subjectGroups && shot.subjectGroups.length > 0 ? shot.subjectGroups : subjectGroups;
+
     const rawCompileResult = compiler.compile({
       elementIds,
-      ...(shot.subjectGroups && shot.subjectGroups.length > 0
-        ? { subjectGroups: shot.subjectGroups }
-        : {}),
+      ...(effectiveSubjectGroups.length > 0 ? { subjectGroups: effectiveSubjectGroups } : {}),
       ...(recipeIds.length > 0 ? { recipeIds } : {}),
       specs,
       targetModel,
@@ -978,6 +1131,7 @@ export function toBasicFcpxml(
     const assetId = `r_asset_${idx + 1}`;
     const dur = toFcpxmlRationalTime(shot.durationSec, fps);
     const src =
+      shot.references.find((r) => r.role === "first_frame")?.uri ??
       shot.controlPack?.firstFrameUri ??
       shot.references[0]?.uri ??
       `zsx://shot/${shot.shotId}`;

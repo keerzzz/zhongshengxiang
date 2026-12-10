@@ -120,7 +120,15 @@ function buildComfyUiControlPackBundle(
   };
 }
 
-function triggerFileDownload(filename: string, content: string, mimeType: string): void {
+/**
+ * Delay before revoking object URLs created for anchor-triggered downloads.
+ * Revoking synchronously right after `anchor.click()` races with Chromium /
+ * WebKit / Firefox asynchronous download streams and aborts larger blobs with
+ * `interrupted`.
+ */
+export const BLOB_REVOKE_DELAY_MS = 60_000;
+
+export function triggerFileDownload(filename: string, content: string, mimeType: string): void {
   if (typeof document === "undefined" || typeof URL === "undefined" || !URL.createObjectURL) {
     return;
   }
@@ -133,7 +141,11 @@ function triggerFileDownload(filename: string, content: string, mimeType: string
   document.body.appendChild(anchor);
   anchor.click();
   document.body.removeChild(anchor);
-  URL.revokeObjectURL(url);
+  if (typeof URL.revokeObjectURL === "function") {
+    globalThis.setTimeout(() => {
+      URL.revokeObjectURL(url);
+    }, BLOB_REVOKE_DELAY_MS);
+  }
 }
 
 function sanitizeFilenameSlug(raw: string): string {

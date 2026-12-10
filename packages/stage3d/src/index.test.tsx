@@ -4,9 +4,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { analyzeCameraPath, REGISTERED_CAMERA_D3_IDS, type CameraAnalysisResult } from "@zsx/camera";
-import { VrmBodyParamsSchema } from "@zsx/spec";
+import { CameraKeyframeSchema, VrmBodyParamsSchema } from "@zsx/spec";
 import type * as THREE from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { detectWebGLAvailability } from "./components/Stage3DViewport.js";
 import * as headlessExports from "./headless.js";
 import {
   AGE_STAGE_PRESETS,
@@ -17,6 +18,9 @@ import {
   clampVrmBodyParams,
   computeActorOpenPoseJoints,
   computeActorSubjectBounds,
+  computeCanvasFovForSafeFrame,
+  computeInscribedFrameRect,
+  computePipProjectionSize,
   computeVrmBoneScales,
   createStage3DStore,
   decodeDataUrlDimensions,
@@ -413,6 +417,32 @@ describe("@zsx/stage3d engineering guardrails: GPU dispose, WebGL context listen
     expect(onContextRestored).toHaveBeenCalledTimes(1);
   });
 
+  it("detectWebGLAvailability immediately releases its probe context via WEBGL_lose_context and caches the result", () => {
+    const loseContext = vi.fn();
+    const fakeGl = {
+      getExtension: vi.fn((name: string) =>
+        name === "WEBGL_lose_context" ? { loseContext } : null,
+      ),
+    };
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    const getContextMock = vi.fn(() => fakeGl as unknown as WebGL2RenderingContext);
+    HTMLCanvasElement.prototype.getContext =
+      getContextMock as unknown as typeof HTMLCanvasElement.prototype.getContext;
+    try {
+      expect(detectWebGLAvailability(true)).toBe(true);
+      expect(getContextMock).toHaveBeenCalledTimes(1);
+      expect(loseContext).toHaveBeenCalledTimes(1);
+
+      // Second call uses cached boolean without allocating another probe context
+      expect(detectWebGLAvailability()).toBe(true);
+      expect(getContextMock).toHaveBeenCalledTimes(1);
+    } finally {
+      HTMLCanvasElement.prototype.getContext = origGetContext;
+      // Reset cache back to jsdom reality (false) so later tests see SVG fallback cleanly
+      detectWebGLAvailability(true);
+    }
+  });
+
   it("headless entrypoint exports pure-TS helpers and pure modules contain zero Three.js/R3F/three-vrm imports", () => {
     expect(headlessExports.AGE_STAGE_PRESETS).toBe(AGE_STAGE_PRESETS);
     expect(headlessExports.CAMERA_PATH_PRESETS).toBe(CAMERA_PATH_PRESETS);
@@ -483,5 +513,114 @@ describe("@zsx/stage3d engineering guardrails: GPU dispose, WebGL context listen
         avatarPermission: "everyone",
       }),
     ).toBeNull();
+  });
+
+  it("F5 & F6 regression: computes exact inscribed Director safe frame and exact-ratio PiP viewBox for portrait 9:16", () => {
+    // F5: Inscribed rect inside 652x624 container for 9:16 and 16:9
+    const portraitRect = computeInscribedFrameRect(652, 624, 9 / 16);
+    expect(portraitRect.height).toBeCloseTo(624, 2);
+    expect(portraitRect.width).toBeCloseTo(351, 2);
+    expect(portraitRect.width / portraitRect.height).toBeCloseTo(9 / 16, 4);
+
+    const landscapeRect = computeInscribedFrameRect(652, 624, 16 / 9);
+    expect(landscapeRect.width).toBeCloseTo(652, 2);
+    expect(landscapeRect.height).toBeCloseTo(366.75, 2);
+    expect(landscapeRect.width / landscapeRect.height).toBeCloseTo(16 / 9, 4);
+
+    // F6: Portrait 9:16 PiP projection must stay exact 9:16 (108x192), never clamped to 120x180 (2:3)
+    const pip916 = computePipProjectionSize(9 / 16);
+    expect(pip916).toEqual({ width: 108, height: 192 });
+    expect(pip916.width / pip916.height).toBeCloseTo(9 / 16, 4);
+
+    const pip169 = computePipProjectionSize(16 / 9);
+    expect(pip169).toEqual({ width: 240, height: 135 });
+    expect(pip169.width / pip169.height).toBeCloseTo(16 / 9, 4);
+
+    // Rendered Stage3DViewport PiP SVG for 9:16 uses exact viewBox="0 0 108 192"
+    const store = createStage3DStore();
+    render(
+      <Stage3DViewport
+        actors={[...store.getState().actors]}
+        cameraPath={[...store.getState().cameraPath]}
+        previewTimeSec={0}
+        aspectRatio="9:16"
+        locale="zh"
+      />,
+    );
+    const pipSvg = screen.getByTestId("stage3d-pip-svg");
+    expect(pipSvg.getAttribute("viewBox")).toBe("0 0 108 192");
+
+    // Swapping to Director POV renders non-collapsed safe frame box
+    fireEvent.click(screen.getByTestId("stage3d-pip-swap-btn"));
+    const safeBox = screen.getByTestId("stage3d-director-safeframe-box");
+    expect(safeBox).toBeTruthy();
+    expect(safeBox.getAttribute("style")).toContain("height: 100%");
+  });
+
+  it("P1 Director main vs PiP framing parity: canvas FOV compensation yields identical normalized (u, v) inside safe frame for 16:9, 9:16, and 21:9 edge actors", () => {
+    const cam = {
+      timeSec: 0,
+      position: [0, 1.2, 4] as [number, number, number],
+      target: [0, 1.2, 0] as [number, number, number],
+      fovDeg: 45,
+      rollDeg: 0,
+    };
+    const canvasW = 684;
+    const canvasH = 656;
+
+    const assertNormalizedParity = (
+      aspectStr: string,
+      worldPoint: [number, number, number],
+      expectInside: boolean,
+      fovDeg = cam.fovDeg,
+    ) => {
+      const shotCamera = { ...cam, fovDeg };
+      const targetRatio = parseAspectRatio(aspectStr);
+      const pipSize = computePipProjectionSize(targetRatio);
+      const pipProj = projectPointToScreen(worldPoint, shotCamera, pipSize.width, pipSize.height);
+      const uPip = pipProj.x / pipSize.width;
+      const vPip = pipProj.y / pipSize.height;
+
+      const canvasFov = computeCanvasFovForSafeFrame(fovDeg, targetRatio, canvasW, canvasH);
+      const safeRect = computeInscribedFrameRect(canvasW, canvasH, targetRatio);
+      const safeLeft = (canvasW - safeRect.width) * 0.5;
+      const safeTop = (canvasH - safeRect.height) * 0.5;
+
+      const mainProj = projectPointToScreen(
+        worldPoint,
+        { ...cam, fovDeg: canvasFov },
+        canvasW,
+        canvasH,
+      );
+      const uMain = (mainProj.x - safeLeft) / safeRect.width;
+      const vMain = (mainProj.y - safeTop) / safeRect.height;
+
+      expect(uMain).toBeCloseTo(uPip, 2);
+      expect(vMain).toBeCloseTo(vPip, 2);
+
+      const pipInFrame = uPip >= 0 && uPip <= 1 && vPip >= 0 && vPip <= 1;
+      const mainInFrame = uMain >= 0 && uMain <= 1 && vMain >= 0 && vMain <= 1;
+      expect(pipInFrame).toBe(expectInside);
+      expect(mainInFrame).toBe(expectInside);
+    };
+
+    // Exact 16:9 composition.zsx.json repro points: inside (x=0.85), edge (x=2.3), outside (x=10)
+    assertNormalizedParity("16:9", [0.85, 1.65, 0], true);
+    assertNormalizedParity("16:9", [2.3, 1.65, 0], true);
+    assertNormalizedParity("16:9", [10, 1.65, 0], false);
+
+    // 9:16 portrait (height-limited in 684x656): edge (x=0.75) inside, x=2.3 outside
+    expect(computeCanvasFovForSafeFrame(45, 9 / 16, canvasW, canvasH)).toBeCloseTo(45, 4);
+    assertNormalizedParity("9:16", [0.75, 1.65, 0], true);
+    assertNormalizedParity("9:16", [2.3, 1.65, 0], false);
+
+    // 21:9 ultrawide (width-limited in 684x656): edge (x=3.2) inside, x=5.0 outside
+    assertNormalizedParity("21:9", [3.2, 1.65, 0], true);
+    assertNormalizedParity("21:9", [5.0, 1.65, 0], false);
+
+    // Imported lenses can exceed the UI slider. The 21:9 shot needs a canvas FOV above 175°.
+    const wide = CameraKeyframeSchema.parse({ ...cam, fovDeg: 170 });
+    assertNormalizedParity("9:16", [20, 1.2, 0], true, wide.fovDeg);
+    assertNormalizedParity("21:9", [100, 1.2, 0], true, wide.fovDeg);
   });
 });

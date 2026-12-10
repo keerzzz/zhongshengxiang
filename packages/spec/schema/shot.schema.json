@@ -34,6 +34,10 @@
         }
       ]
     },
+    "narrativeSceneId": {
+      "type": "string",
+      "minLength": 1
+    },
     "elements": {
       "type": "array",
       "items": {
@@ -713,6 +717,45 @@
             "type": "string",
             "minLength": 1,
             "pattern": "^(?!(?:javascript|vbscript):|data:text\\/html)"
+          },
+          "bodyParams": {
+            "type": "object",
+            "properties": {
+              "ageStage": {
+                "type": "string",
+                "enum": [
+                  "child",
+                  "teen",
+                  "adult",
+                  "elder"
+                ]
+              },
+              "heightMeters": {
+                "type": "number",
+                "minimum": 0.4,
+                "maximum": 2.6
+              },
+              "shoulderRatio": {
+                "type": "number",
+                "minimum": 0.5,
+                "maximum": 2
+              },
+              "bodyMassRatio": {
+                "type": "number",
+                "minimum": 0.5,
+                "maximum": 2.5
+              },
+              "vrmUrl": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^(?!(?:javascript|vbscript):|data:text\\/html)"
+              }
+            },
+            "required": [
+              "ageStage",
+              "heightMeters"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [

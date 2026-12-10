@@ -115,6 +115,7 @@ export const StageBlockingActorSchema = z.object({
   rotationYDeg: z.number(),
   poseId: z.string().trim().min(1).optional(),
   vrmUrl: SafeAssetUriSchema.optional(),
+  bodyParams: VrmBodyParamsSchema.optional(),
 });
 export type StageBlockingActor = z.infer<typeof StageBlockingActorSchema>;
 
@@ -161,6 +162,7 @@ export type ShotRetakeSnapshot = z.infer<typeof ShotRetakeSnapshotSchema>;
 export const ShotSchema = z.object({
   id: z.string().trim().min(1),
   name: z.union([z.string().trim().min(1), BilingualTextSchema]).optional(),
+  narrativeSceneId: z.string().trim().min(1).optional(),
   elements: z.array(ElementIdSchema),
   subjectGroups: z.array(ShotSubjectGroupSchema).optional(),
   freeText: ShotFreeTextSchema.optional(),
@@ -178,6 +180,13 @@ export const ShotSchema = z.object({
   retakes: z.array(ShotRetakeSnapshotSchema).optional(),
 });
 export type Shot = z.infer<typeof ShotSchema>;
+
+export const NarrativeSceneGroupSchema = z.object({
+  id: z.string().trim().min(1),
+  name: z.union([z.string().trim().min(1), BilingualTextSchema]),
+  order: z.number().int().nonnegative().optional(),
+});
+export type NarrativeSceneGroup = z.infer<typeof NarrativeSceneGroupSchema>;
 
 export const SceneSpecSchema = z.object({
   id: z.string().trim().min(1),
@@ -256,6 +265,7 @@ export const ProjectSchema = z.object({
   version: SemverSchema,
   characters: z.array(CharacterPackSchema),
   scenes: z.array(SceneSpecSchema),
+  narrativeScenes: z.array(NarrativeSceneGroupSchema).optional(),
   shots: z.array(ShotSchema),
   timeline: TimelineSchema,
   defaultSpecs: SpecMetadataSchema.optional(),
