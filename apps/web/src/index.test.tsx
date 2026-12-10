@@ -8,6 +8,7 @@ import { TooltipProvider } from "@zsx/ui";
 import type { Element, Recipe } from "@zsx/spec";
 import { useState } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { BLOB_REVOKE_DELAY_MS, triggerFileDownload } from "./components/ExportView.js";
 import {
   DEFAULT_AI_REFINE_SETTINGS,
   ExportView,
@@ -2922,5 +2923,86 @@ describe("@zsx/web Phase 5: S4 /export director overview, fail-closed gate & arc
     fireEvent.click(screen.getByTestId("export-shot-jump-studio-shot-imported-1"));
     expect(screen.getByTestId("studio-view")).toBeTruthy();
     expect(screen.getByTestId("studio-inspector").textContent).toContain("导入镜 1");
+  });
+
+  it("defers URL.revokeObjectURL during triggerFileDownload so async browser downloads do not abort", () => {
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    const createMock = vi.fn(() => "blob:http://localhost:5173/test-export");
+    const revokeMock = vi.fn();
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+    Object.defineProperty(URL, "createObjectURL", { configurable: true, writable: true, value: createMock });
+    Object.defineProperty(URL, "revokeObjectURL", { configurable: true, writable: true, value: revokeMock });
+    vi.useFakeTimers();
+    try {
+      triggerFileDownload(
+        "demo.zsx-manifest.json",
+        JSON.stringify({ ok: true }),
+        "application/json;charset=utf-8",
+      );
+      expect(createMock).toHaveBeenCalledTimes(1);
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+      // Must NOT revoke synchronously right after click()
+      expect(revokeMock).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(BLOB_REVOKE_DELAY_MS - 1);
+      expect(revokeMock).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(1);
+      expect(revokeMock).toHaveBeenCalledTimes(1);
+      expect(revokeMock).toHaveBeenCalledWith("blob:http://localhost:5173/test-export");
+    } finally {
+      vi.useRealTimers();
+      clickSpy.mockRestore();
+      Object.defineProperty(URL, "createObjectURL", { configurable: true, writable: true, value: origCreate });
+      Object.defineProperty(URL, "revokeObjectURL", { configurable: true, writable: true, value: origRevoke });
+    }
+  });
+
+  it("imports a .zsx.json project archive directly from the top bar on Library and opens Studio", async () => {
+    render(<Workbench skipAutoFetch initialView="library" />);
+    expect(screen.getByTestId("topbar-import-project-btn")).toBeTruthy();
+
+    const importedProject = ProjectSchema.parse({
+      ...createDefaultStudioProject(),
+      id: "proj-imported-topbar",
+      name: { zh: "顶栏导入测试工程", en: "TopBar Imported Project" },
+      shots: [
+        {
+          id: "shot-topbar-1",
+          name: { zh: "顶栏导入首镜", en: "TopBar First Shot" },
+          durationSec: 5,
+          elements: ["D1.ROLE.ANIMAL.cat_orange", "D3.MOVE.DOLLY.push_in"],
+          targetModel: "kling",
+          specs: { input_mode: "t2v", aspect_ratio: "16:9" },
+          keyframes: [],
+        },
+      ],
+      timeline: {
+        fps: 24,
+        aspectRatio: "16:9",
+        tracks: [{ index: 0, kind: "video", label: "Video Track" }],
+        clips: [{ shotId: "shot-topbar-1", startSec: 0, durationSec: 5, trackIndex: 0 }],
+      },
+    });
+
+    const input = screen.getByTestId("topbar-import-project-input") as HTMLInputElement;
+    const archiveFile = new File(
+      [JSON.stringify(importedProject)],
+      "proj-imported-topbar.zsx.json",
+      { type: "application/json" },
+    );
+    Object.defineProperty(archiveFile, "text", {
+      value: () => Promise.resolve(JSON.stringify(importedProject)),
+    });
+    fireEvent.change(input, { target: { files: [archiveFile] } });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("studio-view")).toBeTruthy();
+    });
+    expect(screen.getByTestId("studio-project-title").textContent).toContain("顶栏导入测试工程");
+    expect(screen.getByTestId("studio-save-toast").textContent).toContain("顶栏导入测试工程");
   });
 });

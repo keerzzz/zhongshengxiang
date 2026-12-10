@@ -1,5 +1,6 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { deflateSync } from "node:zlib";
 import { expect, test, type Page } from "@playwright/test";
 
 function attachErrorCollector(page: Page): string[] {
@@ -1863,6 +1864,174 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     await page.waitForTimeout(300);
     const outside9x16Buf = await page.screenshot({ clip: rightStrip9x16 });
     expect(Buffer.compare(edge9x16Buf, outside9x16Buf)).not.toBe(0);
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("top-bar project import and real disk blob downloads (.zsx-manifest.json & .zsx.json) complete without interruption", async ({
+    page,
+  }) => {
+    const pageErrors = attachErrorCollector(page);
+    await page.goto("/");
+    await expect(page.getByTestId("topbar-import-project-btn")).toBeVisible();
+
+    // Build a real >350 KB valid PNG data URL (360×240 noisy RGBA) so BOTH
+    // .zsx-manifest.json and .zsx.json exceed 350 KB, exercising Chromium's async
+    // blob download stream and ensuring deferred URL.revokeObjectURL never aborts it.
+    const width = 360;
+    const height = 240;
+    const rawScanlines = Buffer.alloc(height * (1 + width * 4));
+    let seed = 0x12345678;
+    for (let y = 0; y < height; y += 1) {
+      const rowOffset = y * (1 + width * 4);
+      rawScanlines[rowOffset] = 0; // filter None
+      for (let x = 0; x < width; x += 1) {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        const px = rowOffset + 1 + x * 4;
+        rawScanlines[px] = seed & 0xff;
+        rawScanlines[px + 1] = (seed >>> 8) & 0xff;
+        rawScanlines[px + 2] = (seed >>> 16) & 0xff;
+        rawScanlines[px + 3] = 255;
+      }
+    }
+    const crcTable = new Uint32Array(256);
+    for (let n = 0; n < 256; n += 1) {
+      let c = n;
+      for (let k = 0; k < 8; k += 1) {
+        c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      }
+      crcTable[n] = c >>> 0;
+    }
+    const pngChunk = (type: string, data: Buffer): Buffer => {
+      const len = Buffer.alloc(4);
+      len.writeUInt32BE(data.length, 0);
+      const typeBuf = Buffer.from(type, "ascii");
+      const body = Buffer.concat([typeBuf, data]);
+      let crc = 0xffffffff;
+      for (const b of body) {
+        crc = crcTable[(crc ^ b) & 0xff]! ^ (crc >>> 8);
+      }
+      const crcBuf = Buffer.alloc(4);
+      crcBuf.writeUInt32BE((crc ^ 0xffffffff) >>> 0, 0);
+      return Buffer.concat([len, body, crcBuf]);
+    };
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(width, 0);
+    ihdr.writeUInt32BE(height, 4);
+    ihdr[8] = 8; // bit depth
+    ihdr[9] = 6; // RGBA
+    const largePngBuf = Buffer.concat([
+      Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+      pngChunk("IHDR", ihdr),
+      pngChunk("IDAT", deflateSync(rawScanlines, { level: 1 })),
+      pngChunk("IEND", Buffer.alloc(0)),
+    ]);
+    const largePngDataUrl = `data:image/png;base64,${largePngBuf.toString("base64")}`;
+    expect(largePngDataUrl.length).toBeGreaterThan(350_000);
+
+    const archivePayload = {
+      id: "proj-e2e-real-download",
+      name: { zh: "真实下载回归工程", en: "Real Download Regression" },
+      version: "0.1.0",
+      defaultSpecs: {
+        input_mode: "i2v",
+        aspect_ratio: "16:9",
+      },
+      characters: [],
+      scenes: [],
+      shots: [
+        {
+          id: "shot-dl-1",
+          name: { zh: "下载测试镜", en: "Download Test Shot" },
+          elements: ["D1.ROLE.ANIMAL.cat_orange", "D3.SHOT.STD.medium", "D3.MOVE.DOLLY.push_in"],
+          specs: { input_mode: "i2v", aspect_ratio: "16:9" },
+          durationSec: 5,
+          targetModel: "kling",
+          keyframes: [],
+        },
+      ],
+      timeline: {
+        fps: 24,
+        aspectRatio: "16:9",
+        tracks: [{ index: 0, kind: "video", label: "Video Track" }],
+        clips: [{ shotId: "shot-dl-1", startSec: 0, durationSec: 5, trackIndex: 0 }],
+      },
+      canvasBindings: {
+        assets: [
+          {
+            id: "img-dl-first",
+            kind: "image",
+            label: "下载测试首帧",
+            imageUri: largePngDataUrl,
+          },
+        ],
+        edges: [
+          {
+            id: "edge:img-dl-first->shot-dl-1:first_frame",
+            source: "img-dl-first",
+            target: "shot-dl-1",
+            portType: "first_frame",
+          },
+        ],
+      },
+    };
+
+    // 1. Import directly from the top bar while on Library (1 资产)
+    await page.getByTestId("topbar-import-project-input").setInputFiles({
+      name: "proj-e2e-real-download.zsx.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(archivePayload), "utf8"),
+    });
+
+    await expect(page.getByTestId("studio-view")).toBeVisible();
+    await expect(page.getByTestId("studio-project-title")).toContainText("真实下载回归工程");
+
+    // 2. Navigate to /export and verify BOTH real blob downloads finish cleanly on disk
+    await page.getByTestId("view-tab-export").click();
+    await expect(page.getByTestId("export-view")).toBeVisible();
+    await expect(page.getByTestId("export-download-manifest")).toBeEnabled();
+    await expect(page.getByTestId("export-download-archive")).toBeEnabled();
+
+    const [manifestDownload] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByTestId("export-download-manifest").click(),
+    ]);
+    expect(await manifestDownload.failure()).toBeNull();
+    expect(manifestDownload.suggestedFilename()).toBe("proj-e2e-real-download.zsx-manifest.json");
+    const manifestPath = await manifestDownload.path();
+    expect(manifestPath).not.toBeNull();
+    const manifestJson = JSON.parse(readFileSync(manifestPath!, "utf8")) as {
+      projectId: string;
+      shots: Array<{
+        shotId: string;
+        references?: Array<{ role: string; uri: string }>;
+      }>;
+    };
+    expect(manifestJson.projectId).toBe("proj-e2e-real-download");
+    expect(manifestJson.shots).toHaveLength(1);
+    expect(manifestJson.shots[0]!.shotId).toBe("shot-dl-1");
+    expect(
+      manifestJson.shots[0]!.references?.find((r) => r.role === "first_frame")?.uri,
+    ).toBe(largePngDataUrl);
+
+    const [archiveDownload] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByTestId("export-download-archive").click(),
+    ]);
+    expect(await archiveDownload.failure()).toBeNull();
+    expect(archiveDownload.suggestedFilename()).toBe("proj-e2e-real-download.zsx.json");
+    const archivePath = await archiveDownload.path();
+    expect(archivePath).not.toBeNull();
+    const archiveText = readFileSync(archivePath!, "utf8");
+    expect(archiveText.length).toBeGreaterThan(350_000);
+    const downloadedArchive = JSON.parse(archiveText) as {
+      id: string;
+      canvasBindings?: { assets?: Array<{ id: string; imageUri?: string }> };
+    };
+    expect(downloadedArchive.id).toBe("proj-e2e-real-download");
+    expect(
+      downloadedArchive.canvasBindings?.assets?.find((a) => a.id === "img-dl-first")?.imageUri,
+    ).toBe(largePngDataUrl);
 
     expect(pageErrors).toEqual([]);
   });
