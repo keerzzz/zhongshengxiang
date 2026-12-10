@@ -7,6 +7,7 @@ import { analyzeCameraPath, REGISTERED_CAMERA_D3_IDS, type CameraAnalysisResult 
 import { CameraKeyframeSchema, VrmBodyParamsSchema } from "@zsx/spec";
 import type * as THREE from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { detectWebGLAvailability } from "./components/Stage3DViewport.js";
 import * as headlessExports from "./headless.js";
 import {
   AGE_STAGE_PRESETS,
@@ -412,6 +413,32 @@ describe("@zsx/stage3d engineering guardrails: GPU dispose, WebGL context listen
     expect(lostAfterCleanup.defaultPrevented).toBe(false);
     expect(onContextLost).toHaveBeenCalledTimes(1);
     expect(onContextRestored).toHaveBeenCalledTimes(1);
+  });
+
+  it("detectWebGLAvailability immediately releases its probe context via WEBGL_lose_context and caches the result", () => {
+    const loseContext = vi.fn();
+    const fakeGl = {
+      getExtension: vi.fn((name: string) =>
+        name === "WEBGL_lose_context" ? { loseContext } : null,
+      ),
+    };
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    const getContextMock = vi.fn(() => fakeGl as unknown as WebGL2RenderingContext);
+    HTMLCanvasElement.prototype.getContext =
+      getContextMock as unknown as typeof HTMLCanvasElement.prototype.getContext;
+    try {
+      expect(detectWebGLAvailability(true)).toBe(true);
+      expect(getContextMock).toHaveBeenCalledTimes(1);
+      expect(loseContext).toHaveBeenCalledTimes(1);
+
+      // Second call uses cached boolean without allocating another probe context
+      expect(detectWebGLAvailability()).toBe(true);
+      expect(getContextMock).toHaveBeenCalledTimes(1);
+    } finally {
+      HTMLCanvasElement.prototype.getContext = origGetContext;
+      // Reset cache back to jsdom reality (false) so later tests see SVG fallback cleanly
+      detectWebGLAvailability(true);
+    }
   });
 
   it("headless entrypoint exports pure-TS helpers and pure modules contain zero Three.js/R3F/three-vrm imports", () => {

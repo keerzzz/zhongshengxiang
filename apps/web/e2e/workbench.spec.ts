@@ -2035,4 +2035,192 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
 
     expect(pageErrors).toEqual([]);
   });
+
+  test("3D TransformControls stays StrictMode-safe across A -> B -> A actor switches (3 -> 3 -> 3 listeners, zero document leak, mouse drag responsive)", async ({
+    page,
+  }) => {
+    const pageErrors = attachErrorCollector(page);
+    await page.addInitScript(() => {
+      const map = new Map<EventTarget, Array<{ type: string; fn: EventListenerOrEventListenerObject; name: string }>>();
+      (window as unknown as { __zsxGizmoPtrMap: typeof map }).__zsxGizmoPtrMap = map;
+      const origAdd = EventTarget.prototype.addEventListener;
+      const origRem = EventTarget.prototype.removeEventListener;
+      EventTarget.prototype.addEventListener = function (type, fn, opts) {
+        if ((type === "pointerdown" || type === "pointermove" || type === "pointerup") && fn) {
+          let list = map.get(this);
+          if (!list) {
+            list = [];
+            map.set(this, list);
+          }
+          const fnName = typeof fn === "function" ? fn.name || "anon" : "obj";
+          list.push({ type, fn, name: fnName });
+        }
+        return origAdd.call(this, type, fn, opts);
+      };
+      EventTarget.prototype.removeEventListener = function (type, fn, opts) {
+        if ((type === "pointerdown" || type === "pointermove" || type === "pointerup") && fn) {
+          const list = map.get(this);
+          if (list) {
+            const idx = list.findIndex((entry) => entry.type === type && entry.fn === fn);
+            if (idx >= 0) {
+              list.splice(idx, 1);
+            }
+          }
+        }
+        return origRem.call(this, type, fn, opts);
+      };
+    });
+
+    const dualActorProject = {
+      id: "proj-e2e-strictmode-gizmo",
+      name: { zh: "双演员手柄 StrictMode 回归", en: "Dual Actor Gizmo StrictMode Regression" },
+      version: "0.1.0",
+      defaultSpecs: { input_mode: "t2v", aspect_ratio: "16:9" },
+      characters: [
+        {
+          id: "actor-a",
+          name: { zh: "演员甲", en: "Actor A" },
+          elements: ["D1.ROLE.HUMAN.GENDER.woman"],
+          refs: [],
+          vrmParams: { ageStage: "adult", heightMeters: 1.66 },
+        },
+        {
+          id: "actor-b",
+          name: { zh: "演员乙", en: "Actor B" },
+          elements: ["D1.ROLE.HUMAN.GENDER.man"],
+          refs: [],
+          vrmParams: { ageStage: "adult", heightMeters: 1.78 },
+        },
+      ],
+      scenes: [],
+      shots: [
+        {
+          id: "shot-dual-1",
+          name: { zh: "双人站位镜", en: "Dual Blocking Shot" },
+          characterPackIds: ["actor-a", "actor-b"],
+          elements: ["D3.SHOT.STD.medium", "D3.MOVE.STATIC.locked"],
+          specs: { input_mode: "t2v", aspect_ratio: "16:9" },
+          durationSec: 5,
+          targetModel: "kling",
+          keyframes: [],
+        },
+      ],
+      timeline: {
+        fps: 24,
+        aspectRatio: "16:9",
+        tracks: [{ index: 0, kind: "video", label: "Video Track" }],
+        clips: [{ shotId: "shot-dual-1", startSec: 0, durationSec: 5, trackIndex: 0 }],
+      },
+    };
+
+    const countTransformListeners = () =>
+      page.evaluate(() => {
+        const map = (
+          window as unknown as {
+            __zsxGizmoPtrMap: Map<EventTarget, Array<{ type: string; name: string }>>;
+          }
+        ).__zsxGizmoPtrMap;
+        let boundCount = 0;
+        let docCount = 0;
+        for (const [target, list] of map.entries()) {
+          for (const item of list) {
+            if (
+              item.name === "bound onPointerDown" ||
+              item.name === "bound onPointerHover" ||
+              item.name === "bound onPointerUp" ||
+              item.name === "bound onPointerMove"
+            ) {
+              boundCount += 1;
+              if (target === document) {
+                docCount += 1;
+              }
+            }
+          }
+        }
+        return { boundCount, docCount };
+      });
+
+    await page.goto("/");
+    await page.getByTestId("topbar-import-project-input").setInputFiles({
+      name: "proj-e2e-strictmode-gizmo.zsx.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(dualActorProject), "utf8"),
+    });
+    await expect(page.getByTestId("studio-view")).toBeVisible();
+    await page.getByTestId("view-tab-stage3d").click();
+
+    const stage = page.getByTestId("stage3d-viewport");
+    await expect(stage).toBeVisible();
+    await expect(stage.locator("canvas")).toBeVisible();
+
+    const btnA = stage.getByRole("button", { name: "演员甲", exact: true });
+    const btnB = stage.getByRole("button", { name: "演员乙", exact: true });
+    await expect(btnA).toBeVisible();
+    await expect(btnB).toBeVisible();
+
+    // Switch A -> B -> A under React 19 StrictMode: active TransformControls listeners must stay 3 -> 3 -> 3 with 0 on document
+    await btnA.click();
+    await page.waitForTimeout(150);
+    expect(await countTransformListeners()).toEqual({ boundCount: 3, docCount: 0 });
+
+    await btnB.click();
+    await page.waitForTimeout(150);
+    expect(await countTransformListeners()).toEqual({ boundCount: 3, docCount: 0 });
+
+    await btnA.click();
+    await page.waitForTimeout(150);
+    expect(await countTransformListeners()).toEqual({ boundCount: 3, docCount: 0 });
+
+    // Real mouse drag on Actor A's gizmo X-axis must respond after A -> B -> A switch.
+    // Project Actor A's +X gizmo arrow midpoint using the default Observer camera
+    // (position [3.2, 2.2, 4.4], target [0, 0, 0], fov 45deg) so the very first pointerdown
+    // hits the red X-axis handle directly without accidentally orbiting the camera.
+    const xInput = stage.getByTestId("actor-pos-x-input");
+    const zInput = stage.getByTestId("actor-pos-z-input");
+    const xBefore = Number(await xInput.inputValue());
+    const zBefore = Number(await zInput.inputValue());
+    const canvasBox = await stage.locator("canvas").boundingBox();
+    expect(canvasBox).not.toBeNull();
+
+    const projectObserverPoint = (world: [number, number, number]): { x: number; y: number } => {
+      const cam: [number, number, number] = [3.2, 2.2, 4.4];
+      const fLen = Math.hypot(cam[0], cam[1], cam[2]);
+      const fwd: [number, number, number] = [-cam[0] / fLen, -cam[1] / fLen, -cam[2] / fLen];
+      // right = normalize(fwd x [0, 1, 0]) = normalize(-fwd.z, 0, fwd.x)
+      const rLen = Math.hypot(-fwd[2], fwd[0]);
+      const right: [number, number, number] = [-fwd[2] / rLen, 0, fwd[0] / rLen];
+      // up = right x fwd
+      const up: [number, number, number] = [
+        right[1] * fwd[2] - right[2] * fwd[1],
+        right[2] * fwd[0] - right[0] * fwd[2],
+        right[0] * fwd[1] - right[1] * fwd[0],
+      ];
+      const v: [number, number, number] = [world[0] - cam[0], world[1] - cam[1], world[2] - cam[2]];
+      const cx = v[0] * right[0] + v[1] * right[1] + v[2] * right[2];
+      const cy = v[0] * up[0] + v[1] * up[1] + v[2] * up[2];
+      const cz = v[0] * fwd[0] + v[1] * fwd[1] + v[2] * fwd[2];
+      const tanHalfFov = Math.tan((45 * Math.PI) / 360);
+      const aspect = canvasBox!.width / canvasBox!.height;
+      const ndcX = cx / (cz * tanHalfFov * aspect);
+      const ndcY = cy / (cz * tanHalfFov);
+      return {
+        x: canvasBox!.x + (ndcX * 0.5 + 0.5) * canvasBox!.width,
+        y: canvasBox!.y + (0.5 - ndcY * 0.5) * canvasBox!.height,
+      };
+    };
+
+    const startPt = projectObserverPoint([xBefore + 0.55, 0, zBefore]);
+    const endPt = projectObserverPoint([xBefore + 1.35, 0, zBefore]);
+    await page.mouse.move(startPt.x, startPt.y);
+    await page.waitForTimeout(80);
+    await page.mouse.down();
+    await page.mouse.move(endPt.x, endPt.y, { steps: 8 });
+    await page.waitForTimeout(80);
+    await page.mouse.up();
+    await page.waitForTimeout(100);
+
+    const xAfter = Number(await xInput.inputValue());
+    expect(Math.abs(xAfter - xBefore)).toBeGreaterThan(0.1);
+    expect(pageErrors).toEqual([]);
+  });
 });

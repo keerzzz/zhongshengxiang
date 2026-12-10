@@ -1,5 +1,6 @@
 import {
   Component,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -84,6 +85,7 @@ export interface Stage3DViewportProps {
   readonly onPreviewTimeChange?: ((timeSec: number) => void) | undefined;
   readonly onApplyCameraElements?: ((analysis: CameraAnalysisResult) => void) | undefined;
   readonly onBindControlPackToShot?: ((result: StageExportResult) => void) | undefined;
+  readonly isPlaying?: boolean | undefined;
   readonly readOnly?: boolean | undefined;
   readonly className?: string | undefined;
 }
@@ -117,15 +119,34 @@ const ASPECT_RATIO_DIMENSIONS: Record<string, { readonly width: number; readonly
   "21:9": { width: 1680, height: 720 },
 };
 
-function detectWebGLAvailability(): boolean {
+let cachedWebGLAvailability: boolean | null = null;
+
+/**
+ * Probes WebGL availability once per session and immediately releases the
+ * temporary probe context so repeated 2D/3D toggles never leak probe contexts.
+ */
+export function detectWebGLAvailability(forceProbe = false): boolean {
+  if (!forceProbe && cachedWebGLAvailability !== null) {
+    return cachedWebGLAvailability;
+  }
   if (typeof document === "undefined") {
     return false;
   }
   try {
     const canvas = document.createElement("canvas");
     const gl = canvas.getContext("webgl2") ?? canvas.getContext("webgl");
-    return gl !== null;
+    if (!gl) {
+      cachedWebGLAvailability = false;
+      return false;
+    }
+    const loseExt = (gl as WebGLRenderingContext).getExtension?.("WEBGL_lose_context");
+    loseExt?.loseContext();
+    canvas.width = 0;
+    canvas.height = 0;
+    cachedWebGLAvailability = true;
+    return true;
   } catch {
+    cachedWebGLAvailability = false;
     return false;
   }
 }
@@ -743,6 +764,7 @@ export function Stage3DViewport({
   onPreviewTimeChange,
   onApplyCameraElements,
   onBindControlPackToShot,
+  isPlaying = false,
   readOnly = false,
   className,
 }: Stage3DViewportProps) {
@@ -959,7 +981,7 @@ export function Stage3DViewport({
     handleUpdateActorTransform(selectedActor.id, { vrmUrl: nextUrl });
   };
 
-  const handleVrmLoadError = (actorId: string, error: string | null) => {
+  const handleVrmLoadError = useCallback((actorId: string, error: string | null) => {
     setVrmErrors((prev) => {
       if (!error) {
         if (!(actorId in prev)) return prev;
@@ -969,7 +991,7 @@ export function Stage3DViewport({
       if (prev[actorId] === error) return prev;
       return { ...prev, [actorId]: error };
     });
-  };
+  }, []);
 
   const commitCameraPath = (nextPath: readonly CameraKeyframe[], presetId: string | null = null) => {
     store.getState().setCameraPath(nextPath, presetId);
@@ -1383,6 +1405,8 @@ export function Stage3DViewport({
               <CanvasErrorBoundary fallback={fallbackView}>
                 <Canvas
                   key={canvasResetKey}
+                  frameloop="demand"
+                  dpr={[1, 1.5]}
                   camera={{ position: [3.2, 2.2, 4.4], fov: 45 }}
                   onCreated={({ gl }) => {
                     contextCleanupRef.current?.();
@@ -1416,6 +1440,7 @@ export function Stage3DViewport({
                     onVrmLoadError={handleVrmLoadError}
                     ghostActors={ghostActors}
                     ghostCamera={ghostCamera}
+                    isPlaying={isPlaying}
                     observerCameraSnapshotRef={observerCameraSnapshotRef}
                     directorCameraSnapshotRef={directorCameraSnapshotRef}
                   />

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import "@react-three/fiber";
 import { useFrame, useThree } from "@react-three/fiber";
-import { Grid, Line, OrbitControls, TransformControls } from "@react-three/drei";
+import { Grid, OrbitControls } from "@react-three/drei";
 import type { VRM } from "@pixiv/three-vrm";
 import {
   computeCameraBasis,
@@ -13,6 +13,7 @@ import {
   type Vec3,
 } from "@zsx/camera";
 import * as THREE from "three";
+import { TransformControls as ThreeTransformControls } from "three/examples/jsm/controls/TransformControls.js";
 import { computeCanvasFovForSafeFrame, parseAspectRatio } from "../control-pack.js";
 import { disposeObject3D } from "../dispose.js";
 import { loadVrmFromUrl } from "../vrm-loader.js";
@@ -46,6 +47,7 @@ export interface Stage3DSceneProps {
   readonly onVrmLoadError?: ((actorId: string, error: string | null) => void) | undefined;
   readonly ghostActors?: readonly StageActor[] | undefined;
   readonly ghostCamera?: CameraKeyframe | undefined;
+  readonly isPlaying?: boolean | undefined;
   readonly observerCameraSnapshotRef?: MutableRefObject<(() => CameraKeyframe | null) | null> | undefined;
   readonly directorCameraSnapshotRef?: MutableRefObject<(() => CameraKeyframe | null) | null> | undefined;
 }
@@ -61,6 +63,98 @@ const COLOR_GRID_SECTION = new THREE.Color(0.28, 0.33, 0.45);
 const COLOR_FRUSTUM = new THREE.Color(0.655, 0.545, 0.98);
 const COLOR_GHOST_CAM = new THREE.Color(0.45, 0.85, 0.75);
 const COLOR_BG = new THREE.Color(0.043, 0.051, 0.067);
+
+interface SharedStage3DResources {
+  readonly unitSphere: THREE.SphereGeometry;
+  readonly unitCylinder: THREE.CylinderGeometry;
+  readonly unitBox: THREE.BoxGeometry;
+  readonly selectionRing: THREE.RingGeometry;
+  readonly actorBodyMat: THREE.MeshStandardMaterial;
+  readonly actorSelectedMat: THREE.MeshStandardMaterial;
+  readonly actorGhostMat: THREE.MeshStandardMaterial;
+  readonly actorJointMat: THREE.MeshStandardMaterial;
+  readonly ringSelectedMat: THREE.MeshBasicMaterial;
+  readonly ringIdleMat: THREE.MeshBasicMaterial;
+  readonly frustumBoxMat: THREE.MeshStandardMaterial;
+  readonly ghostCamBoxMat: THREE.MeshStandardMaterial;
+  readonly pathLineMat: THREE.LineBasicMaterial;
+  readonly aimLineMat: THREE.LineBasicMaterial;
+  readonly frustumLineMat: THREE.LineBasicMaterial;
+  readonly ghostLineMat: THREE.LineBasicMaterial;
+}
+
+function createSharedStage3DResources(): SharedStage3DResources {
+  return {
+    unitSphere: new THREE.SphereGeometry(1, 16, 12),
+    unitCylinder: new THREE.CylinderGeometry(1, 0.9, 1, 10),
+    unitBox: new THREE.BoxGeometry(1, 1, 1),
+    selectionRing: new THREE.RingGeometry(0.28, 0.34, 32),
+    actorBodyMat: new THREE.MeshStandardMaterial({
+      color: COLOR_ACTOR_BODY,
+      roughness: 0.5,
+      metalness: 0.08,
+    }),
+    actorSelectedMat: new THREE.MeshStandardMaterial({
+      color: COLOR_ACTOR_SELECTED,
+      roughness: 0.48,
+      metalness: 0.1,
+    }),
+    actorGhostMat: new THREE.MeshStandardMaterial({
+      color: COLOR_ACTOR_GHOST,
+      roughness: 0.5,
+      transparent: true,
+      opacity: 0.32,
+      wireframe: true,
+    }),
+    actorJointMat: new THREE.MeshStandardMaterial({
+      color: COLOR_ACTOR_JOINT,
+      roughness: 0.4,
+    }),
+    ringSelectedMat: new THREE.MeshBasicMaterial({
+      color: COLOR_ACCENT_LIGHT,
+      transparent: true,
+      opacity: 0.95,
+    }),
+    ringIdleMat: new THREE.MeshBasicMaterial({
+      color: COLOR_GRID_SECTION,
+      transparent: true,
+      opacity: 0.35,
+    }),
+    frustumBoxMat: new THREE.MeshStandardMaterial({
+      color: COLOR_FRUSTUM,
+      roughness: 0.35,
+    }),
+    ghostCamBoxMat: new THREE.MeshStandardMaterial({
+      color: COLOR_GHOST_CAM,
+      transparent: true,
+      opacity: 0.45,
+      wireframe: true,
+    }),
+    pathLineMat: new THREE.LineBasicMaterial({ color: COLOR_ACCENT }),
+    aimLineMat: new THREE.LineBasicMaterial({ color: COLOR_ACCENT_LIGHT }),
+    frustumLineMat: new THREE.LineBasicMaterial({ color: COLOR_FRUSTUM }),
+    ghostLineMat: new THREE.LineBasicMaterial({ color: COLOR_GHOST_CAM }),
+  };
+}
+
+function disposeSharedStage3DResources(res: SharedStage3DResources): void {
+  res.unitSphere.dispose();
+  res.unitCylinder.dispose();
+  res.unitBox.dispose();
+  res.selectionRing.dispose();
+  res.actorBodyMat.dispose();
+  res.actorSelectedMat.dispose();
+  res.actorGhostMat.dispose();
+  res.actorJointMat.dispose();
+  res.ringSelectedMat.dispose();
+  res.ringIdleMat.dispose();
+  res.frustumBoxMat.dispose();
+  res.ghostCamBoxMat.dispose();
+  res.pathLineMat.dispose();
+  res.aimLineMat.dispose();
+  res.frustumLineMat.dispose();
+  res.ghostLineMat.dispose();
+}
 
 type HumanBoneName = Parameters<NonNullable<VRM["humanoid"]>["getNormalizedBoneNode"]>[0];
 
@@ -155,10 +249,127 @@ function segmentLength(a: Vec3, b: Vec3): number {
   return Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
 }
 
+interface ActorTransformGizmoProps {
+  readonly targetRef: MutableRefObject<THREE.Group | null>;
+  readonly mode: Stage3DTransformMode;
+  readonly showX: boolean;
+  readonly showY: boolean;
+  readonly showZ: boolean;
+  readonly onDragStateChange?: ((dragging: boolean) => void) | undefined;
+  readonly onObjectChange?: (() => void) | undefined;
+}
+
+/**
+ * React 19 StrictMode-safe TransformControls wrapper backed directly by
+ * `three/examples/jsm/controls/TransformControls.js`.
+ *
+ * Creating and disposing the `TransformControls` instance inside `useEffect`
+ * (rather than `useMemo`) guarantees:
+ * 1. StrictMode effect replay constructs a fresh live instance with intact
+ *    pointer listeners (`3 -> 3 -> 3` across actor switches).
+ * 2. Real unmount disconnects every `domElement` listener and disposes gizmo
+ *    geometries/materials (zero `HTMLDocument` retention on workspace exit).
+ */
+function ActorTransformGizmo({
+  targetRef,
+  mode,
+  showX,
+  showY,
+  showZ,
+  onDragStateChange,
+  onObjectChange,
+}: ActorTransformGizmoProps) {
+  const camera = useThree((s) => s.camera);
+  const gl = useThree((s) => s.gl);
+  const events = useThree((s) => s.events);
+  const invalidate = useThree((s) => s.invalidate);
+  const defaultControls = useThree((s) => s.controls) as { enabled: boolean } | null;
+
+  const [controls, setControls] = useState<ThreeTransformControls | null>(null);
+  const onDragRef = useRef(onDragStateChange);
+  const onObjectChangeRef = useRef(onObjectChange);
+  onDragRef.current = onDragStateChange;
+  onObjectChangeRef.current = onObjectChange;
+
+  const domElement = (events.connected as HTMLElement | undefined) || gl.domElement;
+
+  useEffect(() => {
+    const inst = new ThreeTransformControls(camera, domElement);
+    const target = targetRef.current;
+    if (target) {
+      inst.attach(target);
+    }
+
+    const handleChange = () => {
+      invalidate();
+    };
+    const handleDraggingChanged = (event: { readonly value: unknown }) => {
+      const dragging = Boolean(event.value);
+      if (defaultControls) {
+        defaultControls.enabled = !dragging;
+      }
+      onDragRef.current?.(dragging);
+    };
+    const handleMouseDown = () => {
+      onDragRef.current?.(true);
+    };
+    const handleMouseUp = () => {
+      onDragRef.current?.(false);
+    };
+    const handleObjectChange = () => {
+      onObjectChangeRef.current?.();
+    };
+
+    inst.addEventListener("change", handleChange);
+    inst.addEventListener("dragging-changed", handleDraggingChanged);
+    inst.addEventListener("mouseDown", handleMouseDown);
+    inst.addEventListener("mouseUp", handleMouseUp);
+    inst.addEventListener("objectChange", handleObjectChange);
+
+    setControls(inst);
+    invalidate();
+
+    return () => {
+      inst.removeEventListener("change", handleChange);
+      inst.removeEventListener("dragging-changed", handleDraggingChanged);
+      inst.removeEventListener("mouseDown", handleMouseDown);
+      inst.removeEventListener("mouseUp", handleMouseUp);
+      inst.removeEventListener("objectChange", handleObjectChange);
+      if (defaultControls) {
+        defaultControls.enabled = true;
+      }
+      inst.detach();
+      inst.dispose();
+      setControls((prev) => (prev === inst ? null : prev));
+    };
+  }, [camera, defaultControls, domElement, invalidate, targetRef]);
+
+  useEffect(() => {
+    if (!controls) return;
+    controls.setMode(mode);
+    controls.showX = showX;
+    controls.showY = showY;
+    controls.showZ = showZ;
+    const target = targetRef.current;
+    if (target && controls.object !== target) {
+      controls.attach(target);
+    }
+    invalidate();
+  }, [controls, invalidate, mode, showX, showY, showZ, targetRef]);
+
+  if (!controls) {
+    return null;
+  }
+
+  return <primitive object={controls.getHelper()} />;
+}
+
 interface ProceduralActorMeshProps {
   readonly actor: StageActor;
   readonly selected: boolean;
+  readonly resources: SharedStage3DResources;
   readonly ghost?: boolean | undefined;
+  readonly isPlaying?: boolean | undefined;
   readonly transformMode?: Stage3DTransformMode | undefined;
   readonly enableGizmo?: boolean | undefined;
   readonly onSelect?: ((actorId: string) => void) | undefined;
@@ -175,7 +386,9 @@ interface ProceduralActorMeshProps {
 function ProceduralActorMesh({
   actor,
   selected,
+  resources,
   ghost = false,
+  isPlaying = false,
   transformMode = "translate",
   enableGizmo = false,
   onSelect,
@@ -183,7 +396,9 @@ function ProceduralActorMesh({
   onTransformChange,
   onVrmLoadError,
 }: ProceduralActorMeshProps) {
+  const invalidate = useThree((s) => s.invalidate);
   const [loadedVrm, setLoadedVrm] = useState<VRM | null>(null);
+  const vrmSettleSecRef = useRef<number>(0);
   const groupRef = useRef<THREE.Group | null>(null);
   const scales = useMemo(() => computeVrmBoneScales(actor.bodyParams), [actor.bodyParams]);
 
@@ -219,11 +434,14 @@ function ProceduralActorMesh({
       if (res.ok) {
         currentVrm = res.vrm;
         applyPoseToVrm(res.vrm, actor.poseId);
+        vrmSettleSecRef.current = 0.6;
         setLoadedVrm(res.vrm);
         onVrmLoadError?.(actor.id, null);
+        invalidate();
       } else {
         setLoadedVrm(null);
         onVrmLoadError?.(actor.id, res.error);
+        invalidate();
       }
     });
 
@@ -239,22 +457,42 @@ function ProceduralActorMesh({
   useEffect(() => {
     if (loadedVrm) {
       applyPoseToVrm(loadedVrm, actor.poseId);
+      vrmSettleSecRef.current = 0.6;
+      invalidate();
     }
-  }, [loadedVrm, actor.poseId]);
+  }, [loadedVrm, actor.poseId, invalidate]);
+
+  useEffect(() => {
+    if (loadedVrm) {
+      vrmSettleSecRef.current = 0.6;
+      invalidate();
+    }
+  }, [loadedVrm, actor.position, actor.rotationYDeg, actor.bodyParams, isPlaying, invalidate]);
 
   useFrame((_, delta) => {
-    if (loadedVrm) {
-      loadedVrm.update(delta);
+    if (!loadedVrm) return;
+    const clampedDelta = Math.min(delta, 0.05);
+    if (isPlaying) {
+      loadedVrm.update(clampedDelta);
+      invalidate();
+      return;
+    }
+    if (vrmSettleSecRef.current > 0) {
+      loadedVrm.update(clampedDelta);
+      vrmSettleSecRef.current = Math.max(0, vrmSettleSecRef.current - clampedDelta);
+      if (vrmSettleSecRef.current > 0) {
+        invalidate();
+      }
     }
   });
 
   const pos = sanitizeVec3(actor.position);
   const rotY = degToRad(sanitizeFinite(actor.rotationYDeg, 0));
-  const bodyColor = ghost
-    ? COLOR_ACTOR_GHOST
+  const bodyMaterial = ghost
+    ? resources.actorGhostMat
     : selected
-      ? COLOR_ACTOR_SELECTED
-      : COLOR_ACTOR_BODY;
+      ? resources.actorSelectedMat
+      : resources.actorBodyMat;
 
   const neck = localJoints[1]?.position ?? [0, scales.legLength + scales.torsoHeight, 0];
   const rShoulder = localJoints[2]?.position ?? [-scales.shoulderWidth * 0.5, neck[1], 0];
@@ -303,14 +541,12 @@ function ProceduralActorMesh({
     >
       {/* Selection ring on floor */}
       {!ghost && (
-        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.008, 0]}>
-          <ringGeometry args={[0.28, 0.34, 32]} />
-          <meshBasicMaterial
-            color={selected ? COLOR_ACCENT_LIGHT : COLOR_GRID_SECTION}
-            transparent
-            opacity={selected ? 0.95 : 0.35}
-          />
-        </mesh>
+        <mesh
+          rotation={[-Math.PI / 2, 0, 0]}
+          position={[0, 0.008, 0]}
+          geometry={resources.selectionRing}
+          material={selected ? resources.ringSelectedMat : resources.ringIdleMat}
+        />
       )}
 
       {loadedVrm && !ghost ? (
@@ -326,44 +562,28 @@ function ProceduralActorMesh({
       ) : (
         <group>
           {/* Head */}
-          <mesh position={[0, headY, 0]}>
-            <sphereGeometry args={[scales.headRadius, 20, 16]} />
-            <meshStandardMaterial
-              color={bodyColor}
-              roughness={0.45}
-              metalness={0.1}
-              transparent={ghost}
-              opacity={ghost ? 0.32 : 1}
-              wireframe={ghost}
-            />
-          </mesh>
+          <mesh
+            position={[0, headY, 0]}
+            scale={[scales.headRadius, scales.headRadius, scales.headRadius]}
+            geometry={resources.unitSphere}
+            material={bodyMaterial}
+          />
 
           {/* Neck */}
-          <mesh position={[0, neck[1] + scales.neckLength * 0.5, 0]}>
-            <cylinderGeometry
-              args={[scales.limbThickness * 0.75, scales.limbThickness * 0.85, scales.neckLength, 12]}
-            />
-            <meshStandardMaterial
-              color={bodyColor}
-              roughness={0.5}
-              transparent={ghost}
-              opacity={ghost ? 0.32 : 1}
-              wireframe={ghost}
-            />
-          </mesh>
+          <mesh
+            position={[0, neck[1] + scales.neckLength * 0.5, 0]}
+            scale={[scales.limbThickness * 0.8, scales.neckLength, scales.limbThickness * 0.8]}
+            geometry={resources.unitCylinder}
+            material={bodyMaterial}
+          />
 
           {/* Torso */}
-          <mesh position={torsoCenter}>
-            <boxGeometry args={[scales.torsoWidth, scales.torsoHeight, scales.torsoDepth]} />
-            <meshStandardMaterial
-              color={bodyColor}
-              roughness={0.5}
-              metalness={0.08}
-              transparent={ghost}
-              opacity={ghost ? 0.32 : 1}
-              wireframe={ghost}
-            />
-          </mesh>
+          <mesh
+            position={torsoCenter}
+            scale={[scales.torsoWidth, scales.torsoHeight, scales.torsoDepth]}
+            geometry={resources.unitBox}
+            material={bodyMaterial}
+          />
 
           {/* Articulated limbs */}
           {limbPairs.map(([a, b, radius], idx) => {
@@ -371,73 +591,81 @@ function ProceduralActorMesh({
             const center = midPoint(a, b);
             const quat = segmentQuaternion(a, b);
             return (
-              <mesh key={idx} position={center} quaternion={quat}>
-                <cylinderGeometry args={[radius, radius * 0.88, len, 10]} />
-                <meshStandardMaterial
-                  color={bodyColor}
-                  roughness={0.55}
-                  transparent={ghost}
-                  opacity={ghost ? 0.32 : 1}
-                  wireframe={ghost}
-                />
-              </mesh>
+              <mesh
+                key={idx}
+                position={center}
+                quaternion={quat}
+                scale={[radius, len, radius]}
+                geometry={resources.unitCylinder}
+                material={bodyMaterial}
+              />
             );
           })}
 
           {/* Joint markers */}
           {!ghost &&
             [rShoulder, lShoulder, rElbow, lElbow, rKnee, lKnee].map((pt, idx) => (
-              <mesh key={`joint-${idx}`} position={pt}>
-                <sphereGeometry args={[scales.limbThickness * 0.9, 10, 10]} />
-                <meshStandardMaterial color={COLOR_ACTOR_JOINT} roughness={0.4} />
-              </mesh>
+              <mesh
+                key={`joint-${idx}`}
+                position={pt}
+                scale={[
+                  scales.limbThickness * 0.9,
+                  scales.limbThickness * 0.9,
+                  scales.limbThickness * 0.9,
+                ]}
+                geometry={resources.unitSphere}
+                material={resources.actorJointMat}
+              />
             ))}
         </group>
       )}
     </group>
   );
 
-  if (enableGizmo && selected && !ghost && onTransformChange) {
-    return (
-      <TransformControls
-        mode={transformMode}
-        showX={transformMode === "translate"}
-        showY={transformMode === "rotate"}
-        showZ={transformMode === "translate"}
-        onMouseDown={() => onDragStateChange?.(true)}
-        onMouseUp={() => onDragStateChange?.(false)}
-        onObjectChange={() => {
-          const obj = groupRef.current;
-          if (!obj) return;
-          obj.position.y = 0;
-          const x = Number(obj.position.x.toFixed(2));
-          const z = Number(obj.position.z.toFixed(2));
-          const deg = Number(((obj.rotation.y * 180) / Math.PI).toFixed(1));
-          onTransformChange(actor.id, {
-            position: [x, 0, z],
-            rotationYDeg: deg,
-          });
-        }}
-      >
-        {actorGroup}
-      </TransformControls>
-    );
-  }
-
-  return actorGroup;
+  return (
+    <>
+      {actorGroup}
+      {enableGizmo && selected && !ghost && onTransformChange && (
+        <ActorTransformGizmo
+          targetRef={groupRef}
+          mode={transformMode}
+          showX={transformMode === "translate"}
+          showY={transformMode === "rotate"}
+          showZ={transformMode === "translate"}
+          onDragStateChange={onDragStateChange}
+          onObjectChange={() => {
+            const obj = groupRef.current;
+            if (!obj) return;
+            obj.position.y = 0;
+            const x = Number(obj.position.x.toFixed(2));
+            const z = Number(obj.position.z.toFixed(2));
+            const deg = Number(((obj.rotation.y * 180) / Math.PI).toFixed(1));
+            onTransformChange(actor.id, {
+              position: [x, 0, z],
+              rotationYDeg: deg,
+            });
+          }}
+        />
+      )}
+    </>
+  );
 }
 
 interface CameraRigPreviewProps {
   readonly cameraPath: readonly CameraKeyframe[];
   readonly previewTimeSec: number;
+  readonly resources: SharedStage3DResources;
   readonly aspectRatio?: string | undefined;
   readonly visible?: boolean | undefined;
   readonly ghostCamera?: CameraKeyframe | undefined;
 }
 
+const MAX_PATH_VERTICES = 256;
+
 function CameraRigPreview({
   cameraPath,
   previewTimeSec,
+  resources,
   aspectRatio,
   visible = true,
   ghostCamera,
@@ -447,7 +675,7 @@ function CameraRigPreview({
     const sorted = [...cameraPath].sort((a, b) => a.timeSec - b.timeSec);
     const start = sorted[0]?.timeSec ?? 0;
     const end = sorted[sorted.length - 1]?.timeSec ?? start;
-    const steps = Math.max(12, sorted.length * 8);
+    const steps = Math.min(MAX_PATH_VERTICES - 1, Math.max(12, sorted.length * 8));
     const pts: Vec3[] = [];
     for (let i = 0; i <= steps; i += 1) {
       const t = start + ((end - start) * i) / steps;
@@ -512,40 +740,116 @@ function CameraRigPreview({
     ] as const;
   }, [activeFrame, aspectValue]);
 
+  // Pre-allocated native Three.js Line / LineSegments updated in place (0 shader compiles, 0 new VBOs per shot switch)
+  const lineObjects = useMemo(() => {
+    const pathGeo = new THREE.BufferGeometry();
+    pathGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(MAX_PATH_VERTICES * 3), 3));
+    pathGeo.setDrawRange(0, 0);
+    const pathLine = new THREE.Line(pathGeo, resources.pathLineMat);
+    pathLine.frustumCulled = false;
+
+    const aimGeo = new THREE.BufferGeometry();
+    aimGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(2 * 3), 3));
+    const aimLine = new THREE.Line(aimGeo, resources.aimLineMat);
+    aimLine.frustumCulled = false;
+
+    const frustumGeo = new THREE.BufferGeometry();
+    frustumGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(16 * 3), 3));
+    const frustumLines = new THREE.LineSegments(frustumGeo, resources.frustumLineMat);
+    frustumLines.frustumCulled = false;
+
+    const ghostGeo = new THREE.BufferGeometry();
+    ghostGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(2 * 3), 3));
+    const ghostLine = new THREE.Line(ghostGeo, resources.ghostLineMat);
+    ghostLine.frustumCulled = false;
+
+    return { pathGeo, pathLine, aimGeo, aimLine, frustumGeo, frustumLines, ghostGeo, ghostLine };
+  }, [resources]);
+
+  useEffect(() => {
+    return () => {
+      lineObjects.pathGeo.dispose();
+      lineObjects.aimGeo.dispose();
+      lineObjects.frustumGeo.dispose();
+      lineObjects.ghostGeo.dispose();
+    };
+  }, [lineObjects]);
+
+  useEffect(() => {
+    const attr = lineObjects.pathGeo.getAttribute("position") as THREE.BufferAttribute;
+    const arr = attr.array as Float32Array;
+    const count = Math.min(MAX_PATH_VERTICES, pathPoints.length);
+    for (let i = 0; i < count; i += 1) {
+      const pt = pathPoints[i]!;
+      arr[i * 3] = pt[0];
+      arr[i * 3 + 1] = pt[1];
+      arr[i * 3 + 2] = pt[2];
+    }
+    lineObjects.pathGeo.setDrawRange(0, count >= 2 ? count : 0);
+    attr.needsUpdate = true;
+  }, [lineObjects, pathPoints]);
+
+  useEffect(() => {
+    const aimAttr = lineObjects.aimGeo.getAttribute("position") as THREE.BufferAttribute;
+    const aimArr = aimAttr.array as Float32Array;
+    aimArr[0] = activeFrame.position[0];
+    aimArr[1] = activeFrame.position[1];
+    aimArr[2] = activeFrame.position[2];
+    aimArr[3] = activeFrame.target[0];
+    aimArr[4] = activeFrame.target[1];
+    aimArr[5] = activeFrame.target[2];
+    aimAttr.needsUpdate = true;
+
+    const fAttr = lineObjects.frustumGeo.getAttribute("position") as THREE.BufferAttribute;
+    const fArr = fAttr.array as Float32Array;
+    for (let i = 0; i < frustumSegments.length; i += 1) {
+      const [a, b] = frustumSegments[i]!;
+      const offset = i * 6;
+      fArr[offset] = a[0];
+      fArr[offset + 1] = a[1];
+      fArr[offset + 2] = a[2];
+      fArr[offset + 3] = b[0];
+      fArr[offset + 4] = b[1];
+      fArr[offset + 5] = b[2];
+    }
+    fAttr.needsUpdate = true;
+  }, [activeFrame, frustumSegments, lineObjects]);
+
+  useEffect(() => {
+    if (!ghostCamera) return;
+    const gAttr = lineObjects.ghostGeo.getAttribute("position") as THREE.BufferAttribute;
+    const gArr = gAttr.array as Float32Array;
+    gArr[0] = ghostCamera.position[0];
+    gArr[1] = ghostCamera.position[1];
+    gArr[2] = ghostCamera.position[2];
+    gArr[3] = ghostCamera.target[0];
+    gArr[4] = ghostCamera.target[1];
+    gArr[5] = ghostCamera.target[2];
+    gAttr.needsUpdate = true;
+  }, [ghostCamera, lineObjects]);
+
   return (
     <group>
-      {visible && pathPoints.length >= 2 && (
-        <Line points={[...pathPoints]} color={COLOR_ACCENT} lineWidth={2} />
-      )}
-      {visible && (
-        <>
-          <mesh position={activeFrame.position}>
-            <boxGeometry args={[0.16, 0.12, 0.22]} />
-            <meshStandardMaterial color={COLOR_FRUSTUM} roughness={0.35} />
-          </mesh>
-          <Line
-            points={[activeFrame.position, activeFrame.target]}
-            color={COLOR_ACCENT_LIGHT}
-            lineWidth={1.2}
-            dashed
-          />
-          {frustumSegments.map((seg, idx) => (
-            <Line key={idx} points={[seg[0], seg[1]]} color={COLOR_FRUSTUM} lineWidth={1.2} />
-          ))}
-        </>
-      )}
+      <group visible={visible}>
+        <primitive object={lineObjects.pathLine} visible={pathPoints.length >= 2} />
+        <mesh
+          position={activeFrame.position}
+          scale={[0.16, 0.12, 0.22]}
+          geometry={resources.unitBox}
+          material={resources.frustumBoxMat}
+        />
+        <primitive object={lineObjects.aimLine} />
+        <primitive object={lineObjects.frustumLines} />
+      </group>
       {ghostCamera && (
         <group>
-          <mesh position={ghostCamera.position}>
-            <boxGeometry args={[0.14, 0.1, 0.18]} />
-            <meshStandardMaterial color={COLOR_GHOST_CAM} transparent opacity={0.45} wireframe />
-          </mesh>
-          <Line
-            points={[ghostCamera.position, ghostCamera.target]}
-            color={COLOR_GHOST_CAM}
-            lineWidth={1}
-            dashed
+          <mesh
+            position={ghostCamera.position}
+            scale={[0.14, 0.1, 0.18]}
+            geometry={resources.unitBox}
+            material={resources.ghostCamBoxMat}
           />
+          <primitive object={lineObjects.ghostLine} />
         </group>
       )}
     </group>
@@ -577,6 +881,7 @@ function DirectorCameraController({
 }: DirectorCameraControllerProps) {
   const camera = useThree((s) => s.camera);
   const size = useThree((s) => s.size);
+  const invalidate = useThree((s) => s.invalidate);
   const targetAspect = parseAspectRatio(aspectRatio);
   const prevModeRef = useRef<Stage3DCameraMode>(cameraMode);
   const observerPoseRef = useRef<{ position: Vec3; target: Vec3; fovDeg: number }>({
@@ -623,6 +928,7 @@ function DirectorCameraController({
         camera.updateProjectionMatrix();
       }
     }
+    invalidate();
   };
 
   useEffect(() => {
@@ -665,8 +971,9 @@ function DirectorCameraController({
     if (Math.abs(camera.fov - nextFov) > 1e-3) {
       camera.fov = nextFov;
       camera.updateProjectionMatrix();
+      invalidate();
     }
-  }, [camera, cameraMode, directorCamera.fovDeg, size.height, size.width, targetAspect]);
+  }, [camera, cameraMode, directorCamera.fovDeg, invalidate, size.height, size.width, targetAspect]);
 
   useEffect(() => {
     if (observerCameraSnapshotRef) {
@@ -771,15 +1078,43 @@ export function Stage3DScene({
   onVrmLoadError,
   ghostActors,
   ghostCamera,
+  isPlaying = false,
   observerCameraSnapshotRef,
   directorCameraSnapshotRef,
 }: Stage3DSceneProps) {
+  const invalidate = useThree((s) => s.invalidate);
+  const sharedResources = useMemo(() => createSharedStage3DResources(), []);
+  useEffect(() => {
+    return () => {
+      disposeSharedStage3DResources(sharedResources);
+    };
+  }, [sharedResources]);
   const [isDraggingActor, setIsDraggingActor] = useState(false);
   const orbitControlsRef = useRef<{ target: THREE.Vector3; update: () => void } | null>(null);
   const effectiveDirectorCamera = useMemo(
     () => directorCamera ?? interpolateCameraPath(cameraPath, previewTimeSec),
     [cameraPath, directorCamera, previewTimeSec],
   );
+
+  // Trigger an on-demand frame whenever scene inputs change so frameloop="demand"
+  // never displays a stale previous shot or misses a camera/actor update.
+  useEffect(() => {
+    invalidate();
+  }, [
+    actors,
+    aspectRatio,
+    cameraMode,
+    cameraPath,
+    directorSyncNonce,
+    effectiveDirectorCamera,
+    ghostActors,
+    ghostCamera,
+    invalidate,
+    isPlaying,
+    previewTimeSec,
+    selectedActorId,
+    transformMode,
+  ]);
 
   return (
     <>
@@ -815,6 +1150,7 @@ export function Stage3DScene({
           key={`ghost-${ghostActor.id}`}
           actor={ghostActor}
           selected={false}
+          resources={sharedResources}
           ghost
         />
       ))}
@@ -824,6 +1160,8 @@ export function Stage3DScene({
           key={actor.id}
           actor={actor}
           selected={actor.id === selectedActorId}
+          resources={sharedResources}
+          isPlaying={isPlaying}
           transformMode={transformMode}
           enableGizmo={cameraMode === "observer"}
           onSelect={onSelectActor}
@@ -836,6 +1174,7 @@ export function Stage3DScene({
       <CameraRigPreview
         cameraPath={cameraPath}
         previewTimeSec={previewTimeSec}
+        resources={sharedResources}
         aspectRatio={aspectRatio}
         visible={cameraMode === "observer"}
         ghostCamera={ghostCamera}
