@@ -106,12 +106,14 @@ import {
 import {
   Suspense,
   lazy,
+  memo,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
   type ChangeEvent,
+  type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
 import { MODEL_CATALOG, STARTER_LEXICON_BUNDLE } from "../data/starter-lexicon.js";
@@ -132,6 +134,23 @@ const LazyStage3DViewport = lazy(async () => {
   const mod = await import("@zsx/stage3d/viewport");
   return { default: mod.Stage3DViewport };
 });
+
+/**
+ * Skips React reconciliation for CSS-hidden studio panes (`StoryboardCanvas` in
+ * 3D mode, `Stage3DViewport` in 2D mode) while preserving live instances across
+ * 2D / 3D / Split switches so neither React Flow nor Three.js leaks on unmount.
+ */
+const HiddenAwarePane = memo(
+  function HiddenAwarePane({
+    children,
+  }: {
+    readonly hidden: boolean;
+    readonly children: ReactNode;
+  }) {
+    return <>{children}</>;
+  },
+  (prev, next) => prev.hidden && next.hidden,
+);
 
 export type StudioStageMode = "canvas2d" | "stage3d" | "split";
 
@@ -835,6 +854,20 @@ export function StudioView({
     controlledStageMode ?? initialStageMode,
   );
   const stageMode = controlledStageMode ?? internalStageMode;
+  const [hasMountedCanvas2D, setHasMountedCanvas2D] = useState(
+    () => (controlledStageMode ?? initialStageMode) !== "stage3d",
+  );
+  const [hasMountedStage3D, setHasMountedStage3D] = useState(
+    () => (controlledStageMode ?? initialStageMode) !== "canvas2d",
+  );
+  useEffect(() => {
+    if (stageMode !== "stage3d" && !hasMountedCanvas2D) {
+      setHasMountedCanvas2D(true);
+    }
+    if (stageMode !== "canvas2d" && !hasMountedStage3D) {
+      setHasMountedStage3D(true);
+    }
+  }, [hasMountedCanvas2D, hasMountedStage3D, stageMode]);
   const setStageMode = useCallback(
     (next: StudioStageMode) => {
       if (controlledStageMode === undefined) {
@@ -3416,246 +3449,210 @@ export function StudioView({
               <span className="truncate">{cameraSyncToast}</span>
             </div>
           )}
-          {stageMode === "canvas2d" && (
-            <div className="relative min-h-0 flex-1 overflow-hidden">
-              <StoryboardCanvas
-                projectId={project.id}
-                shots={project.shots}
-                defaultSpecs={project.defaultSpecs}
-                narrativeScenes={project.narrativeScenes}
-                sharedAssets={sharedAssets}
-                edges={canvasEdges}
-                shotPositions={shotPositions}
-                shotReadinessById={shotReadinessById}
-                shotThumbnailsById={shotThumbnailsById}
-                playingShotId={
-                  isPlaying
-                    ? (findActiveClipAtTime(timelineClips, currentTimeSec)?.clip.shotId ?? null)
-                    : null
+          <div
+            data-testid={
+              stageMode === "split"
+                ? "studio-split-pane"
+                : stageMode === "stage3d"
+                  ? "studio-stage3d-pane"
+                  : undefined
+            }
+            className={
+              stageMode === "split"
+                ? "grid min-h-0 flex-1 grid-rows-2 gap-2 overflow-hidden p-2"
+                : stageMode === "stage3d"
+                  ? "flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2"
+                  : "flex min-h-0 flex-1 flex-col overflow-hidden"
+            }
+          >
+            {/* Lazy-mounted persistent StoryboardCanvas: mounts only when visible (so fitView measures real dimensions) and stays reused across 2D/3D/Split */}
+            {(hasMountedCanvas2D || stageMode !== "stage3d") && (
+              <div
+                key="shared-canvas2d-host"
+                aria-hidden={stageMode === "stage3d" ? true : undefined}
+                className={
+                  stageMode === "stage3d"
+                    ? "hidden"
+                    : stageMode === "split"
+                      ? "relative min-h-0 overflow-hidden rounded-xl border border-[var(--zsx-border-subtle)]"
+                      : "relative min-h-0 flex-1 overflow-hidden"
                 }
-                selectedShotId={selectedShotId}
-                selectedAssetId={selectedAssetId}
-                registry={registry}
-                locale={locale}
-                showSemanticIds={showSemanticIds}
-                colorMode={colorMode}
-                canUndoReorder={Boolean(previousShotOrder && previousShotOrder.length > 0)}
-                onSelectShot={handleSelectShot}
-                onSelectAsset={handleSelectAsset}
-                onShotsChange={(nextShots) => {
-                  updateProject((prev) => ({
-                    ...prev,
-                    shots: nextShots,
-                  }));
-                }}
-                onSharedAssetsChange={handleSharedAssetsChange}
-                onEdgesChange={handleCanvasEdgesChange}
-                onShotPositionsChange={handleShotPositionsChange}
-                onAddSharedAsset={handleCanvasAddSharedAsset}
-                onAddNarrativeScene={handleAddNarrativeScene}
-                onRequestApplyCanvasOrder={handleRequestApplyCanvasOrder}
-                onUndoReorder={handleUndoReorder}
-                onAddElementToShot={() => {
-                  setDropAlert(null);
-                }}
-                onGuardrailBlocked={(issue) => {
-                  setDropAlert(issue);
-                }}
-                onCopyShotPrompt={(shotId) => void handleCopyShotPrompt(shotId)}
-                onDuplicateShot={handleDuplicateShot}
-                onDeleteShot={handleDeleteShot}
-                onOpenShotStage3D={handleOpenShotStage3D}
-                onDoubleClickShot={(shotId) => {
-                  handleSelectShot(shotId);
-                  setFocusedShotId(shotId);
-                }}
-              />
-            </div>
-          )}
-
-          {stageMode === "stage3d" && (
-            <div
-              data-testid="studio-stage3d-pane"
-              className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2"
-            >
-              {project.shots.length > 0 && (
-                <div
-                  data-testid="stage3d-shot-switcher"
-                  className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-2.5 py-1.5 text-xs"
-                >
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] font-medium text-[var(--zsx-text-secondary)]">
-                      {t("studioStage3DShotSwitcherLabel")}
-                    </span>
-                    <Button
-                      variant="outline"
-                      size="xs"
-                      data-testid="stage3d-prev-shot-btn"
-                      disabled={selectedShotIndex <= 0}
-                      onClick={() => {
-                        const prevShot = project.shots[selectedShotIndex - 1];
-                        if (prevShot) handleSelectShot(prevShot.id);
-                      }}
-                    >
-                      <ChevronLeft className="h-3 w-3" aria-hidden="true" />
-                      <span>{t("studioStage3DPrevShot")}</span>
-                    </Button>
-                    <Select
-                      value={selectedShot?.id ?? ""}
-                      onValueChange={(val) => handleSelectShot(val)}
-                    >
-                      <SelectTrigger
-                        data-testid="stage3d-shot-select"
-                        className="h-7 min-w-[180px] bg-[var(--zsx-bg-elevated)] text-xs"
-                      >
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {project.shots.map((shot, idx) => (
-                          <SelectItem key={shot.id} value={shot.id}>
-                            #{idx + 1} · {getShotTitle(shot, locale)}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <Button
-                      variant="outline"
-                      size="xs"
-                      data-testid="stage3d-next-shot-btn"
-                      disabled={selectedShotIndex < 0 || selectedShotIndex >= project.shots.length - 1}
-                      onClick={() => {
-                        const nextShot = project.shots[selectedShotIndex + 1];
-                        if (nextShot) handleSelectShot(nextShot.id);
-                      }}
-                    >
-                      <span>{t("studioStage3DNextShot")}</span>
-                      <ChevronRight className="h-3 w-3" aria-hidden="true" />
-                    </Button>
-                  </div>
-                </div>
-              )}
-              {selectedShot ? (
-                <Suspense fallback={stage3dSuspenseFallback}>
-                  <LazyStage3DViewport
-                    shotId={selectedShot.id}
-                    actors={stageActors}
-                    cameraPath={activeCameraPath}
-                    previewTimeSec={stagePreviewTimeSec}
-                    aspectRatio={currentStudioAspect}
-                    locale={locale === "zh-CN" ? "zh" : "en"}
-                    selectedPresetId={matchedPresetId}
-                    previousShotEndState={previousShotEndState}
-                    onActorsChange={handleStageActorsChange}
-                    onCameraPathChange={handleCameraPathChange}
-                    onPreviewTimeChange={handleStagePreviewTimeChange}
-                    onApplyCameraElements={handleApplyCameraElements}
-                    onExportControlPack={handleExportControlPack}
-                    onBindControlPackToShot={handleBindControlPackToShot}
-                    className="h-full min-h-0 flex-1"
+              >
+                <HiddenAwarePane hidden={stageMode === "stage3d"}>
+                  <StoryboardCanvas
+                    projectId={project.id}
+                    shots={project.shots}
+                    defaultSpecs={project.defaultSpecs}
+                    narrativeScenes={project.narrativeScenes}
+                    sharedAssets={sharedAssets}
+                    edges={canvasEdges}
+                    shotPositions={shotPositions}
+                    shotReadinessById={shotReadinessById}
+                    shotThumbnailsById={shotThumbnailsById}
+                    playingShotId={
+                      isPlaying
+                        ? (findActiveClipAtTime(timelineClips, currentTimeSec)?.clip.shotId ?? null)
+                        : null
+                    }
+                    selectedShotId={selectedShotId}
+                    selectedAssetId={selectedAssetId}
+                    registry={registry}
+                    locale={locale}
+                    showSemanticIds={showSemanticIds}
+                    colorMode={colorMode}
+                    canUndoReorder={Boolean(previousShotOrder && previousShotOrder.length > 0)}
+                    onSelectShot={handleSelectShot}
+                    onSelectAsset={handleSelectAsset}
+                    onShotsChange={(nextShots) => {
+                      updateProject((prev) => ({
+                        ...prev,
+                        shots: nextShots,
+                      }));
+                    }}
+                    onSharedAssetsChange={handleSharedAssetsChange}
+                    onEdgesChange={handleCanvasEdgesChange}
+                    onShotPositionsChange={handleShotPositionsChange}
+                    onAddSharedAsset={handleCanvasAddSharedAsset}
+                    onAddNarrativeScene={handleAddNarrativeScene}
+                    onRequestApplyCanvasOrder={handleRequestApplyCanvasOrder}
+                    onUndoReorder={handleUndoReorder}
+                    onAddElementToShot={() => {
+                      setDropAlert(null);
+                    }}
+                    onGuardrailBlocked={(issue) => {
+                      setDropAlert(issue);
+                    }}
+                    onCopyShotPrompt={(shotId) => void handleCopyShotPrompt(shotId)}
+                    onDuplicateShot={handleDuplicateShot}
+                    onDeleteShot={handleDeleteShot}
+                    onOpenShotStage3D={handleOpenShotStage3D}
+                    onDoubleClickShot={(shotId) => {
+                      handleSelectShot(shotId);
+                      setFocusedShotId(shotId);
+                    }}
                   />
-                </Suspense>
-              ) : (
-                <div className="flex h-full min-h-[240px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-6 text-center">
-                  <Box className="h-6 w-6 text-[var(--zsx-text-muted)]" aria-hidden="true" />
-                  <p className="text-xs text-[var(--zsx-text-secondary)]">
-                    {t("studioStageSelectShotHint")}
-                  </p>
+                </HiddenAwarePane>
+              </div>
+            )}
+
+            {stageMode === "stage3d" && project.shots.length > 0 && (
+              <div
+                key="stage3d-shot-switcher-bar"
+                data-testid="stage3d-shot-switcher"
+                className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-2.5 py-1.5 text-xs"
+              >
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-medium text-[var(--zsx-text-secondary)]">
+                    {t("studioStage3DShotSwitcherLabel")}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    data-testid="stage3d-prev-shot-btn"
+                    disabled={selectedShotIndex <= 0}
+                    onClick={() => {
+                      const prevShot = project.shots[selectedShotIndex - 1];
+                      if (prevShot) handleSelectShot(prevShot.id);
+                    }}
+                  >
+                    <ChevronLeft className="h-3 w-3" aria-hidden="true" />
+                    <span>{t("studioStage3DPrevShot")}</span>
+                  </Button>
+                  <Select
+                    value={selectedShot?.id ?? ""}
+                    onValueChange={(val) => handleSelectShot(val)}
+                  >
+                    <SelectTrigger
+                      data-testid="stage3d-shot-select"
+                      className="h-7 min-w-[180px] bg-[var(--zsx-bg-elevated)] text-xs"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {project.shots.map((shot, idx) => (
+                        <SelectItem key={shot.id} value={shot.id}>
+                          #{idx + 1} · {getShotTitle(shot, locale)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    data-testid="stage3d-next-shot-btn"
+                    disabled={selectedShotIndex < 0 || selectedShotIndex >= project.shots.length - 1}
+                    onClick={() => {
+                      const nextShot = project.shots[selectedShotIndex + 1];
+                      if (nextShot) handleSelectShot(nextShot.id);
+                    }}
+                  >
+                    <span>{t("studioStage3DNextShot")}</span>
+                    <ChevronRight className="h-3 w-3" aria-hidden="true" />
+                  </Button>
                 </div>
-              )}
-            </div>
-          )}
-
-          {stageMode === "split" && (
-            <div
-              data-testid="studio-split-pane"
-              className="grid min-h-0 flex-1 grid-rows-2 gap-2 overflow-hidden p-2"
-            >
-              <div className="relative min-h-0 overflow-hidden rounded-xl border border-[var(--zsx-border-subtle)]">
-                <StoryboardCanvas
-                  projectId={project.id}
-                  shots={project.shots}
-                  defaultSpecs={project.defaultSpecs}
-                  narrativeScenes={project.narrativeScenes}
-                  sharedAssets={sharedAssets}
-                  edges={canvasEdges}
-                  shotPositions={shotPositions}
-                  shotReadinessById={shotReadinessById}
-                  shotThumbnailsById={shotThumbnailsById}
-                  playingShotId={
-                    isPlaying
-                      ? (findActiveClipAtTime(timelineClips, currentTimeSec)?.clip.shotId ?? null)
-                      : null
-                  }
-                  selectedShotId={selectedShotId}
-                  selectedAssetId={selectedAssetId}
-                  registry={registry}
-                  locale={locale}
-                  showSemanticIds={showSemanticIds}
-                  colorMode={colorMode}
-                  canUndoReorder={Boolean(previousShotOrder && previousShotOrder.length > 0)}
-                  onSelectShot={handleSelectShot}
-                  onSelectAsset={handleSelectAsset}
-                  onShotsChange={(nextShots) => {
-                    updateProject((prev) => ({
-                      ...prev,
-                      shots: nextShots,
-                    }));
-                  }}
-                  onSharedAssetsChange={handleSharedAssetsChange}
-                  onEdgesChange={handleCanvasEdgesChange}
-                  onShotPositionsChange={handleShotPositionsChange}
-                  onAddSharedAsset={handleCanvasAddSharedAsset}
-                  onAddNarrativeScene={handleAddNarrativeScene}
-                  onRequestApplyCanvasOrder={handleRequestApplyCanvasOrder}
-                  onUndoReorder={handleUndoReorder}
-                  onAddElementToShot={() => {
-                    setDropAlert(null);
-                  }}
-                  onGuardrailBlocked={(issue) => {
-                    setDropAlert(issue);
-                  }}
-                  onCopyShotPrompt={(shotId) => void handleCopyShotPrompt(shotId)}
-                  onDuplicateShot={handleDuplicateShot}
-                  onDeleteShot={handleDeleteShot}
-                  onOpenShotStage3D={handleOpenShotStage3D}
-                  onDoubleClickShot={(shotId) => {
-                    handleSelectShot(shotId);
-                    setFocusedShotId(shotId);
-                  }}
-                />
               </div>
+            )}
 
-              <div className="zsx-scroll min-h-0 overflow-y-auto">
-                {selectedShot ? (
-                  <Suspense fallback={stage3dSuspenseFallback}>
-                    <LazyStage3DViewport
-                      shotId={selectedShot.id}
-                      actors={stageActors}
-                      cameraPath={activeCameraPath}
-                      previewTimeSec={stagePreviewTimeSec}
-                      aspectRatio={currentStudioAspect}
-                      locale={locale === "zh-CN" ? "zh" : "en"}
-                      selectedPresetId={matchedPresetId}
-                      previousShotEndState={previousShotEndState}
-                      onActorsChange={handleStageActorsChange}
-                      onCameraPathChange={handleCameraPathChange}
-                      onPreviewTimeChange={handleStagePreviewTimeChange}
-                      onApplyCameraElements={handleApplyCameraElements}
-                      onExportControlPack={handleExportControlPack}
-                      onBindControlPackToShot={handleBindControlPackToShot}
-                    />
-                  </Suspense>
-                ) : (
-                  <div className="flex h-full min-h-[180px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-4 text-center">
-                    <Box className="h-5 w-5 text-[var(--zsx-text-muted)]" aria-hidden="true" />
-                    <p className="text-xs text-[var(--zsx-text-secondary)]">
-                      {t("studioStageSelectShotHint")}
-                    </p>
-                  </div>
-                )}
+            {/* Lazy-mounted persistent Stage3D host reused across stage3d / split / canvas2d (<= 1 live WebGL context) */}
+            {(hasMountedStage3D || stageMode !== "canvas2d") && (
+              <div
+                key="shared-stage3d-host"
+                aria-hidden={stageMode === "canvas2d" ? true : undefined}
+                className={
+                  stageMode === "canvas2d"
+                    ? "hidden"
+                    : stageMode === "split"
+                      ? "zsx-scroll min-h-0 overflow-y-auto"
+                      : "flex min-h-0 flex-1 flex-col"
+                }
+              >
+                <HiddenAwarePane hidden={stageMode === "canvas2d"}>
+                  {selectedShot ? (
+                    <Suspense fallback={stage3dSuspenseFallback}>
+                      <LazyStage3DViewport
+                        shotId={selectedShot.id}
+                        actors={stageActors}
+                        cameraPath={activeCameraPath}
+                        previewTimeSec={stagePreviewTimeSec}
+                        aspectRatio={currentStudioAspect}
+                        locale={locale === "zh-CN" ? "zh" : "en"}
+                        selectedPresetId={matchedPresetId}
+                        previousShotEndState={previousShotEndState}
+                        isPlaying={stageMode !== "canvas2d" && isPlaying}
+                        onActorsChange={handleStageActorsChange}
+                        onCameraPathChange={handleCameraPathChange}
+                        onPreviewTimeChange={handleStagePreviewTimeChange}
+                        onApplyCameraElements={handleApplyCameraElements}
+                        onExportControlPack={handleExportControlPack}
+                        onBindControlPackToShot={handleBindControlPackToShot}
+                        className={stageMode === "stage3d" ? "h-full min-h-0 flex-1" : undefined}
+                      />
+                    </Suspense>
+                  ) : (
+                    <div
+                      className={
+                        stageMode === "split"
+                          ? "flex h-full min-h-[180px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-4 text-center"
+                          : "flex h-full min-h-[240px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-6 text-center"
+                      }
+                    >
+                      <Box
+                        className={
+                          stageMode === "split"
+                            ? "h-5 w-5 text-[var(--zsx-text-muted)]"
+                            : "h-6 w-6 text-[var(--zsx-text-muted)]"
+                        }
+                        aria-hidden="true"
+                      />
+                      <p className="text-xs text-[var(--zsx-text-secondary)]">
+                        {t("studioStageSelectShotHint")}
+                      </p>
+                    </div>
+                  )}
+                </HiddenAwarePane>
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
 
         {/* Right Differentiated Inspector (360px) */}
