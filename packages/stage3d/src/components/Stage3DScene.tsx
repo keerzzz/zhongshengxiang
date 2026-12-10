@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type ComponentProps, type MutableRefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import "@react-three/fiber";
 import { useFrame, useThree } from "@react-three/fiber";
-import { Grid, OrbitControls, TransformControls } from "@react-three/drei";
+import { Grid, OrbitControls } from "@react-three/drei";
 import type { VRM } from "@pixiv/three-vrm";
 import {
   computeCameraBasis,
@@ -13,6 +13,7 @@ import {
   type Vec3,
 } from "@zsx/camera";
 import * as THREE from "three";
+import { TransformControls as ThreeTransformControls } from "three/examples/jsm/controls/TransformControls.js";
 import { computeCanvasFovForSafeFrame, parseAspectRatio } from "../control-pack.js";
 import { disposeObject3D } from "../dispose.js";
 import { loadVrmFromUrl } from "../vrm-loader.js";
@@ -248,50 +249,119 @@ function segmentLength(a: Vec3, b: Vec3): number {
   return Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
 }
 
-interface DisposableTransformControlsInstance {
-  readonly detach?: (() => void) | undefined;
-  readonly dispose?: (() => void) | undefined;
+interface ActorTransformGizmoProps {
+  readonly targetRef: MutableRefObject<THREE.Group | null>;
+  readonly mode: Stage3DTransformMode;
+  readonly showX: boolean;
+  readonly showY: boolean;
+  readonly showZ: boolean;
+  readonly onDragStateChange?: ((dragging: boolean) => void) | undefined;
+  readonly onObjectChange?: (() => void) | undefined;
 }
 
 /**
- * Wraps `@react-three/drei`'s `<TransformControls>` to guarantee `detach()` and
- * `dispose()` run on unmount. In `@react-three/drei@10.7.9`, `TransformControls`
- * does not invoke `controls.dispose()`, leaving `ownerDocument` `pointerup` /
- * `pointermove` listeners attached to `HTMLDocument` and retaining the entire
- * detached `StudioView` DOM tree after workspace exit.
+ * React 19 StrictMode-safe TransformControls wrapper backed directly by
+ * `three/examples/jsm/controls/TransformControls.js`.
+ *
+ * Creating and disposing the `TransformControls` instance inside `useEffect`
+ * (rather than `useMemo`) guarantees:
+ * 1. StrictMode effect replay constructs a fresh live instance with intact
+ *    pointer listeners (`3 -> 3 -> 3` across actor switches).
+ * 2. Real unmount disconnects every `domElement` listener and disposes gizmo
+ *    geometries/materials (zero `HTMLDocument` retention on workspace exit).
  */
-function DisposableTransformControls({
-  children,
-  ...props
-}: ComponentProps<typeof TransformControls>) {
-  const activeInstanceRef = useRef<DisposableTransformControlsInstance | null>(null);
+function ActorTransformGizmo({
+  targetRef,
+  mode,
+  showX,
+  showY,
+  showZ,
+  onDragStateChange,
+  onObjectChange,
+}: ActorTransformGizmoProps) {
+  const camera = useThree((s) => s.camera);
+  const gl = useThree((s) => s.gl);
+  const events = useThree((s) => s.events);
+  const invalidate = useThree((s) => s.invalidate);
+  const defaultControls = useThree((s) => s.controls) as { enabled: boolean } | null;
+
+  const [controls, setControls] = useState<ThreeTransformControls | null>(null);
+  const onDragRef = useRef(onDragStateChange);
+  const onObjectChangeRef = useRef(onObjectChange);
+  onDragRef.current = onDragStateChange;
+  onObjectChangeRef.current = onObjectChange;
+
+  const domElement = (events.connected as HTMLElement | undefined) || gl.domElement;
 
   useEffect(() => {
-    return () => {
-      const inst = activeInstanceRef.current;
-      activeInstanceRef.current = null;
-      inst?.detach?.();
-      inst?.dispose?.();
-    };
-  }, []);
+    const inst = new ThreeTransformControls(camera, domElement);
+    const target = targetRef.current;
+    if (target) {
+      inst.attach(target);
+    }
 
-  return (
-    <TransformControls
-      ref={(inst: unknown) => {
-        const next = (inst as DisposableTransformControlsInstance | null) ?? null;
-        if (next && activeInstanceRef.current && activeInstanceRef.current !== next) {
-          activeInstanceRef.current.detach?.();
-          activeInstanceRef.current.dispose?.();
-        }
-        if (next) {
-          activeInstanceRef.current = next;
-        }
-      }}
-      {...props}
-    >
-      {children}
-    </TransformControls>
-  );
+    const handleChange = () => {
+      invalidate();
+    };
+    const handleDraggingChanged = (event: { readonly value: unknown }) => {
+      const dragging = Boolean(event.value);
+      if (defaultControls) {
+        defaultControls.enabled = !dragging;
+      }
+      onDragRef.current?.(dragging);
+    };
+    const handleMouseDown = () => {
+      onDragRef.current?.(true);
+    };
+    const handleMouseUp = () => {
+      onDragRef.current?.(false);
+    };
+    const handleObjectChange = () => {
+      onObjectChangeRef.current?.();
+    };
+
+    inst.addEventListener("change", handleChange);
+    inst.addEventListener("dragging-changed", handleDraggingChanged);
+    inst.addEventListener("mouseDown", handleMouseDown);
+    inst.addEventListener("mouseUp", handleMouseUp);
+    inst.addEventListener("objectChange", handleObjectChange);
+
+    setControls(inst);
+    invalidate();
+
+    return () => {
+      inst.removeEventListener("change", handleChange);
+      inst.removeEventListener("dragging-changed", handleDraggingChanged);
+      inst.removeEventListener("mouseDown", handleMouseDown);
+      inst.removeEventListener("mouseUp", handleMouseUp);
+      inst.removeEventListener("objectChange", handleObjectChange);
+      if (defaultControls) {
+        defaultControls.enabled = true;
+      }
+      inst.detach();
+      inst.dispose();
+      setControls((prev) => (prev === inst ? null : prev));
+    };
+  }, [camera, defaultControls, domElement, invalidate, targetRef]);
+
+  useEffect(() => {
+    if (!controls) return;
+    controls.setMode(mode);
+    controls.showX = showX;
+    controls.showY = showY;
+    controls.showZ = showZ;
+    const target = targetRef.current;
+    if (target && controls.object !== target) {
+      controls.attach(target);
+    }
+    invalidate();
+  }, [controls, invalidate, mode, showX, showY, showZ, targetRef]);
+
+  if (!controls) {
+    return null;
+  }
+
+  return <primitive object={controls.getHelper()} />;
 }
 
 interface ProceduralActorMeshProps {
@@ -552,34 +622,33 @@ function ProceduralActorMesh({
     </group>
   );
 
-  if (enableGizmo && selected && !ghost && onTransformChange) {
-    return (
-      <DisposableTransformControls
-        mode={transformMode}
-        showX={transformMode === "translate"}
-        showY={transformMode === "rotate"}
-        showZ={transformMode === "translate"}
-        onMouseDown={() => onDragStateChange?.(true)}
-        onMouseUp={() => onDragStateChange?.(false)}
-        onObjectChange={() => {
-          const obj = groupRef.current;
-          if (!obj) return;
-          obj.position.y = 0;
-          const x = Number(obj.position.x.toFixed(2));
-          const z = Number(obj.position.z.toFixed(2));
-          const deg = Number(((obj.rotation.y * 180) / Math.PI).toFixed(1));
-          onTransformChange(actor.id, {
-            position: [x, 0, z],
-            rotationYDeg: deg,
-          });
-        }}
-      >
-        {actorGroup}
-      </DisposableTransformControls>
-    );
-  }
-
-  return actorGroup;
+  return (
+    <>
+      {actorGroup}
+      {enableGizmo && selected && !ghost && onTransformChange && (
+        <ActorTransformGizmo
+          targetRef={groupRef}
+          mode={transformMode}
+          showX={transformMode === "translate"}
+          showY={transformMode === "rotate"}
+          showZ={transformMode === "translate"}
+          onDragStateChange={onDragStateChange}
+          onObjectChange={() => {
+            const obj = groupRef.current;
+            if (!obj) return;
+            obj.position.y = 0;
+            const x = Number(obj.position.x.toFixed(2));
+            const z = Number(obj.position.z.toFixed(2));
+            const deg = Number(((obj.rotation.y * 180) / Math.PI).toFixed(1));
+            onTransformChange(actor.id, {
+              position: [x, 0, z],
+              rotationYDeg: deg,
+            });
+          }}
+        />
+      )}
+    </>
+  );
 }
 
 interface CameraRigPreviewProps {
