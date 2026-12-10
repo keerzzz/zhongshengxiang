@@ -22,11 +22,11 @@ export type NegativeHandlingMode =
 
 export interface SubjectGroupInput {
   readonly id: string;
-  readonly anchorId?: string | null;
-  readonly traitIds?: readonly string[];
-  readonly lookIds?: readonly string[];
-  readonly actionIds?: readonly string[];
-  readonly voiceIds?: readonly string[];
+  readonly anchorId?: string | null | undefined;
+  readonly traitIds?: readonly string[] | undefined;
+  readonly lookIds?: readonly string[] | undefined;
+  readonly actionIds?: readonly string[] | undefined;
+  readonly voiceIds?: readonly string[] | undefined;
 }
 
 export interface CompileInput {

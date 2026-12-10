@@ -39,6 +39,9 @@ function mapRunwayRatio(
     case "21:9":
       if (isI2v) return "1584:672";
       break;
+    case "9:21":
+      if (isI2v) return "672:1584";
+      break;
   }
   pushUniqueWarning(warnings, {
     code: "R8_ASPECT_RATIO_CLAMPED",
@@ -89,25 +92,37 @@ export const runwayAdapter: ModelAdapter = {
 
     const cameraLine = isStatic
       ? RUNWAY_STATIC_SENTENCE
-      : joinNonEmpty([...slots.cameraMove, ...slots.shot, ...slots.angle], ", ");
+      : joinNonEmpty([...slots.cameraMove, ...slots.shot, ...slots.angle, ...slots.speed, ...slots.edit], ", ");
+
+    const actionJoined = joinNonEmpty(slots.action, ", ");
+    const i2vSubjectMotion = actionJoined
+      ? /^(?:a|an|the)\s+/i.test(actionJoined) || ctx.recipes.length > 0
+        ? actionJoined
+        : `the subject ${actionJoined}`
+      : "";
 
     const sections = i2v
       ? [
+          { priority: 2, text: joinNonEmpty(slots.referencesText, ", ") },
           {
             priority: 1,
-            text: `the subject ${joinNonEmpty(slots.action, ", ")}`,
+            text: i2vSubjectMotion,
           },
           { priority: 1, text: cameraLine },
-          { priority: 2, text: joinNonEmpty([...slots.fx, ...slots.positiveAnchors, slots.freeText], ", ") },
+          {
+            priority: 2,
+            text: joinNonEmpty([...slots.fx, ...slots.other, ...slots.positiveAnchors, slots.freeText], ", "),
+          },
         ]
       : [
+          { priority: 2, text: joinNonEmpty(slots.referencesText, ", ") },
           { priority: 1, text: cameraLine },
           {
             priority: 1,
             text: joinNonEmpty(
               [
                 joinNonEmpty([...slots.subject, ...slots.look], " "),
-                joinNonEmpty(slots.action, ", "),
+                actionJoined,
                 slots.scene.length > 0 ? `in ${joinNonEmpty(slots.scene, ", ")}` : "",
                 joinNonEmpty(slots.timeWeather, ", "),
               ],
@@ -115,7 +130,7 @@ export const runwayAdapter: ModelAdapter = {
             ),
           },
           { priority: 4, text: joinNonEmpty(slots.era, ", ") },
-          { priority: 5, text: joinNonEmpty(slots.fx, ", ") },
+          { priority: 5, text: joinNonEmpty([...slots.fx, ...slots.other], ", ") },
           { priority: 3, text: joinNonEmpty([...slots.lighting, ...slots.color], ", ") },
           { priority: 3, text: joinNonEmpty([...slots.style, ...slots.texture, ...slots.lens], ", ") },
           { priority: 2, text: joinNonEmpty([...slots.positiveAnchors, slots.freeText], ", ") },

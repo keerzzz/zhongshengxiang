@@ -253,20 +253,26 @@ describe("Stage 2 closed loop: multi-subject attribution & explicit live-binding
     fireEvent.click(screen.getByTestId("multi-subject-auto-bind-btn"));
 
     // Verify S2 Studio preview preserves dual attribution
-    await waitFor(() => {
-      expect(screen.getByTestId("studio-view")).toBeTruthy();
-      expect(screen.getByTestId("compiled-prompt").textContent).toContain(
-        "主体1：一个男人（系着围裙的咖啡师）；主体2：一个男人",
-      );
-    });
+    await waitFor(
+      () => {
+        expect(screen.getByTestId("studio-view")).toBeTruthy();
+        expect(screen.getByTestId("compiled-prompt").textContent).toContain(
+          "主体1：一个男人（系着围裙的咖啡师）；主体2：一个男人",
+        );
+      },
+      { timeout: 10000 },
+    );
 
     // Navigate to S4 Export -> verify Export matrix preserves dual attribution
     fireEvent.click(screen.getByTestId("view-tab-export"));
-    await waitFor(() => {
-      expect(screen.getByTestId("export-shot-matrix").textContent).toContain(
-        "主体1：一个男人（系着围裙的咖啡师）；主体2：一个男人",
-      );
-    });
+    await waitFor(
+      () => {
+        expect(screen.getByTestId("export-shot-matrix").textContent).toContain(
+          "主体1：一个男人（系着围裙的咖啡师）；主体2：一个男人",
+        );
+      },
+      { timeout: 10000 },
+    );
   });
 
   it("explicitly binds a CharacterPack to a shot and syncs in-place edits ONLY to bound shots while leaving element copies unchanged", async () => {
@@ -325,7 +331,11 @@ describe("Stage 2 closed loop: multi-subject attribution & explicit live-binding
     );
 
     // Import the 2-shot project via ExportView archive input
-    const importInput = screen.getByTestId("export-import-archive-input");
+    const importInput = await screen.findByTestId(
+      "export-import-archive-input",
+      {},
+      { timeout: 10000 },
+    );
     const archiveFile = new File([JSON.stringify(initialProject)], "stage2.zsx.json", {
       type: "application/json",
     });

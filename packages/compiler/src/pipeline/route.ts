@@ -80,15 +80,15 @@ export const VERSION_GATES: Partial<Record<TargetModelId, readonly VersionGateCo
         "PixVerse V6/C1 does not support negative_prompt; negative constraints were rewritten into positive phrasing.",
     },
   ],
-  kling: [
-    {
-      versionPattern: /4[._]0/i,
-      ignores: ["camera_control", "cfg_scale", "negative_prompt"],
-      warningCode: "KLING_V4_LEGACY_PARAMS_IGNORED",
-      warningMessage:
-        "Kling 4.0 ignores legacy camera_control, cfg_scale, and negative_prompt fields; normalized into structured prose.",
-    },
-  ],
+    kling: [
+      {
+        versionPattern: /4[._]\d/i,
+        ignores: ["camera_control", "cfg_scale", "negative_prompt"],
+        warningCode: "KLING_V4_LEGACY_PARAMS_IGNORED",
+        warningMessage:
+          "Kling 4.0 ignores legacy camera_control, cfg_scale, and negative_prompt fields; normalized into structured prose.",
+      },
+    ],
   hailuo: [
     {
       versionPattern: /(?:2[._]3|02|director)/i,
@@ -114,9 +114,11 @@ export function isActiveTargetModel(id: string): id is TargetModelId {
 function pickFallbackModel(
   candidates: readonly string[],
   compatibleModels: readonly string[] | undefined,
+  forbidModels: readonly string[] = [],
 ): TargetModelId {
-  const activeCandidates = candidates.filter((c): c is TargetModelId =>
-    isActiveTargetModel(c),
+  const forbiddenLower = new Set(forbidModels.map((m) => m.toLowerCase()));
+  const activeCandidates = candidates.filter(
+    (c): c is TargetModelId => isActiveTargetModel(c) && !forbiddenLower.has(c.toLowerCase()),
   );
   if (compatibleModels && compatibleModels.length > 0) {
     const matched = activeCandidates.find((c) => compatibleModels.includes(c));
@@ -124,7 +126,13 @@ function pickFallbackModel(
       return matched;
     }
   }
-  return activeCandidates[0] ?? "kling";
+  if (activeCandidates.length > 0) {
+    return activeCandidates[0]!;
+  }
+  const safeDefault = Array.from(ACTIVE_TARGET_MODELS).find(
+    (m) => !forbiddenLower.has(m.toLowerCase()),
+  );
+  return safeDefault ?? "kling";
 }
 
 function isRetiredModelId(id: string, profile: ModelProfile | undefined): boolean {
@@ -162,7 +170,7 @@ export function routeModel(
       ...(requestedProfile?.fallbackModels ?? []),
       ...(RETIRED_LIFECYCLE_FALLBACK[requestedLower] ?? []),
     ];
-    model = pickFallbackModel(candidates, compat?.compatible_models);
+    model = pickFallbackModel(candidates, compat?.compatible_models, ctx.forbidModels);
     routedFromModel = requestedRaw;
     pushUniqueWarning(warnings, {
       code: "MODEL_RETIRED_FALLBACK",
@@ -178,7 +186,7 @@ export function routeModel(
   } else if (isActiveTargetModel(requestedLower)) {
     model = requestedLower;
   } else {
-    model = pickFallbackModel(compat?.compatible_models ?? [], undefined);
+    model = pickFallbackModel(compat?.compatible_models ?? [], undefined, ctx.forbidModels);
     routedFromModel = requestedRaw;
     pushUniqueWarning(warnings, {
       code: "UNKNOWN_MODEL_FALLBACK",

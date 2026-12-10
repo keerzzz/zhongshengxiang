@@ -46,10 +46,11 @@ const LUMA_CONCEPT_KEYS = new Set<string>([
 
 function extractLumaConcepts(ctx: RoutedContext): Array<{ readonly key: string }> {
   const keys = new Set<string>();
-  const bindings = collectModelParamBindings(ctx.elements, "luma");
+  const bindings = collectModelParamBindings(ctx.elements, "luma", ctx.recipes);
   for (const b of bindings) {
     if (typeof b === "string") {
-      const normalized = b.trim().toLowerCase().replace(/\s+/g, "_");
+      const stripped = b.trim().replace(/^key\s*=\s*/i, "");
+      const normalized = stripped.toLowerCase().replace(/\s+/g, "_");
       if (LUMA_CONCEPT_KEYS.has(normalized)) {
         keys.add(normalized);
       }
@@ -57,6 +58,9 @@ function extractLumaConcepts(ctx: RoutedContext): Array<{ readonly key: string }
   }
   for (const el of ctx.elements) {
     const lowerId = el.id.toLowerCase();
+    if (lowerId.endsWith(".locked") || lowerId.endsWith(".static")) {
+      keys.add("static");
+    }
     for (const k of LUMA_CONCEPT_KEYS) {
       if (lowerId.endsWith(`.${k}`)) {
         keys.add(k);
@@ -107,12 +111,23 @@ export const lumaAdapter: ModelAdapter = {
 
     // Camera movement + angle placed FIRST at the beginning of the prompt
     const cameraFirst = joinNonEmpty(
-      [...slots.cameraMove, ...slots.angle, ...slots.shot, ratioClamp.compositionHint ?? ""],
+      [
+        ...slots.cameraMove,
+        ...slots.angle,
+        ...slots.shot,
+        ...slots.speed,
+        ...slots.edit,
+        ratioClamp.compositionHint ?? "",
+      ],
       ", ",
     );
-    const scenePart = joinNonEmpty([...slots.scene, ...slots.timeWeather], ", ");
+    const scenePart = joinNonEmpty([...slots.scene, ...slots.era, ...slots.timeWeather], ", ");
     const subjectAction = joinNonEmpty(
-      [joinNonEmpty([...slots.subject, ...slots.look], " "), joinNonEmpty(slots.action, ", ")],
+      [
+        joinNonEmpty(slots.referencesText, " "),
+        joinNonEmpty([...slots.subject, ...slots.look], " "),
+        joinNonEmpty(slots.action, ", "),
+      ],
       " ",
     );
     const lookPart = joinNonEmpty(
@@ -121,6 +136,7 @@ export const lumaAdapter: ModelAdapter = {
         ...slots.style,
         ...slots.color,
         ...slots.fx,
+        ...slots.other,
         ...slots.lens,
         ...slots.texture,
         ...slots.positiveAnchors,

@@ -5,6 +5,7 @@ import {
 } from "@zsx/canvas";
 import {
   buildSubjectGroupFromCharacterPack,
+  expandRecipes,
   isLegacyPlaceholderImageUri,
   isUsableImageUri,
   resolveShotContinuityFrameUri,
@@ -43,6 +44,7 @@ export interface ResolveShotCompileBindingsOptions {
   readonly styleBibleIds?: readonly ElementId[] | undefined;
   readonly defaultSpecs?: Project["defaultSpecs"] | undefined;
   readonly registry?: LexiconRegistry | undefined;
+  readonly canvasAuthoritative?: boolean | undefined;
   readonly locale?: "zh-CN" | "en-US" | undefined;
 }
 
@@ -99,11 +101,40 @@ function hasBuiltinShotReferenceAssets(shot: Shot, effectiveInputMode: InputMode
   return shot.keyframes.some((kf) => isUsableImageUri(kf.imageUri));
 }
 
+function isElementAllowedForPort(
+  elId: string,
+  portType: CanvasEdgeRecord["portType"],
+): boolean {
+  if (portType === "subject") return elId.startsWith("D1.");
+  if (portType === "world") return elId.startsWith("D2.");
+  if (portType === "style") return elId.startsWith("D3.");
+  if (portType === "sound") return elId.startsWith("SND.");
+  return true;
+}
+
 function deriveFirstFrameShotHint(
   sourceShot: Shot,
   registry?: LexiconRegistry,
 ): string | undefined {
-  const shotSizeId = sourceShot.elements.find((id) => id.startsWith("D3.SHOT."));
+  let candidateIds: readonly string[] = sourceShot.elements;
+  if (registry && sourceShot.recipeId) {
+    const expanded = expandRecipes(
+      {
+        elementIds: [...sourceShot.elements],
+        recipeIds: [sourceShot.recipeId],
+        specs: {
+          ...sourceShot.specs,
+          id: sourceShot.specs.id ?? `SPC.SHOT.${sourceShot.id.replace(/[^A-Za-z0-9_]/g, "_") || "SRC"}`,
+          layer: "spec",
+          prompt_injection_allowed: false,
+        },
+        targetModel: sourceShot.targetModel ?? "kling",
+      },
+      registry,
+    );
+    candidateIds = expanded.elements.map((e) => e.id);
+  }
+  const shotSizeId = candidateIds.find((id) => id.startsWith("D3.SHOT."));
   if (!shotSizeId) {
     return undefined;
   }
@@ -134,14 +165,19 @@ function resolveCharacterLabel(char: CharacterPack, locale: "zh-CN" | "en-US"): 
  * and real image `refs`), `project.styleBibleIds`, and active port availability
  * into concrete `@zsx/compiler` inputs — matching `compileProjectSequence` rules exactly.
  */
+export type ResolvableCanvasAsset = SharedCanvasAsset & {
+  readonly characterPackId?: string | undefined;
+  readonly sceneSpecId?: string | undefined;
+};
+
 export function resolveShotCompileBindings(
   shot: Shot,
-  sharedAssets: readonly SharedCanvasAsset[],
+  sharedAssets: readonly ResolvableCanvasAsset[],
   edges: readonly CanvasEdgeRecord[],
   options?: ResolveShotCompileBindingsOptions,
 ): ResolvedShotCompileBindings {
   const locale = options?.locale ?? "zh-CN";
-  const assetById = new Map<string, SharedCanvasAsset>();
+  const assetById = new Map<string, ResolvableCanvasAsset>();
   for (const asset of sharedAssets) {
     assetById.set(asset.id, asset);
   }
@@ -230,6 +266,14 @@ export function resolveShotCompileBindings(
       applyCharacterPack(charPack);
     }
   }
+  if (shot.sceneSpecId) {
+    const sceneSpec = sceneById.get(shot.sceneSpecId);
+    if (sceneSpec) {
+      for (const elId of sceneSpec.elements) {
+        pushElement(elId, true);
+      }
+    }
+  }
   for (const elId of shot.elements) {
     pushElement(elId, false);
   }
@@ -271,11 +315,25 @@ export function resolveShotCompileBindings(
             addedElementCount += 1;
           }
         }
+        if (linkedScene.refs && portAvailability.ref_image) {
+          for (const ref of linkedScene.refs) {
+            if (ref.kind === "image" && isUsableImageUri(ref.uri)) {
+              pushReferenceUnique({
+                role: "reference_image",
+                uri: ref.uri.trim(),
+                label: asset.label,
+              });
+            }
+          }
+        }
       }
       // Authoritative live-binding rule: only use node's static `asset.elementIds` snapshot
       // when the node is NOT bound to a live CharacterPack or SceneSpec.
       if (!linkedChar && !linkedScene && (asset.kind === "asset" || asset.kind === "prompt") && asset.elementIds) {
         for (const elId of asset.elementIds) {
+          if (!isElementAllowedForPort(elId, edge.portType)) {
+            continue;
+          }
           if (pushElement(elId, true)) {
             addedElementCount += 1;
           }

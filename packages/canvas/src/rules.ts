@@ -1,4 +1,5 @@
 import {
+  elementMatchesToken,
   expandRecipes,
   getModelAdapter,
   validateGuardrails,
@@ -209,16 +210,19 @@ export interface ValidateCanvasConnectionInput {
   readonly sourceId: string;
   readonly sourceKind: StoryboardNodeKind;
   readonly sourceElementIds?: readonly string[] | undefined;
+  readonly sourceRecipeId?: string | undefined;
   readonly targetId: string;
   readonly targetKind: StoryboardNodeKind;
   readonly targetShot?: Shot | undefined;
   readonly defaultSpecs?: Project["defaultSpecs"] | undefined;
   readonly portType: CanvasPortType | string;
   readonly existingEdges?: readonly CanvasEdgeLike[] | undefined;
+  readonly registry?: LexiconRegistry | undefined;
 }
 
 export interface CanvasConnectionValidationResult {
   readonly valid: boolean;
+  readonly ruleId?: string | undefined;
   readonly reason?: string | undefined;
 }
 
@@ -298,6 +302,19 @@ export function validateCanvasConnection(
     };
   }
 
+  if (input.sourceElementIds && input.sourceElementIds.length > 0) {
+    const leakedSpecId = input.sourceElementIds
+      .map((id) => id.trim())
+      .find((id) => id.startsWith("SPC.") || id.startsWith("AV.RATIO."));
+    if (leakedSpecId) {
+      return {
+        valid: false,
+        ruleId: "SPEC_IN_ELEMENTS_FORBIDDEN",
+        reason: `Spec item "${leakedSpecId}" (layer="spec") cannot be connected to a shot port.`,
+      };
+    }
+  }
+
   if (sourceKind === "asset" && input.sourceElementIds && input.sourceElementIds.length > 0) {
     const allowedAssetPorts = resolveAllowedAssetPorts(input.sourceElementIds);
     if (!allowedAssetPorts.includes(portType as CanvasPortType)) {
@@ -315,6 +332,40 @@ export function validateCanvasConnection(
         valid: false,
         reason: `Port "${portType}" is inactive for shot "${targetId}" under its current input_mode / model modality.`,
       };
+    }
+
+    if (input.registry) {
+      if (
+        (sourceKind === "asset" || sourceKind === "prompt") &&
+        input.sourceElementIds &&
+        input.sourceElementIds.length > 0
+      ) {
+        const guardrailRes = validateShotGuardrailCandidate({
+          shot: input.targetShot,
+          registry: input.registry,
+          candidateElementIds: input.sourceElementIds,
+        });
+        if (!guardrailRes.allowed) {
+          return {
+            valid: false,
+            ruleId: guardrailRes.ruleId,
+            reason: guardrailRes.reason,
+          };
+        }
+      } else if (sourceKind === "recipe" && input.sourceRecipeId) {
+        const guardrailRes = validateShotGuardrailCandidate({
+          shot: input.targetShot,
+          registry: input.registry,
+          candidateRecipeId: input.sourceRecipeId,
+        });
+        if (!guardrailRes.allowed) {
+          return {
+            valid: false,
+            ruleId: guardrailRes.ruleId,
+            reason: guardrailRes.reason,
+          };
+        }
+      }
     }
   }
 
@@ -349,76 +400,132 @@ export interface DropElementValidationResult {
   readonly reason?: string | undefined;
 }
 
-function normalizeToken(value: string): string {
-  return value
-    .toLowerCase()
-    .replace(/（[^）]*）/g, "")
-    .replace(/\([^)]*\)/g, "")
-    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, "_")
-    .replace(/^_+|_+$/g, "");
+function inferElementDimension(id: string): Element["dimension"] {
+  if (id.startsWith("D2.")) return "D2";
+  if (id.startsWith("D3.")) return "D3";
+  if (id.startsWith("SND.")) return "SND";
+  return "D1";
 }
 
-function extractLeafSegment(id: string): string {
-  const parts = id.split(".");
-  return parts[parts.length - 1] ?? id;
+function makeFallbackElementStub(id: string): Element {
+  return {
+    id,
+    layer: "element",
+    dimension: inferElementDimension(id),
+    field: "unknown",
+    path: [],
+    name: { zh: id, en: id },
+    prompt: { zh: "", en: "" },
+    prompt_injection_allowed: true,
+    lifecycle: "active",
+    version: "0.1.0",
+  };
 }
 
-function tokenMatchesCandidate(
-  candidateId: string,
-  resolvedElement: Element | undefined,
-  forbidToken: string,
-): boolean {
-  if (candidateId === forbidToken || resolvedElement?.id === forbidToken) {
-    return true;
-  }
+export interface ValidateShotGuardrailCandidateInput {
+  readonly shot: Shot;
+  readonly registry: LexiconRegistry;
+  readonly candidateElementIds?: readonly string[] | undefined;
+  readonly candidateRecipeId?: string | undefined;
+}
 
-  if (resolvedElement?.alias_ids?.includes(forbidToken)) {
-    return true;
-  }
+/**
+ * Validates candidate elements and/or a candidate recipe binding against a Shot
+ * using `@zsx/compiler` (`expandRecipes` + `validateGuardrails` + `elementMatchesToken`).
+ */
+export function validateShotGuardrailCandidate(
+  input: ValidateShotGuardrailCandidateInput,
+): DropElementValidationResult {
+  const incomingIds = (input.candidateElementIds ?? [])
+    .map((id) => id.trim())
+    .filter((id) => id.length > 0);
 
-  const parenMatch = /^([A-Za-z0-9_.-]+)\(([^)]+)\)$/.exec(forbidToken.trim());
-  if (parenMatch) {
-    const prefix = parenMatch[1];
-    const inner = parenMatch[2];
+  for (const id of incomingIds) {
     if (
-      prefix &&
-      (prefix === candidateId ||
-        prefix === resolvedElement?.id ||
-        resolvedElement?.alias_ids?.includes(prefix))
+      id.startsWith("SPC.") ||
+      id.startsWith("AV.RATIO.") ||
+      input.registry.getSpecItem(id) !== undefined
     ) {
-      return true;
-    }
-    if (inner && tokenMatchesCandidate(candidateId, resolvedElement, inner)) {
-      return true;
-    }
-  }
-
-  const normForbid = normalizeToken(forbidToken);
-  if (!normForbid || normForbid.length < 2) {
-    return false;
-  }
-
-  const candidateIdsToCheck = [
-    candidateId,
-    ...(resolvedElement ? [resolvedElement.id, ...(resolvedElement.alias_ids ?? [])] : []),
-  ];
-
-  for (const id of candidateIdsToCheck) {
-    if (normalizeToken(id) === normForbid || normalizeToken(extractLeafSegment(id)) === normForbid) {
-      return true;
+      return {
+        allowed: false,
+        ruleId: "SPEC_IN_ELEMENTS_FORBIDDEN",
+        reason: `Spec item "${id}" (layer="spec") cannot enter shot elements.`,
+      };
     }
   }
 
-  if (resolvedElement) {
-    if (
-      normalizeToken(resolvedElement.name.en) === normForbid ||
-      normalizeToken(resolvedElement.name.zh) === normForbid
-    ) {
-      return true;
+  const mergedElements = [...input.shot.elements];
+  for (const id of incomingIds) {
+    if (!mergedElements.includes(id)) {
+      mergedElements.push(id);
     }
   }
 
-  return false;
+  const effectiveRecipeId = input.candidateRecipeId ?? input.shot.recipeId;
+  const targetModel =
+    input.shot.targetModel ??
+    input.shot.specs.model_compatibility?.primary_routed_model ??
+    "kling";
+
+  const normalizedSpecs: Spec = {
+    ...input.shot.specs,
+    id:
+      input.shot.specs.id ??
+      `SPC.SHOT.${input.shot.id.replace(/[^A-Za-z0-9_]/g, "_") || "default"}`,
+    layer: "spec",
+    prompt_injection_allowed: false,
+  };
+
+  const compileInput: CompileInput = {
+    elementIds: mergedElements,
+    ...(effectiveRecipeId !== undefined ? { recipeIds: [effectiveRecipeId] } : {}),
+    specs: normalizedSpecs,
+    targetModel,
+  };
+
+  const expanded = expandRecipes(compileInput, input.registry);
+  const validated = validateGuardrails(expanded);
+
+  if (validated.blocked.length > 0) {
+    const resolvedIncomingSet = new Set<string>();
+    for (const id of incomingIds) {
+      resolvedIncomingSet.add(id);
+      const resolved = input.registry.getElement(id);
+      if (resolved) {
+        resolvedIncomingSet.add(resolved.id);
+      }
+    }
+
+    const matchingIssue =
+      validated.blocked.find((issue) =>
+        issue.conflictingIds?.some((cid) => resolvedIncomingSet.has(cid)),
+      ) ?? validated.blocked[0];
+
+    if (matchingIssue) {
+      return {
+        allowed: false,
+        ruleId: matchingIssue.ruleId,
+        reason: matchingIssue.message,
+      };
+    }
+  }
+
+  const idsToCheckForbid =
+    input.candidateRecipeId !== undefined ? mergedElements : incomingIds;
+  for (const checkId of idsToCheckForbid) {
+    const resolved = input.registry.getElement(checkId) ?? makeFallbackElementStub(checkId);
+    for (const forbiddenToken of validated.forbiddenIds) {
+      if (elementMatchesToken(resolved, forbiddenToken)) {
+        return {
+          allowed: false,
+          ruleId: "RECIPE_FORBID_VIOLATION",
+          reason: `Element "${checkId}" is forbidden by active recipe or element rule ("${forbiddenToken}").`,
+        };
+      }
+    }
+  }
+
+  return { allowed: true };
 }
 
 /**
@@ -440,71 +547,11 @@ export function validateDropElementOnShot(
     };
   }
 
-  if (
-    trimmedId.startsWith("SPC.") ||
-    trimmedId.startsWith("AV.RATIO.") ||
-    registry.getSpecItem(trimmedId) !== undefined
-  ) {
-    return {
-      allowed: false,
-      ruleId: "SPEC_IN_ELEMENTS_FORBIDDEN",
-      reason: `Spec item "${trimmedId}" (layer="spec") cannot be dropped into shot elements.`,
-    };
-  }
-
-  const resolvedElement = registry.getElement(trimmedId);
-  const candidateElements = shot.elements.includes(trimmedId)
-    ? [...shot.elements]
-    : [...shot.elements, trimmedId];
-
-  const targetModel =
-    shot.targetModel ?? shot.specs.model_compatibility?.primary_routed_model ?? "kling";
-
-  const normalizedSpecs: Spec = {
-    ...shot.specs,
-    id: shot.specs.id ?? `SPC.SHOT.${shot.id.replace(/[^A-Za-z0-9_]/g, "_") || "default"}`,
-    layer: "spec",
-    prompt_injection_allowed: false,
-  };
-
-  const compileInput: CompileInput = {
-    elementIds: candidateElements,
-    ...(shot.recipeId !== undefined ? { recipeIds: [shot.recipeId] } : {}),
-    specs: normalizedSpecs,
-    targetModel,
-  };
-
-  const expanded = expandRecipes(compileInput, registry);
-  const validated = validateGuardrails(expanded);
-
-  if (validated.blocked.length > 0) {
-    const matchingIssue =
-      validated.blocked.find(
-        (issue) =>
-          issue.conflictingIds?.includes(trimmedId) ||
-          (resolvedElement !== undefined && issue.conflictingIds?.includes(resolvedElement.id)),
-      ) ?? validated.blocked[0];
-
-    if (matchingIssue) {
-      return {
-        allowed: false,
-        ruleId: matchingIssue.ruleId,
-        reason: matchingIssue.message,
-      };
-    }
-  }
-
-  for (const forbiddenToken of validated.forbiddenIds) {
-    if (tokenMatchesCandidate(trimmedId, resolvedElement, forbiddenToken)) {
-      return {
-        allowed: false,
-        ruleId: "RECIPE_FORBID_VIOLATION",
-        reason: `Element "${trimmedId}" is forbidden by active recipe or element rule ("${forbiddenToken}").`,
-      };
-    }
-  }
-
-  return { allowed: true };
+  return validateShotGuardrailCandidate({
+    shot,
+    registry,
+    candidateElementIds: [trimmedId],
+  });
 }
 
 /**

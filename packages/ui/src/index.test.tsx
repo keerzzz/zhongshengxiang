@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  AppShell,
   Badge,
   Breadcrumb,
   BreadcrumbItem,
@@ -780,6 +781,110 @@ describe("@zsx/ui components", () => {
     const separators = nav.querySelectorAll('li[role="presentation"]');
     expect(separators).toHaveLength(1);
     expect(separators[0]?.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("blocks Button click and keyboard activation when aria-disabled is true", () => {
+    const onClick = vi.fn();
+    render(
+      <Button aria-disabled="true" onClick={onClick}>
+        Locked Action
+      </Button>,
+    );
+
+    const btn = screen.getByRole("button", { name: "Locked Action" });
+    fireEvent.click(btn);
+    fireEvent.keyDown(btn, { key: "Enter" });
+    fireEvent.keyDown(btn, { key: " " });
+    expect(onClick).not.toHaveBeenCalled();
+  });
+
+  it("prevents toggling off FORCE_LOCK selected ElementCard, binds aria-describedby, and rejects unsafe previewImage schemes", () => {
+    const onToggle = vi.fn();
+    const { rerender } = render(
+      <ElementCard
+        id="D3.MOVE.ORBIT.orbit_360"
+        dimension="D3"
+        nameZh="360度环绕"
+        nameEn="360 Orbit"
+        locked
+        selected
+        previewImage="javascript:alert(1)"
+        onToggle={onToggle}
+      />,
+    );
+
+    expect(screen.queryByRole("img")).toBeNull();
+    const lockedBtn = screen.getByRole("button", { name: "已选" });
+    expect(lockedBtn.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(lockedBtn);
+    expect(onToggle).not.toHaveBeenCalled();
+
+    rerender(
+      <ElementCard
+        id="D3.MOVE.STATIC.locked"
+        dimension="D3"
+        nameZh="固定机位"
+        nameEn="Static Camera"
+        forbiddenReason="Forbidden by active recipe"
+        onToggle={onToggle}
+      />,
+    );
+    const forbidBtn = screen.getByRole("button", { name: "+ 选用" });
+    const describedById = forbidBtn.getAttribute("aria-describedby");
+    expect(describedById).toBeTruthy();
+    expect(document.getElementById(describedById!)?.textContent).toContain(
+      "Forbidden by active recipe",
+    );
+  });
+
+  it("renders unrecorded status in SupportMatrixBadge when selectedModel is absent from support map", () => {
+    const { rerender } = render(
+      <SupportMatrixBadge support={{ kling: "native" }} selectedModel="midjourney" />,
+    );
+    expect(screen.getByRole("status", { name: "midjourney: 未收录" })).toBeTruthy();
+
+    rerender(
+      <SupportMatrixBadge
+        support={{ kling: "native" }}
+        selectedModel="midjourney"
+        locale="en-US"
+      />,
+    );
+    expect(screen.getByRole("status", { name: "midjourney: unrecorded" })).toBeTruthy();
+  });
+
+  it("closes AppShell mobile drawers on Escape and marks background regions inert below xl", () => {
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 768,
+    });
+    installMatchMediaMock(true);
+
+    const onLeftClose = vi.fn();
+    const onRightClose = vi.fn();
+    const { container } = render(
+      <AppShell
+        locale="zh-CN"
+        topBar={<div>Top</div>}
+        activityRail={<div>Rail</div>}
+        leftFilter={<div>Left Filter Content</div>}
+        rightInspector={<div>Right Inspector Content</div>}
+        leftDrawerOpen
+        onLeftDrawerClose={onLeftClose}
+        rightDrawerOpen={false}
+        onRightDrawerClose={onRightClose}
+      >
+        <div>Main Stage</div>
+      </AppShell>,
+    );
+
+    expect(screen.getByRole("navigation", { name: "工作区导航" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "筛选" })).toBeTruthy();
+    expect(container.querySelector("main")?.hasAttribute("inert")).toBe(true);
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onLeftClose).toHaveBeenCalledTimes(1);
   });
 
   it("mounts Radix SelectContent inside NativeDialog Top Layer instead of document.body", () => {

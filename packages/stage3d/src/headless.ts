@@ -23,8 +23,10 @@ export {
   exportControlPack,
   parseAspectRatio,
   projectPointToScreen,
+  projectSegmentToScreen,
   type FrameRectSize,
   type ProjectedPoint,
+  type ProjectedSegment,
   type StageExportResult,
 } from "./control-pack.js";
 

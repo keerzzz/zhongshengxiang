@@ -27,8 +27,29 @@ export function SupportMatrixBadge({
   const entries = Object.entries(support);
 
   if (selectedModel && !showAll) {
-    const level: SupportLevel = support[selectedModel] ?? "prompt";
     const modelLabel = modelLabels?.[selectedModel] ?? selectedModel;
+    if (!Object.hasOwn(support, selectedModel)) {
+      return (
+        <div className={cn("inline-flex items-center gap-1.5", className)}>
+          <span
+            role="status"
+            aria-label={
+              locale === "en-US"
+                ? `${modelLabel}: unrecorded`
+                : `${modelLabel}: 未收录`
+            }
+            className="inline-flex items-center gap-1.5 text-xs text-[var(--zsx-text-muted)]"
+          >
+            <span
+              aria-hidden="true"
+              className="inline-block h-2 w-2 shrink-0 rounded-full border border-[var(--zsx-border-strong)] bg-transparent"
+            />
+            <span className="zsx-mono">{locale === "en-US" ? "unrecorded" : "未收录"}</span>
+          </span>
+        </div>
+      );
+    }
+    const level: SupportLevel = support[selectedModel]!;
     return (
       <div className={cn("inline-flex items-center gap-1.5", className)}>
         <SupportLevelDot level={level} modelName={modelLabel} locale={locale} showLabel />

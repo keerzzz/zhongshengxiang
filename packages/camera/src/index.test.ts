@@ -606,4 +606,22 @@ describe("@zsx/camera manifest & LexiconRegistry compiler integration", () => {
       depthMap: true,
     });
   });
+
+  it("detects round-trip closed excursions instead of misclassifying as STATIC.locked and avoids collinear Y double-counting", () => {
+    // Round-trip dolly push-in & return to origin
+    const roundTrip = analyzeCameraPath([
+      { timeSec: 0, position: [0, 1.6, 5], target: [0, 1.6, 0], fovDeg: 50 },
+      { timeSec: 1.5, position: [0, 1.6, 2], target: [0, 1.6, 0], fovDeg: 50 },
+      { timeSec: 3, position: [0, 1.6, 5], target: [0, 1.6, 0], fovDeg: 50 },
+    ]);
+    expect(roundTrip.moveElementIds).toContain("D3.MOVE.DOLLY.push_in");
+    expect(roundTrip.moveElementIds).not.toContain("D3.MOVE.STATIC.locked");
+
+    // Straight top-down descent along -Y should classify purely as push_in without duplicate crane_down
+    const topDownPush = analyzeCameraPath([
+      { timeSec: 0, position: [0, 6, 0], target: [0, 0, 0], fovDeg: 50 },
+      { timeSec: 2, position: [0, 3, 0], target: [0, 0, 0], fovDeg: 50 },
+    ]);
+    expect(topDownPush.moveElementIds).toEqual(["D3.MOVE.DOLLY.push_in"]);
+  });
 });

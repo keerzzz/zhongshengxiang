@@ -62,7 +62,7 @@ export interface CameraGeometryCompiler {
 - 使用合成相机关键帧序列（推、拉、左摇、右移、环绕、升降、希区柯克变焦）验证识别精度与 D3 ID 映射准确性。
 - 验证速度和距离（规则 R2，如 `slow 10 cm push`）的定量计算在边界数值下不溢出或 NaN。
 
-## 6. 待办
-- [ ] 实现基础 6 自由度位移/角度/FOV 变化量分析算法。
-- [ ] 对接 `@zsx/lexicon` 中的 43 条标准运镜与机位元素 ID。
-- [ ] 定义与 `@zsx/stage3d` 对接的控制图导出元数据格式。
+## 6. 已完成基线
+- [x] 实现 6 自由度位移/角度/FOV 变化量分析算法（含闭合往返极值检测与共线俯仰去重）。
+- [x] 对接 `@zsx/lexicon` 中的标准运镜、景别与机位元素 ID。
+- [x] 定义与 `@zsx/stage3d` 对接的控制图导出元数据格式（`buildControlPackManifest`）。

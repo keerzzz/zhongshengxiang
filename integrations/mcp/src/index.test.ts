@@ -3,19 +3,26 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
+  clearRedactedPaths,
   createDefaultRegistry,
   createMcpToolHandlers,
   createZsxMcpServer,
   loadLexiconBundle,
   MCP_TOOL_DEFINITIONS,
+  registerRedactedPath,
+  resolveFallbackFixturePath,
   sanitizeError,
   sanitizeText,
 } from "./index.js";
 
 describe("@zsx/mcp loader & sanitization", () => {
-  it("loads lexicon bundle by default and supports creating registry", () => {
+  afterEach(() => {
+    clearRedactedPaths();
+  });
+
+  it("loads lexicon bundle by default and supports creating an integrity-validated registry", () => {
     const bundle = loadLexiconBundle();
     expect(bundle.elements.length).toBeGreaterThanOrEqual(10);
     expect(bundle.specs.length).toBeGreaterThanOrEqual(3);
@@ -26,20 +33,69 @@ describe("@zsx/mcp loader & sanitization", () => {
     expect(registry.getElement("D1.ROLE.HUMAN.AGE.young_adult")).toBeDefined();
   });
 
-  it("falls back to sample-lexicon.json when dataDir is an empty temporary directory", () => {
-    const emptyDir = mkdtempSync(path.join(tmpdir(), "zsx-mcp-empty-"));
+  it("resolves built-in sample-lexicon.json via import.meta.resolve outside the monorepo and falls back to upward walk", () => {
+    const standaloneDir = mkdtempSync(path.join(tmpdir(), "zsx-mcp-npx-"));
     try {
-      const bundle = loadLexiconBundle({ dataDir: emptyDir });
+      const resolvedViaExport = resolveFallbackFixturePath(standaloneDir);
+      expect(resolvedViaExport).toBeDefined();
+      expect(resolvedViaExport?.endsWith("sample-lexicon.json")).toBe(true);
+
+      const fallbackWalk = resolveFallbackFixturePath(process.cwd(), () => {
+        throw new Error("Simulated standalone resolver failure");
+      });
+      expect(fallbackWalk).toBeDefined();
+      expect(fallbackWalk?.endsWith("sample-lexicon.json")).toBe(true);
+
+      const bundle = loadLexiconBundle({ fallbackOnly: true });
       expect(bundle.elements.length).toBe(10);
       expect(bundle.specs.length).toBe(3);
       expect(bundle.recipes.length).toBe(2);
       expect(bundle.models.length).toBe(2);
     } finally {
+      rmSync(standaloneDir, { recursive: true, force: true });
+    }
+  });
+
+  it("throws a sanitized configuration error instead of silently falling back when explicit dataDir or ZSX_DATA_DIR is missing or incomplete", () => {
+    const emptyDir = mkdtempSync(path.join(tmpdir(), "zsx-mcp-empty-"));
+    const prevEnv = process.env["ZSX_DATA_DIR"];
+    try {
+      let explicitErr = "";
+      try {
+        loadLexiconBundle({ dataDir: emptyDir });
+      } catch (err) {
+        explicitErr = err instanceof Error ? err.message : String(err);
+      }
+      expect(explicitErr).toContain("missing required JSON files");
+      expect(explicitErr).toContain("elements.json");
+      expect(explicitErr).toContain("<redacted-path>");
+      expect(explicitErr).not.toContain(emptyDir);
+      expect(explicitErr).not.toContain("/tmp/");
+
+      const nonExistent = path.join(emptyDir, "does-not-exist");
+      process.env["ZSX_DATA_DIR"] = nonExistent;
+      let envErr = "";
+      try {
+        loadLexiconBundle();
+      } catch (err) {
+        envErr = err instanceof Error ? err.message : String(err);
+      }
+      expect(envErr).toContain("ZSX_DATA_DIR");
+      expect(envErr).toContain("does not exist");
+      expect(envErr).toContain("<redacted-path>");
+      expect(envErr).not.toContain(emptyDir);
+    } finally {
+      if (prevEnv === undefined) {
+        delete process.env["ZSX_DATA_DIR"];
+      } else {
+        process.env["ZSX_DATA_DIR"] = prevEnv;
+      }
       rmSync(emptyDir, { recursive: true, force: true });
     }
   });
 
-  it("respects ZSX_DATA_DIR and sanitizes errors without leaking host paths", () => {
+  it("respects ZSX_DATA_DIR and sanitizes JSON/integrity errors without leaking host paths", () => {
+    const sample = loadLexiconBundle({ fallbackOnly: true });
     const badDir = mkdtempSync(path.join(tmpdir(), "zsx-mcp-bad-"));
     const prevEnv = process.env["ZSX_DATA_DIR"];
     try {
@@ -58,6 +114,27 @@ describe("@zsx/mcp loader & sanitization", () => {
       expect(caughtMessage).toContain("Invalid JSON");
       expect(caughtMessage).not.toContain("/tmp/");
       expect(caughtMessage).not.toContain(badDir);
+
+      // Verify lexicon integrity check rejects duplicate element IDs
+      const firstEl = sample.elements[0];
+      expect(firstEl).toBeDefined();
+      writeFileSync(
+        path.join(badDir, "elements.json"),
+        JSON.stringify([firstEl, firstEl]),
+        "utf8",
+      );
+      writeFileSync(path.join(badDir, "specs.json"), JSON.stringify(sample.specs), "utf8");
+      writeFileSync(path.join(badDir, "recipes.json"), JSON.stringify(sample.recipes), "utf8");
+      writeFileSync(path.join(badDir, "models.json"), JSON.stringify(sample.models), "utf8");
+
+      let integrityErr = "";
+      try {
+        loadLexiconBundle();
+      } catch (err) {
+        integrityErr = err instanceof Error ? err.message : String(err);
+      }
+      expect(integrityErr).toMatch(/integrity|Duplicate/i);
+      expect(integrityErr).not.toContain(badDir);
     } finally {
       if (prevEnv === undefined) {
         delete process.env["ZSX_DATA_DIR"];
@@ -68,18 +145,47 @@ describe("@zsx/mcp loader & sanitization", () => {
     }
   });
 
-  it("strips Unix paths, Windows paths, and ZSX_DATA_DIR while keeping HTTPS URLs", () => {
+  it("redacts all 5 path classes (file://, Windows / and \\, UNC, 1-level Unix, space-containing user dirs) and runtime dataDir while keeping ratios, short tokens, and HTTPS URLs", () => {
     const prevEnv = process.env["ZSX_DATA_DIR"];
     try {
       process.env["ZSX_DATA_DIR"] = "/opt/custom/zsx-secret-dir";
-      const raw =
-        "Failed at /home/alice/project/secret.json and C:\\Users\\alice\\data.json via /opt/custom/zsx-secret-dir; docs: https://kling.ai/document-api/api/usage-guide/kling-4-0.md";
+      registerRedactedPath("/custom_mount_99/tenant-lexicon");
+
+      const raw = [
+        "URI: file:///Users/Alice Smith/secret/lexicon.json and file:///etc/passwd;",
+        "WinSlash: C:/Users/Alice Smith/file.json;",
+        "WinBackslash: D:\\work\\secret\\models.json;",
+        "UNC: \\\\corp-server\\private_share\\Alice Smith\\keys.json;",
+        "Unix1Level: /data/secret.json, /etc/passwd, /tmp/foo.txt, /bucket/config.json;",
+        "UnixSpace: /Users/Alice Smith/secret/lexicon.json;",
+        "RuntimeDir: /custom_mount_99/tenant-lexicon/elements.json and /opt/custom/zsx-secret-dir/specs.json;",
+        "KeepSafe: aspect 16:9, split A/B, lens 50mm f/1.4, https://kling.ai/document-api/api/usage-guide/kling-4-0.md",
+      ].join(" ");
+
       const cleaned = sanitizeText(raw);
-      expect(cleaned).not.toContain("/home/");
-      expect(cleaned).not.toContain("C:\\Users");
+
+      expect(cleaned).not.toContain("file:///");
+      expect(cleaned).not.toContain("Alice Smith");
+      expect(cleaned).not.toContain("C:/Users");
+      expect(cleaned).not.toContain("D:\\work");
+      expect(cleaned).not.toContain("\\\\corp-server");
+      expect(cleaned).not.toContain("/data/secret.json");
+      expect(cleaned).not.toContain("/etc/passwd");
+      expect(cleaned).not.toContain("/tmp/foo.txt");
+      expect(cleaned).not.toContain("/bucket/config.json");
+      expect(cleaned).not.toContain("/custom_mount_99");
       expect(cleaned).not.toContain("/opt/custom/zsx-secret-dir");
+      expect(cleaned).toContain("<redacted-path>");
+
+      // Verify prompt ratios, short slash expressions, and HTTPS URLs remain intact
+      expect(cleaned).toContain("16:9");
+      expect(cleaned).toContain("A/B");
+      expect(cleaned).toContain("50mm f/1.4");
       expect(cleaned).toContain("https://kling.ai/document-api/api/usage-guide/kling-4-0.md");
-      expect(sanitizeError(new Error("/var/log/private/token.txt leaked"))).not.toContain("/var/log");
+
+      expect(sanitizeError(new Error("/var/log/private/token.txt leaked"))).not.toContain(
+        "/var/log",
+      );
     } finally {
       if (prevEnv === undefined) {
         delete process.env["ZSX_DATA_DIR"];
@@ -94,7 +200,7 @@ describe("@zsx/mcp tool handlers", () => {
   const registry = createDefaultRegistry();
   const handlers = createMcpToolHandlers(registry);
 
-  it("search_elements filters by dimension, query/text, model, and limit with trimmed items", async () => {
+  it("search_elements filters by dimension, query/text, model, and limit with zero provenance leakage", async () => {
     const resDim = await handlers.search_elements({
       dimension: "D3",
       model: "kling",
@@ -121,7 +227,7 @@ describe("@zsx/mcp tool handlers", () => {
     expect(byQuery.items.some((i) => i.id === "D1.ACT.EXPR.BASIC.JOY.smile_soft")).toBe(true);
   });
 
-  it("get_recipe resolves primary ID, alias ID, and reports not found cleanly", async () => {
+  it("get_recipe resolves primary ID and alias ID, strips sources provenance, and sanitizes not-found errors", async () => {
     const byPrimary = await handlers.get_recipe({ recipeIdOrAlias: "RCP.009" });
     expect(byPrimary.found).toBe(true);
     if (byPrimary.found) {
@@ -129,19 +235,27 @@ describe("@zsx/mcp tool handlers", () => {
       expect(byPrimary.resolvedElements.length).toBeGreaterThan(0);
       expect(byPrimary.conflictRules.FORCE_LOCK).toBeDefined();
       expect(byPrimary.conflictRules.FORBID).toBeDefined();
+      expect("sources" in byPrimary.recipe).toBe(false);
+      const serialized = JSON.stringify(byPrimary);
+      expect(serialized).not.toContain('"sources"');
+      expect(serialized).not.toContain("AI视频提示词中台架构调研.md");
     }
 
     const byAlias = await handlers.get_recipe({ recipeIdOrAlias: "RCP.squish_it" });
     expect(byAlias.found).toBe(true);
     if (byAlias.found) {
       expect(byAlias.recipe.id).toBe("RCP.009");
+      expect("sources" in byAlias.recipe).toBe(false);
     }
 
-    const missing = await handlers.get_recipe({ recipeIdOrAlias: "RCP.DOES_NOT_EXIST" });
-    expect(missing).toEqual({
-      found: false,
-      error: 'Recipe "RCP.DOES_NOT_EXIST" not found.',
+    const missing = await handlers.get_recipe({
+      recipeIdOrAlias: "/Users/Alice Smith/secret/RCP.MISSING.json",
     });
+    expect(missing.found).toBe(false);
+    if (!missing.found) {
+      expect(missing.error).not.toContain("Alice Smith");
+      expect(missing.error).toContain("<redacted-path>");
+    }
   });
 
   it("list_models returns all 16 active models and includes retired sora_2 when includeRetired is true", async () => {
@@ -162,15 +276,25 @@ describe("@zsx/mcp tool handlers", () => {
     expect(sora?.routingHint).toContain("veo");
   });
 
-  it("compile_prompt compiles normally and enforces strict D4 sentinel isolation", async () => {
+  it("compile_prompt compiles subjectGroups multi-character bindings and enforces strict D4 sentinel isolation", async () => {
     const d4Sentinel = "D4_SENTINEL_NO_LEAK_94821";
     const charPackSentinel = "CHAR_PACK_SENTINEL_7731";
     const result = await handlers.compile_prompt({
       elementIds: [
-        "D1.ROLE.HUMAN.AGE.young_adult",
-        "D1.ACT.EXPR.BASIC.JOY.smile_soft",
         "D3.LIGHT.QUALITY.soft",
         "D3.MOVE.DOLLY.push_in",
+      ],
+      subjectGroups: [
+        {
+          id: "hero",
+          anchorId: "D1.ROLE.HUMAN.AGE.young_adult",
+          attachmentIds: ["D1.ACT.EXPR.BASIC.JOY.smile_soft"],
+        },
+        {
+          id: "pet",
+          anchorId: "D1.ROLE.ANIMAL.MAMMAL.cat_orange",
+          attachmentIds: [],
+        },
       ],
       specs: {
         id: "SPC.D4.SENTINEL_CHECK",
@@ -198,6 +322,33 @@ describe("@zsx/mcp tool handlers", () => {
     expect(result.prompt).not.toContain("SPC.D4.SENTINEL_CHECK");
     expect(result.negative ?? "").not.toContain(d4Sentinel);
     expect(result.supportSummary).toBeDefined();
+  });
+
+  it("compile_prompt blocks D4 spec tokens injected via canonicalOverrides.freeText (D4_SPEC_IN_FREETEXT_FORBIDDEN)", async () => {
+    const freeTextLeakBlocked = await handlers.compile_prompt({
+      elementIds: ["D1.ROLE.HUMAN.AGE.young_adult"],
+      canonicalOverrides: {
+        freeText: {
+          zh: "电影感人像 --ar 9:16 1080p",
+          en: "cinematic portrait --ar 9:16 1080p 24fps",
+        },
+      },
+      specs: {
+        id: "SPC.TEST.FREETEXT_LEAK",
+        layer: "spec",
+        dimension: "D4",
+        prompt_injection_allowed: false,
+        input_mode: "t2v",
+        aspect_ratio: "9:16",
+      },
+      targetModel: "kling",
+    });
+
+    expect(freeTextLeakBlocked.prompt).toBe("");
+    expect(freeTextLeakBlocked.blocked.length).toBeGreaterThan(0);
+    expect(
+      freeTextLeakBlocked.blocked.some((b) => b.ruleId === "D4_SPEC_IN_FREETEXT_FORBIDDEN"),
+    ).toBe(true);
   });
 
   it("compile_prompt forwards blocked guardrails with empty prompt when spec enters elementIds or rules conflict", async () => {
@@ -287,9 +438,9 @@ describe("@zsx/mcp tool handlers", () => {
 
 describe("@zsx/mcp MCP Server protocol integration", () => {
   it("lists 4 tools, invokes tools, and returns sanitized isError payloads on invalid calls", async () => {
-    const emptyDir = mkdtempSync(path.join(tmpdir(), "zsx-mcp-srv-"));
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    const server = createZsxMcpServer({ dataDir: emptyDir });
+    const fallbackRegistry = createDefaultRegistry({ fallbackOnly: true });
+    const server = createZsxMcpServer({ registry: fallbackRegistry });
     const client = new Client(
       { name: "zsx-mcp-test-client", version: "0.1.0" },
       { capabilities: {} },
@@ -325,7 +476,7 @@ describe("@zsx/mcp MCP Server protocol integration", () => {
         arguments: {
           elementIds: ["D1.ROLE.HUMAN.AGE.young_adult"],
           specs: {
-            id: "/home/developer/private/leak",
+            id: "file:///Users/Alice Smith/private/leak.json",
             layer: "spec",
             prompt_injection_allowed: true,
           },
@@ -336,7 +487,8 @@ describe("@zsx/mcp MCP Server protocol integration", () => {
       const errBlock = invalidCall.content[0];
       expect(errBlock?.type).toBe("text");
       if (errBlock?.type === "text") {
-        expect(errBlock.text).not.toContain("/home/");
+        expect(errBlock.text).not.toContain("file:///");
+        expect(errBlock.text).not.toContain("Alice Smith");
         const parsedErr = JSON.parse(errBlock.text) as { error: string; tool: string };
         expect(parsedErr.tool).toBe("compile_prompt");
         expect(parsedErr.error).toContain("Invalid arguments");
@@ -344,7 +496,6 @@ describe("@zsx/mcp MCP Server protocol integration", () => {
     } finally {
       await client.close();
       await server.close();
-      rmSync(emptyDir, { recursive: true, force: true });
     }
   });
 });

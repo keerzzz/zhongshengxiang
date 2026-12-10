@@ -27,7 +27,10 @@ export {
   type StudioViewProps,
 } from "./components/StudioView.js";
 export {
+  ACTIVE_PROJECT_ID_STORAGE_KEY,
   ACTIVE_PROJECT_STORAGE_KEY,
+  MAX_IMPORT_JSON_BYTES,
+  MAX_UPLOAD_IMAGE_BYTES,
   createDefaultStudioProject,
   createLocalProjectStore,
   readActiveProjectId,
@@ -98,6 +101,7 @@ export {
   DEFAULT_USER_SETTINGS,
   MODEL_VERSIONS_BY_MODEL,
   MULTI_VERSION_MODELS,
+  SESSION_API_KEY_STORAGE_KEY,
   USER_SETTINGS_STORAGE_KEY,
   getModelDisplayLabel,
   getSupportedVersions,
@@ -202,6 +206,7 @@ export {
   type CustomCategory,
 } from "./utils/custom-categories.js";
 export {
+  I18N_RESOURCES,
   LOCALE_STORAGE_KEY,
   readStoredLocale,
   setAppLocale,

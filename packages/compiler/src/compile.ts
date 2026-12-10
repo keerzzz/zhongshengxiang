@@ -50,15 +50,19 @@ export function renderModel(ctx: RoutedContext): CompileResult {
 
 /**
  * Creates a stateless, pure cross-model `PromptCompiler` backed by `@zsx/lexicon`.
- * Pipeline: `expandRecipes -> validateGuardrails -> routeModel -> renderModel`.
+ * Pipeline: `expandRecipes -> routeModel -> validateGuardrails(routed) -> renderModel`
+ * so retired-model lifecycle fallbacks are always validated against the final routed target model.
  */
 export function createCompiler(registry: LexiconRegistry): PromptCompiler {
   return {
     compile(input: CompileInput): CompileResult {
       const expanded = expandRecipes(input, registry);
-      const validated = validateGuardrails(expanded);
-      const routed = routeModel(validated, registry);
-      return renderModel(routed);
+      const routed = routeModel(expanded, registry);
+      const validated = validateGuardrails(routed, {
+        model: routed.model,
+        modelVersion: routed.modelVersion,
+      });
+      return renderModel(validated);
     },
   };
 }

@@ -2,122 +2,149 @@
 
 **简体中文** | [English](./README.en.md)
 
-> 目的：众生相开源项目的总览入口、定位说明、支持模型矩阵、仓库目录结构与快速开始指南。 ｜ 最后更新日期：2026-11-30
+> 目的：众生相开源项目的总览入口、核心定位、16 模型支持矩阵、模块就绪状态、仓库目录结构与快速开始指南。 ｜ 最后更新日期：2026-12-04
 
-> AI 短剧的「人物 + 镜头」编译层：一次设定角色、表演、场景与镜头，编译成任何模型都能用的提示词、参数与控制图。
+> **AI 短剧的「人物 + 镜头」编译层**：一次设定角色、表演、场景与镜头，编译成跨视频/图片模型可直接执行的提示词、结构化 API 参数与控制图规格。
 > Open asset standard & model-neutral compiler for AI short drama — characters, performance, scenes and camera.
 
-众生相是一个开源项目，面向 **AI 短剧 / 漫剧创作者**、**小型工作室**与**开源工作流开发者**。它把「角色、表演、场景、风格、镜头、声音」拆成可复用的标准化资产，在画布与时间轴上编排成分镜，最后**输出可直接粘贴或接入 API 的各家模型完整提示词、参数与首尾帧控制包**。
+众生相是一个开源基础设施项目，面向 **AI 短剧 / 漫剧创作者**、**独立工作室**与**开源工作流开发者**。它把「角色、表演、场景、美学镜头、声音」拆解为可复用的标准化资产，在工作台、分镜画布与时间轴上编排成镜头序列，最终**输出各家模型专属语法的提示词、结构化参数与控制包**。
 
-当前主流平台（即梦、可灵、海螺……）的资产只能在自家模型里用。众生相不做生成模型，只做模型之上的那一层：**中立、开放、可迁移**；并严格遵循「语义与结构解耦」原则——**规格层（D4）严禁进入提示词正文**。
+主流生成平台（可灵、即梦、海螺、Veo、Midjourney 等）的资产与语法彼此割裂。众生相不重造生成模型，只做模型之上的**中立、开放、可迁移编译层**；并严守最高架构红线——**语义与结构解耦：规格层（D4）严禁进入提示词正文**。
 
 ---
 
 ## 我们和其他项目有什么不同
 
-- **不是又一个全流程短剧工作台**：Jellyfish、DramaClaw、OpenMontage 等已经在做。众生相是可以被它们集成的「标准 + 编译器」层（npm / pip / MCP / ComfyUI / Agent 技能）。
-- **不是静态参考图库**：不同于 ai-pose-gallery-zh 的静态图片，我们提供参数化 3D 替身（全年龄、多体型 VRM），并面向视频与镜头。
-- **不只是提示词模板**：每个元素有语义点分 ID、版本和 10 个模型的支持等级与防呆规则；3D 相机路径能精确编译成各模型的运镜写法与首尾帧控制图。
+- **可被集成的编译层，而非封闭全流程应用**：Jellyfish、DramaClaw、OpenMontage 等聚焦端到端短剧制作，众生相提供可被它们直接嵌入的开放标准与编译器（npm / JSON Schema / MCP Server / 规划中的 Python & ComfyUI）。
+- **面向视频叙事的参数化 3D 替身与镜头几何**：不同于静态姿势图库，众生相支持全年龄多体型 VRM 3D 替身摆位，并将 3D 相机关键帧确定性编译为 D3 运镜词与首尾帧控制图规格。
+- **确定性防呆与跨模型重写**：每个元素具备不可变语义点分 ID、16 模型支持度矩阵及 `FORCE_LOCK` / `FORBID` 防呆规则（自动完成时长画幅钳制、零否定词正向改写、防字幕台词格式化与参数冲突阻断）。
 
-详见 [docs/STANDARD.md](./docs/STANDARD.md) 资产标准与 [docs/glossary.md](./docs/glossary.md) 术语表。
+详见 [docs/STANDARD.md](./docs/STANDARD.md) 资产标准、[DESIGN.md](./DESIGN.md) 界面设计规范与 [docs/glossary.md](./docs/glossary.md) 术语表。
 
-## 核心能力
+---
 
-| 模块 | 说明 | 状态 |
-|---|---|---|
-| 资产标准 `zsx-spec` | 四层架构（元素 / D4 规格 / 配方 / 归一化）、防呆规则与 JSON Schema | 规范已定，骨架就绪 |
-| 元素词库 `zsx-lexicon` | `core`（约 654 基线）+ `extended`（3,885 条）：主体与动作 / 世界与时空 / 美学与视听 / 声音 | 源数据就绪 |
-| 特效配方 `zsx-recipes` | 112 个热门玩法（捏捏、手办、拥抱、地球拉远…），支持 `FORCE_LOCK` / `FORBID` | 源数据就绪 |
-| 归一化适配器 `zsx-adapters` | 同一标准提示词 → 10 个视频模型 + 规划图片模型的专属写法与参数 | 规则与档案就绪 |
-| Web 提示词工具 | 选资产 → 拼配方 → 一键复制各模型提示词 | 规划中（v0.1） |
-| 分镜画布 + 播放器 | 卡片连线、时间轴预演、整体提示词输出 | 规划中（v0.2） |
-| 3D 替身预演与几何编译 | 替身摆位、相机路径 → 运镜词 + 首尾帧 + OpenPose/深度图 | 规划中（v0.3） |
-| ComfyUI / MCP / Python / 技能 | 在现有工作流与 AI Agent 中直接调用资产与编译器 | 规划中（v0.1+） |
+## 模块状态总览（v0.1 真实交付边界）
 
-## 支持的模型（适配器 v0）
+| 模块 / 包名 | 说明 | 当前状态 | 开源协议 |
+|---|---|---|---|
+| `@zsx/spec` | `zsx-spec` 四层架构 Zod 定义、层隔离校验与 JSON Schema 导出 | **v0.1 Ready** | Apache-2.0 |
+| `@zsx/lexicon` | 词库合并引擎（`core` + `extended` 三层漏斗）、检索索引与公开基准词库 | **v0.1 Ready** | Apache-2.0 |
+| `@zsx/compiler` | 四步编译管线、防呆规则引擎与 **10 视频 + 6 图片（16 模型）**适配器 | **v0.1 Ready** | Apache-2.0 |
+| `@zsx/camera` | 3D 相机关键帧路径几何分析、标准运镜词推导与控制图通道契约 | **v0.1 Ready** | Apache-2.0 |
+| `@zsx/ui` · `@zsx/canvas` · `@zsx/timeline` · `@zsx/stage3d` | 「墨韵片场 / 素纸分镜」双主题组件库、轻量资产连线画布、时间轴播放器与 R3F/VRM 3D 舞台 | **v0.1 Ready** | AGPL-3.0-only |
+| `apps/web`（`@zsx/web`） | Web 全功能三列实时编译工作台（支持多角色分组、配方锁禁、多模型对比与本地持久化） | **v0.1 Ready** | AGPL-3.0-only |
+| `integrations/mcp`（`@zsx/mcp`） | 标准 stdio MCP Server（暴露查词、编译、配方、16 模型列表 4 工具，含宿主机路径脱敏与 `npx` 独立运行） | **v0.1 Ready** | Apache-2.0 |
+| `apps/desktop` · `apps/mobile` | Tauri 2 桌面钥匙串/BYOK 队列壳与移动端 4-Tab 只读预演壳（当前含平台契约与测试） | **Planned (v0.2)** | AGPL-3.0-only |
+| `integrations/python` · `comfyui` · `skills-pack` | Python pip 校验包、ComfyUI 自定义节点与外部 Agent 独立技能包（v0.1 请优先用 JSON Schema 或 `@zsx/mcp`） | **Planned (v0.2)** | Apache-2.0 |
 
-- **视频（10 个，档案见 [docs/models/](./docs/models/)）**：可灵 4.0 · 即梦/Seedance 2.5 · 海螺 H3 / 2.3 · Vidu Q3 · 通义万相 3.0 · PixVerse V6 · Veo 3.1 · Runway Gen-4.5 · Luma Ray 3.2 · Pika H3 Flex
-- **图片（首批 6 家，规划中）**：Midjourney · 即梦图片/Seedream · Nano Banana · GPT Image · Flux · 千问图像
+---
 
-每个元素对每个模型标注支持等级：`native`（原生参数）/ `prompt`（提示词可达）/ `prompt-weak`（可写但不稳）/ `unsupported`。
+## 支持的模型矩阵（16 个模型适配器 · v0.1 已就绪）
 
-## 资产四维体系
+### 视频生成模型（10 家）
+- [可灵 Kling 4.0 / 4.0 Flash](./docs/models/kling.md) · [即梦 / Seedance 2.5](./docs/models/seedance.md) · [海螺 Hailuo / MiniMax H3](./docs/models/hailuo.md) · [Vidu Q3](./docs/models/vidu.md) · [通义万相 Wan 3.0](./docs/models/wan.md)
+- [PixVerse V6](./docs/models/pixverse.md) · [Google Veo 3.1](./docs/models/veo.md) · [Runway Gen-4.5](./docs/models/runway.md) · [Luma Ray 3.2](./docs/models/luma.md) · [Pika H3 Flex](./docs/models/pika.md)
 
-- **D1 主体与动作**：主体类型（人类/动物/幻想生物/机器人/拟人物体/二次元/群体）· 服化道 · 动作与表演（12 大类）
-- **D2 世界与时空**：空间场景 · 时代背景 · 天象氛围 · 物理与特效元素
-- **D3 美学与视听**（数据层 6 个独立字段）：美术风格 · 题材情绪 · 光影 · 色彩 · 材质 · 景别/机位/运镜/光学/构图/速度/转场 · 画质介质
-- **声音（`SND`）**：BGM · 环境音与拟音 · 人声与对白 · ASMR（独立槽位，适配原生出声模型）
-- **D4 生产与规格（`SPC`，严禁进入提示词正文）**：输入方式、适配模型、画幅、时长帧率、分辨率、循环/绿幕/运动幅度/复用、音轨、版权与合规
+### 图片与首帧生成模型（6 家）
+- [Midjourney v7](./docs/models/midjourney.md) · [即梦图片 Seedream 4.0](./docs/models/seedream.md) · [Nano Banana (Gemini Image)](./docs/models/nano_banana.md) · [GPT Image (`gpt-image-1`)](./docs/models/gpt_image.md) · [FLUX (`flux-1.1-pro`)](./docs/models/flux.md) · [千问图像 Qwen-Image](./docs/models/qwen_image.md)
+
+每个词条针对各模型标注确定性支持等级：`native`（原生 API 参数/枚举）· `prompt`（提示词稳定可控）· `prompt-weak`（可表达但稳定性受限）· `unsupported`（不支持并自动剥离或路由降级）；已退役模型（如 `sora_2`）支持通过 `LIFECYCLE_FALLBACK` 自动平滑路由至 `kling` / `veo`。
+
+---
+
+## 资产四维正交体系
+
+- **D1 主体与动作**：全年龄多体型人类、动物、幻想生物、机器人、二次元与群体锚点 · 服化道配件 · 12 大类表演与微表情（支持 `subjectGroups` 多角色防串色分组）
+- **D2 世界与时空**：空间场景 · 时代背景 · 时间与天象氛围 · 物理与视觉特效元素
+- **D3 美学与视听（6 个独立正交字段）**：`3.1` 美术风格 · `3.2` 题材与情绪 · `3.3` 光影设计 · `3.4` 色彩与调色 · `3.5` 摄影与运镜（景别/机位/运镜/光学/构图/变速/转场） · `3.6` 画质介质与肌理
+- **声音（`SND`）**：BGM 配乐 · 环境音与物理拟音 · 人声与对白 · ASMR（独立槽位，静音或图片模型编译时自动剥离并提示）
+- **D4 生产与规格（`SPC`，严禁进入提示词正文）**：输入模式（`t2v`/`i2v`/`flf2v`/`t2i` 等）、模型路由、画幅、时长帧率、分辨率、工程复用、音轨规格、版权与内容合规（仅映射为 API `params` 与风控门禁；唯一受控尾部 CLI 序列化特例见 [Midjourney 档案](./docs/models/midjourney.md)）
+
+---
 
 ## 仓库结构
 
 ```text
 zhongshengxiang/
-├── AGENTS.md                  # 根协作协议（所有智能体与贡献者必读）
+├── AGENTS.md                  # 根智能体与贡献者协作协议（必读）
 ├── CLAUDE.md                  # 指向 AGENTS.md
-├── DESIGN.md                  # 简化版 UI 与三端设计总览
-├── README.md                  # 中文自述入口
-├── README.en.md               # 英文开源门面（English README）
-├── docs/                      # 公开标准文档：STANDARD、glossary、rfcs、10 模型档案
-│   ├── rfcs/                  # 标准破坏性变更 RFC 模板
-│   └── models/                # 10 个视频模型档案
-├── skills/                    # 仓库内置智能体技能（add-element / add-recipe / compile-prompt 等）
-├── packages/                  # 三端共用核心与组件（核心只写一遍）
-│   ├── spec/                  # 资产标准（Zod → JSON Schema，Apache-2.0）
-│   ├── lexicon/               # 元素词库与配方数据（Apache-2.0）
-│   ├── compiler/              # 标准提示词 → 各模型 prompt / params / warnings / blocked（Apache-2.0）
-│   ├── camera/                # 镜头几何编译：相机路径 → 运镜词 / 首尾帧 / 控制图（Apache-2.0）
-│   ├── ui/                    # 设计系统（Tailwind v4 + shadcn/ui，AGPL-3.0）
-│   ├── canvas/                # 分镜画布（React Flow，AGPL-3.0）
-│   ├── timeline/              # 底部播放器 / 时间轴（AGPL-3.0）
-│   └── stage3d/               # 3D 预演（three.js + R3F + VRM，AGPL-3.0）
-├── apps/                      # 三端壳应用（AGPL-3.0）
-│   ├── web/                   # Web 全功能（React 19 + Vite）
-│   ├── desktop/               # 桌面端（Tauri 2，v0.3 自带 API Key 直连生成）
-│   └── mobile/                # App 轻量版（Tauri 2 移动端 / Expo）
+├── DESIGN.md                  # 「墨韵片场 / 素纸分镜」UI 设计令牌与三端布局规范
+├── README.md                  # 简体中文门面（与 README.en.md 互链同步）
+├── README.en.md               # 英文门面（English README）
+├── SECURITY.md                # 受支持版本、披露 SLA 与安全合规边界
+├── docs/                      # 公开标准文档：STANDARD、glossary、rfcs、16 模型档案
+│   ├── rfcs/                  # zsx-spec 破坏性变更 RFC 模板
+│   └── models/                # 10 个视频模型 + 6 个图片模型中文档案（共 16 份）
+├── skills/                    # 仓库内置研发技能（add-element / add-recipe / compile-prompt 等 6 项）
+├── packages/                  # 共用核心层与工作台组件层
+│   ├── spec/                  # [v0.1 Ready] 资产标准 Zod 与 JSON Schema（Apache-2.0）
+│   ├── lexicon/               # [v0.1 Ready] 词库合并引擎、检索索引与 Golden 词库（Apache-2.0）
+│   ├── compiler/              # [v0.1 Ready] 四步编译管线、防呆引擎与 16 模型适配器（Apache-2.0）
+│   ├── camera/                # [v0.1 Ready] 相机路径几何编译与控制图契约（Apache-2.0）
+│   ├── ui/                    # [v0.1 Ready] Tailwind v4 + Radix 双主题设计系统（AGPL-3.0-only）
+│   ├── canvas/                # [v0.1 Ready] React Flow 轻量分镜共享资产画布（AGPL-3.0-only）
+│   ├── timeline/              # [v0.1 Ready] 分镜时间轴与预演播放器组件（AGPL-3.0-only）
+│   └── stage3d/               # [v0.1 Ready] Three.js + R3F + VRM 3D 替身舞台（AGPL-3.0-only）
+├── apps/                      # 三端客户端壳应用（AGPL-3.0-only）
+│   ├── web/                   # [v0.1 Ready] Web 全功能实时编译工作台（React 19 + Vite）
+│   ├── desktop/               # [Planned v0.2] Tauri 2 桌面端契约骨架（钥匙串与 BYOK 队列）
+│   └── mobile/                # [Planned v0.2] 移动端 4-Tab 只读预演契约骨架
 ├── integrations/              # 外部生态集成（Apache-2.0）
-│   ├── python/                # Python pip 包 + JSON Schema 校验
-│   ├── comfyui/               # ComfyUI 自定义节点
-│   ├── mcp/                   # MCP Server
-│   └── skills-pack/           # 外部 Agent 技能分发包
-├── data/                      # 数据说明（原始只读源 data/raw/ 仅本地保留）
-├── scripts/                   # 数据构建与校验脚本
-└── .github/                   # Issue / PR 模板与 CI 工作流
+│   ├── mcp/                   # [v0.1 Ready] 标准 MCP Server（zsx-mcp，支持 npx 启动）
+│   ├── python/                # [Planned v0.2] Python pip 校验与编译桥接规划
+│   ├── comfyui/               # [Planned v0.2] ComfyUI 自定义节点规划
+│   └── skills-pack/           # [Planned v0.2] 面向外部 Agent 的独立技能分发包规划
+├── data/                      # 数据管线说明（原始只读 data/raw/ 仅本地归档）
+├── scripts/                   # 词库原子构建、完整性校验与企业级变更分级门禁脚本
+└── .github/                   # Issue / PR 模板与分级门禁 CI（含 Schema 漂移与 E2E 检查）
 ```
 
-技术栈：TypeScript（主）· Rust（Tauri 壳）· Python（pip / ComfyUI / 数据脚本）。详见 [AGENTS.md](./AGENTS.md)。
+---
 
-## 快速开始（当前为骨架阶段）
+## 快速开始
 
 ```bash
 git clone https://github.com/keerzzz/zhongshengxiang.git
 cd zhongshengxiang
 pnpm install
+
+# 全量静态检查、构建、单测、词库校验与治理门禁
 pnpm lint
 pnpm typecheck
 pnpm build
 pnpm test
 pnpm validate:data
+pnpm check:policy
+
+# 启动 Web 编译工作台
+pnpm --filter @zsx/web dev
+
+# 启动 MCP Server（stdio）
+pnpm --filter @zsx/mcp start
 ```
+
+---
 
 ## 路线图
 
-- **v0.1（0–3 个月）**：资产标准 + 词库 + 配方 + 编译器开源；静态 Web 提示词工具；核心配方实测样片；ComfyUI 节点、MCP 与 Agent 技能
-- **v0.2（3–6 个月）**：分镜画布、底部播放器、剧本导入自动拆分镜
-- **v0.3（6–12 个月）**：3D 替身预演、相机路径转运镜词、首尾帧包导出；桌面端自带 API Key 直连生成；云端协作内测
-- **v1.0（12 个月+）**：图片分析入场景、真实 3D 重建、App 端、企业私有化
+- **v0.1（当前版本）**：开放 `zsx-spec` 标准与 JSON Schema、词库合并与检索、16 模型（10 视频 + 6 图片）编译器与防呆引擎、3D 相机几何编译器、`apps/web` 编译工作台及 `@zsx/mcp` Server
+- **v0.2**：`integrations/python` pip 包、`integrations/comfyui` 自定义节点、`integrations/skills-pack` 分发包、`apps/desktop`（Tauri 2 钥匙串与本地导出）及 `apps/mobile` 竖屏只读预演端
+- **v0.3**：桌面端自带 API Key（BYOK）多模型异步生成队列、FFmpeg 首尾帧预演合成与团队资产包共享
+- **v1.0**：图像反推分镜场景拆解、深度控制包闭环与企业级私有化部署
+
+---
 
 ## 参与贡献
 
-欢迎提交：新元素、模型适配更新（模型迭代极快，最需要社区共建）、配方与实测样片、防呆规则补充。请先阅读 [CONTRIBUTING.md](./CONTRIBUTING.md) 与 [AGENTS.md](./AGENTS.md)。
+欢迎提交新元素词条、模型适配器跟进更新、实测玩法配方与防呆规则！提交前请阅读 [CONTRIBUTING.md](./CONTRIBUTING.md)、[SECURITY.md](./SECURITY.md) 与根协议 [AGENTS.md](./AGENTS.md)。
 
-## 协议
+## 开源协议
 
-- 核心标准、编译器与生态集成（`packages/spec`、`lexicon`、`compiler`、`camera`、`integrations/*`）：[Apache-2.0](./LICENSE)
-- 工作台组件与三端应用壳（`packages/ui`、`canvas`、`timeline`、`stage3d`、`apps/*`）：[AGPL-3.0-only](./LICENSE-AGPL)（如需商业闭源双授权请联系维护者）
-- 词库与结构化映射数据（`data/`）：[CC BY 4.0](./LICENSE-DATA)
-- 示例图片、样片与 3D 替身：单独标注授权，仅收录自产或具备明确开源/商用授权的素材
+- **核心标准、编译器与生态集成**（`packages/spec`、`lexicon`、`compiler`、`camera`、`integrations/*`）：[Apache-2.0](./LICENSE)
+- **工作台组件与客户端应用**（`packages/ui`、`canvas`、`timeline`、`stage3d`、`apps/*`）：[AGPL-3.0-only](./LICENSE-AGPL)（如需闭源商业部署双授权请联系维护者）
+- **词库与结构化映射数据**（`data/` 及衍生词库 JSON）：[CC BY 4.0](./LICENSE-DATA)
+- **示例图片、样片与 3D 替身资产**：单独标注授权，仅收录自产或具备明确开源/商用授权的合规素材
 
 ## 免责声明
 
-本项目仅输出提示词、参数与控制图结构，生成行为由使用者在各模型平台或自有 API 完成。严禁用于侵犯肖像权、生成 18+ 或违法违规内容；含真人肖像的使用须取得明确授权，并遵守所在地关于 AI 生成内容标识的规定。
+本项目仅提供标准化提示词编译、结构化参数映射与控制图规格，实际音视频/图像生成由使用者在各第三方平台或自有 API 账户下完成。严禁用于生成 18+（NSFW）、侵犯他人肖像权/著作权或任何违法违规内容；涉及真人形象的工作流须事先取得合法明确授权，并遵守所在地关于 AI 生成内容标识的法律法规。

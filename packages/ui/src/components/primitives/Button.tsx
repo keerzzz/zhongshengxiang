@@ -53,15 +53,40 @@ export function Button({
   size,
   asChild = false,
   type,
+  onClick,
+  onKeyDown,
   ref,
   ...props
 }: ButtonProps) {
   const Comp = asChild ? Slot : "button";
+  const isAriaDisabled =
+    props["aria-disabled"] === true || props["aria-disabled"] === "true";
+
+  const handleClick: ComponentPropsWithRef<"button">["onClick"] = (event) => {
+    if (isAriaDisabled || props.disabled) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    onClick?.(event);
+  };
+
+  const handleKeyDown: ComponentPropsWithRef<"button">["onKeyDown"] = (event) => {
+    if (isAriaDisabled && (event.key === "Enter" || event.key === " ")) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    onKeyDown?.(event);
+  };
+
   return (
     <Comp
       ref={ref}
       type={asChild ? type : (type ?? "button")}
       className={cn(buttonVariants({ variant, size }), className)}
+      onClick={handleClick}
+      onKeyDown={handleKeyDown}
       {...props}
     />
   );

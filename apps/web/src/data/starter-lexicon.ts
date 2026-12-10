@@ -2,7 +2,17 @@ import {
   validateLexiconIntegrity,
   type LexiconBundleInput,
 } from "@zsx/lexicon";
-import type { Element, ModelProfile, Recipe, SpecItem, TargetModelId } from "@zsx/spec";
+import {
+  ElementSchema,
+  ModelProfileSchema,
+  RecipeSchema,
+  SpecItemSchema,
+  type Element,
+  type ModelProfile,
+  type Recipe,
+  type SpecItem,
+  type TargetModelId,
+} from "@zsx/spec";
 
 export interface ModelCatalogEntry {
   readonly id: TargetModelId;
@@ -240,7 +250,7 @@ const STARTER_ELEMENTS: Element[] = [
       gpt_image: "unsupported",
       qwen_image: "unsupported",
     },
-    api_param_bindings: { runway: "dolly_in", luma: "push_in" },
+    api_param_bindings: { kling: "forward_up", hailuo: "[Push in]", runway: "dolly_in", luma: "push_in" },
     overrides: { kling: { prompt: "镜头极缓慢向前推进" } },
     tier: "core",
   }),
@@ -283,6 +293,33 @@ const STARTER_ELEMENTS: Element[] = [
     tier: "core",
   }),
   // 额外精选要素（覆盖人物、口型、景别、运镜互斥与光影互斥）
+  makeElement({
+    id: "D1.ROLE.HUMAN.GENDER.man",
+    field: "1.1_role",
+    path: ["人物和表演", "角色", "人类", "性别"],
+    name: { zh: "男性", en: "man" },
+    prompt: { zh: "一个男人", en: "a man" },
+    support: ALL_MODEL_SUPPORT_PROMPT,
+    tier: "core",
+  }),
+  makeElement({
+    id: "D1.ROLE.HUMAN.GENDER.woman",
+    field: "1.1_role",
+    path: ["人物和表演", "角色", "人类", "性别"],
+    name: { zh: "女性", en: "woman" },
+    prompt: { zh: "一个女人", en: "a woman" },
+    support: ALL_MODEL_SUPPORT_PROMPT,
+    tier: "core",
+  }),
+  makeElement({
+    id: "D1.ROLE.HUMAN.JOB_FOOD.barista",
+    field: "1.1_role",
+    path: ["人物和表演", "角色", "人类", "职业·餐饮"],
+    name: { zh: "咖啡师", en: "barista" },
+    prompt: { zh: "一位系着围裙的咖啡师", en: "a barista in an apron" },
+    support: ALL_MODEL_SUPPORT_PROMPT,
+    tier: "core",
+  }),
   makeElement({
     id: "D1.ROLE.HUMAN.AGE.young_adult",
     alias_ids: ["ELM_1_1_005"],
@@ -346,6 +383,18 @@ const STARTER_ELEMENTS: Element[] = [
     prompt: { zh: "中景构图", en: "medium shot framing" },
     support: ALL_MODEL_SUPPORT_PROMPT,
     tier: "core",
+  }),
+  makeElement({
+    id: "D3.SHOT.FRAMING.two_shot",
+    field: "3.5_camera",
+    path: ["美学与视听", "镜头", "构图", "双人镜头"],
+    name: { zh: "双人镜头", en: "two shot" },
+    prompt: {
+      zh: "双人镜头，两人同框面对面",
+      en: "two-shot, both characters sharing the frame facing each other",
+    },
+    support: ALL_MODEL_SUPPORT_PROMPT,
+    tier: "extended",
   }),
   makeElement({
     id: "D3.SHOT.STD.full",
@@ -1095,7 +1144,20 @@ export function validateAndParseLexiconBundle(
     };
   }
 
-  return { ok: true, bundle: candidate };
+  try {
+    const sanitizedBundle: LexiconBundleInput = {
+      elements: candidate.elements.map((el) => ElementSchema.parse(el)),
+      specs: candidate.specs.map((sp) => SpecItemSchema.parse(sp)),
+      recipes: candidate.recipes.map((rcp) => RecipeSchema.parse(rcp)),
+      models: candidate.models.map((mod) => ModelProfileSchema.parse(mod)),
+    };
+    return { ok: true, bundle: sanitizedBundle };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
 }
 
 function mergeMissingImageModels(models: readonly ModelProfile[]): ModelProfile[] {

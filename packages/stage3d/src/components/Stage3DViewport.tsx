@@ -40,6 +40,8 @@ import {
   exportControlPack,
   parseAspectRatio,
   projectPointToScreen,
+  projectSegmentToScreen,
+  type ProjectedSegment,
   type StageExportResult,
 } from "../control-pack.js";
 import { attachWebGLContextListeners } from "../dispose.js";
@@ -77,7 +79,7 @@ export interface Stage3DViewportProps {
     | ((spec: ControlPackExportSpec) => Promise<StageExportResult>)
     | undefined;
   readonly aspectRatio?: string | undefined;
-  readonly locale?: "zh" | "en" | undefined;
+  readonly locale?: "zh" | "en" | "zh-CN" | "en-US" | undefined;
   readonly selectedPresetId?: string | undefined;
   readonly previousShotEndState?: PreviousShotEndState | undefined;
   readonly onActorsChange?: ((actors: StageActor[]) => void) | undefined;
@@ -217,23 +219,21 @@ function SvgDirectorFallbackViewport({
     [cameraPath, previewTimeSec],
   );
 
-  // Projected floor grid lines for perspective preview
+  // Projected floor grid lines for perspective preview (near-plane clipped)
   const floorGrid = useMemo(() => {
-    const lines: Array<{ readonly x1: number; readonly y1: number; readonly x2: number; readonly y2: number }> = [];
+    const lines: ProjectedSegment[] = [];
     for (let i = -3; i <= 3; i += 1) {
-      const a1 = projectPointToScreen([i, 0, -3], activeCam, width, height);
-      const b1 = projectPointToScreen([i, 0, 3], activeCam, width, height);
-      if (a1.depth > 0.05 || b1.depth > 0.05) {
-        lines.push({ x1: a1.x, y1: a1.y, x2: b1.x, y2: b1.y });
+      const segZ = projectSegmentToScreen([i, 0, -3], [i, 0, 3], activeCam, width, height);
+      if (segZ) {
+        lines.push(segZ);
       }
-      const a2 = projectPointToScreen([-3, 0, i], activeCam, width, height);
-      const b2 = projectPointToScreen([3, 0, i], activeCam, width, height);
-      if (a2.depth > 0.05 || b2.depth > 0.05) {
-        lines.push({ x1: a2.x, y1: a2.y, x2: b2.x, y2: b2.y });
+      const segX = projectSegmentToScreen([-3, 0, i], [3, 0, i], activeCam, width, height);
+      if (segX) {
+        lines.push(segX);
       }
     }
     return lines;
-  }, [activeCam]);
+  }, [activeCam, height]);
 
   // Top-down XZ mini-map projection helpers (range [-5, 5] meters -> 120x120 SVG box)
   const mapScale = 11;
@@ -278,23 +278,28 @@ function SvgDirectorFallbackViewport({
         ))}
 
         {ghostActors?.map((actor) => {
-          const joints = computeActorOpenPoseJoints(actor).map((joint) => ({
-            ...joint,
-            proj: projectPointToScreen(joint.position, activeCam, width, height),
-          }));
+          const joints = computeActorOpenPoseJoints(actor);
           return (
             <g key={`ghost-${actor.id}`} opacity={0.35}>
               {OPENPOSE_LIMBS.map(([ia, ib], limbIdx) => {
                 const ja = joints[ia];
                 const jb = joints[ib];
-                if (!ja || !jb || (ja.proj.depth <= 0.05 && jb.proj.depth <= 0.05)) return null;
+                if (!ja || !jb) return null;
+                const seg = projectSegmentToScreen(
+                  ja.position,
+                  jb.position,
+                  activeCam,
+                  width,
+                  height,
+                );
+                if (!seg) return null;
                 return (
                   <line
                     key={`ghost-${actor.id}-limb-${limbIdx}`}
-                    x1={ja.proj.x}
-                    y1={ja.proj.y}
-                    x2={jb.proj.x}
-                    y2={jb.proj.y}
+                    x1={seg.x1}
+                    y1={seg.y1}
+                    x2={seg.x2}
+                    y2={seg.y2}
                     stroke="var(--zsx-text-muted)"
                     strokeWidth={2}
                     strokeDasharray="4 3"
@@ -323,14 +328,22 @@ function SvgDirectorFallbackViewport({
               {OPENPOSE_LIMBS.map(([ia, ib], limbIdx) => {
                 const ja = joints[ia];
                 const jb = joints[ib];
-                if (!ja || !jb || (ja.proj.depth <= 0.05 && jb.proj.depth <= 0.05)) return null;
+                if (!ja || !jb) return null;
+                const seg = projectSegmentToScreen(
+                  ja.position,
+                  jb.position,
+                  activeCam,
+                  width,
+                  height,
+                );
+                if (!seg) return null;
                 return (
                   <line
                     key={`${actor.id}-limb-${limbIdx}`}
-                    x1={ja.proj.x}
-                    y1={ja.proj.y}
-                    x2={jb.proj.x}
-                    y2={jb.proj.y}
+                    x1={seg.x1}
+                    y1={seg.y1}
+                    x2={seg.x2}
+                    y2={seg.y2}
                     stroke={strokeColor}
                     strokeWidth={isSelected ? 4 : 3}
                     strokeLinecap="round"
@@ -756,7 +769,7 @@ export function Stage3DViewport({
   previewTimeSec: propPreviewTimeSec,
   onExportControlPack,
   aspectRatio: propAspectRatio = "16:9",
-  locale = "zh",
+  locale: rawLocale = "zh",
   selectedPresetId,
   previousShotEndState,
   onActorsChange,
@@ -768,6 +781,8 @@ export function Stage3DViewport({
   readOnly = false,
   className,
 }: Stage3DViewportProps) {
+  const locale: "zh" | "en" =
+    rawLocale === "en" || rawLocale === "en-US" ? "en" : "zh";
   const [store] = useState(() =>
     createStage3DStore({
       actors: propActors,
@@ -939,8 +954,22 @@ export function Stage3DViewport({
     commitActors(next);
   };
 
+  const revokeTrackedBlobUrl = useCallback((url: string | undefined) => {
+    if (
+      url &&
+      blobUrlsRef.current.has(url) &&
+      typeof URL !== "undefined" &&
+      typeof URL.revokeObjectURL === "function"
+    ) {
+      URL.revokeObjectURL(url);
+      blobUrlsRef.current.delete(url);
+    }
+  }, []);
+
   const handleRemoveActor = (actorId: string) => {
     if (readOnly || actors.length <= 1) return;
+    const removed = actors.find((a) => a.id === actorId);
+    revokeTrackedBlobUrl(removed?.vrmUrl);
     store.getState().removeActor(actorId);
     const next = store.getState().actors;
     setSelectedActorId(store.getState().selectedActorId);
@@ -959,23 +988,30 @@ export function Stage3DViewport({
     commitActors(store.getState().actors);
   };
 
-  const handleUpdateActorTransform = (
-    actorId: string,
-    patch: { readonly position?: [number, number, number]; readonly rotationYDeg?: number; readonly vrmUrl?: string },
-  ) => {
-    if (readOnly) return;
-    store.getState().updateActorTransform(actorId, patch);
-    commitActors(store.getState().actors);
-  };
+  const handleUpdateActorTransform = useCallback(
+    (
+      actorId: string,
+      patch: { readonly position?: [number, number, number]; readonly rotationYDeg?: number; readonly vrmUrl?: string },
+    ) => {
+      if (readOnly) return;
+      if (patch.vrmUrl !== undefined) {
+        const currentActor = store.getState().actors.find((a) => a.id === actorId);
+        if (currentActor?.vrmUrl && currentActor.vrmUrl !== patch.vrmUrl) {
+          revokeTrackedBlobUrl(currentActor.vrmUrl);
+        }
+      }
+      store.getState().updateActorTransform(actorId, patch);
+      const next = store.getState().actors;
+      setActorsState(next);
+      onActorsChange?.([...next]);
+    },
+    [onActorsChange, readOnly, revokeTrackedBlobUrl, store],
+  );
 
   const handleVrmFilePick = (file: File | undefined) => {
     if (readOnly || !selectedActor || !file) return;
     if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function") return;
-    const prevUrl = selectedActor.vrmUrl;
-    if (prevUrl && blobUrlsRef.current.has(prevUrl)) {
-      URL.revokeObjectURL(prevUrl);
-      blobUrlsRef.current.delete(prevUrl);
-    }
+    revokeTrackedBlobUrl(selectedActor.vrmUrl);
     const nextUrl = URL.createObjectURL(file);
     blobUrlsRef.current.add(nextUrl);
     handleUpdateActorTransform(selectedActor.id, { vrmUrl: nextUrl });
@@ -1324,7 +1360,7 @@ export function Stage3DViewport({
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-2.5 lg:grid-cols-[1fr_290px]">
         <div
           ref={viewportStageRef}
-          className="relative flex min-h-[360px] min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-[var(--zsx-border-subtle)] bg-[#0e1116]"
+          className="relative flex min-h-[360px] min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-canvas)]"
         >
           {/* Active Frame Ratio Overlay Pill */}
           <div className="pointer-events-none absolute left-2.5 top-2.5 z-10 inline-flex items-center gap-1.5 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)]/85 px-2 py-0.5 text-[11px] font-medium text-[var(--zsx-text-secondary)] backdrop-blur-sm">

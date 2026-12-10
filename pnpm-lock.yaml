@@ -29,27 +29,15 @@ importers:
       '@zsx/spec':
         specifier: workspace:*
         version: link:../../packages/spec
-      '@zsx/web':
-        specifier: workspace:*
-        version: link:../web
 
   apps/mobile:
     dependencies:
       '@zsx/compiler':
         specifier: workspace:*
         version: link:../../packages/compiler
-      '@zsx/lexicon':
-        specifier: workspace:*
-        version: link:../../packages/lexicon
       '@zsx/spec':
         specifier: workspace:*
         version: link:../../packages/spec
-      '@zsx/timeline':
-        specifier: workspace:*
-        version: link:../../packages/timeline
-      '@zsx/ui':
-        specifier: workspace:*
-        version: link:../../packages/ui
 
   apps/web:
     dependencies:

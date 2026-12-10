@@ -901,4 +901,99 @@ describe("@zsx/canvas <StoryboardCanvas /> jsdom rendering", () => {
     expect(node2.getAttribute("data-playing")).toBe("true");
     expect(node1.getAttribute("data-playing")).toBeNull();
   });
+
+  it("blocks connecting FORBID asset/recipe nodes and disables copy button when shot readiness is blocked", () => {
+    const registry = createTestRegistry();
+    const lockedShot = makeShot({
+      id: "shot-locked",
+      recipeId: "RCP.TIME_FREEZE.001",
+      elements: ["D1.ROLE.ANIMAL.cat_orange"],
+    });
+    const staticCameraShot = makeShot({
+      id: "shot-static",
+      elements: ["D3.MOVE.STATIC.locked"],
+    });
+
+    const forbidAsset: SharedCanvasAsset = {
+      id: "asset-static",
+      kind: "asset",
+      label: "固定机位资产",
+      elementIds: ["D3.MOVE.STATIC.locked"],
+      position: { x: 40, y: 40 },
+    };
+    const specLeakAsset: SharedCanvasAsset = {
+      id: "asset-spec-leak",
+      kind: "asset",
+      label: "违规规格卡",
+      elementIds: ["SPC.RATIO.16_9"],
+      position: { x: 40, y: 120 },
+    };
+    const recipeAsset: SharedCanvasAsset = {
+      id: "rcp-freeze",
+      kind: "recipe",
+      label: "时间冻结配方",
+      recipeId: "RCP.TIME_FREEZE.001",
+      position: { x: 40, y: 200 },
+    };
+
+    const store = createStoryboardStore({
+      shots: [lockedShot, staticCameraShot],
+      sharedAssets: [forbidAsset, specLeakAsset, recipeAsset],
+    });
+
+    // 1. Connecting FORBID asset into recipe-locked shot is blocked
+    const forbidConn = store.getState().connectNodes(
+      {
+        sourceId: "asset-static",
+        targetId: "shot-locked",
+        portType: "style",
+      },
+      registry,
+    );
+    expect(forbidConn.valid).toBe(false);
+    expect(forbidConn.ruleId).toBe("RECIPE_FORBID_VIOLATION");
+    expect(store.getState().edges).toHaveLength(0);
+
+    // 2. Connecting SPC.* asset is blocked even without registry
+    const specConn = store.getState().connectNodes({
+      sourceId: "asset-spec-leak",
+      targetId: "shot-static",
+      portType: "style",
+    });
+    expect(specConn.valid).toBe(false);
+    expect(specConn.ruleId).toBe("SPEC_IN_ELEMENTS_FORBIDDEN");
+
+    // 3. Connecting conflicting recipe node or binding conflicting recipe onto shot with FORBID element is blocked
+    const recipeConn = store.getState().connectNodes(
+      {
+        sourceId: "rcp-freeze",
+        targetId: "shot-static",
+        portType: "canonical_prompt",
+      },
+      registry,
+    );
+    expect(recipeConn.valid).toBe(false);
+    expect(recipeConn.ruleId).toBe("RECIPE_FORBID_VIOLATION");
+
+    const bindRes = store
+      .getState()
+      .bindRecipeToShot("shot-static", "RCP.TIME_FREEZE.001", registry);
+    expect(bindRes.allowed).toBe(false);
+    expect(store.getState().shots.find((s) => s.id === "shot-static")?.recipeId).toBeUndefined();
+
+    // 4. Quick copy prompt button on blocked shot node is disabled
+    const onCopy = vi.fn();
+    render(
+      <StoryboardCanvas
+        projectId="proj-blocked-copy"
+        shots={[lockedShot]}
+        shotReadinessById={{ "shot-locked": "blocked" }}
+        onCopyShotPrompt={onCopy}
+      />,
+    );
+    const copyBtn = screen.getByRole("button", { name: "复制提示词" }) as HTMLButtonElement;
+    expect(copyBtn.disabled).toBe(true);
+    fireEvent.click(copyBtn);
+    expect(onCopy).not.toHaveBeenCalled();
+  });
 });

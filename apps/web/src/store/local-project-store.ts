@@ -5,6 +5,9 @@ const IDB_STORE_NAME = "projects";
 const IDB_VERSION = 1;
 
 export const ACTIVE_PROJECT_STORAGE_KEY = "zsx-active-project-id-v1";
+export const ACTIVE_PROJECT_ID_STORAGE_KEY = ACTIVE_PROJECT_STORAGE_KEY;
+export const MAX_IMPORT_JSON_BYTES = 25 * 1024 * 1024;
+export const MAX_UPLOAD_IMAGE_BYTES = 10 * 1024 * 1024;
 
 export type PersistStorageBackend = "indexeddb" | "localstorage" | "memory";
 
@@ -25,7 +28,9 @@ export function readActiveProjectId(): string | null {
     return null;
   }
   try {
-    const raw = window.localStorage.getItem(ACTIVE_PROJECT_STORAGE_KEY);
+    const raw =
+      window.localStorage.getItem(ACTIVE_PROJECT_STORAGE_KEY) ??
+      window.localStorage.getItem("zsx-active-project-id");
     const trimmed = raw?.trim();
     return trimmed && trimmed.length > 0 ? trimmed : null;
   } catch {
@@ -63,7 +68,6 @@ function isQuotaError(err: unknown): boolean {
     /quota/i.test(message)
   );
 }
-
 function canUseIndexedDb(): boolean {
   return typeof indexedDB !== "undefined" && typeof indexedDB.open === "function";
 }
@@ -97,7 +101,10 @@ function readFallbackMap(namespace: string, memoryMap: Map<string, Project>): Ma
       if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
         const result = new Map<string, Project>();
         for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
-          result.set(key, ProjectSchema.parse(val));
+          const safe = ProjectSchema.safeParse(val);
+          if (safe.success) {
+            result.set(key, safe.data);
+          }
         }
         return result;
       }
@@ -189,27 +196,33 @@ export function createLocalProjectStore(
       if (canUseIndexedDb()) {
         try {
           const rows = await withIdb<unknown[]>("readonly", (store) => store.getAll());
-          return rows.map((row) => ProjectSchema.parse(row));
+          return rows
+            .map((row) => ProjectSchema.safeParse(row))
+            .filter((res): res is { success: true; data: Project } => res.success)
+            .map((res) => res.data);
         } catch {
           // Fallback to localStorage / memory Map
         }
       }
       const map = readFallbackMap(namespace, memoryMap);
-      return Array.from(map.values()).map((item) => ProjectSchema.parse(item));
+      return Array.from(map.values());
     },
 
     async getProject(id: string): Promise<Project | undefined> {
       if (canUseIndexedDb()) {
         try {
           const row = await withIdb<unknown>("readonly", (store) => store.get(id));
-          return row === undefined ? undefined : ProjectSchema.parse(row);
+          if (row === undefined) {
+            return undefined;
+          }
+          const safe = ProjectSchema.safeParse(row);
+          return safe.success ? safe.data : undefined;
         } catch {
           // Fallback to localStorage / memory Map
         }
       }
       const map = readFallbackMap(namespace, memoryMap);
-      const found = map.get(id);
-      return found === undefined ? undefined : ProjectSchema.parse(found);
+      return map.get(id);
     },
 
     async saveProjectWithStatus(project: Project): Promise<PersistProjectResult> {
@@ -217,6 +230,7 @@ export function createLocalProjectStore(
       if (canUseIndexedDb()) {
         try {
           await withIdb("readwrite", (store) => store.put(validated));
+          writeActiveProjectId(validated.id);
           return {
             ok: true,
             durable: true,
@@ -228,7 +242,11 @@ export function createLocalProjectStore(
       }
       const map = readFallbackMap(namespace, memoryMap);
       map.set(validated.id, validated);
-      return writeFallbackMap(namespace, memoryMap, map);
+      const res = writeFallbackMap(namespace, memoryMap, map);
+      if (res.ok) {
+        writeActiveProjectId(validated.id);
+      }
+      return res;
     },
 
     async saveProject(project: Project): Promise<void> {

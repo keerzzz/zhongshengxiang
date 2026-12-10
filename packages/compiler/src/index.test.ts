@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -2459,6 +2459,170 @@ describe("@zsx/compiler Phase 1C sequence compiler & exporters", () => {
     }
     expect(() => toProductionManifestJson(seq, blockedProject)).toThrow(/Fail-closed export blocked/);
     expect(() => toBatchPromptsText(seq)).toThrow(/Fail-closed batch prompt export blocked/);
+  });
+
+  it("classifies D1.ROLE.GROUP state modifiers as stackable subject attachments without replacing existing anchor", () => {
+    const role = getElementAssetRole("D1.ROLE.GROUP.exhausted_and_wounded");
+    expect(role.role).toBe("attachment");
+    expect(role.isSubjectEntity).toBe(false);
+    expect(role.exclusiveSlot).toBeNull();
+
+    let state = applyAssetAction(EMPTY_ASSET_SELECTION_STATE, "D1.ROLE.GROUP.elderly_person_and_senior", "select").nextState;
+    state = applyAssetAction(state, "D1.ROLE.HUMAN.GENDER.woman", "insert").nextState;
+    state = applyAssetAction(state, "D1.ROLE.GROUP.exhausted_and_wounded", "insert").nextState;
+
+    expect(state.subjects).toHaveLength(1);
+    expect(state.subjects[0]!.anchorId).toBe("D1.ROLE.GROUP.elderly_person_and_senior");
+    expect(state.subjects[0]!.traitIds).toEqual([
+      "D1.ROLE.HUMAN.GENDER.woman",
+      "D1.ROLE.GROUP.exhausted_and_wounded",
+    ]);
+  });
+
+  it("enforces D4_SPEC_IN_FREETEXT_FORBIDDEN, safe positive negation rewrite, R4 substring preservation, routed guardrails, and FCPXML fail-closed", () => {
+    const reg = registry;
+    const cmp = compiler;
+
+    // 1. D4 spec leak in freeText is hard-blocked
+    const d4LeakRes = cmp.compile({
+      elementIds: ["D1.ROLE.ANIMAL.cat_orange"],
+      specs: makeBaseSpec(),
+      targetModel: "kling",
+      canonicalOverrides: {
+        freeText: { zh: "画面唯美，9:16竖屏，1080p，24fps，--ar 9:16" },
+      },
+    });
+    expect(d4LeakRes.blocked.some((b) => b.ruleId === "D4_SPEC_IN_FREETEXT_FORBIDDEN")).toBe(true);
+    expect(d4LeakRes.prompt).toBe("");
+
+    // 2. Runway/Luma unmapped negative hints are never inverted into positive defect prompts
+    const runwaySafeNeg = cmp.compile({
+      elementIds: ["D1.ROLE.ANIMAL.cat_orange"],
+      specs: makeBaseSpec(),
+      targetModel: "runway",
+      canonicalOverrides: {
+        negativeHints: ["no anatomical distortion", "no grotesque artifacts"],
+        freeText: { en: "no shaky camera, not crowded" },
+      },
+    });
+    expect(runwaySafeNeg.prompt).not.toMatch(/\bgrotesque\b/i);
+    expect(runwaySafeNeg.prompt).toContain("smooth steady camera motion");
+    expect(runwaySafeNeg.prompt).toContain("serene empty setting");
+
+    // 3. R4 IP style rewrite preserves surrounding narrative in freeText
+    const r4Preserved = cmp.compile({
+      elementIds: ["D1.ROLE.ANIMAL.cat_orange"],
+      specs: makeBaseSpec(),
+      targetModel: "kling",
+      language: "zh",
+      canonicalOverrides: {
+        freeText: { zh: "少女撑红伞站在雨夜车站，吉卜力风色调，雨水滴落" },
+      },
+    });
+    expect(r4Preserved.prompt).toContain("少女撑红伞站在雨夜车站");
+    expect(r4Preserved.prompt).toContain("雨水滴落");
+    expect(r4Preserved.prompt).not.toContain("吉卜力");
+
+    // 4. Retired model fallback routes FIRST, then enforces target model guardrails (Kling voice mutex)
+    const retiredBlocked = cmp.compile({
+      elementIds: ["D1.ROLE.ANIMAL.cat_orange"],
+      specs: makeBaseSpec({
+        audio_track_spec: {
+          enabled: true,
+          voice_profile_id: "vc_custom_1",
+          preset_voice_id: "vc_preset_2",
+        },
+      }),
+      targetModel: "sora_2",
+    });
+    expect(retiredBlocked.routedFromModel).toBe("sora_2");
+    expect(retiredBlocked.model).toBe("kling");
+    expect(retiredBlocked.blocked.some((b) => b.ruleId === "KLING_VOICE_MUTEX")).toBe(true);
+
+    // 5. FCPXML enforces fail-closed on blocked sequence & CSV escapes leading formula chars
+    const formulaProject = {
+      id: "prj_formula",
+      name: "=HYPERLINK(\"http://evil\")",
+      version: "0.1.0",
+      characters: [],
+      scenes: [],
+      shots: [
+        {
+          id: "shot_1",
+          name: "=CMD()",
+          elements: ["D1.ROLE.ANIMAL.cat_orange"],
+          specs: makeBaseSpec(),
+          durationSec: 5,
+          keyframes: [{ timeSec: 0 }],
+          dialogue: [{ text: "+1+1" }],
+        },
+      ],
+      timeline: { clips: [{ shotId: "shot_1", startSec: 0, durationSec: 5 }] },
+    };
+    const okSeq = compileProjectSequence(formulaProject, reg);
+    const csvOut = toDirectorShotSheetCsv(okSeq, formulaProject);
+    expect(csvOut).toContain("'=CMD()");
+    expect(csvOut).toContain("'+1+1");
+  });
+
+  it("compiles a representative multi-dimension shot across all 16 adapters against full generated lexicon when present", () => {
+    const generatedDir = path.resolve(__dirname, "../../../data/generated");
+    const requiredFiles = ["elements.json", "specs.json", "recipes.json", "models.json"];
+    const hasFullData = requiredFiles.every((file) =>
+      existsSync(path.join(generatedDir, file)),
+    );
+    if (!hasFullData) {
+      // Public clean clone without private raw data falls back to Golden Fixture
+      expect(listModelAdapters().length).toBe(16);
+      return;
+    }
+
+    const fullBundle: LexiconBundleInput = {
+      elements: JSON.parse(
+        readFileSync(path.join(generatedDir, "elements.json"), "utf8"),
+      ) as Element[],
+      specs: JSON.parse(
+        readFileSync(path.join(generatedDir, "specs.json"), "utf8"),
+      ) as SpecItem[],
+      recipes: JSON.parse(
+        readFileSync(path.join(generatedDir, "recipes.json"), "utf8"),
+      ) as Recipe[],
+      models: JSON.parse(
+        readFileSync(path.join(generatedDir, "models.json"), "utf8"),
+      ) as ModelProfile[],
+    };
+    const fullRegistry = createLexiconRegistry(fullBundle);
+    const activeElements = fullRegistry.searchElements({});
+    expect(activeElements.length).toBeGreaterThanOrEqual(4300);
+    expect(fullRegistry.listModelProfiles().length).toBe(16);
+
+    const fullCompiler = createCompiler(fullRegistry);
+    const sampleD1 = activeElements.find((el) => el.id.startsWith("D1.ROLE."))?.id;
+    const sampleD2 = activeElements.find((el) => el.id.startsWith("D2.SCENE."))?.id;
+    const sampleD3Shot = activeElements.find((el) => el.id.startsWith("D3.SHOT.STD."))?.id;
+    const sampleD3Move = activeElements.find((el) => el.id.startsWith("D3.MOVE.DOLLY."))?.id;
+    const sampleIds = [sampleD1, sampleD2, sampleD3Shot, sampleD3Move].filter(
+      (id): id is string => Boolean(id),
+    );
+    expect(sampleIds.length).toBe(4);
+
+    for (const adapter of listModelAdapters()) {
+      const modelId = adapter.id;
+      const res = fullCompiler.compile({
+        elementIds: sampleIds,
+        specs: makeBaseSpec(),
+        targetModel: modelId,
+      });
+      expect(res.blocked).toEqual([]);
+      expect(res.prompt.trim().length).toBeGreaterThan(0);
+      expect(typeof res.params["model"]).toBe("string");
+      expect(res.prompt).not.toContain("SPC.");
+      expect(res.prompt).not.toContain("commercial");
+      if (modelId !== "midjourney") {
+        expect(res.prompt).not.toContain("9:16");
+        expect(res.prompt).not.toContain("1080p");
+      }
+    }
   });
 });
 

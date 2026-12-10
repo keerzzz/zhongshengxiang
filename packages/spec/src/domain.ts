@@ -2,34 +2,27 @@ import { z } from "zod";
 import {
   AspectRatioSchema,
   BilingualTextSchema,
+  ElementIdSchema,
   LifecycleStateSchema,
+  RecipeIdSchema,
+  SafeAssetUriSchema,
   SafetySchema,
-  SemanticIdSchema,
   SemverSchema,
+  SpecIdSchema,
   TargetModelIdSchema,
+  type ElementId,
+  type RecipeId,
+  type SpecId,
 } from "./primitives.js";
 import { SpecMetadataSchema } from "./spec-metadata.js";
 
-const ELEMENT_ID_PREFIXES = ["D1.", "D2.", "D3.", "SND."] as const;
-
-function isElementId(id: string): boolean {
-  return ELEMENT_ID_PREFIXES.some((prefix) => id.startsWith(prefix));
-}
-
-export const ElementIdSchema = SemanticIdSchema.refine(isElementId, {
-  message: 'Element ID must start with "D1.", "D2.", "D3.", or "SND."',
-});
-export type ElementId = z.infer<typeof ElementIdSchema>;
-
-export const RecipeIdSchema = SemanticIdSchema.refine((id) => id.startsWith("RCP."), {
-  message: 'Recipe ID must start with "RCP."',
-});
-export type RecipeId = z.infer<typeof RecipeIdSchema>;
+export { ElementIdSchema, RecipeIdSchema, SpecIdSchema };
+export type { ElementId, RecipeId, SpecId };
 
 export const ReferenceAssetSchema = z.object({
   id: z.string().trim().min(1),
   kind: z.enum(["image", "video", "audio", "vrm"]),
-  uri: z.string().trim().min(1),
+  uri: SafeAssetUriSchema,
   role: z
     .enum(["front", "side", "three_quarter", "full_body", "expression", "voice_sample", "other"])
     .optional(),
@@ -44,7 +37,7 @@ export const VrmBodyParamsSchema = z.object({
   heightMeters: z.number().min(0.4).max(2.6),
   shoulderRatio: z.number().min(0.5).max(2.0).optional(),
   bodyMassRatio: z.number().min(0.5).max(2.5).optional(),
-  vrmUrl: z.string().trim().min(1).optional(),
+  vrmUrl: SafeAssetUriSchema.optional(),
 });
 export type VrmBodyParams = z.infer<typeof VrmBodyParamsSchema>;
 
@@ -90,19 +83,29 @@ export const ShotKeyframeSchema = z.object({
   target: Vec3TupleSchema.optional(),
   fovDeg: z.number().min(5).max(170).optional(),
   rollDeg: z.number().min(-180).max(180).optional(),
-  imageUri: z.string().trim().min(1).optional(),
+  imageUri: SafeAssetUriSchema.optional(),
   promptNote: z.string().optional(),
 });
 export type ShotKeyframe = z.infer<typeof ShotKeyframeSchema>;
 
-export const DialogueLineSchema = z.object({
-  speaker: z.string().trim().min(1).optional(),
-  emotion: z.string().trim().min(1).optional(),
-  text: z.string().trim().min(1),
-  language: z.string().trim().min(1).optional(),
-  startSec: z.number().nonnegative().optional(),
-  endSec: z.number().positive().optional(),
-});
+export const DialogueLineSchema = z
+  .object({
+    speaker: z.string().trim().min(1).optional(),
+    emotion: z.string().trim().min(1).optional(),
+    text: z.string().trim().min(1),
+    language: z.string().trim().min(1).optional(),
+    startSec: z.number().nonnegative().optional(),
+    endSec: z.number().positive().optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.startSec !== undefined && val.endSec !== undefined && val.endSec <= val.startSec) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["endSec"],
+        message: "Dialogue endSec must be strictly greater than startSec",
+      });
+    }
+  });
 export type DialogueLine = z.infer<typeof DialogueLineSchema>;
 
 export const StageBlockingActorSchema = z.object({
@@ -111,27 +114,45 @@ export const StageBlockingActorSchema = z.object({
   position: Vec3Schema,
   rotationYDeg: z.number(),
   poseId: z.string().trim().min(1).optional(),
-  vrmUrl: z.string().trim().optional(),
+  vrmUrl: SafeAssetUriSchema.optional(),
   bodyParams: VrmBodyParamsSchema.optional(),
 });
 export type StageBlockingActor = z.infer<typeof StageBlockingActorSchema>;
 
 export const ShotControlPackRefSchema = z.object({
-  firstFrameUri: z.string().trim().min(1).optional(),
-  lastFrameUri: z.string().trim().min(1).optional(),
-  openPoseUri: z.string().trim().min(1).optional(),
-  depthMapUri: z.string().trim().min(1).optional(),
+  firstFrameUri: SafeAssetUriSchema.optional(),
+  lastFrameUri: SafeAssetUriSchema.optional(),
+  openPoseUri: SafeAssetUriSchema.optional(),
+  depthMapUri: SafeAssetUriSchema.optional(),
   width: z.number().int().positive(),
   height: z.number().int().positive(),
-  aspectRatio: z.string().trim().min(1),
+  aspectRatio: AspectRatioSchema,
 });
 export type ShotControlPackRef = z.infer<typeof ShotControlPackRefSchema>;
+
+export const ShotSubjectGroupSchema = z.object({
+  id: z.string().trim().min(1),
+  anchorId: ElementIdSchema.nullable().optional(),
+  traitIds: z.array(ElementIdSchema).optional(),
+  lookIds: z.array(ElementIdSchema).optional(),
+  actionIds: z.array(ElementIdSchema).optional(),
+  voiceIds: z.array(ElementIdSchema).optional(),
+});
+export type ShotSubjectGroup = z.infer<typeof ShotSubjectGroupSchema>;
+
+export const ShotFreeTextSchema = z.object({
+  zh: z.string().optional(),
+  en: z.string().optional(),
+});
+export type ShotFreeText = z.infer<typeof ShotFreeTextSchema>;
 
 export const ShotRetakeSnapshotSchema = z.object({
   id: z.string().trim().min(1),
   label: z.string().trim().min(1),
   createdAt: z.string().trim().min(1),
   elements: z.array(ElementIdSchema),
+  subjectGroups: z.array(ShotSubjectGroupSchema).optional(),
+  freeText: ShotFreeTextSchema.optional(),
   targetModel: TargetModelIdSchema.optional(),
   specs: SpecMetadataSchema,
   compiledPromptPreview: z.string().optional(),
@@ -143,8 +164,11 @@ export const ShotSchema = z.object({
   name: z.union([z.string().trim().min(1), BilingualTextSchema]).optional(),
   narrativeSceneId: z.string().trim().min(1).optional(),
   elements: z.array(ElementIdSchema),
+  subjectGroups: z.array(ShotSubjectGroupSchema).optional(),
+  freeText: ShotFreeTextSchema.optional(),
   recipeId: RecipeIdSchema.optional(),
   characterPackIds: z.array(z.string().trim().min(1)).optional(),
+  sceneSpecId: z.string().trim().min(1).optional(),
   specs: SpecMetadataSchema,
   durationSec: z.number().positive(),
   targetModel: TargetModelIdSchema.optional(),
@@ -205,7 +229,7 @@ export const CanvasAssetSpecSchema = z.object({
   label: z.string().trim().min(1),
   elementIds: z.array(ElementIdSchema).optional(),
   recipeId: RecipeIdSchema.optional(),
-  imageUri: z.string().trim().min(1).optional(),
+  imageUri: SafeAssetUriSchema.optional(),
   promptText: z.string().optional(),
   characterPackId: z.string().trim().min(1).optional(),
   sceneSpecId: z.string().trim().min(1).optional(),
@@ -277,26 +301,36 @@ export const CanonicalReferenceSchema = z.object({
     "voice",
     "element",
   ]),
-  uri: z.string().trim().min(1),
+  uri: SafeAssetUriSchema,
   keep: z.string().trim().min(1).optional(),
   drop: z.string().trim().min(1).optional(),
   label: z.string().trim().min(1).optional(),
 });
 export type CanonicalReference = z.infer<typeof CanonicalReferenceSchema>;
 
-export const CanonicalSegmentSchema = z.object({
-  index: z.number().int().nonnegative(),
-  startSec: z.number().nonnegative(),
-  endSec: z.number().positive(),
-  prompt: z
-    .object({
-      zh: z.string().trim().min(1).optional(),
-      en: z.string().trim().min(1).optional(),
-    })
-    .optional(),
-  elementIds: z.array(ElementIdSchema).optional(),
-  cameraMoveId: ElementIdSchema.optional(),
-});
+export const CanonicalSegmentSchema = z
+  .object({
+    index: z.number().int().nonnegative(),
+    startSec: z.number().nonnegative(),
+    endSec: z.number().positive(),
+    prompt: z
+      .object({
+        zh: z.string().trim().min(1).optional(),
+        en: z.string().trim().min(1).optional(),
+      })
+      .optional(),
+    elementIds: z.array(ElementIdSchema).optional(),
+    cameraMoveId: ElementIdSchema.optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.endSec <= val.startSec) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["endSec"],
+        message: "Segment endSec must be strictly greater than startSec",
+      });
+    }
+  });
 export type CanonicalSegment = z.infer<typeof CanonicalSegmentSchema>;
 
 export const CanonicalPromptSchema = z.object({
@@ -305,12 +339,7 @@ export const CanonicalPromptSchema = z.object({
   slots: CanonicalSlotsSchema,
   elementIds: z.array(ElementIdSchema).optional(),
   recipeIds: z.array(RecipeIdSchema).optional(),
-  freeText: z
-    .object({
-      zh: z.string().optional(),
-      en: z.string().optional(),
-    })
-    .optional(),
+  freeText: ShotFreeTextSchema.optional(),
   negativeHints: z.array(z.string().trim().min(1)).optional(),
   references: z.array(CanonicalReferenceSchema).optional(),
   dialogue: z.array(DialogueLineSchema).optional(),
@@ -363,17 +392,31 @@ export const ModelNativeCapabilitiesSchema = z.object({
 });
 export type ModelNativeCapabilities = z.infer<typeof ModelNativeCapabilitiesSchema>;
 
-export const ModelConstraintsSchema = z.object({
-  durationsSec: z.array(z.number().positive()).optional(),
-  minDurationSec: z.number().positive().optional(),
-  maxDurationSec: z.number().positive().optional(),
-  aspectRatios: z.array(AspectRatioSchema).optional(),
-  resolutions: z.array(z.string().trim().min(1)).optional(),
-  maxRefImages: z.number().int().nonnegative().optional(),
-  maxRefVideos: z.number().int().nonnegative().optional(),
-  maxRefAudio: z.number().int().nonnegative().optional(),
-  supportsAdaptiveRatio: z.boolean().optional(),
-});
+export const ModelConstraintsSchema = z
+  .object({
+    durationsSec: z.array(z.number().positive()).optional(),
+    minDurationSec: z.number().positive().optional(),
+    maxDurationSec: z.number().positive().optional(),
+    aspectRatios: z.array(AspectRatioSchema).optional(),
+    resolutions: z.array(z.string().trim().min(1)).optional(),
+    maxRefImages: z.number().int().nonnegative().optional(),
+    maxRefVideos: z.number().int().nonnegative().optional(),
+    maxRefAudio: z.number().int().nonnegative().optional(),
+    supportsAdaptiveRatio: z.boolean().optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (
+      val.minDurationSec !== undefined &&
+      val.maxDurationSec !== undefined &&
+      val.maxDurationSec < val.minDurationSec
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["maxDurationSec"],
+        message: "maxDurationSec must be greater than or equal to minDurationSec",
+      });
+    }
+  });
 export type ModelConstraints = z.infer<typeof ModelConstraintsSchema>;
 
 export const ModelProfileSchema = z.object({

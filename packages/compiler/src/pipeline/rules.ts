@@ -9,6 +9,7 @@ import type {
   RoutedContext,
   TargetModelId,
 } from "../types.js";
+import { isHumanAgeElement, isHumanRoleTraitElement } from "./cardinality.js";
 import { buildElementTextBag, pickMsg, pushUniqueWarning, resolveMessageLanguage } from "./helpers.js";
 
 // --- R2: 5-tier Speed Vocabulary ---
@@ -30,25 +31,26 @@ interface IpStyleRewriteRule {
 
 const IP_STYLE_REWRITE_RULES: readonly IpStyleRewriteRule[] = [
   {
-    pattern: /(?:studio\s+ghibli|ghibli-?inspired|ghibli-?style|ghibli|吉卜力(?:式|风|动画)?|宫崎骏)/gi,
+    pattern:
+      /(?:studio\s+ghibli(?:\s+anime)?(?:\s+style)?|ghibli-?inspired(?:\s+style)?|ghibli-?style|ghibli(?:\s+style)?|吉卜力(?:式|风|动画)?(?:风格)?|宫崎骏(?:式|风|风格)?)/i,
     label: "Ghibli / Miyazaki",
     zh: "手绘2D动画电影风格，柔和水彩背景，温暖自然光",
     en: "hand-drawn 2D animated film style, soft watercolor-painted backgrounds, gentle natural light",
   },
   {
-    pattern: /(?:pixar-?style|pixar|皮克斯)/gi,
+    pattern: /(?:pixar-?style|pixar(?:\s+3d)?(?:\s+style)?|皮克斯(?:式|风|风格)?)/i,
     label: "Pixar",
     zh: "风格化3D CG动画电影质感，柔和次表面散射材质与饱满表情",
     en: "stylized 3D CG animated feature look with soft subsurface scattering and expressive forms",
   },
   {
-    pattern: /(?:disney-?style|disney|迪士尼)/gi,
+    pattern: /(?:disney-?style|disney(?:\s+animation)?(?:\s+style)?|迪士尼(?:式|风|风格)?)/i,
     label: "Disney",
     zh: "经典院线动画风格，流畅轮廓线条与丰富舞台光影",
     en: "classic theatrical animated film style with fluid silhouettes and rich theatrical lighting",
   },
   {
-    pattern: /(?:makoto\s+shinkai|shinkai|新海诚)/gi,
+    pattern: /(?:makoto\s+shinkai(?:\s+style)?|shinkai(?:\s+style)?|新海诚(?:式|风|风格)?)/i,
     label: "Makoto Shinkai",
     zh: "高对比通透日系动画风格，细腻云层光束与精致写实建筑细节",
     en: "luminous Japanese animation style with radiant sky light shafts and crisp architectural detail",
@@ -183,8 +185,9 @@ export function applyR4IpStyleRewrite(
 ): string {
   let out = text;
   for (const rule of IP_STYLE_REWRITE_RULES) {
-    rule.pattern.lastIndex = 0;
-    if (rule.pattern.test(out)) {
+    const globalRe = new RegExp(rule.pattern.source, "gi");
+    const replaced = out.replace(globalRe, lang === "zh" ? rule.zh : rule.en);
+    if (replaced !== out) {
       pushUniqueWarning(warnings, {
         code: "R4_IP_STYLE_REWRITTEN",
         message: pickMsg(
@@ -194,8 +197,7 @@ export function applyR4IpStyleRewrite(
         ),
         field: "style",
       });
-      out = lang === "zh" ? rule.zh : rule.en;
-      break;
+      out = replaced;
     }
   }
   return out;
@@ -209,10 +211,13 @@ export function applyR11AbstractReplacement(
 ): string {
   let out = text;
   for (const rule of ABSTRACT_TERM_RULES) {
-    rule.pattern.lastIndex = 0;
-    if (rule.pattern.test(out)) {
-      rule.pattern.lastIndex = 0;
-      out = out.replace(rule.pattern, lang === "zh" ? rule.zh : rule.en);
+    const flags = rule.pattern.flags.includes("g")
+      ? rule.pattern.flags
+      : `${rule.pattern.flags}g`;
+    const globalRe = new RegExp(rule.pattern.source, flags);
+    const replaced = out.replace(globalRe, lang === "zh" ? rule.zh : rule.en);
+    if (replaced !== out) {
+      out = replaced;
       pushUniqueWarning(warnings, {
         code: "R11_ABSTRACT_TERM_REPLACED",
         message: pickMsg(
@@ -284,6 +289,18 @@ const NEGATIVE_REWRITE_TABLE: readonly PositiveRewriteEntry[] = [
     en: "a serene, empty setting",
     isAudioOrSubtitle: false,
   },
+  {
+    match: /(?:distort(?:ed|ion)?|deform(?:ed|ation)?|warp(?:ed|ing)?|morph(?:ing)?|畸变|变形|崩坏)/i,
+    zh: "主体结构比例自然准确",
+    en: "anatomically accurate natural proportions",
+    isAudioOrSubtitle: false,
+  },
+  {
+    match: /(?:flicker(?:ing)?|jitter|strobe|闪烁|频闪)/i,
+    zh: "光线连续稳定",
+    en: "temporally consistent steady lighting",
+    isAudioOrSubtitle: false,
+  },
 ];
 
 const DEDICATED_NEGATIVE_ZH_MAP: Record<string, string> = {
@@ -300,8 +317,9 @@ const DEDICATED_NEGATIVE_ZH_MAP: Record<string, string> = {
 };
 
 /**
- * Strips any remaining English negation tokens (`no`, `not`, `without`, `never`, `don't`)
- * for strict positive-only models (Runway Gen-4.5, Luma Ray 3.2).
+ * Rewrites negated defect clauses into positive phrasing and removes any remaining
+ * unmapped English negation clauses (`no X`, `not X`, `without X`) without ever leaving
+ * the negated defect noun intact for strict positive-only models (Runway Gen-4.5, Luma Ray 3.2).
  */
 export function sanitizeStrictlyPositive(text: string): string {
   return text
@@ -310,8 +328,41 @@ export function sanitizeStrictlyPositive(text: string): string {
     .replace(/\bNo\s+background\s+music\.?\s*/gi, "")
     .replace(/\bNo\s+music\.?\s*/gi, "")
     .replace(/\bNo\s+dialogue\.?\s*/gi, "")
-    .replace(/\b(?:without|with\s+no|never|don't|do\s+not)\s+[a-z0-9_-]+(?:\s+[a-z0-9_-]+)?/gi, "clean frame")
-    .replace(/\b(?:no|not)\s+/gi, "")
+    .replace(
+      /\b(?:no|not|without|never|don't|do\s+not)\s+(?:shaky\s+camera|camera\s+shake|shaky|shake)\b/gi,
+      "smooth steady camera motion",
+    )
+    .replace(
+      /\b(?:no|not|without|never|don't|do\s+not)\s+(?:crowds?|crowded|bystanders?|pedestrians?)\b/gi,
+      "serene empty setting",
+    )
+    .replace(
+      /\b(?:no|not|without|never|don't|do\s+not)\s+(?:blur(?:ry)?|out\s+of\s+focus|low\s+quality)\b/gi,
+      "sharp focus with crisp detail",
+    )
+    .replace(
+      /\b(?:no|not|without|never|don't|do\s+not)\s+(?:distort(?:ion|ed)?|deform(?:ation|ed)?|warping|morphing)\b/gi,
+      "anatomically accurate natural proportions",
+    )
+    .replace(
+      /\b(?:no|not|without|never|don't|do\s+not)\s+(?:flicker(?:ing)?|jitter)\b/gi,
+      "temporally consistent steady lighting",
+    )
+    .replace(
+      /\b(?:no|not|without|never|don't|do\s+not)\s+(?:text|watermarks?|logos?)\b/gi,
+      "clean unobstructed frame",
+    )
+    .replace(
+      /\b(?:no|not|without|never|don't|do\s+not)\s+extra\s+[a-z0-9_-]+\b/gi,
+      "a single sole subject in frame",
+    )
+    // Drop any remaining unmapped negated clause up to punctuation so "no <defect>" never becomes "<defect>"
+    .replace(
+      /\b(?:without|with\s+no|never|don't|do\s+not|no|not)\s+[a-z0-9_-]+(?:\s+[a-z0-9_-]+){0,3}/gi,
+      "",
+    )
+    .replace(/(?:^|[,;])\s*(?:[,;]\s*)+/g, ", ")
+    .replace(/^[,\s;.]+|[,\s]+$/g, "")
     .replace(/\s{2,}/g, " ")
     .replace(/\s+([,.;])/g, "$1")
     .trim();
@@ -390,17 +441,18 @@ export function normalizeNegatives(
           positiveAnchors.push(positive);
         }
       }
-    } else if (effectiveMode === "positive_rewrite") {
-      const cleaned = sanitizeStrictlyPositive(hint);
-      if (cleaned && !positiveAnchors.includes(cleaned)) {
-        positiveAnchors.push(cleaned);
-      }
     } else {
-      // inline_selective unknown visual negative -> convert to positive anchor
-      const cleaned = sanitizeStrictlyPositive(hint);
-      if (cleaned && !positiveAnchors.includes(cleaned)) {
-        positiveAnchors.push(cleaned);
-      }
+      // Unmapped negative hint: never strip "no" and inject the defect word as a positive anchor!
+      const msgLang = options?.msgLang ?? lang;
+      pushUniqueWarning(warnings, {
+        code: "R5_UNMAPPED_NEGATIVE_DROPPED",
+        message: pickMsg(
+          msgLang,
+          `负面提示「${hint}」在「${options?.model ?? "target"}」无对应正向锚点，已安全剔除避免反向生成缺陷。`,
+          `Unmapped negative hint "${hint}" on "${options?.model ?? "target"}" was safely omitted rather than inverted into a positive prompt.`,
+        ),
+        field: "negativeHints",
+      });
     }
   }
 
@@ -501,7 +553,8 @@ export function formatSegments(
     const body =
       (lang === "zh" ? seg.prompt?.zh ?? seg.prompt?.en : seg.prompt?.en ?? seg.prompt?.zh) ??
       "";
-    const cleanBody = applyR11AbstractReplacement(body.trim(), lang, warnings, msgLang);
+    const r4Body = applyR4IpStyleRewrite(body.trim(), lang, warnings, msgLang);
+    const cleanBody = applyR11AbstractReplacement(r4Body, lang, warnings, msgLang);
 
     switch (model) {
       case "kling":
@@ -555,7 +608,20 @@ export function formatReferences(
       }
       case "seedance": {
         const tag = ref.role.includes("video") ? `[视频${num}]` : `@图片${num}`;
-        return `${tag}作为${ref.role}，保留${keep}，舍弃${drop}`;
+        const roleZhMap: Record<string, string> = {
+          first_frame: "首帧画面",
+          last_frame: "尾帧画面",
+          middle_frame: "中间关键帧",
+          reference_image: "角色/场景参考图",
+          reference_video: "运动参考视频",
+          feature_video: "运镜特征视频",
+          base_video: "待编辑原视频",
+          reference_audio: "参考音频",
+          voice: "音色参考",
+          element: "主体要素图",
+        };
+        const roleLabel = lang === "zh" ? (roleZhMap[ref.role] ?? ref.role) : ref.role;
+        return `${tag}作为${roleLabel}，保留${keep}，舍弃${drop}`;
       }
       case "wan": {
         const tag = ref.role.includes("video") ? `视频 ${num}` : `图 ${num}`;
@@ -617,6 +683,17 @@ export function clampDurationRange(
       field: "specs.duration_and_fps.duration_sec",
     });
     return max;
+  }
+  if (rounded !== requested) {
+    pushUniqueWarning(warnings, {
+      code: "R8_DURATION_CLAMPED",
+      message: pickMsg(
+        msgLang,
+        `${model} 仅支持整数秒档位，已将时长从 ${requested} 秒取整为 ${rounded} 秒。`,
+        `${model} requires integer seconds; rounded duration from ${requested}s to ${rounded}s.`,
+      ),
+      field: "specs.duration_and_fps.duration_sec",
+    });
   }
   return rounded;
 }
@@ -967,10 +1044,14 @@ export function composeSubjectIdentity(
   msgLang: PromptLanguage = lang,
 ): string {
   const baseOrdered = anchor ? [anchor, ...traits] : [...traits];
-  const isHumanGroup = !anchor || anchor.id.startsWith("D1.ROLE.HUMAN.");
+  const isHumanGroup =
+    !anchor ||
+    anchor.id.startsWith("D1.ROLE.HUMAN.") ||
+    isHumanAgeElement(anchor.id) ||
+    isHumanRoleTraitElement(anchor.id);
   const ageIndex =
     lang === "zh" && isHumanGroup
-      ? baseOrdered.findIndex((el) => el.id.startsWith("D1.ROLE.HUMAN.AGE."))
+      ? baseOrdered.findIndex((el) => isHumanAgeElement(el.id))
       : -1;
   const ordered =
     ageIndex > 0
@@ -1055,21 +1136,13 @@ function isHumanTraitMergeablePair(elements: readonly Element[]): boolean {
   let hasAgeOrArchetype = false;
   let hasTrait = false;
   for (const el of elements) {
-    if (
-      el.id.startsWith("D1.ROLE.HUMAN.AGE.") ||
-      (el.id.startsWith("D1.ROLE.GROUP.") && !el.id.startsWith("D1.ROLE.GROUP.RELATION."))
-    ) {
+    if (isHumanAgeElement(el.id)) {
       hasAgeOrArchetype = true;
-    } else if (
-      el.id.startsWith("D1.ROLE.HUMAN.GENDER.") ||
-      el.id.startsWith("D1.ROLE.HUMAN.BODY.") ||
-      el.id.startsWith("D1.ROLE.HUMAN.ETHNIC.") ||
-      el.id.startsWith("D1.ROLE.HUMAN.JOB_") ||
-      el.id.startsWith("D1.ROLE.HUMAN.SUB_") ||
-      el.id.startsWith("D1.ROLE.HUMAN.HIST_") ||
-      el.id.startsWith("D1.ROLE.HUMAN.FAMILY.")
-    ) {
+    } else if (isHumanRoleTraitElement(el.id)) {
       hasTrait = true;
+    } else {
+      // Non-human entity (e.g. wolf_pack, domestic_cat, battle_mecha) must never fuse as single human
+      return false;
     }
   }
   return hasAgeOrArchetype && hasTrait;

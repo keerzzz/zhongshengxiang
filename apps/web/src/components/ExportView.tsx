@@ -301,6 +301,10 @@ export function ExportView({
     if (!file) {
       return;
     }
+    if (file.size > 25 * 1024 * 1024) {
+      showToast("error", t("fileTooLargeError", { maxMb: 25 }));
+      return;
+    }
     try {
       const text = await file.text();
       const raw: unknown = JSON.parse(text);
@@ -609,6 +613,7 @@ export function ExportView({
           <Button
             size="sm"
             variant="outline"
+            disabled={!canExport}
             data-testid="export-download-control-pack"
             onClick={handleDownloadControlPack}
             className="gap-1.5"
@@ -620,6 +625,7 @@ export function ExportView({
           <Button
             size="sm"
             variant="outline"
+            disabled={!canExport}
             data-testid="export-download-fcpxml"
             onClick={handleDownloadFcpxml}
             className="gap-1.5"
@@ -848,6 +854,7 @@ export function ExportView({
                       <Button
                         size="sm"
                         variant="outline"
+                        disabled={isBlocked}
                         data-testid={`export-shot-copy-params-${shot.shotId}`}
                         onClick={() =>
                           void handleCopyText(JSON.stringify(shot.compileResult.params, null, 2))
@@ -860,6 +867,7 @@ export function ExportView({
                       <Button
                         size="sm"
                         variant="outline"
+                        disabled={isBlocked}
                         data-testid={`export-shot-copy-json-${shot.shotId}`}
                         onClick={() =>
                           void handleCopyText(

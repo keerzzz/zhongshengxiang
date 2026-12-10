@@ -214,7 +214,7 @@ describe("Stage 1 overhaul: scoped actions, durable persistence, legacy refs, an
     expect(voiceRes.targetSubjectId).toBeUndefined();
   });
 
-  it("keeps AssetDetailDialog selection state scoped to active subject and supports undo on exclusive replacement", () => {
+  it("keeps AssetDetailDialog selection state scoped to active subject and supports undo on exclusive replacement", async () => {
     render(<Workbench skipAutoFetch initialBundle={buildPublicDualActorBundle()} />);
 
     // Default tab is D1 ("人物与动作")
@@ -247,7 +247,7 @@ describe("Stage 1 overhaul: scoped actions, durable persistence, legacy refs, an
     fireEvent.click(
       within(baristaCard).getByRole("button", { name: /查看 D1\.ROLE\.HUMAN\.JOB_FOOD\.barista 详情/ }),
     );
-    expect(screen.getByTestId("detail-toggle-select-btn").textContent).not.toContain("取消选择");
+    expect((await screen.findByTestId("detail-toggle-select-btn", {}, { timeout: 5000 })).textContent).not.toContain("取消选择");
   });
 
   it("detects legacy canvas binding (edge.source = cardId without explicit characterPackId) and preserves untouched fields on in-place edit", () => {

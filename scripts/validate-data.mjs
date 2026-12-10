@@ -2,11 +2,12 @@
 /**
  * 词库与资产标准全量校验入口：
  * - 默认优先校验 `data/generated/{elements,specs,recipes,models}.json`
- * - 当 `--fixtures-only` 或 `data/generated/` 不存在时，自动回退校验公开 Golden Fixture
+ * - 若未传 `--fixtures-only` 且 `data/generated/` 存在部分文件但缺失任一核心 JSON，直接报错退出（禁止静默降级假绿灯）
+ * - 当 `--fixtures-only` 或 `data/generated/` 完全不存在/为空目录时，回退校验公开 Golden Fixture
  *   (`packages/lexicon/fixtures/sample-lexicon.json`)
- * - 逐条执行 @zsx/spec Schema 校验、层隔离红线校验与 @zsx/lexicon 完整性校验
+ * - 逐条执行 @zsx/spec Schema 校验、层隔离红线校验、16 模型画像与长度上限校验及 @zsx/lexicon 完整性校验
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -54,7 +55,23 @@ const FIXTURE_PATH = path.join(
   "sample-lexicon.json",
 );
 
-const hasGenerated = Object.values(GENERATED_FILES).every((p) => existsSync(p));
+const presentCoreFiles = Object.entries(GENERATED_FILES).filter(([, p]) => existsSync(p));
+const missingCoreFiles = Object.entries(GENERATED_FILES)
+  .filter(([, p]) => !existsSync(p))
+  .map(([, p]) => path.basename(p));
+
+const nonHiddenEntriesInGenerated = existsSync(GENERATED_DIR)
+  ? readdirSync(GENERATED_DIR).filter((name) => !name.startsWith("."))
+  : [];
+
+if (!fixturesOnly && nonHiddenEntriesInGenerated.length > 0 && missingCoreFiles.length > 0) {
+  console.error(
+    `[validate-data] 检测到不完整的 data/generated/ 目录（禁止半残目录静默回退 sample-lexicon.json），缺失核心文件: ${missingCoreFiles.join(", ")}`,
+  );
+  process.exit(1);
+}
+
+const hasGenerated = presentCoreFiles.length === Object.keys(GENERATED_FILES).length;
 const useGenerated = !fixturesOnly && hasGenerated;
 
 let bundle;
@@ -173,8 +190,15 @@ for (const item of bundle.recipes ?? []) {
   }
 }
 
-// 4. Validate every ModelProfile
-for (const item of bundle.models ?? []) {
+// 4. Validate every ModelProfile + 16-model coverage & video maxLength.limit >= 100
+const modelsList = bundle.models ?? [];
+if (useGenerated && modelsList.length !== 16) {
+  errors.push(
+    `[MODELS_COUNT] Expected 16 models in data/generated/models.json (10 video + 6 image), got ${modelsList.length}`,
+  );
+}
+
+for (const item of modelsList) {
   const id = item?.id ?? "<unknown-model>";
   const res = ModelProfileSchema.safeParse(item);
   if (!res.success) {
@@ -182,6 +206,15 @@ for (const item of bundle.models ?? []) {
     errors.push(
       `[SCHEMA_MODEL] "${id}" (${issue?.path?.join(".") ?? ""}): ${issue?.message ?? "invalid"}`,
     );
+  }
+
+  if (item?.modality === "video") {
+    const limit = item?.maxLength?.limit ?? item?.constraints?.maxLength?.limit;
+    if (typeof limit !== "number" || limit < 100) {
+      errors.push(
+        `[MODEL_MAX_LENGTH] Video model "${id}" must define maxLength.limit >= 100, got ${JSON.stringify(limit)}`,
+      );
+    }
   }
 }
 

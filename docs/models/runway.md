@@ -1,44 +1,42 @@
 # 模型档案：Runway（Gen-4.5 / Aleph 2.0）
 
-> 目的：记录 Runway Gen-4.5（T2V / I2V）与 Aleph 2.0 的严格正向改写规则、静态镜头固定句式、无音频降级与 I2V 边界。 ｜ 最后更新日期：2026-11-29
+> 目的：记录 Runway Gen-4.5（T2V / I2V）与 Aleph 2.0 的严格零否定词正向重写规则、1,000 字符裁剪、比例映射（含 `9:21` 超竖屏）与无音频降级机制。 ｜ 最后更新日期：2026-12-04
 
 - **模型键名**：`runway`
-- **当前最新版本**：Gen-4.5（T2V / I2V）、Aleph 2.0（视频编辑）；另含 Gen-4 / Gen-4 Turbo
+- **默认版本代号**：`Gen-4.5`（含 `Aleph-2.0` 视频编辑、`Gen-4` / `Gen-4-Turbo`）
 - **生命周期**：`active`
-- **数据来源**：`research/phase2/model_profiles.md` §8、`research/phase2/normalization_rules.md` §4.8
+- **规范与实现参考**：[docs/STANDARD.md](../STANDARD.md) · [packages/compiler/AGENTS.md](../../packages/compiler/AGENTS.md)
 
 ## 1. 官方提示词结构
 
-- **T2V 公式**：`[Camera Movement] + [Scene] + [Action] + [Details]`，涵盖视觉描述（主体外观/环境/光线/构图/风格）+ 运动描述（主体/环境/镜头运动与节奏速度）。
-- **I2V 规则**：**只写运动与变化**（输入首帧已经决定了主体外观、构图、色彩、光影与画风），主体统一用 `"the subject"` 泛指，避免与首帧图冲突。
+- **文生视频（T2V）公式**：`[Camera Movement] + [Scene] + [Action] + [Details]`（运镜先行，衔接场景空间、主体连续动作与光影材质细节）。
+- **图生视频（I2V）精简原则**：首帧已锚定外观、构图与画风，提示词优先聚焦主体动作变化与摄影机运动。
 
 ## 2. 语言与长度限制（规则 R10 / R12）
 
-- **首选语言**：**英文**。
-- **长度上限**：`promptText ≤ 1,000` 字符（UTF-16 严格限制，适配器必须执行 R12 长度预算裁剪）。
+- **首选语言**：`en`（纯英文输出）。
+- **长度上限**：**严格 `≤ 1,000` 字符**（UTF-16 计数；超出预算时由编译器按 R12 优先级自动裁剪次要环境修饰并记录 `PROMPT_TRUNCATED` 告警）。
 
-## 3. 负向处理策略（规则 R5，红线规则）
+## 3. 负向处理策略（规则 R5，严格正向重写红线）
 
-- **严禁使用任何负向/否定词**（无 `negative_prompt` 字段，正文亦禁止 `no` / `not` / `without`）：
-  - 官方文档明确指出：`"Negative phrasing is not supported and may produce unpredictable or opposite results"`（否定词可能触发相反画面）。
-  - 编译器必须将全部 `negative` 槽改写为正向描述（例如 `"no camera shake"` → `"smooth, stable camera movement"`；`"no extra cats"` → `"a single orange tabby cat"`）。
+- **模式**：`positive_rewrite`（**无 `negative_prompt` 字段，且正文严禁出现 `no` / `not` / `without` / `never` 等否定词**）。
+- 官方明确声明否定词会引发反向生成或画面崩坏；适配器将所有排除规则自动重写为正向肯定句（如将防抖负向转为 `"smooth, steady camera movement"`，单主体防重影转为 `"a single clearly defined subject"`），并在 `warnings` 中透明记录改写动作。
 
-## 4. 原生参数与钳制范围（规则 R8）
+## 4. 原生参数与画幅映射（规则 R8）
 
-- **Gen-4.5 T2V `ratio`**：仅 `1280:720` / `720:1280` 两档
-- **Gen-4.5 I2V `ratio`**：额外支持 `1104:832` / `960:960` / `832:1104` / `1584:672` / `672:1584`
-- **`duration`**：`2–10` 秒（**整数，必填**）
-- **`seed`**、输出支持 ProRes / HDR 等
-- **Aleph 2.0**：保持输入视频分辨率，输入时长 `2–30` 秒
-- **参考素材**：`promptImage`
+- **`ratio` 像素比枚举映射**：
+  - 标准横竖屏：`16:9 -> 1280:720`、`9:16 -> 720:1280`
+  - 扩展与超宽/超竖画幅（I2V / Gen-4 系列）：`4:3 -> 1104:832`、`1:1 -> 960:960`、`3:4 -> 832:1104`、`21:9 -> 1584:672`、**`9:21 -> 672:1584`**（原生承接 `9:21` 超竖屏比例映射）
+- **`duration`**：`2–10` 秒整数（超界自动钳制至 `[2, 10]` 并附 `warnings`）。
+- **`seed`** 与 `promptImage`：经结构化 `params` 输出。
 
-## 5. 运镜、多镜头与音频规则
+## 5. 运镜、单镜头与无音频降级规则
 
-- **静态镜头固定句式**：`"The camera is entirely motionless for the duration of the scene, with movement only occurring from the subject."`
-- **多镜头（R7）**：不建议写时序跳转（官方：`"Avoid temporal references (then/next)"`），一条 prompt 只描述一个连续动作；Gen-4.5 在大运动场景下应按画面逐步揭示的内容进行空间描述。
-- **音频（R6）**：Gen-4.5 **无音频参数**（schema 未见音频字段）→ 编译器必须丢弃所有 `SND` 槽位并在 `warnings` 中提示；若有节奏卡点需求，可转为视觉节奏描述。
+- **静态机位标准句式**：命中 `D3.MOVE.STATIC.*` 时映射为固定正向句式：`"The camera remains completely stationary while the subject moves naturally within the frame."`
+- **单镜头连续性（R7）**：避免 `then / next / cut to` 时序切镜词，保持单镜连续空间揭示。
+- **无音频自动降级（R6）**：`supportsAudio = false`，传入任何 `SND.*` 元素时编译器自动剥离声音槽位并在 `warnings` 返回 `AUDIO_UNSUPPORTED_DROPPED`。
 
-## 6. 已知陷阱与防呆规则
+## 6. 已知陷阱与防呆边界
 
-- **防呆规则 3（I2V 首帧景别边界）**：首帧是特写时，禁止向 Runway 注入大远景、全景等超出首帧视野的景别。
-- 在大远景下强行要求完全固定机位较困难；正文使用抽象概念词（规则 R11）极易引发随机镜头晃动。
+- **I2V 首帧景别防呆**：首帧为特写时禁止注入大远景/全景词条。
+- 严格剔除 R11 抽象废词，防止诱发无规律镜头晃动。

@@ -49,7 +49,17 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+} from "react";
 import { I18nextProvider, useTranslation } from "react-i18next";
 import {
   CAT_SNOW_NIGHT_PRESET_ELEMENTS,
@@ -66,6 +76,7 @@ import {
   type Locale,
 } from "../i18n.js";
 import {
+  MAX_IMPORT_JSON_BYTES,
   createDefaultStudioProject,
   createLocalProjectStore,
   readActiveProjectId,
@@ -101,6 +112,7 @@ import {
   saveCustomCategories,
   type CustomCategory,
 } from "../utils/custom-categories.js";
+import { alignProjectTimeline, type StudioStageMode } from "../utils/project-timeline.js";
 import { computeLibraryFacets, type LibraryScope } from "../utils/taxonomy.js";
 import {
   readUserSettings,
@@ -108,11 +120,9 @@ import {
   saveUserSettings,
   type UserSettings,
 } from "../utils/user-settings.js";
-import { AssetDetailDialog, type InspectableAsset } from "./AssetDetailDialog.js";
-import { CommandDialog } from "./CommandDialog.js";
+import type { InspectableAsset } from "./AssetDetailDialog.js";
 import { CompilerPanel } from "./CompilerPanel.js";
 import { ElementGrid, resolveElementForbiddenReason } from "./ElementGrid.js";
-import { ExportView } from "./ExportView.js";
 import { FilterSidebar } from "./FilterSidebar.js";
 import {
   LibraryFilterHeader,
@@ -129,8 +139,27 @@ import {
   type SaveStyleBiblePayload,
 } from "./SaveProjectPackDialog.js";
 import { SelectionDock } from "./SelectionDock.js";
-import { SettingsView } from "./SettingsView.js";
-import { alignProjectTimeline, StudioView, type StudioStageMode } from "./StudioView.js";
+
+const LazyStudioView = lazy(async () => {
+  const mod = await import("./StudioView.js");
+  return { default: mod.StudioView };
+});
+const LazyExportView = lazy(async () => {
+  const mod = await import("./ExportView.js");
+  return { default: mod.ExportView };
+});
+const LazySettingsView = lazy(async () => {
+  const mod = await import("./SettingsView.js");
+  return { default: mod.SettingsView };
+});
+const LazyAssetDetailDialog = lazy(async () => {
+  const mod = await import("./AssetDetailDialog.js");
+  return { default: mod.AssetDetailDialog };
+});
+const LazyCommandDialog = lazy(async () => {
+  const mod = await import("./CommandDialog.js");
+  return { default: mod.CommandDialog };
+});
 
 export type WorkbenchViewMode = "library" | "studio" | "export" | "settings";
 
@@ -371,7 +400,8 @@ function WorkbenchInner({
 
   // Hydrate active persisted project (supporting non-default IDs, imported projects, and saved demo ID)
   useEffect(() => {
-    if (skipAutoFetch) {
+    const preferredId = readActiveProjectId();
+    if (skipAutoFetch && !preferredId) {
       return;
     }
     let active = true;
@@ -400,6 +430,9 @@ function WorkbenchInner({
             ? prevSelected
             : (restored.shots[0]?.id ?? null),
         );
+        if (restored.id !== "proj-cat-snow-night") {
+          setHasEngagedStudio(true);
+        }
         setStudioHydrationRevision((rev) => rev + 1);
       }
     };
@@ -408,6 +441,19 @@ function WorkbenchInner({
       active = false;
     };
   }, [projectStore, skipAutoFetch]);
+
+  // Debounced auto-save when studioProject is modified by user
+  useEffect(() => {
+    if (!projectModifiedRef.current) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void projectStore.saveProject(studioProject).catch(() => {
+        setStudioSaveToast(t("storageQuotaError"));
+      });
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [projectStore, studioProject, t]);
 
   // Clean History API routing + browser Back/Forward synchronization
   useEffect(() => {
@@ -555,6 +601,9 @@ function WorkbenchInner({
     setStudioSelectedShotId(fresh.shots[0]?.id ?? null);
     setStudioHydrationRevision((rev) => rev + 1);
     setStudioResetNonce((n) => n + 1);
+    void projectStore.saveProject(fresh).catch(() => {
+      setStudioSaveToast(t("storageQuotaError"));
+    });
   };
 
   const handleImportProject = useCallback(
@@ -619,6 +668,7 @@ function WorkbenchInner({
 
   const activeElements = useMemo(() => registry.searchElements({}), [registry]);
   const recipes = useMemo(() => registry.listRecipes(), [registry]);
+  const deferredSearchText = useDeferredValue(searchText);
 
   const isCrossScopeSearch =
     searchText.trim().length > 0 && activeTab !== "PROJECT" && scope !== "RCP";
@@ -636,10 +686,11 @@ function WorkbenchInner({
         recipeGroupKey,
         tierFilter,
         supportFilter,
-        searchText,
+        searchText: deferredSearchText,
       }),
     [
       activeElements,
+      deferredSearchText,
       isCrossScopeSearch,
       l1Key,
       l2Key,
@@ -647,7 +698,6 @@ function WorkbenchInner({
       recipeGroupKey,
       recipes,
       scope,
-      searchText,
       supportFilter,
       targetModel,
       tierFilter,
@@ -902,13 +952,15 @@ function WorkbenchInner({
 
   const updateAndPersistProject = useCallback(
     async (updater: (prev: Project) => Project): Promise<PersistProjectResult> => {
-      projectModifiedRef.current = true;
-      projectOriginRef.current = "persisted";
       const next = ProjectSchema.parse(updater(studioProjectRef.current));
-      studioProjectRef.current = next;
-      setStudioProject(next);
-      writeActiveProjectId(next.id);
       const res = await projectStore.saveProjectWithStatus(next);
+      if (res.durable) {
+        projectModifiedRef.current = true;
+        projectOriginRef.current = "persisted";
+        studioProjectRef.current = next;
+        setStudioProject(next);
+        writeActiveProjectId(next.id);
+      }
       return res;
     },
     [projectStore],
@@ -1485,7 +1537,7 @@ function WorkbenchInner({
             setCardinalityNotice(t("crossSpeciesHintToast", { target: targetLabel }));
           }
         }
-        return result.nextState;
+      return result.nextState;
       });
     },
     [isElementForbiddenNow, locale, registry, t],
@@ -1685,6 +1737,44 @@ function WorkbenchInner({
     const primaryRecipeId = activeRecipeIds.find((id): id is RecipeId =>
       id.startsWith("RCP."),
     );
+    const trimmedFreeText = freeText.trim();
+    const validSubjectGroups: NonNullable<Shot["subjectGroups"]> = selectionState.subjects
+      .map((sub) => {
+        const traitIds = sub.traitIds.filter((id): id is ElementId =>
+          /^(D1|D2|D3|SND)\./.test(id),
+        );
+        const lookIds = sub.lookIds.filter((id): id is ElementId =>
+          /^(D1|D2|D3|SND)\./.test(id),
+        );
+        const actionIds = sub.actionIds.filter((id): id is ElementId =>
+          /^(D1|D2|D3|SND)\./.test(id),
+        );
+        const voiceIds = sub.voiceIds.filter((id): id is ElementId =>
+          /^(D1|D2|D3|SND)\./.test(id),
+        );
+        const anchorId =
+          sub.anchorId && /^(D1|D2|D3|SND)\./.test(sub.anchorId)
+            ? (sub.anchorId as ElementId)
+            : undefined;
+        if (
+          !anchorId &&
+          traitIds.length === 0 &&
+          lookIds.length === 0 &&
+          actionIds.length === 0 &&
+          voiceIds.length === 0
+        ) {
+          return null;
+        }
+        return {
+          id: sub.id,
+          ...(anchorId ? { anchorId } : {}),
+          ...(traitIds.length > 0 ? { traitIds } : {}),
+          ...(lookIds.length > 0 ? { lookIds } : {}),
+          ...(actionIds.length > 0 ? { actionIds } : {}),
+          ...(voiceIds.length > 0 ? { voiceIds } : {}),
+        };
+      })
+      .filter((g): g is NonNullable<typeof g> => g !== null);
 
     const buildShot = (idx: number): Shot => ({
       id: `shot-${idx}`,
@@ -1693,6 +1783,10 @@ function WorkbenchInner({
         en: `Shot ${idx}: From Workbench`,
       },
       elements: validElements,
+      ...(validSubjectGroups.length > 0 ? { subjectGroups: validSubjectGroups } : {}),
+      ...(trimmedFreeText
+        ? { freeText: { zh: trimmedFreeText, en: trimmedFreeText } }
+        : {}),
       ...(primaryRecipeId !== undefined ? { recipeId: primaryRecipeId } : {}),
       specs: {
         ...(specs.input_mode !== undefined ? { input_mode: specs.input_mode } : {}),
@@ -1972,7 +2066,8 @@ function WorkbenchInner({
 
   const hasAppendableAssets =
     selectedElementIds.some((id) => /^(D1|D2|D3|SND)\./.test(id)) ||
-    activeRecipeIds.some((id) => id.startsWith("RCP."));
+    activeRecipeIds.some((id) => id.startsWith("RCP.")) ||
+    freeText.trim().length > 0;
 
   const canAppendToCurrentShot = Boolean(targetAppendShot && hasAppendableAssets);
 
@@ -1988,6 +2083,44 @@ function WorkbenchInner({
     const primaryRecipeId = activeRecipeIds.find((id): id is RecipeId =>
       id.startsWith("RCP."),
     );
+    const trimmedFreeText = freeText.trim();
+    const appendedGroups: NonNullable<Shot["subjectGroups"]> = selectionState.subjects
+      .map((sub) => {
+        const traitIds = sub.traitIds.filter((id): id is ElementId =>
+          /^(D1|D2|D3|SND)\./.test(id),
+        );
+        const lookIds = sub.lookIds.filter((id): id is ElementId =>
+          /^(D1|D2|D3|SND)\./.test(id),
+        );
+        const actionIds = sub.actionIds.filter((id): id is ElementId =>
+          /^(D1|D2|D3|SND)\./.test(id),
+        );
+        const voiceIds = sub.voiceIds.filter((id): id is ElementId =>
+          /^(D1|D2|D3|SND)\./.test(id),
+        );
+        const anchorId =
+          sub.anchorId && /^(D1|D2|D3|SND)\./.test(sub.anchorId)
+            ? (sub.anchorId as ElementId)
+            : undefined;
+        if (
+          !anchorId &&
+          traitIds.length === 0 &&
+          lookIds.length === 0 &&
+          actionIds.length === 0 &&
+          voiceIds.length === 0
+        ) {
+          return null;
+        }
+        return {
+          id: sub.id,
+          ...(anchorId ? { anchorId } : {}),
+          ...(traitIds.length > 0 ? { traitIds } : {}),
+          ...(lookIds.length > 0 ? { lookIds } : {}),
+          ...(actionIds.length > 0 ? { actionIds } : {}),
+          ...(voiceIds.length > 0 ? { voiceIds } : {}),
+        };
+      })
+      .filter((g): g is NonNullable<typeof g> => g !== null);
     const targetShotId = targetAppendShot.id;
 
     const prev = studioProjectRef.current;
@@ -2017,9 +2150,25 @@ function WorkbenchInner({
         const mergedElements = nextElements.filter((id): id is ElementId =>
           /^(D1|D2|D3|SND)\./.test(id),
         );
+        const mergedGroups =
+          appendedGroups.length > 0
+            ? [...(shot.subjectGroups ?? []), ...appendedGroups]
+            : shot.subjectGroups;
+        const mergedFreeText = trimmedFreeText
+          ? {
+              zh: shot.freeText?.zh
+                ? `${shot.freeText.zh}；${trimmedFreeText}`
+                : trimmedFreeText,
+              en: shot.freeText?.en
+                ? `${shot.freeText.en}; ${trimmedFreeText}`
+                : trimmedFreeText,
+            }
+          : shot.freeText;
         return {
           ...shot,
           elements: mergedElements,
+          ...(mergedGroups && mergedGroups.length > 0 ? { subjectGroups: mergedGroups } : {}),
+          ...(mergedFreeText ? { freeText: mergedFreeText } : {}),
           ...(!shot.recipeId && primaryRecipeId ? { recipeId: primaryRecipeId } : {}),
         };
       }),
@@ -2037,6 +2186,10 @@ function WorkbenchInner({
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) {
+      return;
+    }
+    if (file.size > MAX_IMPORT_JSON_BYTES) {
+      setImportNotice(t("fileTooLargeError", { maxMb: 25 }));
       return;
     }
     try {
@@ -2533,58 +2686,68 @@ function WorkbenchInner({
         }
       >
         {viewMode === "studio" ? (
-          <StudioView
-            key={studioResetNonce}
-            hideToolbar
-            hydrationRevision={studioHydrationRevision}
-            stageMode={studioStageMode}
-            onStageModeChange={handleStudioStageModeChange}
-            locale={locale}
-            registry={registry}
-            project={studioProject}
-            onProjectChange={(next) => {
-              projectModifiedRef.current = true;
-              projectOriginRef.current = "persisted";
-              setHasEngagedStudio(true);
-              studioProjectRef.current = next;
-              setStudioProject(next);
-              writeActiveProjectId(next.id);
-              void projectStore.saveProjectWithStatus(next);
-            }}
-            selectedShotId={studioSelectedShotId}
-            onSelectShot={setStudioSelectedShotId}
-            projectStore={projectStore}
-            colorMode={colorMode}
-            showSemanticIds={userSettings.showSemanticIds}
-            modelVersions={userSettings.modelVersions}
-            onModelVersionChange={handleStudioModelVersionChange}
-          />
+          <Suspense fallback={<div className="flex flex-1 items-center justify-center p-6 text-xs text-[var(--zsx-text-muted)]">Loading Studio…</div>}>
+            <LazyStudioView
+              key={studioResetNonce}
+              hideToolbar
+              hydrationRevision={studioHydrationRevision}
+              stageMode={studioStageMode}
+              onStageModeChange={handleStudioStageModeChange}
+              locale={locale}
+              registry={registry}
+              project={studioProject}
+              onProjectChange={(next) => {
+                projectModifiedRef.current = true;
+                projectOriginRef.current = "persisted";
+                setHasEngagedStudio(true);
+                studioProjectRef.current = next;
+                setStudioProject(next);
+                writeActiveProjectId(next.id);
+                void projectStore.saveProjectWithStatus(next);
+              }}
+              selectedShotId={studioSelectedShotId}
+              onSelectShot={setStudioSelectedShotId}
+              projectStore={projectStore}
+              colorMode={colorMode}
+              showSemanticIds={userSettings.showSemanticIds}
+              modelVersions={userSettings.modelVersions}
+              onModelVersionChange={handleStudioModelVersionChange}
+              aiRefineSettings={userSettings.aiRefine}
+              onOpenAiSettings={() =>
+                switchRoute({ view: "settings", stageMode: studioStageMode })
+              }
+            />
+          </Suspense>
         ) : viewMode === "export" ? (
-          <ExportView
-            locale={locale}
-            project={studioProject}
-            registry={registry}
-            modelVersions={userSettings.modelVersions}
-            onBackToStudio={() => switchRoute({ view: "studio", stageMode: "canvas2d" })}
-            onJumpToShot={(shotId, stageMode) => {
-              setStudioSelectedShotId(shotId);
-              switchRoute({ view: "studio", stageMode });
-            }}
-            onImportProject={handleImportProject}
-          />
+          <Suspense fallback={<div className="flex flex-1 items-center justify-center p-6 text-xs text-[var(--zsx-text-muted)]">Loading Export…</div>}>
+            <LazyExportView
+              locale={locale}
+              project={studioProject}
+              registry={registry}
+              modelVersions={userSettings.modelVersions}
+              onBackToStudio={() => switchRoute({ view: "studio", stageMode: "canvas2d" })}
+              onJumpToShot={(shotId, stageMode) => {
+                setStudioSelectedShotId(shotId);
+                switchRoute({ view: "studio", stageMode });
+              }}
+              onImportProject={handleImportProject}
+            />
+          </Suspense>
         ) : viewMode === "settings" ? (
-          <SettingsView
-            locale={locale}
-            onLocaleChange={setLocale}
-            userSettings={userSettings}
-            onUserSettingsChange={updateUserSettings}
-            onDefaultModelSelected={setTargetModel}
-            bundle={bundle}
-            lexiconSource={lexiconSource}
-            importNotice={importNotice}
-            onDismissImportNotice={() => setImportNotice(null)}
-            onTriggerImportFile={() => fileInputRef.current?.click()}
-          />
+          <Suspense fallback={<div className="flex flex-1 items-center justify-center p-6 text-xs text-[var(--zsx-text-muted)]">Loading Settings…</div>}>
+            <LazySettingsView
+              locale={locale}
+              onLocaleChange={setLocale}
+              userSettings={userSettings}
+              onUserSettingsChange={updateUserSettings}
+              onDefaultModelSelected={setTargetModel}
+              bundle={bundle}
+              lexiconSource={lexiconSource}
+              importNotice={importNotice}
+              onDismissImportNotice={() => setImportNotice(null)}
+              onTriggerImportFile={() => fileInputRef.current?.click()}
+            />
+          </Suspense>
         ) : (
           <div className="relative flex min-h-0 flex-1 flex-col">
             <div
@@ -2944,54 +3107,64 @@ function WorkbenchInner({
         onSubmitStyle={handleSubmitStyleBible}
       />
 
-      <AssetDetailDialog
-        open={inspectTarget !== null}
-        target={inspectTarget}
-        locale={locale}
-        compiler={compiler}
-        registry={registry}
-        specs={specs}
-        selectedModel={targetModel}
-        modelVersion={activeModelVersion}
-        modelVersions={userSettings.modelVersions}
-        selectedElementIds={selectedElementIds}
-        selectionState={selectionState}
-        pendingNewSubject={pendingNewSubject}
-        activeRecipeIds={activeRecipeIds}
-        forbiddenReason={
-          inspectTarget?.kind === "element"
-            ? resolveElementForbiddenReason(
-                inspectTarget.asset,
-                forbiddenIds,
-                activeRecipes,
-                locale,
-              )
-            : undefined
-        }
-        showSemanticIds={userSettings.showSemanticIds}
-        onClose={() => setInspectTarget(null)}
-        onNavigate={(next) => setInspectTarget(next)}
-        onToggleSelect={(item) => {
-          if (item.kind === "recipe") {
-            toggleRecipe(item.asset.id);
-          } else {
-            toggleElement(item.asset.id);
-          }
-        }}
-        onSyncTargetModel={(model) => setTargetModel(model)}
-        onInspectElementById={handleInspectElementById}
-      />
+      {inspectTarget !== null && (
+        <Suspense fallback={null}>
+          <LazyAssetDetailDialog
+            open
+            target={inspectTarget}
+            locale={locale}
+            compiler={compiler}
+            registry={registry}
+            specs={specs}
+            selectedModel={targetModel}
+            modelVersion={activeModelVersion}
+            modelVersions={userSettings.modelVersions}
+            selectedElementIds={selectedElementIds}
+            selectionState={selectionState}
+            pendingNewSubject={pendingNewSubject}
+            activeRecipeIds={activeRecipeIds}
+            forbiddenReason={
+              inspectTarget.kind === "element"
+                ? resolveElementForbiddenReason(
+                    inspectTarget.asset,
+                    forbiddenIds,
+                    activeRecipes,
+                    locale,
+                  )
+                : undefined
+            }
+            showSemanticIds={userSettings.showSemanticIds}
+            onClose={() => setInspectTarget(null)}
+            onNavigate={(next) => setInspectTarget(next)}
+            onToggleSelect={(item) => {
+              if (item.kind === "recipe") {
+                toggleRecipe(item.asset.id);
+              } else {
+                toggleElement(item.asset.id);
+              }
+            }}
+            onSyncTargetModel={(model) => setTargetModel(model)}
+            onInspectElementById={handleInspectElementById}
+          />
+        </Suspense>
+      )}
 
-      <CommandDialog
-        open={commandOpen}
-        locale={locale}
-        registry={registry}
-        modelVersions={userSettings.modelVersions}
-        onClose={() => setCommandOpen(false)}
-        onSelectElement={toggleElement}
-        onSelectRecipe={toggleRecipe}
-        onSelectModel={setTargetModel}
-      />
+      {commandOpen && (
+        <Suspense fallback={null}>
+          <LazyCommandDialog
+            open
+            locale={locale}
+            registry={registry}
+            modelVersions={userSettings.modelVersions}
+            forbiddenIds={forbiddenIds}
+            activeRecipes={activeRecipes}
+            onClose={() => setCommandOpen(false)}
+            onSelectElement={toggleElement}
+            onSelectRecipe={toggleRecipe}
+            onSelectModel={setTargetModel}
+          />
+        </Suspense>
+      )}
     </>
   );
 }

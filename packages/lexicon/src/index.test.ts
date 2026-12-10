@@ -53,7 +53,7 @@ describe("@zsx/lexicon RFC 4180 CSV parser & serializer", () => {
     expect(objects[0]?.["prompt"]).toBe('slow push-in, "dolly"\nsecond line');
   });
 
-  it("round-trips serialized CSV cleanly", () => {
+  it("round-trips serialized CSV cleanly and preserves single-column quoted empty rows", () => {
     const headers = ["extended_id", "notes", "similarity"] as const;
     const records = [
       { extended_id: "D1.ROLE.cat", notes: 'cute, "fluffy"\ncat', similarity: 0.85 },
@@ -64,6 +64,16 @@ describe("@zsx/lexicon RFC 4180 CSV parser & serializer", () => {
     expect(parsed).toEqual([
       { extended_id: "D1.ROLE.cat", notes: 'cute, "fluffy"\ncat', similarity: "0.85" },
       { extended_id: "D3.MOVE.pan", notes: "simple", similarity: "0.91" },
+    ]);
+
+    // Single-column CSV with explicit quoted empty string rows must not drop trailing row
+    expect(parseCsv('""\n')).toEqual([[""]]);
+    expect(parseCsv('id\n""')).toEqual([["id"], [""]]);
+    expect(parseCsv('id\n""\n')).toEqual([["id"], [""]]);
+    // Mid-field unquoted quote stays literal without corrupting subsequent rows
+    expect(parseCsv("id,notes\nD1.cat,5\" screen\n")).toEqual([
+      ["id", "notes"],
+      ["D1.cat", '5" screen'],
     ]);
   });
 });
@@ -141,7 +151,7 @@ describe("@zsx/lexicon tree-based conflict rule inheritance", () => {
       nameEn: "hard midday sunlight",
     });
     expect(lighting?.ruleName).toBe("tree.lighting_time_mutex");
-    expect(lighting?.conflictRules.FORBID).toContain("D3.LIGHT.NIGHT.moonlight");
+    expect(lighting?.conflictRules.FORBID).toContain("D3.LIGHT.SOURCE.NATURAL.moonlight");
 
     const panMove = inheritDefaultConflictRules({
       id: "D3.MOVE.ROTATE.pan_left",
@@ -155,7 +165,7 @@ describe("@zsx/lexicon tree-based conflict rule inheritance", () => {
     expect(panMove?.conflictRules.FORBID).toContain("D3.MOVE.TRUCK.truck_left");
 
     const slowMo = inheritDefaultConflictRules({
-      id: "D3.SPEED.TIME.slow_mo",
+      id: "D3.SPEED.SLOW.slowmo",
       dimension: "D3",
       field: "3.5_camera",
       path: ["镜头", "速度"],
@@ -163,7 +173,7 @@ describe("@zsx/lexicon tree-based conflict rule inheritance", () => {
       nameEn: "slow motion",
     });
     expect(slowMo?.ruleName).toBe("tree.speed_time_mutex");
-    expect(slowMo?.conflictRules.FORBID).toContain("D3.SPEED.TIME.timelapse");
+    expect(slowMo?.conflictRules.FORBID).toContain("D3.SPEED.LAPSE.timelapse");
 
     const voice = inheritDefaultConflictRules({
       id: "SND.VOICE.DIALOGUE.whisper",
@@ -293,7 +303,7 @@ RCP\\_R1\\_001,Recipe,配方层,R.1 材质变换与解压类,软体挤压特效,
     // Tier 3 extended inherited rule
     const middayLight = bundle.elements.find((e) => e.id === "D3.LIGHT.SUN.midday");
     expect(middayLight?.tier).toBe("extended");
-    expect(middayLight?.conflict_rules?.FORBID).toContain("D3.LIGHT.NIGHT.moonlight");
+    expect(middayLight?.conflict_rules?.FORBID).toContain("D3.LIGHT.SOURCE.NATURAL.moonlight");
 
     // AV.RATIO.* stripped out of elements into specs[]
     expect(bundle.elements.some((e) => e.id.includes("RATIO"))).toBe(false);
@@ -373,6 +383,9 @@ describe("@zsx/lexicon Golden Fixture & Registry integrity", () => {
     for (const model of fixture.models) {
       expect(ModelProfileSchema.safeParse(model).success).toBe(true);
     }
+    const klingModel = fixture.models.find((m) => m.id === "kling");
+    expect(klingModel?.maxLength.limit).toBe(8000);
+    expect(klingModel?.negativePolicy.mode).toBe("inline_selective");
   });
 
   it("supports ID/alias lookups, searchElements, and validateIntegrity() via LexiconRegistry", () => {

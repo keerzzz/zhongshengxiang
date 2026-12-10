@@ -53,7 +53,7 @@ export interface LexiconRegistry {
 - 验证全库 `id` 唯一、所有 `alias_ids` 无冲突、所有配方引用元素 ID 均存在于词库。
 - 断言全部条目的 `prompt_injection_allowed` 与 `layer` 严格一致；断言 18 条 `AV.RATIO.*` 均已落入 `spec` 层。
 
-## 7. 待办
-- [ ] 实现 `data/raw/` CSV → JSON 构建管线与 `core`/`extended` 合并脚本。
-- [ ] 实现内存索引检索与 `alias_ids` 反查接口。
-- [ ] 接入 `scripts/validate-data.mjs` 全量校验。
+## 7. 完成状态
+- [x] 实现 `data/raw/` CSV → JSON 构建管线与 `core`/`extended` 合并脚本（含 10 视频 + 6 图片模型档案）。
+- [x] 实现内存索引检索与 `alias_ids` 反查接口（严格隔离元素别名与规格别名）。
+- [x] 接入 `scripts/validate-data.mjs` 全量校验。

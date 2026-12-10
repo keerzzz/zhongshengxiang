@@ -80,8 +80,10 @@ export const seedanceAdapter: ModelAdapter = {
     const summaryLine = joinNonEmpty(
       [
         joinNonEmpty(slots.style, "，"),
-        joinNonEmpty([...slots.scene, ...slots.timeWeather], "，"),
-        joinNonEmpty([...slots.subject, ...slots.look, ...slots.action], ""),
+        joinNonEmpty([...slots.scene, ...slots.era, ...slots.timeWeather], "，"),
+        ...(slots.segmentsText.length > 0
+          ? [joinNonEmpty([...slots.subject, ...slots.look, ...slots.action], "")]
+          : []),
         ratioClamp.compositionHint ?? "",
       ],
       "，",
@@ -92,10 +94,10 @@ export const seedanceAdapter: ModelAdapter = {
         ? slots.segmentsText.join("\n")
         : joinNonEmpty(
             [
-              joinNonEmpty([...slots.shot, ...slots.angle, ...slots.cameraMove], "，"),
+              joinNonEmpty([...slots.shot, ...slots.angle, ...slots.cameraMove, ...slots.edit], "，"),
               isStatic && ignoresCameraFixed ? "固定镜头，机位全程不动" : "",
               joinNonEmpty([...slots.subject, ...slots.look, ...slots.action], ""),
-              joinNonEmpty([...slots.fx, ...slots.speed], "，"),
+              joinNonEmpty([...slots.fx, ...slots.speed, ...slots.other], "，"),
               slots.freeText,
             ],
             "。",
@@ -107,9 +109,9 @@ export const seedanceAdapter: ModelAdapter = {
       ctx.specs.audio_track_spec?.mode === "sfx_only" ||
       slots.inlineExclusions.some((e) => e.includes("背景音乐") || e.includes("bgm"));
 
-    const audioLine = joinNonEmpty(
+    const dialogueLine = joinNonEmpty(audio.dialogue, "，");
+    const nonDialogueAudioLine = joinNonEmpty(
       [
-        ...audio.dialogue,
         ...audio.ambience,
         ...audio.sfx,
         bgmForbidden ? "无bgm，无背景音乐，只生成环境音和动作音" : audio.music,
@@ -121,7 +123,7 @@ export const seedanceAdapter: ModelAdapter = {
       [
         ...slots.positiveAnchors,
         joinNonEmpty([...slots.lighting, ...slots.color, ...slots.lens, ...slots.texture], "，"),
-        audioLine,
+        nonDialogueAudioLine,
         ...slots.inlineExclusions,
         bgmForbidden ? "无配乐，不要背景音乐" : "",
       ],
@@ -133,6 +135,7 @@ export const seedanceAdapter: ModelAdapter = {
         { priority: 2, text: refLine },
         { priority: 1, text: summaryLine ? `${summaryLine}。` : "" },
         { priority: 1, text: timelineBody },
+        { priority: 1, text: dialogueLine },
         { priority: 3, text: closingLine },
       ],
       "\n",
@@ -143,8 +146,14 @@ export const seedanceAdapter: ModelAdapter = {
       msgLang,
     );
 
+    const verNum = /\b(2\.5|2\.0|1\.5|1\.0)\b/.exec(ctx.modelVersion)?.[1] ?? "2.5";
+    const isFlash = /flash/i.test(ctx.input.modelVersion ?? "");
+    const seedanceModelId = /^seedance-[a-z0-9._-]+$/i.test(ctx.modelVersion.trim())
+      ? ctx.modelVersion.trim()
+      : `seedance-${verNum}${isFlash ? "-flash" : ""}`;
+
     const params: Record<string, unknown> = {
-      model: `seedance-${ctx.modelVersion}`,
+      model: seedanceModelId,
       ratio: ratioClamp.ratio,
       duration,
       resolution: ctx.specs.resolution_and_quality?.resolution ?? "1080p",

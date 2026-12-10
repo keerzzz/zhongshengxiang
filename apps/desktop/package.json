@@ -2,7 +2,7 @@
   "name": "@zsx/desktop",
   "version": "0.1.0",
   "private": true,
-  "description": "ZhongShengXiang Tauri 2 desktop shell with keychain & BYOK runner (skeleton)",
+  "description": "ZhongShengXiang Tauri 2 desktop shell contract — Planned Skeleton (v0.2)",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -20,8 +20,7 @@
   },
   "dependencies": {
     "@zsx/spec": "workspace:*",
-    "@zsx/compiler": "workspace:*",
-    "@zsx/web": "workspace:*"
+    "@zsx/compiler": "workspace:*"
   },
   "license": "AGPL-3.0-only"
 }

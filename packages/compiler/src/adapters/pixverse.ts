@@ -47,7 +47,7 @@ function extractPixverseCameraMove(ctx: RoutedContext): string | undefined {
   if (typeof fromSpec === "string" && PIXVERSE_CAMERA_ENUM.has(fromSpec)) {
     return fromSpec;
   }
-  const bindings = collectModelParamBindings(ctx.elements, "pixverse");
+  const bindings = collectModelParamBindings(ctx.elements, "pixverse", ctx.recipes);
   for (const b of bindings) {
     if (typeof b === "string") {
       const m = /camera_movement=([a-z0-9_]+)/.exec(b);
@@ -126,6 +126,7 @@ export const pixverseAdapter: ModelAdapter = {
 
     const prompt = finalizePromptSections(
       [
+        { priority: 2, text: joinNonEmpty(slots.referencesText, ". ") },
         { priority: 2, text: joinNonEmpty(slots.style, ", ") },
         {
           priority: 1,
@@ -133,7 +134,9 @@ export const pixverseAdapter: ModelAdapter = {
             [
               joinNonEmpty([...slots.subject, ...slots.look], " "),
               joinNonEmpty(slots.action, ", "),
-              slots.scene.length > 0 ? `in ${joinNonEmpty(slots.scene, ", ")}` : "",
+              slots.scene.length + slots.era.length > 0
+                ? `in ${joinNonEmpty([...slots.era, ...slots.scene], ", ")}`
+                : "",
               joinNonEmpty(slots.timeWeather, ", "),
             ],
             " ",
@@ -142,14 +145,21 @@ export const pixverseAdapter: ModelAdapter = {
         {
           priority: 1,
           text: joinNonEmpty(
-            [...slots.shot, ...slots.angle, ...slots.lens, ...slots.cameraMove],
+            [...slots.shot, ...slots.angle, ...slots.lens, ...slots.cameraMove, ...slots.speed, ...slots.edit],
             ", ",
           ),
         },
         {
           priority: 3,
           text: joinNonEmpty(
-            [...slots.lighting, ...slots.color, ...slots.fx, ...slots.texture, ratioClamp.compositionHint ?? ""],
+            [
+              ...slots.lighting,
+              ...slots.color,
+              ...slots.fx,
+              ...slots.other,
+              ...slots.texture,
+              ratioClamp.compositionHint ?? "",
+            ],
             ", ",
           ),
         },
@@ -168,8 +178,12 @@ export const pixverseAdapter: ModelAdapter = {
     );
 
     const negative = !ignoresNegative ? slots.negativeItems[0] : undefined;
+    const pixVerMatch = /\b(v6(?:-max)?|c1|v5(?:\.\d+)?|v4(?:\.\d+)?)\b/i.exec(ctx.modelVersion);
+    const pixModelId = ignoresNegative
+      ? (pixVerMatch?.[1]?.toLowerCase() ?? "v6")
+      : (pixVerMatch?.[1]?.toLowerCase() ?? ctx.modelVersion);
     const params: Record<string, unknown> = {
-      model: ignoresNegative ? "v6" : ctx.modelVersion,
+      model: pixModelId,
       duration,
       aspect_ratio: ratioClamp.ratio,
       quality: ctx.specs.resolution_and_quality?.resolution ?? "1080p",

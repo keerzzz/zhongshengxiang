@@ -14,7 +14,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useState, type ChangeEvent } from "react";
-import { clampClipDuration, clampKeyframeOffset, getDurationRuleForModel } from "../duration.js";
+import { clampKeyframeOffset, getDurationRuleForModel } from "../duration.js";
 import { findActiveClipAtTime, getTotalDurationSec } from "../store.js";
 import type {
   TimelineClip,
@@ -31,6 +31,13 @@ const KEYFRAME_PAYLOAD_TYPES: readonly TimelineKeyframePayloadType[] = [
   "expression",
   "image",
 ];
+
+const KEYFRAME_PAYLOAD_LABELS_ZH: Record<TimelineKeyframePayloadType, string> = {
+  pose: "姿态 (pose)",
+  camera: "运镜 (camera)",
+  expression: "表情 (expression)",
+  image: "参考帧 (image)",
+};
 
 function formatTimecode(seconds: number): string {
   const safe = Number.isFinite(seconds) && seconds >= 0 ? seconds : 0;
@@ -162,10 +169,7 @@ export function TimelinePlayer({
     if (readOnly) {
       return;
     }
-    const clamped = clampClipDuration(requestedSec, clip.targetModel, {
-      hasReferenceAssets: clip.hasReferenceAssets,
-    });
-    onResizeClip?.(clip.shotId, clamped.durationSec);
+    onResizeClip?.(clip.shotId, requestedSec);
   };
 
   const handleAddKeyframeClick = () => {
@@ -347,25 +351,29 @@ export function TimelinePlayer({
                 <GuardrailBadge
                   key={`${warning.code}-${idx}`}
                   mode="warning"
+                  locale={locale}
                   reason={warning.message}
                 />
               ))}
             </div>
           )}
 
-          {/* Canvas Time Ruler */}
-          <TimelineRuler
-            totalDurationSec={totalDurationSec}
-            currentTimeSec={clampedCurrent}
-            zoomPxPerSec={activeZoom}
-            onSeek={onSeek}
-          />
+          {/* Shared Horizontal Scroll Container for Ruler + Shot Track */}
+          <div className="zsx-scroll flex flex-col overflow-x-auto">
+            {/* Canvas Time Ruler */}
+            <TimelineRuler
+              totalDurationSec={totalDurationSec}
+              currentTimeSec={clampedCurrent}
+              zoomPxPerSec={activeZoom}
+              onSeek={onSeek}
+              className="overflow-x-visible"
+            />
 
-          {/* Sequence Shot Track */}
-          <div
-            data-testid="timeline-shot-track"
-            className="zsx-scroll flex items-stretch gap-1.5 overflow-x-auto px-3 py-2.5"
-          >
+            {/* Sequence Shot Track */}
+            <div
+              data-testid="timeline-shot-track"
+              className="flex items-stretch gap-1.5 px-3 py-2.5"
+            >
             {clips.length === 0 ? (
               <div className="flex h-16 w-full items-center justify-center rounded-md border border-dashed border-[var(--zsx-border-subtle)] text-xs text-[var(--zsx-text-muted)]">
                 {isEn ? "Add shots to sequence timeline" : "暂无入轨镜头"}
@@ -511,6 +519,7 @@ export function TimelinePlayer({
                 );
               })
             )}
+            </div>
           </div>
 
           {/* Selected Shot Keyframe Sub-Track */}
@@ -540,7 +549,7 @@ export function TimelinePlayer({
                     >
                       {KEYFRAME_PAYLOAD_TYPES.map((pt) => (
                         <option key={pt} value={pt}>
-                          {pt}
+                          {isEn ? pt : KEYFRAME_PAYLOAD_LABELS_ZH[pt]}
                         </option>
                       ))}
                     </select>

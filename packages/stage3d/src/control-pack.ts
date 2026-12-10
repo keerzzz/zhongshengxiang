@@ -199,14 +199,14 @@ export function projectPointToScreen(
   const sinR = Math.sin(rollRad);
 
   const rightRolled: Vec3 = [
-    basis.right[0] * cosR + basis.up[0] * sinR,
-    basis.right[1] * cosR + basis.up[1] * sinR,
-    basis.right[2] * cosR + basis.up[2] * sinR,
+    basis.right[0] * cosR - basis.up[0] * sinR,
+    basis.right[1] * cosR - basis.up[1] * sinR,
+    basis.right[2] * cosR - basis.up[2] * sinR,
   ];
   const upRolled: Vec3 = [
-    basis.up[0] * cosR - basis.right[0] * sinR,
-    basis.up[1] * cosR - basis.right[1] * sinR,
-    basis.up[2] * cosR - basis.right[2] * sinR,
+    basis.up[0] * cosR + basis.right[0] * sinR,
+    basis.up[1] * cosR + basis.right[1] * sinR,
+    basis.up[2] * cosR + basis.right[2] * sinR,
   ];
 
   const rel = sub3(safePoint, camPos);
@@ -232,6 +232,61 @@ export function projectPointToScreen(
     depth: Number(depth.toFixed(4)),
     visible,
   };
+}
+
+export interface ProjectedSegment {
+  readonly x1: number;
+  readonly y1: number;
+  readonly x2: number;
+  readonly y2: number;
+}
+
+/**
+ * Clips a 3D world-space line segment against the camera near plane (`NEAR_CLIP_METERS`)
+ * before projecting both endpoints to 2D screen coordinates, preventing behind-camera
+ * perspective projection inversion/explosion.
+ */
+export function projectSegmentToScreen(
+  pointA: Vec3,
+  pointB: Vec3,
+  camera: CameraKeyframe,
+  width: number,
+  height: number,
+): ProjectedSegment | null {
+  const safeA = sanitizeVec3(pointA);
+  const safeB = sanitizeVec3(pointB);
+  const camPos = sanitizeVec3(camera.position, [0, 1.4, 4]);
+  const camTarget = sanitizeVec3(camera.target, [0, 1.2, 0]);
+  const basis = computeCameraBasis(camPos, camTarget);
+
+  const dA = dot3(sub3(safeA, camPos), basis.forward);
+  const dB = dot3(sub3(safeB, camPos), basis.forward);
+
+  if (dA <= NEAR_CLIP_METERS && dB <= NEAR_CLIP_METERS) {
+    return null;
+  }
+
+  let clippedA = safeA;
+  let clippedB = safeB;
+  if (dA < NEAR_CLIP_METERS) {
+    const t = clamp((NEAR_CLIP_METERS - dA) / (dB - dA), 0, 1);
+    clippedA = [
+      safeA[0] + (safeB[0] - safeA[0]) * t,
+      safeA[1] + (safeB[1] - safeA[1]) * t,
+      safeA[2] + (safeB[2] - safeA[2]) * t,
+    ];
+  } else if (dB < NEAR_CLIP_METERS) {
+    const t = clamp((NEAR_CLIP_METERS - dA) / (dB - dA), 0, 1);
+    clippedB = [
+      safeA[0] + (safeB[0] - safeA[0]) * t,
+      safeA[1] + (safeB[1] - safeA[1]) * t,
+      safeA[2] + (safeB[2] - safeA[2]) * t,
+    ];
+  }
+
+  const pA = projectPointToScreen(clippedA, camera, width, height);
+  const pB = projectPointToScreen(clippedB, camera, width, height);
+  return { x1: pA.x, y1: pA.y, x2: pB.x, y2: pB.y };
 }
 
 /**
@@ -356,19 +411,17 @@ function buildProjectedFloorLines(
   camera: CameraKeyframe,
   width: number,
   height: number,
-): Array<{ readonly x1: number; readonly y1: number; readonly x2: number; readonly y2: number }> {
-  const lines: Array<{ readonly x1: number; readonly y1: number; readonly x2: number; readonly y2: number }> = [];
+): ProjectedSegment[] {
+  const lines: ProjectedSegment[] = [];
   const halfExtent = 4;
   for (let i = -halfExtent; i <= halfExtent; i += 1) {
-    const a1 = projectPointToScreen([i, 0, -halfExtent], camera, width, height);
-    const b1 = projectPointToScreen([i, 0, halfExtent], camera, width, height);
-    if (a1.depth > NEAR_CLIP_METERS || b1.depth > NEAR_CLIP_METERS) {
-      lines.push({ x1: a1.x, y1: a1.y, x2: b1.x, y2: b1.y });
+    const segZ = projectSegmentToScreen([i, 0, -halfExtent], [i, 0, halfExtent], camera, width, height);
+    if (segZ) {
+      lines.push(segZ);
     }
-    const a2 = projectPointToScreen([-halfExtent, 0, i], camera, width, height);
-    const b2 = projectPointToScreen([halfExtent, 0, i], camera, width, height);
-    if (a2.depth > NEAR_CLIP_METERS || b2.depth > NEAR_CLIP_METERS) {
-      lines.push({ x1: a2.x, y1: a2.y, x2: b2.x, y2: b2.y });
+    const segX = projectSegmentToScreen([-halfExtent, 0, i], [halfExtent, 0, i], camera, width, height);
+    if (segX) {
+      lines.push(segX);
     }
   }
   return lines;
@@ -421,10 +474,12 @@ function renderChannelOnCanvas(
       for (const [ia, ib] of OPENPOSE_LIMBS) {
         const ja = joints[ia];
         const jb = joints[ib];
-        if (!ja || !jb || (ja.depth <= NEAR_CLIP_METERS && jb.depth <= NEAR_CLIP_METERS)) continue;
+        if (!ja || !jb) continue;
+        const seg = projectSegmentToScreen(ja.position, jb.position, camera, width, height);
+        if (!seg) continue;
         ctx.beginPath();
-        ctx.moveTo(ja.x, ja.y);
-        ctx.lineTo(jb.x, jb.y);
+        ctx.moveTo(seg.x1, seg.y1);
+        ctx.lineTo(seg.x2, seg.y2);
         ctx.stroke();
       }
       if (item.headCenter.depth > NEAR_CLIP_METERS) {
@@ -441,12 +496,14 @@ function renderChannelOnCanvas(
       OPENPOSE_LIMBS.forEach(([ia, ib], limbIdx) => {
         const ja = joints[ia];
         const jb = joints[ib];
-        if (!ja || !jb || (ja.depth <= NEAR_CLIP_METERS && jb.depth <= NEAR_CLIP_METERS)) return;
+        if (!ja || !jb) return;
+        const seg = projectSegmentToScreen(ja.position, jb.position, camera, width, height);
+        if (!seg) return;
         const rgb = OPENPOSE_LIMB_RGB[limbIdx % OPENPOSE_LIMB_RGB.length] ?? [255, 255, 255];
         ctx.strokeStyle = rgbString(rgb[0], rgb[1], rgb[2]);
         ctx.beginPath();
-        ctx.moveTo(ja.x, ja.y);
-        ctx.lineTo(jb.x, jb.y);
+        ctx.moveTo(seg.x1, seg.y1);
+        ctx.lineTo(seg.x2, seg.y2);
         ctx.stroke();
       });
       const jointRadius = Math.max(2, item.headRadiusPx * 0.22);
@@ -468,10 +525,12 @@ function renderChannelOnCanvas(
     for (const [ia, ib] of OPENPOSE_LIMBS) {
       const ja = joints[ia];
       const jb = joints[ib];
-      if (!ja || !jb || (ja.depth <= NEAR_CLIP_METERS && jb.depth <= NEAR_CLIP_METERS)) continue;
+      if (!ja || !jb) continue;
+      const seg = projectSegmentToScreen(ja.position, jb.position, camera, width, height);
+      if (!seg) continue;
       ctx.beginPath();
-      ctx.moveTo(ja.x, ja.y);
-      ctx.lineTo(jb.x, jb.y);
+      ctx.moveTo(seg.x1, seg.y1);
+      ctx.lineTo(seg.x2, seg.y2);
       ctx.stroke();
     }
     if (item.headCenter.depth > NEAR_CLIP_METERS) {
@@ -520,9 +579,11 @@ function renderChannelAsSvgDataUrl(
       for (const [ia, ib] of OPENPOSE_LIMBS) {
         const ja = joints[ia];
         const jb = joints[ib];
-        if (!ja || !jb || (ja.depth <= NEAR_CLIP_METERS && jb.depth <= NEAR_CLIP_METERS)) continue;
+        if (!ja || !jb) continue;
+        const seg = projectSegmentToScreen(ja.position, jb.position, camera, width, height);
+        if (!seg) continue;
         parts.push(
-          `<line x1="${ja.x}" y1="${ja.y}" x2="${jb.x}" y2="${jb.y}" stroke="${fill}" stroke-width="${strokeWidth}" stroke-linecap="round" />`,
+          `<line x1="${seg.x1}" y1="${seg.y1}" x2="${seg.x2}" y2="${seg.y2}" stroke="${fill}" stroke-width="${strokeWidth}" stroke-linecap="round" />`,
         );
       }
       if (item.headCenter.depth > NEAR_CLIP_METERS) {
@@ -538,10 +599,12 @@ function renderChannelAsSvgDataUrl(
       OPENPOSE_LIMBS.forEach(([ia, ib], limbIdx) => {
         const ja = joints[ia];
         const jb = joints[ib];
-        if (!ja || !jb || (ja.depth <= NEAR_CLIP_METERS && jb.depth <= NEAR_CLIP_METERS)) return;
+        if (!ja || !jb) return;
+        const seg = projectSegmentToScreen(ja.position, jb.position, camera, width, height);
+        if (!seg) return;
         const rgb = OPENPOSE_LIMB_RGB[limbIdx % OPENPOSE_LIMB_RGB.length] ?? [255, 255, 255];
         parts.push(
-          `<line x1="${ja.x}" y1="${ja.y}" x2="${jb.x}" y2="${jb.y}" stroke="${rgbString(rgb[0], rgb[1], rgb[2])}" stroke-width="${strokeWidth}" stroke-linecap="round" />`,
+          `<line x1="${seg.x1}" y1="${seg.y1}" x2="${seg.x2}" y2="${seg.y2}" stroke="${rgbString(rgb[0], rgb[1], rgb[2])}" stroke-width="${strokeWidth}" stroke-linecap="round" />`,
         );
       });
       const r = Math.max(2, Number((item.headRadiusPx * 0.22).toFixed(2)));
@@ -558,9 +621,11 @@ function renderChannelAsSvgDataUrl(
     for (const [ia, ib] of OPENPOSE_LIMBS) {
       const ja = joints[ia];
       const jb = joints[ib];
-      if (!ja || !jb || (ja.depth <= NEAR_CLIP_METERS && jb.depth <= NEAR_CLIP_METERS)) continue;
+      if (!ja || !jb) continue;
+      const seg = projectSegmentToScreen(ja.position, jb.position, camera, width, height);
+      if (!seg) continue;
       parts.push(
-        `<line x1="${ja.x}" y1="${ja.y}" x2="${jb.x}" y2="${jb.y}" stroke="${rgbString(91, 108, 255)}" stroke-width="${strokeWidth}" stroke-linecap="round" />`,
+        `<line x1="${seg.x1}" y1="${seg.y1}" x2="${seg.x2}" y2="${seg.y2}" stroke="${rgbString(91, 108, 255)}" stroke-width="${strokeWidth}" stroke-linecap="round" />`,
       );
     }
     if (item.headCenter.depth > NEAR_CLIP_METERS) {

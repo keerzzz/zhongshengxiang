@@ -230,8 +230,60 @@ function matchesSemanticPrefix(id: string, prefix: string): boolean {
   return id === prefix || id.startsWith(`${prefix}.`);
 }
 
+const CORE_AGE_GROUP_IDS = new Set([
+  "D1.ROLE.GROUP.newborn_and_infant",
+  "D1.ROLE.GROUP.young_child",
+  "D1.ROLE.GROUP.teenager_and_adolescent",
+  "D1.ROLE.GROUP.middle_aged_adult",
+  "D1.ROLE.GROUP.elderly_person_and_senior",
+]);
+
+const CORE_TRAIT_GROUP_SLOT_MAP: Readonly<Record<string, string>> = {
+  "D1.ROLE.GROUP.androgynous_figure": "D1.ROLE.GENDER",
+  "D1.ROLE.GROUP.slender_and_slim_build": "D1.ROLE.BODY",
+  "D1.ROLE.GROUP.athletic_and_muscular_build": "D1.ROLE.BODY",
+  "D1.ROLE.GROUP.curvy_and_stout_build": "D1.ROLE.BODY",
+  "D1.ROLE.GROUP.east_asian_caucasian_black_hispanic": "D1.ROLE.ETHNIC",
+};
+
+const CORE_HUMAN_PROFESSION_TRAIT_IDS = new Set([
+  "D1.ROLE.GROUP.business_professional_and_corporate_executive",
+  "D1.ROLE.GROUP.doctor_and_nurse",
+  "D1.ROLE.GROUP.film_crew_and_stunt_performer",
+  "D1.ROLE.GROUP.ancient_chinese_emperor_and_royal",
+  "D1.ROLE.GROUP.ancient_chinese_scholar_and_court",
+  "D1.ROLE.GROUP.chinese_wuxia_swordsman_and_armored",
+  "D1.ROLE.GROUP.peking_opera_sheng_dan_jing",
+  "D1.ROLE.GROUP.medieval_european_knight_and_aristocrat",
+  "D1.ROLE.GROUP.japanese_samurai_and_ninja",
+  "D1.ROLE.GROUP.ancient_egyptian_pharaoh_greek_philosopher",
+]);
+
+const CORE_ROLE_STATE_ATTACHMENT_IDS = new Set([
+  "D1.ROLE.GROUP.freckles_facial_scars_tattoos_prosthetic",
+  "D1.ROLE.GROUP.exhausted_and_wounded",
+  "D1.ROLE.GROUP.contemplative_and_solitary_wanderer",
+  "D1.ROLE.GROUP.ecstatic_and_frenzied",
+  "D1.ROLE.GROUP.visually_impaired_and_wheelchair_user",
+]);
+
+export function isHumanAgeElement(elementId: string): boolean {
+  const id = elementId.trim();
+  return matchesSemanticPrefix(id, "D1.ROLE.HUMAN.AGE") || CORE_AGE_GROUP_IDS.has(id);
+}
+
+export function isHumanRoleTraitElement(elementId: string): boolean {
+  const id = elementId.trim();
+  return (
+    Boolean(CORE_TRAIT_GROUP_SLOT_MAP[id]) ||
+    CORE_HUMAN_PROFESSION_TRAIT_IDS.has(id) ||
+    CORE_ROLE_STATE_ATTACHMENT_IDS.has(id) ||
+    ROLE_TRAIT_PREFIXES.some((prefix) => matchesSemanticPrefix(id, prefix))
+  );
+}
+
 function isCoreRoleGroupArchetype(id: string): boolean {
-  return matchesSemanticPrefix(id, "D1.ROLE.GROUP") && !matchesSemanticPrefix(id, "D1.ROLE.GROUP.RELATION");
+  return CORE_AGE_GROUP_IDS.has(id);
 }
 
 /**
@@ -250,6 +302,10 @@ export function getExclusiveSlotGroup(elementId: string): string | null {
   if (isCoreRoleGroupArchetype(id)) {
     return "D1.ROLE.AGE";
   }
+  const coreTraitSlot = CORE_TRAIT_GROUP_SLOT_MAP[id];
+  if (coreTraitSlot) {
+    return coreTraitSlot;
+  }
   for (const [prefix, group] of EXCLUSIVE_SLOT_RULES) {
     if (matchesSemanticPrefix(id, prefix)) {
       return group;
@@ -265,8 +321,18 @@ export function getElementAssetRole(elementId: string): ElementRoleDescriptor {
   const id = elementId.trim();
   const exclusiveSlot = getExclusiveSlotGroup(id);
 
+  if (CORE_ROLE_STATE_ATTACHMENT_IDS.has(id)) {
+    return {
+      role: "attachment",
+      scope: "subject",
+      exclusiveSlot: null,
+      isRoleTrait: true,
+      isSubjectEntity: false,
+    };
+  }
+
   if (matchesSemanticPrefix(id, "D1.ROLE")) {
-    const isRoleTrait = ROLE_TRAIT_PREFIXES.some((prefix) => matchesSemanticPrefix(id, prefix));
+    const isRoleTrait = isHumanRoleTraitElement(id);
     return {
       role: "anchor",
       scope: "subject",
@@ -935,7 +1001,11 @@ export function applyAssetAction(
   let updatedGroup = currentGroup;
   let replacedId: string | undefined;
 
-  if (matchesSemanticPrefix(id, "D1.LOOK")) {
+  if (matchesSemanticPrefix(id, "D1.ROLE") || desc.isRoleTrait) {
+    const res = appendOrReplaceInBucket(currentGroup.traitIds, id);
+    updatedGroup = { ...currentGroup, traitIds: res.next };
+    replacedId = res.replacedId;
+  } else if (matchesSemanticPrefix(id, "D1.LOOK")) {
     const res = appendOrReplaceInBucket(currentGroup.lookIds, id);
     updatedGroup = { ...currentGroup, lookIds: res.next };
     replacedId = res.replacedId;

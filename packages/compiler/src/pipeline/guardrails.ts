@@ -2,6 +2,7 @@ import type { Element } from "@zsx/spec";
 import type { ExpandedContext } from "../types.js";
 import {
   buildElementTextBag,
+  detectD4LeakInFreeText,
   elementMatchesToken,
   pickMsg,
   pushUniqueBlocked,
@@ -9,17 +10,26 @@ import {
   resolveMessageLanguage,
 } from "./helpers.js";
 
-const CLOSE_UP_HINTS = [
+const CLOSE_UP_SUBSTRINGS = [
   "close_up",
   "closeup",
   "close-up",
   "extreme_close_up",
-  "ecu",
-  "cu",
   "特写",
   "大特写",
   "近景",
 ];
+
+const CLOSE_UP_ABBREV_RE = /(?:^|[^a-z0-9])e?cu(?:$|[^a-z0-9])/i;
+
+function isCloseUpHintText(rawHint: string | undefined): boolean {
+  if (!rawHint) return false;
+  const lower = rawHint.toLowerCase();
+  if (CLOSE_UP_SUBSTRINGS.some((token) => lower.includes(token))) {
+    return true;
+  }
+  return CLOSE_UP_ABBREV_RE.test(lower);
+}
 
 const WIDE_SHOT_TOKENS = [
   "extreme_long",
@@ -152,10 +162,49 @@ function isTruckMove(el: Element): boolean {
  * 5. Dialogue lip-sync shot protection
  * 6. Time-freeze static camera prohibition
  */
-export function validateGuardrails(ctx: ExpandedContext): ExpandedContext {
+export function validateGuardrails<T extends ExpandedContext>(
+  ctx: T,
+  targetOverride?: { readonly model?: string; readonly modelVersion?: string },
+): T {
   const { input, specs, elements, recipes, lockedSlots, warnings, blocked } = ctx;
   const msgLang = resolveMessageLanguage(input);
-  const target = input.targetModel.toLowerCase();
+  const effectiveModelName = targetOverride?.model ?? input.targetModel;
+  const effectiveModelVersion = targetOverride?.modelVersion ?? input.modelVersion;
+  const target = effectiveModelName.toLowerCase();
+
+  // --- 0. Red Line 1: D4 Spec Leak Check in FreeText & Segments ---
+  const freeTextSources: Array<{ readonly field: string; readonly value: string | undefined }> = [
+    { field: "canonicalOverrides.freeText.zh", value: input.canonicalOverrides?.freeText?.zh },
+    { field: "canonicalOverrides.freeText.en", value: input.canonicalOverrides?.freeText?.en },
+  ];
+  for (const seg of input.canonicalOverrides?.segments ?? []) {
+    freeTextSources.push({
+      field: `canonicalOverrides.segments[${seg.index}].prompt.zh`,
+      value: seg.prompt?.zh,
+    });
+    freeTextSources.push({
+      field: `canonicalOverrides.segments[${seg.index}].prompt.en`,
+      value: seg.prompt?.en,
+    });
+  }
+  for (const src of freeTextSources) {
+    const leakedToken = detectD4LeakInFreeText(src.value);
+    if (leakedToken) {
+      pushUniqueBlocked(blocked, {
+        ruleId: "D4_SPEC_IN_FREETEXT_FORBIDDEN",
+        message: pickMsg(
+          msgLang,
+          `红线拦截：自由补充文本（${src.field}）包含 D4 技术规格标记「${leakedToken}」，规格参数严禁进入提示词正文。`,
+          `Red-line block: free text (${src.field}) contains D4 specification token "${leakedToken}"; specs must never enter prompt text.`,
+        ),
+        suggestedFix: pickMsg(
+          msgLang,
+          `请从自由文本中移除「${leakedToken}」，改由右侧 D4 规格配置（specs）承载画幅、分辨率、帧率或种子。`,
+          `Remove "${leakedToken}" from free text and configure ratio/resolution/fps/seed in structured D4 specs.`,
+        ),
+      });
+    }
+  }
   const refs = input.canonicalOverrides?.references ?? [];
   const hasNonFrameRefs =
     input.hasReferenceAssets === true ||
@@ -175,10 +224,10 @@ export function validateGuardrails(ctx: ExpandedContext): ExpandedContext {
       ruleId: "FORBID_MODEL_CONFLICT",
       message: pickMsg(
         msgLang,
-        `目标模型「${input.targetModel}」被当前选中的元素或配方禁用。`,
-        `Target model "${input.targetModel}" is forbidden by a selected element or recipe.`,
+        `目标模型「${effectiveModelName}」被当前选中的元素或配方禁用。`,
+        `Target model "${effectiveModelName}" is forbidden by a selected element or recipe.`,
       ),
-      conflictingIds: [input.targetModel],
+      conflictingIds: [effectiveModelName],
     });
   }
 
@@ -244,10 +293,20 @@ export function validateGuardrails(ctx: ExpandedContext): ExpandedContext {
 
   // PixVerse template_id + camera_movement mutex
   if (target === "pixverse") {
+    const hasRecipePixverseTemplate = recipes.some((r) => {
+      if (r.api_param_bindings?.["pixverse"] !== undefined) return true;
+      const tpl = r.native_templates?.["pixverse"];
+      if (typeof tpl === "string") return true;
+      if (tpl && typeof tpl === "object" && (tpl.template_id || tpl.params?.["template_id"])) {
+        return true;
+      }
+      return false;
+    });
     const hasTemplate =
       Boolean(input.templateId) ||
       Boolean(featureBindings?.["template_id"]) ||
-      Boolean(featureBindings?.["template"]);
+      Boolean(featureBindings?.["template"]) ||
+      hasRecipePixverseTemplate;
     const hasCameraMove =
       Boolean(featureBindings?.["camera_movement"]) ||
       elements.some((el) => el.id.startsWith("D3.MOVE."));
@@ -289,7 +348,7 @@ export function validateGuardrails(ctx: ExpandedContext): ExpandedContext {
   }
 
   // Hailuo H3 t2v + aspect_ratio === "adaptive" forbidden
-  if (target === "hailuo" && isHailuoH3Version(input.modelVersion)) {
+  if (target === "hailuo" && isHailuoH3Version(effectiveModelVersion)) {
     const mode = specs.input_mode ?? "t2v";
     if (mode === "t2v" && specs.aspect_ratio === "adaptive") {
       pushUniqueBlocked(blocked, {
@@ -484,8 +543,7 @@ export function validateGuardrails(ctx: ExpandedContext): ExpandedContext {
 
   // --- 3. I2V First-Frame Shot Boundary ---
   if (specs.input_mode === "i2v" && (target === "runway" || target === "hailuo")) {
-    const hint = (input.firstFrameShotHint ?? "").toLowerCase();
-    const isCloseUpFirstFrame = CLOSE_UP_HINTS.some((token) => hint.includes(token));
+    const isCloseUpFirstFrame = isCloseUpHintText(input.firstFrameShotHint);
     if (isCloseUpFirstFrame) {
       const wideShot = hasAnyMatchingElement(elements, WIDE_SHOT_TOKENS);
       if (wideShot) {
@@ -585,10 +643,10 @@ export function validateGuardrails(ctx: ExpandedContext): ExpandedContext {
       "extreme_long",
       "extreme_wide",
       "大远景",
-      "D3.MOVE.FPV.fpv",
+      "D3.MOVE.AERIAL.fpv",
       "fpv",
       "穿越机",
-      "D3.MOVE.WHIP.whip_pan",
+      "D3.MOVE.ROTATE.whip_pan",
       "whip_pan",
       "甩镜",
       "D3.ANGLE.VERT.worms_eye",

@@ -6,6 +6,7 @@ import {
   applyCanvasEdgeWithCardinality,
   validateCanvasConnection,
   validateDropElementOnShot,
+  validateShotGuardrailCandidate,
   type CanvasConnectionValidationResult,
   type CanvasPortType,
   type DropElementValidationResult,
@@ -74,7 +75,10 @@ export interface StoryboardStoreState {
   addSharedAsset: (asset: SharedCanvasAsset) => void;
   removeSharedAsset: (assetId: string) => void;
   selectShot: (shotId: string | null) => void;
-  connectNodes: (input: ConnectNodesInput) => CanvasConnectionValidationResult;
+  connectNodes: (
+    input: ConnectNodesInput,
+    registry?: LexiconRegistry,
+  ) => CanvasConnectionValidationResult;
   removeEdge: (edgeId: string) => void;
   addElementToShot: (
     shotId: string,
@@ -82,7 +86,11 @@ export interface StoryboardStoreState {
     registry: LexiconRegistry,
   ) => DropElementValidationResult;
   removeElementFromShot: (shotId: string, elementId: string) => void;
-  bindRecipeToShot: (shotId: string, recipeId: RecipeId | undefined) => void;
+  bindRecipeToShot: (
+    shotId: string,
+    recipeId: RecipeId | undefined,
+    registry?: LexiconRegistry,
+  ) => DropElementValidationResult;
   clearAlert: () => void;
   setShotPosition: (shotId: string, position: CanvasPosition) => void;
   setAssetPosition: (assetId: string, position: CanvasPosition) => void;
@@ -418,7 +426,7 @@ export function createStoryboardStore(
       set({ selectedShotId: shotId });
     },
 
-    connectNodes(input) {
+    connectNodes(input, registry) {
       const state = get();
       const sourceShot = state.shots.find((s) => s.id === input.sourceId);
       const sourceAsset = state.sharedAssets.find((a) => a.id === input.sourceId);
@@ -435,13 +443,14 @@ export function createStoryboardStore(
       if (!sourceKind || !targetKind) {
         const reason = `Cannot resolve node kind for connection "${input.sourceId}" -> "${input.targetId}".`;
         set({ lastAlert: { ruleId: "INVALID_CANVAS_CONNECTION", message: reason } });
-        return { valid: false, reason };
+        return { valid: false, ruleId: "INVALID_CANVAS_CONNECTION", reason };
       }
 
       const validation = validateCanvasConnection({
         sourceId: input.sourceId,
         sourceKind,
         ...(sourceAsset?.elementIds ? { sourceElementIds: sourceAsset.elementIds } : {}),
+        ...(sourceAsset?.recipeId ? { sourceRecipeId: sourceAsset.recipeId } : {}),
         targetId: input.targetId,
         targetKind,
         ...(targetShot ? { targetShot } : {}),
@@ -451,12 +460,14 @@ export function createStoryboardStore(
           target: e.target,
           targetHandle: e.targetHandle ?? e.portType,
         })),
+        ...(registry ? { registry } : {}),
       });
 
       if (!validation.valid) {
+        const ruleId = validation.ruleId ?? "INVALID_CANVAS_CONNECTION";
         set({
           lastAlert: {
-            ruleId: "INVALID_CANVAS_CONNECTION",
+            ruleId,
             message: validation.reason ?? "Invalid node connection.",
           },
         });
@@ -494,7 +505,8 @@ export function createStoryboardStore(
         return { allowed: false, ruleId: "SHOT_NOT_FOUND", reason };
       }
 
-      const verdict = validateDropElementOnShot(elementId, targetShot, registry);
+      const trimmedId = elementId.trim();
+      const verdict = validateDropElementOnShot(trimmedId, targetShot, registry);
       if (!verdict.allowed) {
         set({
           lastAlert: {
@@ -505,11 +517,11 @@ export function createStoryboardStore(
         return verdict;
       }
 
-      if (!targetShot.elements.includes(elementId)) {
+      if (!targetShot.elements.includes(trimmedId)) {
         set((curr) => ({
           shots: curr.shots.map((shot) =>
             shot.id === shotId
-              ? { ...shot, elements: [...shot.elements, elementId] }
+              ? { ...shot, elements: [...shot.elements, trimmedId] }
               : shot,
           ),
           lastAlert: null,
@@ -531,9 +543,34 @@ export function createStoryboardStore(
       }));
     },
 
-    bindRecipeToShot(shotId, recipeId) {
-      set((state) => ({
-        shots: state.shots.map((shot) => {
+    bindRecipeToShot(shotId, recipeId, registry) {
+      const state = get();
+      const targetShot = state.shots.find((s) => s.id === shotId);
+      if (!targetShot) {
+        const reason = `Shot "${shotId}" was not found on canvas.`;
+        set({ lastAlert: { ruleId: "SHOT_NOT_FOUND", message: reason } });
+        return { allowed: false, ruleId: "SHOT_NOT_FOUND", reason };
+      }
+
+      if (recipeId !== undefined && registry !== undefined) {
+        const verdict = validateShotGuardrailCandidate({
+          shot: targetShot,
+          registry,
+          candidateRecipeId: recipeId,
+        });
+        if (!verdict.allowed) {
+          set({
+            lastAlert: {
+              ruleId: verdict.ruleId ?? "GUARDRAIL_BLOCKED",
+              message: verdict.reason ?? "Recipe binding blocked by guardrail.",
+            },
+          });
+          return verdict;
+        }
+      }
+
+      set((curr) => ({
+        shots: curr.shots.map((shot) => {
           if (shot.id !== shotId) {
             return shot;
           }
@@ -543,7 +580,9 @@ export function createStoryboardStore(
           }
           return { ...shot, recipeId };
         }),
+        lastAlert: null,
       }));
+      return { allowed: true };
     },
 
     clearAlert() {

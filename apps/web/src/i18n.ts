@@ -239,8 +239,18 @@ const resources = {
       settingsAiDirectBaseUrlLabel: "OpenAI 兼容 Base URL",
       settingsAiModelLabel: "模型名称",
       settingsAiApiKeyLabel: "API Key（可选随代理透传或直连鉴权）",
-      settingsAiApiKeyPlaceholder: "sk-...（仅保存在当前浏览器 localStorage）",
-      settingsAiSecurityNote: "密钥仅存储在本地浏览器 localStorage；自建代理仅透传至你指定的上游地址，绝不上传至未授权第三方。",
+      settingsAiApiKeyPlaceholder: "sk-...（默认仅存当前会话，可选记住至 localStorage）",
+      settingsAiRememberKeyLabel: "在此浏览器持久记住 API Key（存入 localStorage）",
+      settingsAiSecurityNote:
+        "默认仅在当前浏览器会话（sessionStorage）保留密钥，显式勾选后才写入 localStorage；自建代理仅透传至你指定的上游地址。",
+      settingsLanguageToggleAria: "切换界面语言",
+      settingsShowApiKeyAria: "显示 API 密钥",
+      settingsHideApiKeyAria: "隐藏 API 密钥",
+      studioD3SyncLabel: "2D/3D 舞台视图切换",
+      studioStageMode2D: "2D 画布",
+      fileTooLargeError: "文件体积超出限制（最大 {{maxMb}}MB）",
+      storageQuotaError: "本地存储空间已满，工程未能持久化保存",
+      studioProjectSwitcherLabel: "切换本地工程",
       settingsAiResetBtn: "恢复默认",
       settingsAiValidateBtn: "检查配置格式",
       settingsAiValidReady: "配置格式有效（{{mode}}），可用于 SSE 流式润色。",
@@ -1222,6 +1232,15 @@ const resources = {
         "Local lexicon & rules are up to date (zsx-spec v0.1.0 · {{elements}} elements · {{recipes}} recipes · verified)",
       settingsBundleNeedsAttention:
         "Bundle verification found {{errors}} issue(s); consider re-importing.",
+      settingsAiRememberKeyLabel: "Remember API Key across sessions (localStorage)",
+      settingsLanguageToggleAria: "Toggle interface language",
+      settingsShowApiKeyAria: "Show API key",
+      settingsHideApiKeyAria: "Hide API key",
+      studioD3SyncLabel: "2D/3D Stage Mode Switcher",
+      studioStageMode2D: "2D Canvas",
+      fileTooLargeError: "File exceeds maximum size limit ({{maxMb}}MB)",
+      storageQuotaError: "Browser storage quota exceeded; project could not be persisted",
+      studioProjectSwitcherLabel: "Switch local project",
       inputMode: {
         t2v: "Text-to-Video (T2V)",
         i2v: "Image-to-Video (I2V)",
@@ -1245,6 +1264,7 @@ const resources = {
   },
 } as const;
 
+export const I18N_RESOURCES = resources;
 export const webI18n: I18nInstance = i18next.createInstance();
 
 void webI18n.use(initReactI18next).init({
