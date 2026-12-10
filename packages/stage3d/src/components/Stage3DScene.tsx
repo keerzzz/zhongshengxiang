@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentProps, type MutableRefObject } from "react";
 import "@react-three/fiber";
 import { useFrame, useThree } from "@react-three/fiber";
 import { Grid, OrbitControls, TransformControls } from "@react-three/drei";
@@ -246,6 +246,52 @@ function segmentQuaternion(a: Vec3, b: Vec3): THREE.Quaternion {
 
 function segmentLength(a: Vec3, b: Vec3): number {
   return Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+}
+
+interface DisposableTransformControlsInstance {
+  readonly detach?: (() => void) | undefined;
+  readonly dispose?: (() => void) | undefined;
+}
+
+/**
+ * Wraps `@react-three/drei`'s `<TransformControls>` to guarantee `detach()` and
+ * `dispose()` run on unmount. In `@react-three/drei@10.7.9`, `TransformControls`
+ * does not invoke `controls.dispose()`, leaving `ownerDocument` `pointerup` /
+ * `pointermove` listeners attached to `HTMLDocument` and retaining the entire
+ * detached `StudioView` DOM tree after workspace exit.
+ */
+function DisposableTransformControls({
+  children,
+  ...props
+}: ComponentProps<typeof TransformControls>) {
+  const activeInstanceRef = useRef<DisposableTransformControlsInstance | null>(null);
+
+  useEffect(() => {
+    return () => {
+      const inst = activeInstanceRef.current;
+      activeInstanceRef.current = null;
+      inst?.detach?.();
+      inst?.dispose?.();
+    };
+  }, []);
+
+  return (
+    <TransformControls
+      ref={(inst: unknown) => {
+        const next = (inst as DisposableTransformControlsInstance | null) ?? null;
+        if (next && activeInstanceRef.current && activeInstanceRef.current !== next) {
+          activeInstanceRef.current.detach?.();
+          activeInstanceRef.current.dispose?.();
+        }
+        if (next) {
+          activeInstanceRef.current = next;
+        }
+      }}
+      {...props}
+    >
+      {children}
+    </TransformControls>
+  );
 }
 
 interface ProceduralActorMeshProps {
@@ -508,7 +554,7 @@ function ProceduralActorMesh({
 
   if (enableGizmo && selected && !ghost && onTransformChange) {
     return (
-      <TransformControls
+      <DisposableTransformControls
         mode={transformMode}
         showX={transformMode === "translate"}
         showY={transformMode === "rotate"}
@@ -529,7 +575,7 @@ function ProceduralActorMesh({
         }}
       >
         {actorGroup}
-      </TransformControls>
+      </DisposableTransformControls>
     );
   }
 
