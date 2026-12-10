@@ -1,7 +1,12 @@
-import { mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { deflateSync } from "node:zlib";
 import { expect, test, type Page } from "@playwright/test";
+
+const HAS_FULL_GENERATED_LEXICON = existsSync(
+  path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../data/generated/elements.json"),
+);
 
 function attachErrorCollector(page: Page): string[] {
   const errors: string[] = [];
@@ -457,14 +462,16 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     const pageErrors = attachErrorCollector(page);
     await page.goto("/");
 
-    // Wait for full >= 4,337 active elements (4,351 total minus 14 deprecated SND.SYNTAX.*) / >= 114-recipe local lexicon
-    await expect(page.getByText(/本地全量词库/)).toBeVisible();
+    // Wait for full local lexicon when data/generated exists, or built-in starter lexicon in clean public clones
+    await expect(
+      page.getByText(HAS_FULL_GENERATED_LEXICON ? /本地全量词库/ : /公开基础词库/),
+    ).toBeVisible();
     const rcpTabText = (await page.getByTestId("l0-tab-RCP").textContent()) ?? "";
     const rcpCount = Number(rcpTabText.replace(/\D+/g, ""));
-    expect(rcpCount).toBeGreaterThanOrEqual(114);
+    expect(rcpCount).toBeGreaterThanOrEqual(HAS_FULL_GENERATED_LEXICON ? 114 : 4);
     const d1TabText = (await page.getByTestId("l0-tab-D1").textContent()) ?? "";
     const d1Count = Number(d1TabText.replace(/\D+/g, ""));
-    expect(d1Count).toBeGreaterThan(100);
+    expect(d1Count).toBeGreaterThan(HAS_FULL_GENERATED_LEXICON ? 100 : 4);
 
     // D4 section starts collapsed by default with 1-line summary
     await expect(page.getByTestId("d4-collapsible-trigger")).toContainText("16:9");
@@ -475,21 +482,25 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     const recipeGrid = page.getByTestId("recipe-browser-grid");
     await expect(recipeGrid).toBeVisible();
     await expect(recipeGrid).toContainText(`共 ${rcpCount} 条配方`);
-    await page.getByTestId("taxonomy-rcp-双人互动").click();
-    await expect(recipeGrid).toContainText("共 8 条配方");
+    if (HAS_FULL_GENERATED_LEXICON) {
+      await page.getByTestId("taxonomy-rcp-双人互动").click();
+      await expect(recipeGrid).toContainText("共 8 条配方");
+    }
 
-    // 2. Unified D1 -> Characters -> Humans -> L3 grandchild pills (wrapped + expandable beyond 12)
+    // 2. Unified D1 -> Characters -> Humans -> L3 grandchild pills (wrapped + expandable beyond 12 when full lexicon loaded)
     await page.getByTestId("l0-tab-D1").click();
     await page.getByTestId("taxonomy-l1-D1.ROLE").click();
     await page.getByTestId("taxonomy-l2-人类").click();
     const l3Bar = page.getByTestId("taxonomy-l3-bar");
     await expect(l3Bar).toBeVisible();
     await expect(l3Bar).toContainText("年龄段");
-    await expect(l3Bar).toContainText("职业·公共安全与军警");
-    const expandL3Btn = page.getByTestId("taxonomy-l3-expand-btn");
-    await expect(expandL3Btn).toBeVisible();
-    await expandL3Btn.click();
-    await expect(l3Bar).toContainText("收起");
+    if (HAS_FULL_GENERATED_LEXICON) {
+      await expect(l3Bar).toContainText("职业·公共安全与军警");
+      const expandL3Btn = page.getByTestId("taxonomy-l3-expand-btn");
+      await expect(expandL3Btn).toBeVisible();
+      await expandL3Btn.click();
+      await expect(l3Bar).toContainText("收起");
+    }
     await page.getByTestId("taxonomy-l3-年龄段").click();
 
     // 3. Active filter bar & consolidated Filter Popover (Support + Tier)

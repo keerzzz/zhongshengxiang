@@ -294,6 +294,33 @@ const STARTER_ELEMENTS: Element[] = [
   }),
   // 额外精选要素（覆盖人物、口型、景别、运镜互斥与光影互斥）
   makeElement({
+    id: "D1.ROLE.HUMAN.GENDER.man",
+    field: "1.1_role",
+    path: ["人物和表演", "角色", "人类", "性别"],
+    name: { zh: "男性", en: "man" },
+    prompt: { zh: "一个男人", en: "a man" },
+    support: ALL_MODEL_SUPPORT_PROMPT,
+    tier: "core",
+  }),
+  makeElement({
+    id: "D1.ROLE.HUMAN.GENDER.woman",
+    field: "1.1_role",
+    path: ["人物和表演", "角色", "人类", "性别"],
+    name: { zh: "女性", en: "woman" },
+    prompt: { zh: "一个女人", en: "a woman" },
+    support: ALL_MODEL_SUPPORT_PROMPT,
+    tier: "core",
+  }),
+  makeElement({
+    id: "D1.ROLE.HUMAN.JOB_FOOD.barista",
+    field: "1.1_role",
+    path: ["人物和表演", "角色", "人类", "职业·餐饮"],
+    name: { zh: "咖啡师", en: "barista" },
+    prompt: { zh: "一位系着围裙的咖啡师", en: "a barista in an apron" },
+    support: ALL_MODEL_SUPPORT_PROMPT,
+    tier: "core",
+  }),
+  makeElement({
     id: "D1.ROLE.HUMAN.AGE.young_adult",
     alias_ids: ["ELM_1_1_005"],
     field: "1.1_role",
@@ -356,6 +383,18 @@ const STARTER_ELEMENTS: Element[] = [
     prompt: { zh: "中景构图", en: "medium shot framing" },
     support: ALL_MODEL_SUPPORT_PROMPT,
     tier: "core",
+  }),
+  makeElement({
+    id: "D3.SHOT.FRAMING.two_shot",
+    field: "3.5_camera",
+    path: ["美学与视听", "镜头", "构图", "双人镜头"],
+    name: { zh: "双人镜头", en: "two shot" },
+    prompt: {
+      zh: "双人镜头，两人同框面对面",
+      en: "two-shot, both characters sharing the frame facing each other",
+    },
+    support: ALL_MODEL_SUPPORT_PROMPT,
+    tier: "extended",
   }),
   makeElement({
     id: "D3.SHOT.STD.full",
