@@ -250,7 +250,7 @@ const STARTER_ELEMENTS: Element[] = [
       gpt_image: "unsupported",
       qwen_image: "unsupported",
     },
-    api_param_bindings: { runway: "dolly_in", luma: "push_in" },
+    api_param_bindings: { kling: "forward_up", hailuo: "[Push in]", runway: "dolly_in", luma: "push_in" },
     overrides: { kling: { prompt: "镜头极缓慢向前推进" } },
     tier: "core",
   }),
