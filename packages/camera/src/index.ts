@@ -45,3 +45,23 @@ export {
   buildControlPackManifest,
   createCameraGeometryCompiler,
 } from "./analyzer.js";
+
+export {
+  DEFAULT_STAGE_CAMERA_PATH_KEYFRAMES,
+  NEAR_CLIP_METERS,
+  parseAspectRatio,
+  projectActorSpatialDirective,
+  projectPointToScreen,
+  projectSegmentToScreen,
+  projectShotSpatialDirectives,
+  resolveEffectiveCameraPath,
+  sampleCameraStartEnd,
+  type ActorVisibleBodyPart,
+  type EffectiveCameraPathResolution,
+  type ProjectShotSpatialInput,
+  type ProjectedActorSpatialResult,
+  type ProjectedPoint,
+  type ProjectedSegment,
+  type SampledCameraStartEnd,
+  type ShotSpatialProjectionResult,
+} from "./spatial.js";

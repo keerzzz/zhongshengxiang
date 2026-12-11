@@ -14,6 +14,7 @@ import {
   type SupportLevel,
   type TargetModelId,
 } from "@zsx/spec";
+import { mergeBuiltinDialogueElements } from "./builtin-elements.js";
 import { parseCoreResearchMarkdown, type CoreParsedElement, type CoreRecipeLockRule } from "./core-parser.js";
 import { parseCsvObjects } from "./csv.js";
 import { ensureUniqueId, mapLegacyId, sanitizeSemanticSegment, toSemanticSlug } from "./id-mapper.js";
@@ -1693,6 +1694,11 @@ export function mergeLexiconSources(sources: LexiconRawSources): MergedLexiconBu
   const { models, rowCount: modelProfileRows } = sources.modelProfilesCsv
     ? parseModelProfiles(sources.modelProfilesCsv)
     : { models: [], rowCount: 0 };
+
+  // Ensure shared public spatial-dialogue base elements are present (deduplicated by primary ID/alias)
+  const mergedElements = mergeBuiltinDialogueElements(elements);
+  elements.length = 0;
+  elements.push(...mergedElements);
 
   // Final strict layer isolation assertion across all assets
   for (const asset of [...elements, ...specs, ...recipes]) {

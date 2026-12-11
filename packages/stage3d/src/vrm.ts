@@ -28,6 +28,7 @@ export type StageActorPose = "idle" | "walk" | "sit" | "reach";
 /** Actor placement and parametric avatar configuration on the 3D stage. */
 export interface StageActor {
   readonly id: string;
+  readonly characterPackId?: string | undefined;
   readonly name?: string | undefined;
   readonly vrmUrl: string;
   readonly bodyParams: VrmBodyParams;

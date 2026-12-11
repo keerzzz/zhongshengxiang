@@ -9,6 +9,11 @@ import {
   pushUniqueWarning,
   resolveMessageLanguage,
 } from "./helpers.js";
+import {
+  isDirectCameraGazeElement,
+  isOffAxisDialogueElement,
+  resolveSpatialDirectiveBindings,
+} from "./spatial.js";
 
 const CLOSE_UP_SUBSTRINGS = [
   "close_up",
@@ -666,6 +671,110 @@ export function validateGuardrails<T extends ExpandedContext>(
           msgLang,
           "请将景别锁定为中景或近景，以保证人物口型清晰稳定。",
           "Lock framing to medium shot or close-up (中景至近景) for clear lip-sync.",
+        ),
+      });
+    }
+  }
+
+  // --- 5b. Per-Subject Camera-Gaze vs Off-Axis Dialogue Exclusivity ---
+  // Exclusivity is scoped strictly to a single subject (subjectGroup), so
+  // "Actor A talks to camera + Actor B speaks off-axis" yields 0 blocked.
+  const elementByIdOrAlias = new Map<string, Element>();
+  for (const el of elements) {
+    elementByIdOrAlias.set(el.id, el);
+    for (const alias of el.alias_ids ?? []) {
+      elementByIdOrAlias.set(alias, el);
+    }
+  }
+
+  const subjectGroups = input.subjectGroups ?? [];
+  if (subjectGroups.length > 0) {
+    const tempWarnings: typeof warnings = [];
+    const bindingRes = resolveSpatialDirectiveBindings(
+      subjectGroups,
+      input.spatialDirectives,
+      tempWarnings,
+      msgLang,
+    );
+
+    for (let i = 0; i < subjectGroups.length; i += 1) {
+      const group = subjectGroups[i]!;
+      const groupIds = [
+        ...(group.anchorId ? [group.anchorId] : []),
+        ...(group.traitIds ?? []),
+        ...(group.lookIds ?? []),
+        ...(group.actionIds ?? []),
+        ...(group.voiceIds ?? []),
+      ];
+      let directEl: Element | undefined;
+      let offAxisEl: Element | undefined;
+      for (const rawId of groupIds) {
+        const el = elementByIdOrAlias.get(rawId);
+        if (!el) continue;
+        if (!directEl && isDirectCameraGazeElement(el)) {
+          directEl = el;
+        }
+        if (!offAxisEl && isOffAxisDialogueElement(el)) {
+          offAxisEl = el;
+        }
+      }
+      const subjectLabel = group.actorId ?? group.id;
+      if (directEl && offAxisEl) {
+        pushUniqueBlocked(blocked, {
+          ruleId: "SUBJECT_GAZE_DIRECTION_CONFLICT",
+          message: pickMsg(
+            msgLang,
+            `同一主体「${subjectLabel}」同时选择了直视镜头元素「${directEl.id}」与偏轴对白元素「${offAxisEl.id}」，朝向互斥仅在同一演员内生效。`,
+            `Subject "${subjectLabel}" selects both direct-to-camera "${directEl.id}" and off-axis "${offAxisEl.id}"; conflicting gaze directions are forbidden on the same actor.`,
+          ),
+          conflictingIds: [directEl.id, offAxisEl.id],
+          suggestedFix: pickMsg(
+            msgLang,
+            `请在主体「${subjectLabel}」中仅保留直视镜头或偏轴对白其中之一，或改用中性对白 D1.ACT.DIALOGUE.lip_sync。`,
+            `Keep only direct-to-camera or off-axis on subject "${subjectLabel}", or use neutral D1.ACT.DIALOGUE.lip_sync.`,
+          ),
+        });
+      }
+
+      const matchedDirective = bindingRes.directiveByGroupIndex.get(i);
+      if (matchedDirective?.gazeIntent === "to_camera" && offAxisEl) {
+        pushUniqueBlocked(blocked, {
+          ruleId: "SUBJECT_GAZE_DIRECTION_CONFLICT",
+          message: pickMsg(
+            msgLang,
+            `同一主体「${subjectLabel}」的显式视线意图为直视镜头（to_camera），与偏轴对白元素「${offAxisEl.id}」冲突。`,
+            `Subject "${subjectLabel}" has explicit gazeIntent="to_camera", which conflicts with off-axis element "${offAxisEl.id}".`,
+          ),
+          conflictingIds: [offAxisEl.id],
+        });
+      } else if (matchedDirective?.gazeIntent === "off_camera" && directEl) {
+        pushUniqueBlocked(blocked, {
+          ruleId: "SUBJECT_GAZE_DIRECTION_CONFLICT",
+          message: pickMsg(
+            msgLang,
+            `同一主体「${subjectLabel}」的显式视线意图为偏轴（off_camera），与直视镜头元素「${directEl.id}」冲突。`,
+            `Subject "${subjectLabel}" has explicit gazeIntent="off_camera", which conflicts with direct-to-camera element "${directEl.id}".`,
+          ),
+          conflictingIds: [directEl.id],
+        });
+      }
+    }
+  } else {
+    const directEl = elements.find(isDirectCameraGazeElement);
+    const offAxisEl = elements.find(isOffAxisDialogueElement);
+    if (directEl && offAxisEl) {
+      pushUniqueBlocked(blocked, {
+        ruleId: "SUBJECT_GAZE_DIRECTION_CONFLICT",
+        message: pickMsg(
+          msgLang,
+          `单主体镜头同时选择了直视镜头元素「${directEl.id}」与偏轴对白元素「${offAxisEl.id}」。`,
+          `Single-subject shot selects both direct-to-camera "${directEl.id}" and off-axis "${offAxisEl.id}".`,
+        ),
+        conflictingIds: [directEl.id, offAxisEl.id],
+        suggestedFix: pickMsg(
+          msgLang,
+          "请将不同角色拆分为独立的 subjectGroups，或仅保留一个朝向动作。",
+          "Split characters into distinct subjectGroups, or keep a single gaze direction.",
         ),
       });
     }

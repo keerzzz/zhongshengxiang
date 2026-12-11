@@ -19,6 +19,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run src --testTimeout=30000 --hookTimeout=30000 --maxWorkers=2",
     "test:e2e": "playwright test",
+    "test:e2e:prod": "playwright test -c playwright.prod.config.ts",
     "lint": "oxlint src"
   },
   "dependencies": {

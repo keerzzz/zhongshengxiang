@@ -3,6 +3,7 @@ import type {
   Element,
   ModelProfile,
   Recipe,
+  SpatialSubjectDirective,
   Spec,
   SupportLevel,
   TargetModelId,
@@ -22,6 +23,8 @@ export type NegativeHandlingMode =
 
 export interface SubjectGroupInput {
   readonly id: string;
+  readonly actorId?: string | undefined;
+  readonly characterPackId?: string | undefined;
   readonly anchorId?: string | null | undefined;
   readonly traitIds?: readonly string[] | undefined;
   readonly lookIds?: readonly string[] | undefined;
@@ -32,6 +35,7 @@ export interface SubjectGroupInput {
 export interface CompileInput {
   readonly elementIds: string[];
   readonly subjectGroups?: readonly SubjectGroupInput[];
+  readonly spatialDirectives?: readonly SpatialSubjectDirective[];
   readonly recipeIds?: string[];
   readonly specs: Spec;
   readonly targetModel: TargetModelId | (string & {});
@@ -139,6 +143,8 @@ export interface NormalizedSlots {
     readonly language: string;
   }>;
   readonly segmentsText: string[];
+  readonly spatialAnchorSummary: string[];
+  readonly i2vSubjectMotions: string[];
 }
 
 export interface AdapterRenderOutput {

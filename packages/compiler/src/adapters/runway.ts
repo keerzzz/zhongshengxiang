@@ -95,11 +95,27 @@ export const runwayAdapter: ModelAdapter = {
       : joinNonEmpty([...slots.cameraMove, ...slots.shot, ...slots.angle, ...slots.speed, ...slots.edit], ", ");
 
     const actionJoined = joinNonEmpty(slots.action, ", ");
+    const multiSubjectI2vMotions = joinNonEmpty(slots.i2vSubjectMotions, "; ");
     const i2vSubjectMotion = actionJoined
       ? /^(?:a|an|the)\s+/i.test(actionJoined) || ctx.recipes.length > 0
         ? actionJoined
         : `the subject ${actionJoined}`
-      : "";
+      : multiSubjectI2vMotions;
+
+    const firstFrameRef = ctx.input.canonicalOverrides?.references?.find(
+      (r) => r.role === "first_frame",
+    );
+    if (i2v && (ctx.input.spatialDirectives?.length ?? 0) > 0 && !firstFrameRef) {
+      pushUniqueWarning(warnings, {
+        code: "RUNWAY_I2V_MISSING_FIRST_FRAME",
+        message: pickMsg(
+          msgLang,
+          "Runway I2V 由首帧（first_frame）承担静态构图与空间站位，但当前输入未绑定首帧媒体引用，已仅输出动作与运镜正文。",
+          "Runway I2V relies on first_frame media for static spatial composition, but no first_frame reference was supplied; prompt contains motion and camera cues only.",
+        ),
+        field: "canonicalOverrides.references",
+      });
+    }
 
     const sections = i2v
       ? [
@@ -152,6 +168,7 @@ export const runwayAdapter: ModelAdapter = {
         model: "gen4.5",
         ratio,
         duration,
+        ...(i2v && firstFrameRef !== undefined ? { promptImage: firstFrameRef.uri } : {}),
         ...(ctx.specs.seed !== undefined ? { seed: ctx.specs.seed } : {}),
       },
       warnings,

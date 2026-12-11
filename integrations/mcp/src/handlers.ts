@@ -1,17 +1,20 @@
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import {
   createCompiler,
+  getElementAssetRole,
   listModelAdapters,
   RETIRED_LIFECYCLE_FALLBACK,
   type CompileInput,
   type CompileResult,
   type NegativeHandlingMode,
   type PromptLanguage,
+  type SubjectGroupInput,
 } from "@zsx/compiler";
 import type { LexiconQuery, LexiconRegistry } from "@zsx/lexicon";
 import {
   CanonicalPromptSchema,
   ElementDimensionSchema,
+  SpatialSubjectDirectiveSchema,
   SpecSchema,
   TierSchema,
   validateLayerIsolation,
@@ -153,8 +156,16 @@ const StrictSpecInputSchema = z
 
 export const SubjectGroupInputSchema = z.object({
   id: z.string().trim().min(1).optional(),
-  anchorId: z.string().trim().min(1).optional(),
-  attachmentIds: z.array(z.string().trim().min(1)),
+  actorId: z.string().trim().min(1).optional(),
+  characterPackId: z.string().trim().min(1).optional(),
+  anchorId: z.string().trim().min(1).nullable().optional(),
+  traitIds: z.array(z.string().trim().min(1)).optional(),
+  lookIds: z.array(z.string().trim().min(1)).optional(),
+  actionIds: z.array(z.string().trim().min(1)).optional(),
+  voiceIds: z.array(z.string().trim().min(1)).optional(),
+  /** Legacy compatibility field: elements are routed by role into traitIds/lookIds/actionIds/voiceIds. */
+  attachmentIds: z.array(z.string().trim().min(1)).optional(),
+  /** Legacy compatibility alias for traitIds. */
   roleTraitIds: z.array(z.string().trim().min(1)).optional(),
 });
 
@@ -181,6 +192,7 @@ const FlexibleCanonicalOverridesSchema = CanonicalPromptSchema.partial()
 export const CompilePromptArgsSchema = z.object({
   elementIds: z.array(z.string().trim().min(1)),
   subjectGroups: z.array(SubjectGroupInputSchema).optional(),
+  spatialDirectives: z.array(SpatialSubjectDirectiveSchema).optional(),
   recipeIds: z.array(z.string().trim().min(1)).optional(),
   specs: StrictSpecInputSchema,
   targetModel: z.string().trim().min(1),
@@ -265,13 +277,18 @@ export const MCP_TOOL_DEFINITIONS: readonly Tool[] = [
         subjectGroups: {
           type: "array",
           description:
-            "Optional multi-character subject groups binding wardrobe/props/actions/traits to a specific role anchor.",
+            "Optional multi-character subject groups binding traits/look/actions/voice and actor instance keys (actorId/characterPackId) to a role anchor. Compatible with both structured fields (traitIds/lookIds/actionIds/voiceIds) and legacy attachmentIds/roleTraitIds.",
           items: {
             type: "object",
-            required: ["attachmentIds"],
             properties: {
               id: { type: "string" },
-              anchorId: { type: "string" },
+              actorId: { type: "string" },
+              characterPackId: { type: "string" },
+              anchorId: { type: ["string", "null"] },
+              traitIds: { type: "array", items: { type: "string" } },
+              lookIds: { type: "array", items: { type: "string" } },
+              actionIds: { type: "array", items: { type: "string" } },
+              voiceIds: { type: "array", items: { type: "string" } },
               attachmentIds: {
                 type: "array",
                 items: { type: "string" },
@@ -280,6 +297,35 @@ export const MCP_TOOL_DEFINITIONS: readonly Tool[] = [
                 type: "array",
                 items: { type: "string" },
               },
+            },
+          },
+        },
+        spatialDirectives: {
+          type: "array",
+          description:
+            "Optional pre-projected per-actor spatial directives keyed by non-empty actorId (single-shot spatial cues; cross-shot diagnostics are not evaluated in single-shot MCP calls).",
+          items: {
+            type: "object",
+            required: ["actorId", "screenZone", "depthLayer", "bodyHeading"],
+            properties: {
+              actorId: { type: "string" },
+              characterPackId: { type: "string" },
+              screenZone: { type: "string", enum: ["left", "center", "right", "offscreen"] },
+              depthLayer: { type: "string", enum: ["foreground", "midground", "background"] },
+              bodyHeading: {
+                type: "string",
+                enum: [
+                  "facing_camera",
+                  "three_quarter_left",
+                  "three_quarter_right",
+                  "profile_left",
+                  "profile_right",
+                  "back_three_quarter_left",
+                  "back_three_quarter_right",
+                  "back_to_camera",
+                ],
+              },
+              gazeIntent: { type: "string", enum: ["to_camera", "off_camera", "partner"] },
             },
           },
         },
@@ -421,7 +467,81 @@ function buildLanguageFallback(preferred: PromptLanguage | "bilingual"): ModelLa
   };
 }
 
-function normalizeCompileInput(parsed: z.infer<typeof CompilePromptArgsSchema>): CompileInput {
+function pushUniqueStr(list: string[], value: string): void {
+  if (value && !list.includes(value)) {
+    list.push(value);
+  }
+}
+
+function normalizeMcpSubjectGroup(
+  group: z.infer<typeof SubjectGroupInputSchema>,
+  idx: number,
+  registry: LexiconRegistry,
+): SubjectGroupInput {
+  const traitIds: string[] = [];
+  const lookIds: string[] = [];
+  const actionIds: string[] = [];
+  const voiceIds: string[] = [];
+
+  for (const id of group.traitIds ?? []) pushUniqueStr(traitIds, id);
+  for (const id of group.roleTraitIds ?? []) pushUniqueStr(traitIds, id);
+  for (const id of group.lookIds ?? []) pushUniqueStr(lookIds, id);
+  for (const id of group.actionIds ?? []) pushUniqueStr(actionIds, id);
+  for (const id of group.voiceIds ?? []) pushUniqueStr(voiceIds, id);
+
+  // Route legacy `attachmentIds` by canonical element ID/role back to this actor's structured slots
+  for (const rawId of group.attachmentIds ?? []) {
+    const resolved = registry.getElement(rawId);
+    const canonicalId = resolved?.id ?? rawId;
+    const desc = getElementAssetRole(canonicalId);
+    if (
+      canonicalId.startsWith("D1.ACT.") ||
+      canonicalId.startsWith("PER.ACT.") ||
+      resolved?.field === "1.3_action"
+    ) {
+      pushUniqueStr(actionIds, rawId);
+    } else if (
+      canonicalId.startsWith("D1.LOOK.") ||
+      canonicalId.startsWith("D1.WEAR.") ||
+      canonicalId.startsWith("D1.PROP.") ||
+      resolved?.field === "1.2_appearance"
+    ) {
+      pushUniqueStr(lookIds, rawId);
+    } else if (
+      canonicalId.startsWith("SND.") ||
+      canonicalId.startsWith("AV.SOUND.") ||
+      resolved?.dimension === "SND"
+    ) {
+      pushUniqueStr(voiceIds, rawId);
+    } else if (
+      canonicalId.startsWith("D1.ROLE.") ||
+      canonicalId.startsWith("PER.ROLE.") ||
+      desc.isRoleTrait ||
+      desc.isSubjectEntity ||
+      resolved?.field === "1.1_role"
+    ) {
+      pushUniqueStr(traitIds, rawId);
+    } else {
+      pushUniqueStr(lookIds, rawId);
+    }
+  }
+
+  return {
+    id: group.id ?? `subject_${idx + 1}`,
+    ...(group.actorId !== undefined ? { actorId: group.actorId } : {}),
+    ...(group.characterPackId !== undefined ? { characterPackId: group.characterPackId } : {}),
+    ...(group.anchorId !== undefined ? { anchorId: group.anchorId } : {}),
+    ...(traitIds.length > 0 ? { traitIds } : {}),
+    ...(lookIds.length > 0 ? { lookIds } : {}),
+    ...(actionIds.length > 0 ? { actionIds } : {}),
+    ...(voiceIds.length > 0 ? { voiceIds } : {}),
+  };
+}
+
+function normalizeCompileInput(
+  parsed: z.infer<typeof CompilePromptArgsSchema>,
+  registry: LexiconRegistry,
+): CompileInput {
   const mergedOverrides =
     parsed.canonicalOverrides !== undefined || parsed.freeText !== undefined
       ? ({
@@ -440,13 +560,13 @@ function normalizeCompileInput(parsed: z.infer<typeof CompilePromptArgsSchema>):
     targetModel: parsed.targetModel,
     ...(parsed.subjectGroups !== undefined
       ? {
-          subjectGroups: parsed.subjectGroups.map((group, idx) => ({
-            id: group.id ?? `subject_${idx + 1}`,
-            ...(group.anchorId !== undefined ? { anchorId: group.anchorId } : {}),
-            attachmentIds: group.attachmentIds,
-            ...(group.roleTraitIds !== undefined ? { roleTraitIds: group.roleTraitIds } : {}),
-          })),
+          subjectGroups: parsed.subjectGroups.map((group, idx) =>
+            normalizeMcpSubjectGroup(group, idx, registry),
+          ),
         }
+      : {}),
+    ...(parsed.spatialDirectives !== undefined
+      ? { spatialDirectives: parsed.spatialDirectives }
       : {}),
     ...(parsed.recipeIds !== undefined ? { recipeIds: parsed.recipeIds } : {}),
     ...(parsed.modelVersion !== undefined ? { modelVersion: parsed.modelVersion } : {}),
@@ -520,7 +640,7 @@ export function createMcpToolHandlers(registry: LexiconRegistry): McpToolHandler
     async compile_prompt(rawArgs: CompileInput): Promise<CompileResult> {
       try {
         const args = parseToolArgs("compile_prompt", CompilePromptArgsSchema, rawArgs);
-        const compileInput = normalizeCompileInput(args);
+        const compileInput = normalizeCompileInput(args, registry);
         const result = compiler.compile(compileInput);
         return forwardCompileResult(result);
       } catch (error) {

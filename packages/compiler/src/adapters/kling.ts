@@ -86,6 +86,9 @@ export const klingAdapter: ModelAdapter = {
 
     const overallParts = [
       joinNonEmpty([...slots.scene, ...slots.era, ...slots.timeWeather], sep),
+      slots.segmentsText.length > 0 && slots.spatialAnchorSummary.length > 0
+        ? `${lang === "zh" ? "主体空间站位：" : "Subject blocking: "}${slots.spatialAnchorSummary.join(lang === "zh" ? "；" : "; ")}`
+        : "",
       slots.style.length > 0
         ? `${lang === "zh" ? "视觉风格：" : "Visual style: "}${joinNonEmpty(slots.style, sep)}`
         : "",

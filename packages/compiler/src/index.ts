@@ -61,11 +61,13 @@ export { getModelAdapter, listModelAdapters, MODEL_ADAPTERS } from "./adapters/i
 export { createCompiler, renderModel } from "./compile.js";
 export {
   buildProductionManifest,
+  buildShotCompileInput,
   buildSubjectGroupFromCharacterPack,
   compileProjectSequence,
   formatSequenceExports,
   isLegacyPlaceholderImageUri,
   isUsableImageUri,
+  resolveEffectiveShotAspectRatio,
   resolveEffectiveShotSpecs,
   resolveShotContinuityFrameUri,
   toBasicFcpxml,
@@ -73,6 +75,8 @@ export {
   toDirectorShotSheetCsv,
   toDirectorShotSheetMarkdown,
   toProductionManifestJson,
+  type BuildShotCompileInputOptions,
+  type BuiltShotCompileInput,
   type CompileProjectSequenceOptions,
   type CompiledSequenceShot,
   type ProductionManifest,
@@ -80,6 +84,7 @@ export {
   type ProductionManifestShot,
   type ProjectSequenceCompileResult,
   type ProjectSequenceDiagnostics,
+  type ResolvedEffectiveShotAspectRatio,
   type SequenceExportsBundle,
   type ShotCompleteness,
 } from "./sequence.js";

@@ -1,12 +1,18 @@
 # 变更日志（CHANGELOG）
 
-> 目的：按照 Keep a Changelog 格式记录众生相各版本的标准、词库、模型适配与工程变更。 ｜ 最后更新日期：2026-12-04
+> 目的：按照 Keep a Changelog 格式记录众生相各版本的标准、词库、模型适配与工程变更。 ｜ 最后更新日期：2026-12-11
 
 本文件格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
 ## [Unreleased]
 
 ### Added
+- **默认机位双人单镜空间编译（分支 1 / 阶段 S0–S2，`@zsx/spec` + `@zsx/lexicon` + `@zsx/camera` + `@zsx/stage3d` + `@zsx/compiler` + `@zsx/mcp` + `apps/web`）**：
+  - **`@zsx/spec`**：`ShotSubjectGroupSchema` 新增可选 `actorId` 与 `characterPackId`（存档往返保真，向后兼容旧档）；新增 `SpatialSubjectDirectiveSchema`（必填非空 `actorId`、4 档 `screenZone`、3 档 `depthLayer`、8 向 `bodyHeading` 及可选显式 `gazeIntent`），并重新导出全部 9 份 JSON Schema。
+  - **`@zsx/lexicon`**：抽离共享基础口型/视线词条 `SPATIAL_DIALOGUE_BASE_ELEMENTS`（中性化 `D1.ACT.DIALOGUE.lip_sync`、复用 `D1.ACT.VOICE.SPEAK.talk_camera`、新增 `D1.ACT.DIALOGUE.lip_sync_off_axis`），按主 ID/别名去重同步分发至 Web starter、词库构建管线（`mergeLexiconSources`）与公开 MCP fixture（`sample-lexicon.json`）。
+  - **`@zsx/camera`（唯一几何事实源）**：新增 `spatial.ts`，统一 `rollDeg` 投影、近裁剪面、`u/v` 与多部位（头/胸/髋/足）入画判定、按 `timeSec` 排序取首末帧、消费配方锁定后的有效画幅（`adaptive` 无实际尺寸时不臆测）及共享缺省机位路径 `DEFAULT_STAGE_CAMERA_PATH_KEYFRAMES`；`@zsx/stage3d` 投影与默认预设委托 `@zsx/camera` 且 `headless` 保持零 Three.js 依赖。
+  - **`@zsx/compiler`（零 `@zsx/camera` 依赖）**：新增唯一共享镜头输入构造器 `buildShotCompileInput` 与配方画幅解析器 `resolveEffectiveShotAspectRatio`；`buildSubjectGroupFromCharacterPack` 保留 `characterPackId`；空间指令严格按 `actorId` 归属（`characterPackId` 仅在本镜 1-to-1 候选唯一且无显式绑定冲突时回退，歧义或冲突跳过并发告警）；直视/偏轴互斥改为单主体（`subjectGroup`）作用域（`SUBJECT_GAZE_DIRECTION_CONFLICT`）；Runway I2V 透传 `params.promptImage` 并在缺首帧时发 `RUNWAY_I2V_MISSING_FIRST_FRAME` 告警，Runway FLF2V 保持既有基线路由不变；Kling 显式分段在 `[Overall Settings]` 注入一次空间锚点且完整保留用户分段；同步更新 `docs/models/runway.md` 与 `docs/models/kling.md`。
+  - **`@zsx/mcp` & `apps/web`**：修复 MCP `compile_prompt` 的 `attachmentIds` 映射断层（按规范角色拆回对应演员的 `traitIds/lookIds/actionIds/voiceIds` 并透传绑定键与 `spatialDirectives`）；`apps/web` 通过 `shot-spatial-compile.ts` 统一 S2 检查器、就绪判定、复制与 S4 整片导出；3D 舞台写回保留 `actorId`/`characterPackId` 并在首次显式摆位时保存有效 `cameraPath`（只浏览零改写）；新增公开 `vite preview` 生产回放 Playwright 配置（`playwright.prod.config.ts`）。
 - 新增非破坏性标准扩展提案 [RFC-0002](./docs/rfcs/0002-shot-subject-groups-and-freetext.md)（`@zsx/spec` + `@zsx/compiler` + `@zsx/mcp` + `apps/web`）：为 `ShotSchema` 补充可选 `subjectGroups`、`freeText` 与 `sceneSpecId` 字段，打通 S1 词库编译台 → S2 分镜工作室 → S4 场记表/清单导出的多主体归属与剧情自由文本保真链路，并重新导出 `packages/spec/schema/` 全部 9 份带原生正则前缀约束的 JSON Schema。
 - 新增 6 份图片模型中文档案（[midjourney.md](./docs/models/midjourney.md)、[seedream.md](./docs/models/seedream.md)、[nano_banana.md](./docs/models/nano_banana.md)、[gpt_image.md](./docs/models/gpt_image.md)、[flux.md](./docs/models/flux.md)、[qwen_image.md](./docs/models/qwen_image.md)）并同步修订全部 10 份视频模型档案、6 份内置作业技能与中英双语 `README.md` / `README.en.md`。
 - 补齐 `LICENSE-AGPL`（GNU AGPL v3 完整官方正文）、`LICENSE-DATA`（CC BY 4.0 完整授权条款与署名规范）及 `SECURITY.md`（支持版本矩阵、披露响应 SLA 与密钥/路径安全边界）。

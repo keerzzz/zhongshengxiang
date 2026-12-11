@@ -1,5 +1,4 @@
 import {
-  compileProjectSequence,
   formatSequenceExports,
   toBatchPromptsText,
   type CompiledSequenceShot,
@@ -29,6 +28,7 @@ import {
 import { useMemo, useRef, useState, type ChangeEvent } from "react";
 import { useTranslation } from "react-i18next";
 import type { Locale } from "../i18n.js";
+import { compileProjectSequenceWithSpatial } from "../utils/shot-spatial-compile.js";
 
 export interface ExportViewProps {
   readonly locale: Locale;
@@ -193,7 +193,7 @@ export function ExportView({
 
   const sequence = useMemo(
     () =>
-      compileProjectSequence(project, registry, {
+      compileProjectSequenceWithSpatial(project, registry, {
         ...(modelVersions ? { modelVersions } : {}),
         language: locale === "en-US" ? "en" : "zh",
       }),

@@ -1,4 +1,4 @@
-import type { CameraKeyframe } from "@zsx/camera";
+import { DEFAULT_STAGE_CAMERA_PATH_KEYFRAMES, type CameraKeyframe } from "@zsx/camera";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import {
   AGE_STAGE_PRESETS,
@@ -20,10 +20,7 @@ export const CAMERA_PATH_PRESETS: readonly CameraPathPreset[] = [
   {
     id: "push_in",
     label: { zh: "缓慢推进", en: "Dolly Push In" },
-    keyframes: [
-      { timeSec: 0, position: [0, 1.42, 4.2], target: [0, 1.35, 0], fovDeg: 45, rollDeg: 0 },
-      { timeSec: 3, position: [0, 1.4, 1.8], target: [0, 1.35, 0], fovDeg: 45, rollDeg: 0 },
-    ],
+    keyframes: DEFAULT_STAGE_CAMERA_PATH_KEYFRAMES,
   },
   {
     id: "pull_out",

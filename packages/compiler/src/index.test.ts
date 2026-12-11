@@ -12,6 +12,7 @@ import {
   EMPTY_ASSET_SELECTION_STATE,
   applyAssetAction,
   buildProductionManifest,
+  buildShotCompileInput,
   compileProjectSequence,
   composeSubjectIdentity,
   createCompiler,
@@ -26,6 +27,7 @@ import {
   isGlobalVoiceElement,
   listModelAdapters,
   mergeElementSelections,
+  resolveEffectiveShotAspectRatio,
   toBasicFcpxml,
   toBatchPromptsText,
   toDirectorShotSheetCsv,
@@ -3059,5 +3061,568 @@ describe("Stage 2: Multi-subject CharacterPack attribution & legacy canvas live-
     expect(shotCRes.references).toHaveLength(0);
     expect(shotCRes.compileResult.prompt).not.toContain("@Image1");
     expect(seq.diagnostics.unresolvedReferenceUris).toContain("zsx://canvas-asset/old-img");
+  });
+});
+
+describe("Branch 1 (S1–S2): Spatial blocking SSOT, per-subject gaze exclusivity, and model×mode outputs (G1–G4)", () => {
+  it("G1: resolves recipe-locked effective aspect_ratio via resolveEffectiveShotAspectRatio without @zsx/camera dependency", () => {
+    const pkgJson = JSON.parse(
+      readFileSync(path.resolve(__dirname, "..", "package.json"), "utf8"),
+    ) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
+    expect(pkgJson.dependencies?.["@zsx/camera"]).toBeUndefined();
+    expect(pkgJson.devDependencies?.["@zsx/camera"]).toBeUndefined();
+
+    const makeRatioRecipe = (ratio: "16:9" | "9:16"): Recipe => ({
+      id: "RCP.SPATIAL.RATIO_LOCK",
+      layer: "recipe",
+      dimension: "RCP",
+      field: "R.test",
+      path: ["配方", "测试"],
+      name: { zh: `画幅锁 ${ratio}`, en: `Ratio Lock ${ratio}` },
+      prompt_injection_allowed: false,
+      elements: ["D3.SHOT.STD.close_up"],
+      conflict_rules: {
+        FORCE_LOCK: {
+          aspect_ratio: ratio,
+        },
+      },
+      lifecycle: "active",
+      version: "0.1.0",
+    });
+
+    const fixedProject: Project = {
+      id: "proj-g1-recipe-ratio",
+      name: { zh: "G1 配方画幅锁测试", en: "G1 Recipe Ratio Lock" },
+      version: "0.1.0",
+      characters: [],
+      scenes: [],
+      shots: [
+        {
+          id: "shot-1",
+          elements: ["D1.ROLE.HUMAN.AGE.young_adult"],
+          recipeId: "RCP.SPATIAL.RATIO_LOCK",
+          specs: { input_mode: "t2v", aspect_ratio: "1:1" },
+          durationSec: 5,
+          targetModel: "kling",
+          keyframes: [],
+        },
+      ],
+      timeline: { clips: [{ shotId: "shot-1", startSec: 0, durationSec: 5 }] },
+    };
+
+    const rawFixture = JSON.parse(readFileSync(GOLDEN_FIXTURE_PATH, "utf8")) as {
+      elements: Element[];
+      specs: SpecItem[];
+      recipes: Recipe[];
+      models: ModelProfile[];
+    };
+
+    const reg16x9 = createLexiconRegistry({
+      ...rawFixture,
+      recipes: [...rawFixture.recipes, makeRatioRecipe("16:9")],
+    });
+    const reg9x16 = createLexiconRegistry({
+      ...rawFixture,
+      recipes: [...rawFixture.recipes, makeRatioRecipe("9:16")],
+    });
+
+    const res16 = resolveEffectiveShotAspectRatio(fixedProject, fixedProject.shots[0]!, reg16x9);
+    const res9 = resolveEffectiveShotAspectRatio(fixedProject, fixedProject.shots[0]!, reg9x16);
+
+    expect(res16.lockedByRecipe).toBe(true);
+    expect(res16.effectiveAspectRatio).toBe("16:9");
+    expect(res9.lockedByRecipe).toBe(true);
+    expect(res9.effectiveAspectRatio).toBe("9:16");
+  });
+
+  it("G2: binds spatialDirectives strictly by actorId (same-pack reorder invariant, temporary actors, key conflicts & ambiguity never guessed)", () => {
+    const rawFixture = JSON.parse(readFileSync(GOLDEN_FIXTURE_PATH, "utf8")) as {
+      elements: Element[];
+      specs: SpecItem[];
+      recipes: Recipe[];
+      models: ModelProfile[];
+    };
+    const reg = createLexiconRegistry({
+      ...rawFixture,
+      elements: [
+        ...rawFixture.elements,
+        makeTestElement({
+          id: "D1.ROLE.HUMAN.GENDER.man",
+          dimension: "D1",
+          field: "1.1_role",
+          name: { zh: "男性", en: "man" },
+          prompt: { zh: "一名男性", en: "a man" },
+        }),
+        makeTestElement({
+          id: "D1.ROLE.HUMAN.GENDER.woman",
+          dimension: "D1",
+          field: "1.1_role",
+          name: { zh: "女性", en: "woman" },
+          prompt: { zh: "一名女性", en: "a woman" },
+        }),
+      ],
+    });
+    const cmp = createCompiler(reg);
+
+    // 1. Same characterPackId ("pack-guard") dual actors with distinct explicit actorIds:
+    //    reordering subjectGroups or spatialDirectives must keep exact A/B placement & action!
+    const groupA = {
+      id: "grp-a",
+      actorId: "inst-guard-1",
+      characterPackId: "pack-guard",
+      anchorId: "D1.ROLE.HUMAN.GENDER.man",
+      actionIds: ["D1.ACT.VOICE.SPEAK.talk_camera"],
+    };
+    const groupB = {
+      id: "grp-b",
+      actorId: "inst-guard-2",
+      characterPackId: "pack-guard",
+      anchorId: "D1.ROLE.HUMAN.GENDER.man",
+      actionIds: ["D1.ACT.DIALOGUE.lip_sync_off_axis"],
+    };
+    const dirA = {
+      actorId: "inst-guard-1",
+      characterPackId: "pack-guard",
+      screenZone: "left" as const,
+      depthLayer: "foreground" as const,
+      bodyHeading: "three_quarter_right" as const,
+    };
+    const dirB = {
+      actorId: "inst-guard-2",
+      characterPackId: "pack-guard",
+      screenZone: "right" as const,
+      depthLayer: "background" as const,
+      bodyHeading: "profile_left" as const,
+    };
+
+    const orderAB = cmp.compile({
+      elementIds: [],
+      subjectGroups: [groupA, groupB],
+      spatialDirectives: [dirA, dirB],
+      specs: makeBaseSpec({ aspect_ratio: "16:9" }),
+      targetModel: "kling",
+      language: "en",
+    });
+    const orderBA = cmp.compile({
+      elementIds: [],
+      subjectGroups: [groupB, groupA],
+      spatialDirectives: [dirA, dirB],
+      specs: makeBaseSpec({ aspect_ratio: "16:9" }),
+      targetModel: "kling",
+      language: "en",
+    });
+
+    expect(orderAB.blocked).toEqual([]);
+    expect(orderBA.blocked).toEqual([]);
+    // In orderAB: Subject 1 is inst-guard-1 (frame left + speaks naturally to the camera), Subject 2 is inst-guard-2 (frame right + off-axis)
+    expect(orderAB.prompt).toMatch(/Subject 1:.*positioned on frame left.*speaks naturally to the camera/);
+    expect(orderAB.prompt).toMatch(/Subject 2:.*positioned on frame right.*off-axis/);
+    // In orderBA: Subject 1 is inst-guard-2 (frame right + off-axis), Subject 2 is inst-guard-1 (frame left + to camera) — ZERO swap!
+    expect(orderBA.prompt).toMatch(/Subject 1:.*positioned on frame right.*off-axis/);
+    expect(orderBA.prompt).toMatch(/Subject 2:.*positioned on frame left.*speaks naturally to the camera/);
+
+    // 2. Temporary actor (no characterPackId) matched strictly by actorId
+    const tempRes = cmp.compile({
+      elementIds: [],
+      subjectGroups: [
+        {
+          id: "grp-temp",
+          actorId: "temp-extra-9",
+          anchorId: "D1.ROLE.HUMAN.GENDER.woman",
+          actionIds: ["D1.ACT.DIALOGUE.lip_sync"],
+        },
+      ],
+      spatialDirectives: [
+        {
+          actorId: "temp-extra-9",
+          screenZone: "center",
+          depthLayer: "midground",
+          bodyHeading: "facing_camera",
+        },
+      ],
+      specs: makeBaseSpec({ aspect_ratio: "16:9" }),
+      targetModel: "kling",
+      language: "zh",
+    });
+    expect(tempRes.blocked).toEqual([]);
+    expect(tempRes.prompt).toContain("位于画面中央");
+    expect(tempRes.prompt).toContain("自然说话，对白口型与情绪起伏同步");
+    expect(tempRes.prompt).not.toContain("正面自然说话");
+
+    // 3. Unique 1-to-1 characterPackId fallback succeeds ONLY when actorId is absent and unambiguous
+    const uniqueFallback = cmp.compile({
+      elementIds: [],
+      subjectGroups: [
+        {
+          id: "grp-pack-only",
+          characterPackId: "pack-solo",
+          anchorId: "D1.ROLE.HUMAN.GENDER.woman",
+        },
+      ],
+      spatialDirectives: [
+        {
+          actorId: "inst-solo-1",
+          characterPackId: "pack-solo",
+          screenZone: "left",
+          depthLayer: "foreground",
+          bodyHeading: "three_quarter_right",
+        },
+      ],
+      specs: makeBaseSpec({ aspect_ratio: "16:9" }),
+      targetModel: "kling",
+      language: "en",
+    });
+    expect(uniqueFallback.warnings.some((w) => w.code.startsWith("SPATIAL_"))).toBe(false);
+    expect(uniqueFallback.prompt).toContain("positioned on frame left");
+
+    // 4. Ambiguous same-pack groups without actorId must skip spatial text and emit SPATIAL_AMBIGUOUS_BINDING (never guess by order)
+    const ambiguous = cmp.compile({
+      elementIds: [],
+      subjectGroups: [
+        { id: "g1", characterPackId: "pack-guard", anchorId: "D1.ROLE.HUMAN.GENDER.man" },
+        { id: "g2", characterPackId: "pack-guard", anchorId: "D1.ROLE.HUMAN.GENDER.man" },
+      ],
+      spatialDirectives: [dirA, dirB],
+      specs: makeBaseSpec({ aspect_ratio: "16:9" }),
+      targetModel: "kling",
+      language: "en",
+    });
+    expect(ambiguous.warnings.some((w) => w.code === "SPATIAL_AMBIGUOUS_BINDING")).toBe(true);
+    expect(ambiguous.prompt).not.toContain("positioned on frame left");
+    expect(ambiguous.prompt).not.toContain("positioned on frame right");
+
+    // 5. Explicit actorId + contradicting characterPackId must skip & warn SPATIAL_BINDING_KEY_CONFLICT (never downgrade)
+    const keyConflict = cmp.compile({
+      elementIds: [],
+      subjectGroups: [
+        {
+          id: "g-conflict",
+          actorId: "inst-guard-1",
+          characterPackId: "pack-other",
+          anchorId: "D1.ROLE.HUMAN.GENDER.man",
+        },
+      ],
+      spatialDirectives: [dirA],
+      specs: makeBaseSpec({ aspect_ratio: "16:9" }),
+      targetModel: "kling",
+      language: "en",
+    });
+    expect(keyConflict.warnings.some((w) => w.code === "SPATIAL_BINDING_KEY_CONFLICT")).toBe(true);
+    expect(keyConflict.prompt).not.toContain("positioned on frame left");
+
+    // 6. buildShotCompileInput preserves freeText + actorId + characterPackId
+    const shotProj: Project = {
+      id: "proj-build-input",
+      name: { zh: "输入统一", en: "Unified Input" },
+      version: "0.1.0",
+      characters: [],
+      scenes: [],
+      shots: [
+        {
+          id: "shot-u1",
+          elements: ["D1.ROLE.HUMAN.GENDER.man", "D1.ACT.DIALOGUE.lip_sync"],
+          subjectGroups: [groupA, groupB],
+          freeText: { zh: "雨滴敲打窗棂", en: "rain tapping on the window" },
+          specs: { input_mode: "t2v", aspect_ratio: "16:9" },
+          durationSec: 5,
+          targetModel: "kling",
+          keyframes: [],
+        },
+      ],
+      timeline: { clips: [{ shotId: "shot-u1", startSec: 0, durationSec: 5 }] },
+    };
+    const built = buildShotCompileInput(shotProj, shotProj.shots[0]!, reg, {
+      language: "en",
+      spatialDirectives: [dirA, dirB],
+    });
+    expect(built.compileInput.canonicalOverrides?.freeText?.en).toBe("rain tapping on the window");
+    expect(built.compileInput.subjectGroups?.[0]?.actorId).toBe("inst-guard-1");
+    expect(built.compileInput.subjectGroups?.[0]?.characterPackId).toBe("pack-guard");
+    expect(built.compileInput.spatialDirectives).toHaveLength(2);
+  });
+
+  it("G3: enforces camera-gaze vs off-axis exclusivity strictly per subjectGroup (A to-camera + B off-axis = 0 blocked; same actor both = blocked)", () => {
+    const rawFixture = JSON.parse(readFileSync(GOLDEN_FIXTURE_PATH, "utf8")) as {
+      elements: Element[];
+      specs: SpecItem[];
+      recipes: Recipe[];
+      models: ModelProfile[];
+    };
+    const reg = createLexiconRegistry({
+      ...rawFixture,
+      elements: [
+        ...rawFixture.elements,
+        makeTestElement({
+          id: "D1.ACT.EXPR.MICRO.EYE.look_camera",
+          dimension: "D1",
+          field: "1.3_action",
+          name: { zh: "直视镜头", en: "looks into camera" },
+          prompt: { zh: "缓缓抬眼直视镜头", en: "slowly looks directly into the camera" },
+        }),
+      ],
+    });
+    const cmp = createCompiler(reg);
+
+    // Different actors: Actor A direct to camera + Actor B off-axis -> 0 blocked!
+    const dualOk = cmp.compile({
+      elementIds: [],
+      subjectGroups: [
+        {
+          id: "sub-a",
+          actorId: "actor-a",
+          anchorId: "D1.ROLE.HUMAN.AGE.young_adult",
+          actionIds: ["D1.ACT.VOICE.SPEAK.talk_camera"],
+        },
+        {
+          id: "sub-b",
+          actorId: "actor-b",
+          anchorId: "D1.ROLE.HUMAN.AGE.young_adult",
+          actionIds: ["D1.ACT.DIALOGUE.lip_sync_off_axis"],
+        },
+      ],
+      specs: makeBaseSpec({ aspect_ratio: "16:9" }),
+      targetModel: "kling",
+      language: "zh",
+    });
+    expect(dualOk.blocked).toEqual([]);
+    expect(dualOk.prompt).toContain("看着镜头自然地说话");
+    expect(dualOk.prompt).toContain("侧身偏轴向画内对象自然说话");
+
+    // Same actor selects BOTH talk_camera (or look_camera) and lip_sync_off_axis -> blocked!
+    const sameActorBlocked = cmp.compile({
+      elementIds: [],
+      subjectGroups: [
+        {
+          id: "sub-conflict",
+          actorId: "actor-a",
+          anchorId: "D1.ROLE.HUMAN.AGE.young_adult",
+          actionIds: ["D1.ACT.EXPR.MICRO.EYE.look_camera", "D1.ACT.DIALOGUE.lip_sync_off_axis"],
+        },
+      ],
+      specs: makeBaseSpec({ aspect_ratio: "16:9" }),
+      targetModel: "kling",
+      language: "zh",
+    });
+    expect(sameActorBlocked.blocked.some((b) => b.ruleId === "SUBJECT_GAZE_DIRECTION_CONFLICT")).toBe(true);
+    const conflictIssue = sameActorBlocked.blocked.find(
+      (b) => b.ruleId === "SUBJECT_GAZE_DIRECTION_CONFLICT",
+    );
+    expect(conflictIssue?.message).toContain("actor-a");
+    expect(conflictIssue?.conflictingIds).toEqual([
+      "D1.ACT.EXPR.MICRO.EYE.look_camera",
+      "D1.ACT.DIALOGUE.lip_sync_off_axis",
+    ]);
+  });
+
+  it("G4: verifies final outputs for T2V/T2I, Runway I2V (prompt + promptImage + manifest first_frame + missing-frame warning), Runway FLF2V standalone baseline, and Kling with/without explicit segments", () => {
+    const rawFixture = JSON.parse(readFileSync(GOLDEN_FIXTURE_PATH, "utf8")) as {
+      elements: Element[];
+      specs: SpecItem[];
+      recipes: Recipe[];
+      models: ModelProfile[];
+    };
+    const reg = createLexiconRegistry({
+      ...rawFixture,
+      elements: [
+        ...rawFixture.elements,
+        makeTestElement({
+          id: "D1.ROLE.HUMAN.GENDER.woman",
+          dimension: "D1",
+          field: "1.1_role",
+          name: { zh: "女性", en: "woman" },
+          prompt: { zh: "一名女性", en: "a woman" },
+        }),
+        makeTestElement({
+          id: "D1.ROLE.HUMAN.GENDER.man",
+          dimension: "D1",
+          field: "1.1_role",
+          name: { zh: "男性", en: "man" },
+          prompt: { zh: "一名男性", en: "a man" },
+        }),
+      ],
+    });
+    const cmp = createCompiler(reg);
+
+    const dualGroups = [
+      {
+        id: "g-a",
+        actorId: "actor-a",
+        characterPackId: "char-a",
+        anchorId: "D1.ROLE.HUMAN.GENDER.woman",
+        actionIds: ["D1.ACT.VOICE.SPEAK.talk_camera"],
+      },
+      {
+        id: "g-b",
+        actorId: "actor-b",
+        characterPackId: "char-b",
+        anchorId: "D1.ROLE.HUMAN.GENDER.man",
+        actionIds: ["D1.ACT.DIALOGUE.lip_sync_off_axis"],
+      },
+    ];
+    const dualDirectives = [
+      {
+        actorId: "actor-a",
+        characterPackId: "char-a",
+        screenZone: "left" as const,
+        depthLayer: "foreground" as const,
+        bodyHeading: "three_quarter_right" as const,
+      },
+      {
+        actorId: "actor-b",
+        characterPackId: "char-b",
+        screenZone: "right" as const,
+        depthLayer: "midground" as const,
+        bodyHeading: "profile_left" as const,
+      },
+    ];
+
+    // 1. Standard T2V & T2I models (including Runway T2V, Kling unsegmented, Veo, Flux)
+    for (const model of ["kling", "veo", "runway", "flux"] as const) {
+      const res = cmp.compile({
+        elementIds: ["D3.SHOT.STD.close_up"],
+        subjectGroups: dualGroups,
+        spatialDirectives: dualDirectives,
+        specs: makeBaseSpec({
+          input_mode: model === "flux" ? "t2i" : "t2v",
+          aspect_ratio: "16:9",
+          seed: 424242,
+        }),
+        targetModel: model,
+        language: "en",
+      });
+      expect(res.blocked).toEqual([]);
+      expect(res.prompt).toContain("positioned on frame left");
+      expect(res.prompt).toContain("positioned on frame right");
+      expect(res.prompt).toContain("body in profile facing frame left");
+      // Strict Red Line 1: D4 sentinel never leaks
+      expect(res.prompt).not.toContain("16:9");
+      expect(res.prompt).not.toContain("1080p");
+      expect(res.prompt).not.toContain("424242");
+    }
+
+    // 2. Runway I2V positive: prompt focuses on A/B actions & camera, params.promptImage delivers first_frame URI
+    const firstFrameUri = "https://cdn.example.com/dual-first-frame.png";
+    const runwayI2v = cmp.compile({
+      elementIds: ["D3.MOVE.DOLLY.push_in"],
+      subjectGroups: dualGroups,
+      spatialDirectives: dualDirectives,
+      specs: makeBaseSpec({ input_mode: "i2v", aspect_ratio: "16:9" }),
+      targetModel: "runway",
+      language: "en",
+      canonicalOverrides: {
+        references: [{ role: "first_frame", uri: firstFrameUri, label: "stage3d-first-frame" }],
+      },
+    });
+    expect(runwayI2v.blocked).toEqual([]);
+    expect(runwayI2v.params["promptImage"]).toBe(firstFrameUri);
+    expect(runwayI2v.prompt).toContain("Subject 1");
+    expect(runwayI2v.prompt).toContain("Subject 2");
+    expect(runwayI2v.prompt).not.toMatch(/\b(?:no|not|without|never)\b/i);
+    expect(runwayI2v.warnings.some((w) => w.code === "RUNWAY_I2V_MISSING_FIRST_FRAME")).toBe(false);
+
+    // Verify manifest also carries first_frame role & URI for Runway I2V
+    const runwayProj: Project = {
+      id: "proj-runway-i2v",
+      name: { zh: "Runway I2V 验收", en: "Runway I2V Acceptance" },
+      version: "0.1.0",
+      characters: [],
+      scenes: [],
+      shots: [
+        {
+          id: "shot-rw-i2v",
+          elements: ["D3.MOVE.DOLLY.push_in"],
+          subjectGroups: dualGroups,
+          specs: { input_mode: "i2v", aspect_ratio: "16:9" },
+          durationSec: 5,
+          targetModel: "runway",
+          keyframes: [],
+        },
+      ],
+      timeline: { clips: [{ shotId: "shot-rw-i2v", startSec: 0, durationSec: 5 }] },
+      canvasBindings: {
+        assets: [
+          {
+            id: "img-first",
+            kind: "image",
+            label: "First Frame",
+            imageUri: firstFrameUri,
+          },
+        ],
+        edges: [
+          {
+            id: "edge-first",
+            source: "img-first",
+            target: "shot-rw-i2v",
+            portType: "first_frame",
+          },
+        ],
+      },
+    };
+    const rwSeq = compileProjectSequence(runwayProj, reg, {
+      language: "en",
+      spatialDirectivesByShotId: { "shot-rw-i2v": dualDirectives },
+    });
+    const rwManifest = buildProductionManifest(rwSeq, runwayProj);
+    expect(rwManifest.ok).toBe(true);
+    if (rwManifest.ok) {
+      const mShot = rwManifest.manifest.shots[0]!;
+      expect(mShot.params["promptImage"]).toBe(firstFrameUri);
+      expect(mShot.references).toContainEqual(
+        expect.objectContaining({ role: "first_frame", uri: firstFrameUri }),
+      );
+    }
+
+    // 3. Runway I2V negative: spatialDirectives without first_frame warns & delivers no promptImage
+    const runwayI2vMissing = cmp.compile({
+      elementIds: ["D3.MOVE.DOLLY.push_in"],
+      subjectGroups: dualGroups,
+      spatialDirectives: dualDirectives,
+      specs: makeBaseSpec({ input_mode: "i2v", aspect_ratio: "16:9" }),
+      targetModel: "runway",
+      language: "en",
+    });
+    expect(runwayI2vMissing.params["promptImage"]).toBeUndefined();
+    expect(runwayI2vMissing.warnings.some((w) => w.code === "RUNWAY_I2V_MISSING_FIRST_FRAME")).toBe(true);
+
+    // 4. Runway FLF2V standalone baseline regression (explicitly NOT treated as I2V)
+    const runwayFlf2v = cmp.compile({
+      elementIds: ["D1.ROLE.HUMAN.GENDER.woman", "D3.MOVE.DOLLY.push_in"],
+      specs: makeBaseSpec({ input_mode: "flf2v", aspect_ratio: "16:9" }),
+      targetModel: "runway",
+      language: "en",
+      canonicalOverrides: {
+        references: [
+          { role: "first_frame", uri: firstFrameUri },
+          { role: "last_frame", uri: "https://cdn.example.com/dual-last-frame.png" },
+        ],
+      },
+    });
+    expect(runwayFlf2v.blocked).toEqual([]);
+    // Baseline behavior preserved: FLF2V is not routed through isI2vMode
+    expect(runwayFlf2v.params["promptImage"]).toBeUndefined();
+
+    // 5. Kling with explicit segments preserves both spatial anchor (once in Overall Settings) and all user segments
+    const klingSeg = cmp.compile({
+      elementIds: ["D3.SHOT.STD.close_up"],
+      subjectGroups: dualGroups,
+      spatialDirectives: dualDirectives,
+      specs: makeBaseSpec({ input_mode: "t2v", aspect_ratio: "16:9" }),
+      targetModel: "kling",
+      language: "zh",
+      canonicalOverrides: {
+        segments: [
+          { index: 0, startSec: 0, endSec: 3, prompt: { zh: "演员甲微笑看向镜头说出开场白。" } },
+          { index: 1, startSec: 3, endSec: 5, prompt: { zh: "演员乙侧身点头回应。" } },
+        ],
+      },
+    });
+    expect(klingSeg.blocked).toEqual([]);
+    expect(klingSeg.prompt).toContain("[Overall Settings]");
+    expect(klingSeg.prompt).toContain("主体空间站位：");
+    expect(klingSeg.prompt).toContain("位于画面左侧");
+    expect(klingSeg.prompt).toContain("位于画面右侧");
+    expect(klingSeg.prompt).toContain("[Sequence of Events]");
+    expect(klingSeg.prompt).toContain("0–3s | 演员甲微笑看向镜头说出开场白。");
+    expect(klingSeg.prompt).toContain("3–5s | 演员乙侧身点头回应。");
   });
 });
