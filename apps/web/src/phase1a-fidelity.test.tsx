@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { computeGroupedShotLayout, computeShotOrderDiff, computeSpatialShotOrder } from "@zsx/canvas";
-import { compileProjectSequence, createCompiler } from "@zsx/compiler";
+import { compileProjectSequence, createCompiler, formatSequenceExports } from "@zsx/compiler";
 import { createLexiconRegistry } from "@zsx/lexicon";
 import { ProjectSchema, type Project, type Shot } from "@zsx/spec";
+import { exportControlPack } from "@zsx/stage3d/headless";
 import { TooltipProvider } from "@zsx/ui";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { ExportView } from "./components/ExportView.js";
 import { StudioView } from "./components/StudioView.js";
 import { STARTER_LEXICON_BUNDLE } from "./data/starter-lexicon.js";
 import { resolveShotCompileBindings } from "./utils/resolve-shot-assets.js";
@@ -695,4 +697,292 @@ describe("Phase 1A Fidelity Acceptance (2-Scene 20-Shot Project)", () => {
       currentProject.canvasBindings?.assets.some((a) => a.imageUri === bluePngDataUrl),
     ).toBe(true);
   }, 20000);
+
+  it("WP1.3: roundtrips 2-scene 20-shot project with non-CharacterPack bodyParams, exported controlPack, dual subjectGroups, freeText, retakes, and keeps S2/S4 semantic parity + Veo duration clamp", async () => {
+    const registry = createLexiconRegistry(STARTER_LEXICON_BUNDLE);
+    const compiler = createCompiler(registry);
+    const baseProject = buildTwoSceneTwentyShotProject();
+
+    const tempActorBody = {
+      ageStage: "teen" as const,
+      heightMeters: 1.56,
+      shoulderRatio: 0.9,
+      bodyMassRatio: 0.85,
+    };
+    const stageExport = await exportControlPack(
+      [
+        {
+          id: "temp-extra-1",
+          name: "临时少年替身",
+          vrmUrl: "",
+          bodyParams: tempActorBody,
+          position: [0.4, 0, -0.2],
+          rotationYDeg: 25,
+          poseId: "D1.ACT.EXPR.BASIC.JOY.smile_soft",
+        },
+      ],
+      [
+        { timeSec: 0, position: [0, 1.5, 4.2], target: [0, 1.2, 0], fovDeg: 45 },
+        { timeSec: 5, position: [0, 1.5, 2.4], target: [0, 1.2, 0], fovDeg: 45 },
+      ],
+      {
+        includeFirstFrame: true,
+        includeLastFrame: true,
+        includeOpenPose: true,
+        includeDepthMap: true,
+        width: 540,
+        height: 960,
+      },
+    );
+
+    expect(stageExport.firstFrameDataUrl).toMatch(/^data:image\/(png|svg\+xml)/);
+    expect(stageExport.lastFrameDataUrl).toMatch(/^data:image\/(png|svg\+xml)/);
+    expect(stageExport.openPoseDataUrl).toMatch(/^data:image\/(png|svg\+xml)/);
+    expect(stageExport.depthMapDataUrl).toMatch(/^data:image\/(png|svg\+xml)/);
+
+    const enrichedShots = baseProject.shots.map((shot, idx) => {
+      if (idx === 0) {
+        return {
+          ...shot,
+          sceneSpecId: "scene-living-room",
+          subjectGroups: [
+            {
+              id: "sub-cat",
+              anchorId: "D1.ROLE.ANIMAL.cat_orange",
+              actionIds: ["D1.ACT.EXPR.BASIC.JOY.smile_soft"],
+            },
+            {
+              id: "sub-youth",
+              anchorId: "D1.ROLE.HUMAN.AGE.young_adult",
+              lookIds: [],
+            },
+          ],
+          freeText: {
+            zh: "暖色灯笼映照石板街，两人对望",
+            en: "warm lantern glow across stone street as both exchange glances",
+          },
+          stageBlocking: [
+            {
+              actorId: "temp-extra-1",
+              position: [0.4, 0, -0.2] as [number, number, number],
+              rotationYDeg: 25,
+              poseId: "D1.ACT.EXPR.BASIC.JOY.smile_soft",
+              bodyParams: tempActorBody,
+            },
+          ],
+          controlPack: {
+            firstFrameUri: stageExport.firstFrameDataUrl,
+            lastFrameUri: stageExport.lastFrameDataUrl,
+            openPoseUri: stageExport.openPoseDataUrl,
+            depthMapUri: stageExport.depthMapDataUrl,
+            width: stageExport.manifest.width,
+            height: stageExport.manifest.height,
+            aspectRatio: "9:16" as const,
+          },
+          retakes: [
+            {
+              id: "retake-1",
+              label: "初版推镜",
+              createdAt: "2026-12-12T10:00:00.000Z",
+              elements: ["D1.ROLE.ANIMAL.cat_orange", "D3.MOVE.DOLLY.push_in"],
+              targetModel: "kling" as const,
+              specs: { input_mode: "i2v" as const, aspect_ratio: "9:16" as const },
+              compiledPromptPreview: "preview-v1",
+            },
+          ],
+        };
+      }
+      if (idx === 1) {
+        return {
+          ...shot,
+          targetModel: "veo" as const,
+          durationSec: 5,
+          specs: {
+            ...shot.specs,
+            input_mode: "t2v" as const,
+            aspect_ratio: "16:9" as const,
+            duration_and_fps: { duration_sec: 5 },
+          },
+        };
+      }
+      if (idx === 10) {
+        // Scene 2 also references the same SceneSpec while remaining an independent narrativeScene
+        return {
+          ...shot,
+          sceneSpecId: "scene-living-room",
+        };
+      }
+      return shot;
+    });
+
+    const originalProject = ProjectSchema.parse({
+      ...baseProject,
+      shots: enrichedShots,
+    });
+
+    // Simulate .zsx.json export and clean reopen
+    const serialized = JSON.stringify(originalProject);
+    const reopened = ProjectSchema.parse(JSON.parse(serialized));
+
+    // Verify lossless preservation of all domain fields across roundtrip
+    expect(reopened.shots.map((s) => s.id)).toEqual(originalProject.shots.map((s) => s.id));
+    expect(reopened.narrativeScenes).toEqual(originalProject.narrativeScenes);
+    expect(reopened.shots[0]!.narrativeSceneId).toBe("ns-1");
+    expect(reopened.shots[10]!.narrativeSceneId).toBe("ns-2");
+    expect(reopened.shots[0]!.sceneSpecId).toBe("scene-living-room");
+    expect(reopened.shots[10]!.sceneSpecId).toBe("scene-living-room");
+    expect(reopened.shots[0]!.subjectGroups).toEqual(originalProject.shots[0]!.subjectGroups);
+    expect(reopened.shots[0]!.freeText).toEqual(originalProject.shots[0]!.freeText);
+    expect(reopened.shots[0]!.stageBlocking).toEqual(originalProject.shots[0]!.stageBlocking);
+    expect(reopened.shots[0]!.stageBlocking?.[0]?.characterPackId).toBeUndefined();
+    expect(reopened.shots[0]!.stageBlocking?.[0]?.bodyParams).toEqual(tempActorBody);
+    expect(reopened.shots[0]!.controlPack).toEqual(originalProject.shots[0]!.controlPack);
+    expect(reopened.shots[0]!.retakes).toEqual(originalProject.shots[0]!.retakes);
+    expect(reopened.canvasBindings).toEqual(originalProject.canvasBindings);
+
+    // Compare S2 real-time compile vs S4 sequence compile semantic fields on reopened shot-1
+    const s4Sequence = compileProjectSequence(reopened, registry, { language: "zh" });
+    const s4Shot1 = s4Sequence.shots[0]!;
+
+    const s2Bindings = resolveShotCompileBindings(
+      reopened.shots[0]!,
+      (reopened.canvasBindings?.assets ?? []).map((a, idx) => ({
+        ...a,
+        position: { x: 48, y: 60 + idx * 180 },
+      })),
+      (reopened.canvasBindings?.edges ?? []).map((e) => ({
+        ...e,
+        sourceHandle: "source",
+        targetHandle: e.portType,
+      })),
+      {
+        shots: reopened.shots,
+        characters: reopened.characters,
+        scenes: reopened.scenes,
+        styleBibleIds: reopened.styleBibleIds,
+        registry,
+        locale: "zh-CN",
+      },
+    );
+
+    const s2Compiled = compiler.compile({
+      elementIds: s2Bindings.mergedElementIds,
+      ...(s2Bindings.subjectGroups.length > 0 ? { subjectGroups: s2Bindings.subjectGroups } : {}),
+      specs: {
+        ...reopened.shots[0]!.specs,
+        id: "SPC.SHOT.shot_1",
+        layer: "spec",
+        prompt_injection_allowed: false,
+        duration_and_fps: { duration_sec: 5 },
+      },
+      targetModel: "kling",
+      canonicalOverrides: {
+        references: s2Bindings.references,
+        ...(reopened.shots[0]!.freeText ? { freeText: reopened.shots[0]!.freeText } : {}),
+      },
+      hasReferenceAssets: s2Bindings.hasReferenceAssets,
+      language: "zh",
+    });
+
+    expect(s2Compiled.model).toBe(s4Shot1.compileResult.model);
+    expect(s2Compiled.routedFromModel).toBe(s4Shot1.compileResult.routedFromModel);
+    expect(s2Compiled.prompt).toBe(s4Shot1.compileResult.prompt);
+    expect(s2Compiled.negative).toBe(s4Shot1.compileResult.negative);
+    expect(s2Compiled.params).toEqual(s4Shot1.compileResult.params);
+    expect(s2Compiled.warnings).toEqual(s4Shot1.compileResult.warnings);
+    expect(s2Compiled.blocked).toEqual(s4Shot1.compileResult.blocked);
+    expect(s4Shot1.compileResult.prompt).toContain("暖色灯笼映照石板街");
+
+    // Verify Veo discrete duration clamp (5s -> 4/6/8s) generates explicit warning in S4
+    const s4VeoShot = s4Sequence.shots[1]!;
+    expect(s4VeoShot.targetModel).toBe("veo");
+    expect([4, 6, 8]).toContain(s4VeoShot.compileResult.params["durationSeconds"]);
+    expect(
+      s4VeoShot.compileResult.warnings.some((w) => w.code === "R8_DURATION_CLAMPED"),
+    ).toBe(true);
+  });
+
+  it("WP1.3: ExportView blocks all production deliverables on blocked shots while keeping draft archive and diagnostic MD/CSV with empty blocked prompts", () => {
+    const registry = createLexiconRegistry(STARTER_LEXICON_BUNDLE);
+    const blockedProject = ProjectSchema.parse({
+      id: "proj-blocked-gate",
+      name: { zh: "阻断出口边界验收", en: "Blocked Export Gate" },
+      version: "0.1.0",
+      characters: [],
+      scenes: [],
+      shots: [
+        {
+          id: "shot-blocked-1",
+          name: { zh: "违规自由文本镜头", en: "Blocked FreeText Shot" },
+          elements: ["D1.ROLE.HUMAN.AGE.young_adult"],
+          freeText: {
+            zh: "电影感人像 --ar 9:16 1080p",
+            en: "cinematic portrait --ar 9:16 1080p",
+          },
+          specs: {
+            input_mode: "t2v",
+            aspect_ratio: "9:16",
+            duration_and_fps: { duration_sec: 5 },
+          },
+          durationSec: 5,
+          targetModel: "kling",
+          keyframes: [],
+        },
+      ],
+      timeline: {
+        fps: 24,
+        aspectRatio: "9:16",
+        clips: [{ shotId: "shot-blocked-1", startSec: 0, durationSec: 5 }],
+      },
+    });
+
+    const seq = compileProjectSequence(blockedProject, registry, { language: "zh" });
+    expect(seq.diagnostics.canExport).toBe(false);
+    expect(seq.shots[0]!.compileResult.prompt).toBe("");
+    expect(
+      seq.shots[0]!.compileResult.blocked.some(
+        (b) => b.ruleId === "D4_SPEC_IN_FREETEXT_FORBIDDEN",
+      ),
+    ).toBe(true);
+
+    const exportsBundle = formatSequenceExports(seq, blockedProject);
+    expect(exportsBundle.manifest.ok).toBe(false);
+    expect(exportsBundle.markdown).toContain("D4_SPEC_IN_FREETEXT_FORBIDDEN");
+    expect(exportsBundle.markdown).not.toContain("电影感人像");
+    expect(exportsBundle.csv).toContain("BLOCKED");
+    expect(exportsBundle.csv).not.toContain("电影感人像");
+
+    render(
+      <TooltipProvider>
+        <ExportView
+          locale="zh-CN"
+          project={blockedProject}
+          registry={registry}
+          onBackToStudio={vi.fn()}
+          onJumpToShot={vi.fn()}
+          onImportProject={vi.fn()}
+        />
+      </TooltipProvider>,
+    );
+
+    expect(screen.getByTestId("export-fail-closed-banner")).toBeTruthy();
+    // Production exits MUST be disabled
+    expect((screen.getByTestId("export-download-manifest") as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    expect((screen.getByTestId("export-copy-batch-prompts") as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    expect(
+      (screen.getByTestId("export-download-control-pack") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect((screen.getByTestId("export-download-fcpxml") as HTMLButtonElement).disabled).toBe(true);
+
+    // Draft recovery & diagnostic review exports remain enabled
+    expect((screen.getByTestId("export-download-archive") as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+    expect((screen.getByTestId("export-download-md") as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByTestId("export-download-csv") as HTMLButtonElement).disabled).toBe(false);
+  });
 });

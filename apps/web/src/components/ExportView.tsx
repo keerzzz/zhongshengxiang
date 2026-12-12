@@ -256,6 +256,9 @@ export function ExportView({
   };
 
   const handleDownloadControlPack = () => {
+    if (!canExport) {
+      return;
+    }
     const filename = `${fileSlug}.comfyui-control-pack.json`;
     const pack = buildComfyUiControlPackBundle(
       project.id,
@@ -271,6 +274,9 @@ export function ExportView({
   };
 
   const handleDownloadFcpxml = () => {
+    if (!canExport) {
+      return;
+    }
     const filename = `${fileSlug}.fcpxml`;
     triggerFileDownload(filename, exportsBundle.fcpxml, "application/xml;charset=utf-8");
     showToast("success", t("exportDownloadedToast", { file: filename }));
