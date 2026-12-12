@@ -934,4 +934,146 @@ describe("@zsx/spec RFC-0001 closed-loop project schema extensions", () => {
       "REPLACE_FOR_",
     );
   });
+
+  it("documents and verifies shared fixtures across Zod runtime validation and exported JSON Schema structural bounds (WP1.2 E3 boundary)", () => {
+    const shotJsonSchema = JSON.parse(
+      readFileSync(resolve(SCHEMA_DIR, "shot.schema.json"), "utf8"),
+    ) as {
+      properties: {
+        elements: { items: { pattern: string } };
+        subjectGroups: {
+          items: {
+            properties: Record<string, { items?: { pattern?: string }; anyOf?: Array<{ pattern?: string; type?: string }> }>;
+          };
+        };
+        dialogue: {
+          items: {
+            properties: {
+              startSec?: { type?: string; minimum?: number };
+              endSec?: { type?: string; exclusiveMinimum?: number };
+            };
+          };
+        };
+      };
+    };
+
+    const projectJsonSchema = JSON.parse(
+      readFileSync(resolve(SCHEMA_DIR, "project.schema.json"), "utf8"),
+    ) as {
+      required: string[];
+      properties: Record<string, unknown>;
+    };
+
+    const specItemJsonSchema = JSON.parse(
+      readFileSync(resolve(SCHEMA_DIR, "spec-item.schema.json"), "utf8"),
+    ) as {
+      additionalProperties?: boolean;
+      properties: Record<string, unknown>;
+    };
+
+    // 1. Legacy project (missing RFC-0001/0002 optional fields) vs full closed-loop project
+    const legacyProject = {
+      id: "PRJ.wp12_legacy",
+      name: "Legacy",
+      version: "0.1.0",
+      characters: [],
+      scenes: [],
+      shots: [
+        {
+          id: "SHOT.legacy_1",
+          elements: ["D1.ROLE.HUMAN.AGE.young_adult"],
+          specs: validSpecMetadata,
+          durationSec: 5,
+          keyframes: [{ timeSec: 0 }],
+        },
+      ],
+      timeline: { clips: [{ shotId: "SHOT.legacy_1", startSec: 0, durationSec: 5 }] },
+    };
+    const modernProject = {
+      ...legacyProject,
+      id: "PRJ.wp12_modern",
+      narrativeScenes: [{ id: "ns-1", name: { zh: "第 1 场", en: "Scene 1" }, order: 0 }],
+      shots: [
+        {
+          ...legacyProject.shots[0]!,
+          narrativeSceneId: "ns-1",
+          sceneSpecId: "SCN.living_room",
+          subjectGroups: [
+            {
+              id: "sub-1",
+              anchorId: "D1.ROLE.HUMAN.AGE.young_adult",
+              actionIds: ["D1.ACT.EXPR.BASIC.JOY.smile_soft"],
+            },
+          ],
+          freeText: { zh: "柔和自然光下的镜头", en: "soft natural light shot" },
+          stageBlocking: [
+            {
+              actorId: "actor-1",
+              position: [0, 0, 0] as [number, number, number],
+              rotationYDeg: 0,
+              bodyParams: { ageStage: "teen" as const, heightMeters: 1.58, shoulderRatio: 0.92, bodyMassRatio: 0.88 },
+            },
+          ],
+          dialogue: [{ speaker: "A", text: "你好", startSec: 1, endSec: 2 }],
+        },
+      ],
+    };
+    expect(ProjectSchema.safeParse(legacyProject).success).toBe(true);
+    expect(ProjectSchema.safeParse(modernProject).success).toBe(true);
+    for (const reqKey of projectJsonSchema.required) {
+      expect(reqKey in legacyProject).toBe(true);
+      expect(reqKey in modernProject).toBe(true);
+    }
+    expect(projectJsonSchema.properties).toHaveProperty("narrativeScenes");
+
+    // 2. SPC.* in element slots & prompt/overrides on SpecItem blocked by BOTH Zod and JSON Schema patterns
+    const elementPattern = new RegExp(shotJsonSchema.properties.elements.items.pattern);
+    const actionPattern = new RegExp(
+      shotJsonSchema.properties.subjectGroups.items.properties["actionIds"]!.items!.pattern!,
+    );
+    expect(elementPattern.test("D1.ROLE.HUMAN.AGE.young_adult")).toBe(true);
+    expect(elementPattern.test("SPC.RATIO.16_9")).toBe(false);
+    expect(actionPattern.test("SPC.RATIO.16_9")).toBe(false);
+    expect(
+      ShotSchema.safeParse({
+        ...modernProject.shots[0]!,
+        elements: ["SPC.RATIO.16_9"],
+      }).success,
+    ).toBe(false);
+    expect(
+      ShotSchema.safeParse({
+        ...modernProject.shots[0]!,
+        subjectGroups: [{ id: "sub-1", actionIds: ["SPC.RATIO.16_9"] }],
+      }).success,
+    ).toBe(false);
+
+    expect(specItemJsonSchema.additionalProperties).toBe(false);
+    expect("prompt" in specItemJsonSchema.properties).toBe(false);
+    expect("overrides" in specItemJsonSchema.properties).toBe(false);
+    expect(SpecItemSchema.safeParse({ ...validSpecItem, prompt: { zh: "x", en: "x" } }).success).toBe(
+      false,
+    );
+    expect(
+      SpecItemSchema.safeParse({ ...validSpecItem, overrides: { kling: { prompt: "x" } } }).success,
+    ).toBe(false);
+
+    // 3. Verified E3 boundary: reversed dialogue interval (startSec=2, endSec=1)
+    //    Exported JSON Schema only checks independent numeric bounds (startSec >= 0, endSec > 0),
+    //    whereas Zod runtime DialogueLineSchema.superRefine enforces cross-field endSec > startSec.
+    const reversedDialogue = { text: "逆时序对白", startSec: 2, endSec: 1 };
+    const startBounds = shotJsonSchema.properties.dialogue.items.properties.startSec;
+    const endBounds = shotJsonSchema.properties.dialogue.items.properties.endSec;
+    expect(startBounds?.minimum).toBe(0);
+    expect(endBounds?.exclusiveMinimum).toBe(0);
+    // Satisfies independent JSON Schema numeric bounds:
+    expect(reversedDialogue.startSec >= (startBounds?.minimum ?? 0)).toBe(true);
+    expect(reversedDialogue.endSec > (endBounds?.exclusiveMinimum ?? 0)).toBe(true);
+    // Rejected by Zod runtime domain validation:
+    expect(
+      ShotSchema.safeParse({
+        ...modernProject.shots[0]!,
+        dialogue: [reversedDialogue],
+      }).success,
+    ).toBe(false);
+  });
 });
