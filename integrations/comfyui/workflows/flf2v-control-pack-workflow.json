@@ -1,0 +1,47 @@
+{
+  "id": "zsx-comfyui-flf2v-control-pack-v0.2-alpha",
+  "version": "0.2.0-alpha",
+  "description": "ZhongShengXiang First/Last Frame + OpenPose/Depth Control Pack workflow consuming a Web-exported .comfyui-control-pack.json (zero Node.js dependency).",
+  "nodes": [
+    {
+      "id": 1,
+      "type": "ZSXElementSelector",
+      "inputs": {
+        "dimension": "D3",
+        "keyword": "push_in",
+        "limit": 5
+      }
+    },
+    {
+      "id": 2,
+      "type": "ZSXRecipeLoader",
+      "inputs": {
+        "recipe_id": "",
+        "element_ids": ["1", 0]
+      }
+    },
+    {
+      "id": 3,
+      "type": "ZSXControlPackLoader",
+      "inputs": {
+        "pack_path": "<user-selected-project>.comfyui-control-pack.json",
+        "shot_id": "shot-1",
+        "require_first_frame": true,
+        "require_last_frame": true,
+        "require_openpose": true,
+        "require_depth": true
+      }
+    },
+    {
+      "id": 4,
+      "type": "ZSXPromptCompiler",
+      "inputs": {
+        "canonical": ["2", 0],
+        "target_model": "kling",
+        "specs": "{\"input_mode\":\"flf2v\",\"aspect_ratio\":\"9:16\",\"duration_and_fps\":{\"duration_sec\":5}}",
+        "precompiled_manifest_path": "<user-selected-project>.comfyui-control-pack.json",
+        "shot_id": "shot-1"
+      }
+    }
+  ]
+}
