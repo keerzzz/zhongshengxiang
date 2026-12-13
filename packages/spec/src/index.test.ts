@@ -17,6 +17,7 @@ import {
   LifecycleStateSchema,
   ModelProfileSchema,
   ProjectSchema,
+  findNonPortableMedia,
   RecipeSchema,
   ReferenceAssetSchema,
   SafetySchema,
@@ -934,4 +935,21 @@ describe("@zsx/spec RFC-0001 closed-loop project schema extensions", () => {
       "REPLACE_FOR_",
     );
   });
+});
+
+
+it("locates VRM and reference slots without interpreting prompt text or fetching assets", () => {
+  const vrm = { ageStage: "adult", heightMeters: 1.65, vrmUrl: "file:///actor.vrm" };
+  const project = ProjectSchema.parse({
+    id: "archive", name: "Test", version: "0.1.0", scenes: [], timeline: { clips: [] },
+    characters: [{ id: "lead", name: { zh: "主角", en: "Lead" }, elements: [], vrmParams: vrm,
+      refs: [{ id: "voice", kind: "audio", uri: "./voice.wav" },
+             { id: "ok", kind: "image", uri: "https://example.org/img.png" }] }],
+    shots: [{ id: "s", name: "file:///not-a-reference.png", elements: [], specs: { input_mode: "t2v" }, durationSec: 5,
+      keyframes: [], stageBlocking: [{ actorId: "a", position: [0, 0, 0], rotationYDeg: 0, vrmUrl: "blob:old", bodyParams: vrm }] }],
+  });
+  expect(findNonPortableMedia(project).map(({ ownerKind, field, mediaKind }) => [ownerKind, field, mediaKind])).toEqual([
+    ["character_ref", "uri", "audio"], ["character_vrm", "vrmUrl", "vrm"],
+    ["actor_vrm", "vrmUrl", "vrm"], ["actor_vrm", "bodyParams.vrmUrl", "vrm"],
+  ]);
 });

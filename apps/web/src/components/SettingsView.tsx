@@ -28,10 +28,11 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { MODEL_CATALOG, type LexiconSourceKind } from "../data/starter-lexicon.js";
 import type { Locale } from "../i18n.js";
+import { getDesktopPlatformBridge } from "../utils/platform-bridge.js";
 import {
   DEFAULT_AI_REFINE_SETTINGS,
   getModelDisplayLabel,
@@ -77,6 +78,82 @@ export function SettingsView({
   const [showApiKey, setShowApiKey] = useState(false);
   const [aiStatusMessage, setAiStatusMessage] = useState<string | null>(null);
   const [aiStatusOk, setAiStatusOk] = useState(true);
+  const desktopBridge = getDesktopPlatformBridge();
+  const [keychainDraft, setKeychainDraft] = useState("");
+  const [keychainStored, setKeychainStored] = useState<boolean | null>(null);
+  const [keychainError, setKeychainError] = useState<string | null>(null);
+  const keychainRevision = useRef(0);
+  const [keychainBusy, setKeychainBusy] = useState(false);
+
+  useEffect(() => {
+    if (!desktopBridge) return;
+    const revision = ++keychainRevision.current;
+    desktopBridge.keychain
+      .hasApiKey("ai_refine")
+      .then((exists) => {
+        if (revision === keychainRevision.current) {
+          setKeychainStored(exists);
+          setKeychainError(null);
+        }
+      })
+      .catch(() => {
+        if (revision === keychainRevision.current) {
+          setKeychainStored(false);
+          setKeychainError("unavailable");
+        }
+      });
+    return () => {
+      keychainRevision.current++;
+    };
+  }, [desktopBridge]);
+
+  const handleDesktopKeychainSave = async () => {
+    if (!desktopBridge) return;
+    const secret = keychainDraft.trim();
+    if (!secret) {
+      setKeychainError(
+        locale === "en-US" ? "API key must not be empty." : "API 密钥不能为空。",
+      );
+      return;
+    }
+    keychainRevision.current++;
+    setKeychainBusy(true);
+    setKeychainError(null);
+    try {
+      await desktopBridge.keychain.setApiKey("ai_refine", secret);
+      setKeychainDraft("");
+      setKeychainStored(true);
+      // Ensure Web settings store holds zero plaintext secret in desktop mode
+      onUserSettingsChange({
+        ...userSettings,
+        aiRefine: {
+          ...userSettings.aiRefine,
+          apiKey: "",
+          rememberApiKey: false,
+        },
+      });
+    } catch {
+      // Stop saving on keychain error and never fall back to localStorage/sessionStorage
+      setKeychainError("unavailable");
+    } finally {
+      setKeychainBusy(false);
+    }
+  };
+
+  const handleDesktopKeychainDelete = async () => {
+    if (!desktopBridge) return;
+    keychainRevision.current++;
+    setKeychainBusy(true);
+    setKeychainError(null);
+    try {
+      await desktopBridge.keychain.deleteApiKey("ai_refine");
+      setKeychainStored(false);
+    } catch {
+      setKeychainError("unavailable");
+    } finally {
+      setKeychainBusy(false);
+    }
+  };
 
   const updateAiRefine = (patch: Partial<AiRefineSettings>) => {
     setAiStatusMessage(null);
@@ -475,7 +552,7 @@ export function SettingsView({
                 <h3>{t("settingsAiTitle")}</h3>
               </div>
               <p className="text-xs leading-relaxed text-[var(--zsx-text-secondary)]">
-                {t("settingsAiDesc")}
+                {t(desktopBridge ? "settingsDesktopAiNote" : "settingsAiDesc")}
               </p>
             </div>
 
@@ -567,52 +644,125 @@ export function SettingsView({
                 >
                   {t("settingsAiApiKeyLabel")}
                 </label>
-                <div className="flex items-center gap-1.5">
-                  <Input
-                    id="zsx-settings-ai-apikey"
-                    data-testid="settings-ai-apikey-input"
-                    type={showApiKey ? "text" : "password"}
-                    value={userSettings.aiRefine.apiKey}
-                    onChange={(e) => updateAiRefine({ apiKey: e.target.value })}
-                    placeholder={t("settingsAiApiKeyPlaceholder")}
-                    className="zsx-mono h-8 flex-1 text-xs"
-                  />
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    onClick={() => setShowApiKey((v) => !v)}
-                    aria-label={
-                      showApiKey ? t("settingsHideApiKeyAria") : t("settingsShowApiKeyAria")
-                    }
-                    className="h-8 w-8 shrink-0"
-                  >
-                    {showApiKey ? (
-                      <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
-                    ) : (
-                      <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                {desktopBridge ? (
+                  <div className="flex flex-col gap-2" data-testid="settings-desktop-keychain-panel">
+                    <div className="flex items-center gap-1.5">
+                      <Input
+                        id="zsx-settings-ai-apikey"
+                        data-testid="settings-ai-apikey-input"
+                        type="password"
+                        autoComplete="off"
+                        spellCheck={false}
+                        disabled={keychainBusy}
+                        value={keychainDraft}
+                        onChange={(e) => {
+                          setKeychainError(null);
+                          setKeychainDraft(e.target.value);
+                        }}
+                        placeholder={
+                          locale === "en-US"
+                            ? "Stored in OS Keychain (never written to Web storage)"
+                            : "仅写入系统钥匙串（绝不写入本地明文存储）"
+                        }
+                        className="zsx-mono h-8 flex-1 text-xs"
+                      />
+                      <Button
+                        variant="default"
+                        size="sm"
+                        disabled={keychainBusy}
+                        data-testid="settings-keychain-save-btn"
+                        onClick={() => void handleDesktopKeychainSave()}
+                        className="h-8 shrink-0 text-xs"
+                      >
+                        {locale === "en-US" ? "Save to Keychain" : "存入钥匙串"}
+                      </Button>
+                      {keychainStored && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={keychainBusy}
+                          data-testid="settings-keychain-delete-btn"
+                          onClick={() => void handleDesktopKeychainDelete()}
+                          className="h-8 shrink-0 text-xs"
+                        >
+                          {locale === "en-US" ? "Delete" : "删除"}
+                        </Button>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2 text-[11px] text-[var(--zsx-text-secondary)]">
+                      <Badge
+                        variant={keychainStored ? "default" : "muted"}
+                        data-testid="settings-keychain-status-badge"
+                      >
+                        {keychainStored
+                          ? locale === "en-US"
+                            ? "OS Keychain: Stored"
+                            : "系统钥匙串：已存储"
+                          : locale === "en-US"
+                            ? "OS Keychain: Not set"
+                            : "系统钥匙串：未设置"}
+                      </Badge>
+                    </div>
+                    {keychainError && (
+                      <div
+                        role="alert"
+                        data-testid="settings-keychain-error-alert"
+                        className="rounded-md border border-[var(--zsx-blocked)]/50 bg-[var(--zsx-blocked-soft)] px-2.5 py-1.5 text-[11px] text-[var(--zsx-blocked)]"
+                      >
+                        {keychainError === "unavailable" ? t("settingsDesktopKeyError") : keychainError}
+                      </div>
                     )}
-                  </Button>
-                </div>
-                <div className="mt-1 flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="zsx-settings-ai-remember-key"
-                    className="cursor-pointer text-[11px] text-[var(--zsx-text-secondary)]"
-                  >
-                    {t("settingsAiRememberKeyLabel")}
-                  </label>
-                  <Switch
-                    id="zsx-settings-ai-remember-key"
-                    data-testid="settings-ai-remember-key-switch"
-                    checked={userSettings.aiRefine.rememberApiKey === true}
-                    onCheckedChange={(checked) => updateAiRefine({ rememberApiKey: checked })}
-                  />
-                </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex items-center gap-1.5">
+                      <Input
+                        id="zsx-settings-ai-apikey"
+                        data-testid="settings-ai-apikey-input"
+                        type={showApiKey ? "text" : "password"}
+                        value={userSettings.aiRefine.apiKey}
+                        onChange={(e) => updateAiRefine({ apiKey: e.target.value })}
+                        placeholder={t("settingsAiApiKeyPlaceholder")}
+                        className="zsx-mono h-8 flex-1 text-xs"
+                      />
+                      <Button
+                        variant="outline"
+                        size="icon"
+                        onClick={() => setShowApiKey((v) => !v)}
+                        aria-label={
+                          showApiKey ? t("settingsHideApiKeyAria") : t("settingsShowApiKeyAria")
+                        }
+                        className="h-8 w-8 shrink-0"
+                      >
+                        {showApiKey ? (
+                          <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                      </Button>
+                    </div>
+                    <div className="mt-1 flex items-center justify-between gap-2">
+                      <label
+                        htmlFor="zsx-settings-ai-remember-key"
+                        className="cursor-pointer text-[11px] text-[var(--zsx-text-secondary)]"
+                      >
+                        {t("settingsAiRememberKeyLabel")}
+                      </label>
+                      <Switch
+                        id="zsx-settings-ai-remember-key"
+                        data-testid="settings-ai-remember-key-switch"
+                        checked={userSettings.aiRefine.rememberApiKey === true}
+                        onCheckedChange={(checked) => updateAiRefine({ rememberApiKey: checked })}
+                      />
+                    </div>
+                  </>
+                )}
               </div>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--zsx-border-subtle)] pt-3">
               <p className="text-[11px] text-[var(--zsx-text-muted)]">
-                {t("settingsAiSecurityNote")}
+                {!desktopBridge && t("settingsAiSecurityNote")}
               </p>
               <div className="flex items-center gap-2">
                 <Button
@@ -633,6 +783,7 @@ export function SettingsView({
                   variant="secondary"
                   size="sm"
                   data-testid="settings-ai-validate-btn"
+                  disabled={!!desktopBridge}
                   onClick={handleValidateAiConfig}
                 >
                   {t("settingsAiValidateBtn")}

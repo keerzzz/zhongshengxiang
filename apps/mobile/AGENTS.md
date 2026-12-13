@@ -1,12 +1,12 @@
 # `apps/mobile` 智能体协作协议
 
-> **状态：Planned Skeleton (v0.2) — 当前仅承载移动端 4-Tab 只读能力边界与 Schema 校验契约**
-> 目的：定义移动端轻量应用 `apps/mobile` 的功能范围、接口契约、平台策略与禁止事项。 ｜ 最后更新日期：2026-12-04
+> **状态：v0.2 Beta · 窄屏 Chromium 已回放，iOS 和 Android 真机待验收。**
+> 目的：定义移动端轻量应用 `apps/mobile` 的功能范围、接口契约、平台策略与禁止事项。 ｜ 最后更新日期：2026-12-13
 
 > **核心定位与最高原则**：众生相 = AI 短剧的「人物 + 镜头」编译层，是可被集成的层而非又一个全流程应用。**最高原则：语义与结构解耦——规格层（D4）严禁进入提示词正文**。完整约束参见根协议 [AGENTS.md](../../AGENTS.md)。
 
 ## 1. 职责
-作为众生相的移动端轻量壳（首选 Tauri 2 移动端，若原生交互/WebView 性能不足则切换 Expo），仅提供资产浏览、配方一键复制、项目查看、时间轴顺序预演与系统分享/相册导入。v0.1 阶段仅维护移动端只读能力范围常量与 `@zsx/spec` 项目校验契约。
+轻量 Web 壳提供词库浏览、配方编译与复制、只读分镜、时间轴顺序预演和本地图片预览。工程通过 `@zsx/spec` 校验。浏览器使用文件选择器和剪贴板，原生宿主可注入 `MobileShareBridge`。Tauri 2 移动端与 Expo 的取舍待真机评估。
 
 ## 2. 公开契约（TypeScript）
 
@@ -14,7 +14,7 @@
 import type { Project } from "@zsx/spec";
 import type { TargetModelId } from "@zsx/compiler";
 
-export const MOBILE_SHELL_STATUS = "planned-v0.2" as const;
+export const MOBILE_SHELL_STATUS = "v0.2-beta" as const;
 
 export interface MobileCapabilityScope {
   readonly status: typeof MOBILE_SHELL_STATUS;
@@ -35,7 +35,7 @@ export interface MobileShareBridge {
 ```
 
 ## 3. 依赖白名单
-- 允许依赖：`@zsx/spec`、`@zsx/compiler`；后续实现移动端视图壳时按需引入 `@zsx/lexicon`、`@zsx/ui`、`@zsx/timeline`（只读播放模式）。
+- 允许依赖：`@zsx/spec`、`@zsx/compiler`、`@zsx/lexicon`、`@zsx/ui`、`@zsx/timeline`（只读播放模式）。
 - 禁止依赖：`@zsx/canvas`（不在小屏做复杂连线）、`@zsx/stage3d`（不在移动端做重型 3D 编辑）、`apps/desktop`。
 
 ## 4. 禁止事项
@@ -46,6 +46,6 @@ export interface MobileShareBridge {
 - 测试移动端 4-Tab 只读能力边界声明与 `@zsx/spec` `ProjectSchema` 只读项目校验契约（零 `TODO` 占位假测试）。
 
 ## 6. 待办（v0.2+）
-- [ ] 完成移动端窄屏 4-Tab 资产库与配方复制视图。
-- [ ] 接入时间轴只读预演与相册参考图快速导入。
+- [x] 完成移动端窄屏 4-Tab 资产库与配方复制视图。
+- [x] 接入时间轴只读预演与本地相册图片预览。
 - [ ] 评估 Tauri 2 移动端 WebView 性能，决定是否保留 Tauri 或切换 Expo。

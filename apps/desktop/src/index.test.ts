@@ -1,18 +1,27 @@
 import type { CompileResult } from "@zsx/compiler";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
+  auditPortableMediaReferences,
   canDispatchCompiledJob,
+  createTauriKeychainBridge,
+  createTauriProjectFileBridge,
   DEFAULT_DESKTOP_SHELL_CONFIG,
   DESKTOP_SHELL_STATUS,
+  parseDesktopProjectArchive,
   validateDesktopSpecContract,
 } from "./index.js";
 
-describe("@zsx/desktop planned-v0.2 contract", () => {
-  it("exposes explicit planned-v0.2 shell status and zero-blocked BYOK policy", () => {
-    expect(DESKTOP_SHELL_STATUS).toBe("planned-v0.2");
-    expect(DEFAULT_DESKTOP_SHELL_CONFIG.status).toBe("planned-v0.2");
+const SAMPLE_PNG_DATA_URL =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+describe("@zsx/desktop v0.2-beta shell contract & Tauri 2 bridges", () => {
+  it("exposes v0.2-beta shell status, zero-blocked policy, paid API lock, and honest supported platforms", () => {
+    expect(DESKTOP_SHELL_STATUS).toBe("v0.2-beta");
+    expect(DEFAULT_DESKTOP_SHELL_CONFIG.status).toBe("v0.2-beta");
     expect(DEFAULT_DESKTOP_SHELL_CONFIG.enforceZeroBlockedBeforeApiCall).toBe(true);
-    expect(DEFAULT_DESKTOP_SHELL_CONFIG.maxConcurrentJobs).toBeGreaterThanOrEqual(1);
+    expect(DEFAULT_DESKTOP_SHELL_CONFIG.allowPaidApiDispatch).toBe(false);
+    expect(DEFAULT_DESKTOP_SHELL_CONFIG.maxConcurrentJobs).toBe(2);
+    expect(DEFAULT_DESKTOP_SHELL_CONFIG.supportedPlatforms).toEqual(["linux"]);
   });
 
   it("enforces D4 spec layer isolation for desktop runner payloads", () => {
@@ -64,5 +73,142 @@ describe("@zsx/desktop planned-v0.2 contract", () => {
       blocked: [],
     };
     expect(canDispatchCompiledJob(validPayload)).toEqual({ allowed: true });
+  });
+
+  it("wires Tauri keychain bridge without exposing secret readback and rejects empty secrets", async () => {
+    const store = new Map<string, string>();
+    const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
+      const provider = String(args?.["provider"] ?? "");
+      if (cmd === "desktop_set_api_key") {
+        store.set(provider, String(args?.["secret"] ?? ""));
+        return undefined;
+      }
+      if (cmd === "desktop_has_api_key") {
+        return store.has(provider);
+      }
+      if (cmd === "desktop_delete_api_key") {
+        store.delete(provider);
+        return undefined;
+      }
+      throw new Error(`Unexpected command ${cmd}`);
+    });
+
+    const bridge = createTauriKeychainBridge(invoke as never);
+    expect("getApiKey" in bridge).toBe(false);
+    expect(await bridge.hasApiKey("ai_refine")).toBe(false);
+    await bridge.setApiKey("ai_refine", "sk-desktop-test-001");
+    expect(await bridge.hasApiKey("ai_refine")).toBe(true);
+    await bridge.deleteApiKey("ai_refine");
+    expect(await bridge.hasApiKey("ai_refine")).toBe(false);
+    await expect(bridge.setApiKey("veo", "   ")).rejects.toThrow(/empty/i);
+  });
+
+  it("F10: audits all 5 ProjectSchema media slots (character, scene, canvas, keyframe, controlPack) and enforces picker-authorized IPC", async () => {
+    const authorized = new Set<string>();
+    const files = new Map<string, string>();
+    const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "desktop_pick_save_project_archive") {
+        const p = `/authorized/${String(args?.["suggestedName"] ?? "demo.zsx.json")}`;
+        authorized.add(p);
+        files.set(p, String(args?.["content"] ?? ""));
+        return p;
+      }
+      if (cmd === "desktop_pick_open_project_archive") {
+        const first = [...authorized][0];
+        if (!first) return null;
+        return { path: first, content: files.get(first)! };
+      }
+      const filePath = String(args?.["path"] ?? "");
+      if (!authorized.has(filePath)) {
+        throw new Error("Unauthorized project path");
+      }
+      if (cmd === "desktop_write_project_archive") {
+        files.set(filePath, String(args?.["content"] ?? ""));
+        return undefined;
+      }
+      if (cmd === "desktop_read_project_archive") {
+        return files.get(filePath)!;
+      }
+      throw new Error(`Unexpected command ${cmd}`);
+    });
+
+    const fileBridge = createTauriProjectFileBridge(invoke as never);
+    const parsed = parseDesktopProjectArchive(
+      JSON.stringify({
+        id: "PRJ.DESKTOP.ALL_MEDIA_SLOTS",
+        name: { zh: "全槽位跨端巡检", en: "All Media Slots Audit" },
+        version: "0.1.0",
+        characters: [
+          {
+            id: "char-1",
+            name: { zh: "主角", en: "Lead" },
+            elements: ["D1.ROLE.HUMAN.AGE.young_adult"],
+            refs: [
+              { id: "r-ok", kind: "image", uri: SAMPLE_PNG_DATA_URL, angle: "front" },
+              { id: "r-local", kind: "image", uri: "file:///Users/alice/ref.png", angle: "side" },
+            ],
+          },
+        ],
+        scenes: [
+          {
+            id: "scene-1",
+            name: { zh: "客厅", en: "Living Room" },
+            elements: ["D2.SCENE.CN_OLD_TOWN.stone_alley_lanterns"],
+            refs: [
+              { id: "sr-ok", kind: "image", uri: SAMPLE_PNG_DATA_URL },
+              { id: "sr-bad", kind: "image", uri: "file:///review/missing-scene.png" },
+            ],
+          },
+        ],
+        shots: [
+          {
+            id: "shot-1",
+            elements: ["D1.ROLE.HUMAN.AGE.young_adult"],
+            specs: { input_mode: "i2v", aspect_ratio: "9:16" },
+            durationSec: 5,
+            keyframes: [
+              { timeSec: 0, imageUri: SAMPLE_PNG_DATA_URL },
+              { timeSec: 2, imageUri: "blob:https://review.local/expired" },
+            ],
+            controlPack: {
+              firstFrameUri: "blob:https://app.local/1234",
+              width: 540,
+              height: 960,
+              aspectRatio: "9:16",
+            },
+          },
+        ],
+        canvasBindings: {
+          assets: [
+            { id: "img-ok", kind: "image", label: "内嵌", imageUri: SAMPLE_PNG_DATA_URL },
+            { id: "img-bad", kind: "image", label: "占位", imageUri: "zsx://canvas-asset/old" },
+          ],
+          edges: [],
+        },
+        timeline: { clips: [{ shotId: "shot-1", startSec: 0, durationSec: 5 }] },
+      }),
+    );
+
+    expect(parsed.unportableReferences.map((u) => u.ownerKind)).toEqual([
+      "character_ref",
+      "scene_ref",
+      "canvas_asset",
+      "shot_keyframe",
+      "control_pack",
+    ]);
+
+    // Unauthorized direct read MUST fail
+    await expect(fileBridge.readProjectArchive("/tmp/review-unselected.zsx.json")).rejects.toThrow(
+      /Unauthorized/,
+    );
+
+    // Picker save authorizes path -> subsequent open & read succeed
+    const savedPath = await fileBridge.pickSaveProjectArchive("demo.zsx.json", parsed.project);
+    expect(savedPath).toBe("/authorized/demo.zsx.json");
+
+    const reopened = await fileBridge.pickOpenProjectArchive();
+    expect(reopened?.path).toBe("/authorized/demo.zsx.json");
+    expect(reopened?.project).toEqual(parsed.project);
+    expect(auditPortableMediaReferences(reopened!.project)).toHaveLength(5);
   });
 });

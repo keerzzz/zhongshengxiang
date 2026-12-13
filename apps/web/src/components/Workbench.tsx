@@ -1,3 +1,4 @@
+import { getDesktopPlatformBridge, openProjectArchive } from "../utils/platform-bridge.js";
 import { createCompiler } from "@zsx/compiler";
 import { createLexiconRegistry, type LexiconBundleInput } from "@zsx/lexicon";
 import {
@@ -630,16 +631,14 @@ function WorkbenchInner({
     [projectStore, t],
   );
 
-  const handleTopBarImportProjectFile = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) {
+  const handleTopBarImportProjectFile = async (file?: File) => {
+    if (file && file.size > 25 * 1024 * 1024) {
+      setStudioImportError(t("fileTooLargeError", { maxMb: 25 }));
       return;
     }
     try {
-      const text = await file.text();
-      const raw: unknown = JSON.parse(text);
-      const parsed = ProjectSchema.parse(raw);
+      const parsed = await openProjectArchive(file);
+      if (!parsed) return;
       await handleImportProject(parsed);
       const importedTitle =
         typeof parsed.name === "string"
@@ -657,7 +656,7 @@ function WorkbenchInner({
     } catch (err) {
       setStudioImportError(
         t("exportImportFailed", {
-          reason: err instanceof Error ? err.message : "Invalid project JSON",
+          reason: err instanceof Error ? err.message : String(err),
         }),
       );
     }
@@ -2418,7 +2417,11 @@ function WorkbenchInner({
           accept=".zsx.json,.json,application/json"
           data-testid="topbar-import-project-input"
           className="hidden"
-          onChange={(e) => void handleTopBarImportProjectFile(e)}
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (file) void handleTopBarImportProjectFile(file);
+          }}
         />
         {studioImportError && (
           <div
@@ -2479,7 +2482,10 @@ function WorkbenchInner({
             variant="outline"
             size="sm"
             data-testid="topbar-import-project-btn"
-            onClick={() => projectArchiveInputRef.current?.click()}
+            onClick={() => {
+              if (getDesktopPlatformBridge()) void handleTopBarImportProjectFile();
+              else projectArchiveInputRef.current?.click();
+            }}
           >
             <Upload className="h-3.5 w-3.5" aria-hidden="true" />
             <span className="hidden md:inline">{t("studioImportProject")}</span>

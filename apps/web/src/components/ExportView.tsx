@@ -26,9 +26,17 @@ import {
   ShieldAlert,
   Upload,
 } from "lucide-react";
-import { useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Locale } from "../i18n.js";
+import {
+  auditProjectPortableMedia,
+  getDesktopPlatformBridge,
+  openProjectArchive,
+  relinkProjectImage,
+  type PortableMediaAuditIssue,
+} from "../utils/platform-bridge.js";
+import { RefImageUploader } from "./RefImageUploader.js";
 
 export interface ExportViewProps {
   readonly locale: Locale;
@@ -218,15 +226,10 @@ export function ExportView({
 
   const handleCopyText = async (text: string) => {
     try {
-      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-      }
+      await navigator.clipboard.writeText(text);
       showToast("success", t("exportCopiedToast"));
-    } catch (err) {
-      showToast(
-        "error",
-        err instanceof Error ? err.message : "Clipboard write failed",
-      );
+    } catch {
+      showToast("error", t("exportCopyFailed"));
     }
   };
 
@@ -284,31 +287,62 @@ export function ExportView({
     await handleCopyText(text);
   };
 
-  const handleDownloadArchive = () => {
+  const desktopBridge = getDesktopPlatformBridge();
+  const unportableMediaIssues = useMemo(() => auditProjectPortableMedia(project), [project]);
+
+  const [relinking, setRelinking] = useState<PortableMediaAuditIssue | null>(null);
+  const [replacement, setReplacement] = useState("");
+  const selectedIssue = relinking && unportableMediaIssues.includes(relinking) ? relinking : null;
+
+  const applyReplacement = async () => {
+    if (!selectedIssue || !replacement.startsWith("data:image/")) return;
+    try {
+      await onImportProject(relinkProjectImage(project, selectedIssue, replacement));
+      setRelinking(null);
+      setReplacement("");
+      showToast("success", t("exportRelinked"));
+    } catch {
+      showToast("error", t("exportRelinkFailed"));
+    }
+  };
+
+  const handleDownloadArchive = async () => {
     const filename = `${fileSlug}.zsx.json`;
     const validated = ProjectSchema.parse(project);
-    triggerFileDownload(
-      filename,
-      JSON.stringify(validated, null, 2),
-      "application/json;charset=utf-8",
-    );
+    const serialized = JSON.stringify(validated, null, 2);
+
+    if (desktopBridge) {
+      try {
+        const savedPath = await desktopBridge.projectArchive.pickSaveArchive(filename, serialized);
+        if (!savedPath) {
+          showToast(
+            "success",
+            t("exportSaveCancelled"),
+          );
+          return;
+        }
+        showToast("success", t("exportSavedArchive", { file: savedPath }));
+      } catch (err) {
+        showToast(
+          "error",
+          t("exportSaveFailed", { reason: err instanceof Error ? err.message : String(err) }),
+        );
+      }
+      return;
+    }
+
+    triggerFileDownload(filename, serialized, "application/json;charset=utf-8");
     showToast("success", t("exportDownloadedToast", { file: filename }));
   };
 
-  const handleArchiveFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) {
-      return;
-    }
-    if (file.size > 25 * 1024 * 1024) {
+  const handleArchiveImport = async (file?: File) => {
+    if (file && file.size > 25 * 1024 * 1024) {
       showToast("error", t("fileTooLargeError", { maxMb: 25 }));
       return;
     }
     try {
-      const text = await file.text();
-      const raw: unknown = JSON.parse(text);
-      const parsed = ProjectSchema.parse(raw);
+      const parsed = await openProjectArchive(file);
+      if (!parsed) return;
       await onImportProject(parsed);
       const importedTitle =
         typeof parsed.name === "string"
@@ -324,7 +358,7 @@ export function ExportView({
       showToast(
         "error",
         t("exportImportFailed", {
-          reason: err instanceof Error ? err.message : "Invalid project JSON",
+          reason: err instanceof Error ? err.message : String(err),
         }),
       );
     }
@@ -532,6 +566,60 @@ export function ExportView({
         </div>
       )}
 
+      {/* Cross-Device Media Relink Warning */}
+      {unportableMediaIssues.length > 0 && (
+        <div
+          role="alert"
+          data-testid="export-media-relink-banner"
+          className="flex flex-col gap-1.5 rounded-xl border border-[var(--zsx-warning)]/50 bg-[var(--zsx-warning)]/10 px-4 py-3 text-xs text-[var(--zsx-text-primary)]"
+        >
+          <div className="flex items-center gap-2 font-semibold text-[var(--zsx-warning)]">
+            <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>
+              {t("exportRelinkNotice", { count: unportableMediaIssues.length })}
+            </span>
+          </div>
+          <ul className="max-h-48 overflow-y-auto text-[11px] text-[var(--zsx-text-secondary)]">
+            {unportableMediaIssues.map((issue, index) => (
+              <li key={index} className="flex items-center justify-between gap-3 py-1">
+                <span className="zsx-mono break-all">{issue.ownerKind} · {issue.ownerId}.{issue.field}</span>
+                {issue.mediaKind === "image" && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    data-testid="export-relink-image"
+                    aria-expanded={selectedIssue === issue}
+                    aria-label={t("exportRelinkImage") + " · " + issue.ownerId + "." + issue.field}
+                    onClick={() => {
+                      setReplacement("");
+                      setRelinking(selectedIssue === issue ? null : issue);
+                    }}
+                  >
+                    {selectedIssue === issue ? t("exportCancelRelink") : t("exportRelinkImage")}
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+          {selectedIssue && (
+            <div className="flex flex-col items-start gap-2">
+              <span>{selectedIssue.ownerId}.{selectedIssue.field}</span>
+              <RefImageUploader
+                key={unportableMediaIssues.indexOf(selectedIssue)}
+                value={replacement}
+                onChange={setReplacement}
+                testIdPrefix="export-relink"
+                localOnly
+              />
+              <Button size="sm" disabled={!replacement} data-testid="export-confirm-relink" onClick={() => void applyReplacement()}>
+                {t("exportConfirmRelink")}
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Status Notice */}
       {statusNotice && (
         <div
@@ -638,7 +726,7 @@ export function ExportView({
             size="sm"
             variant="outline"
             data-testid="export-download-archive"
-            onClick={handleDownloadArchive}
+            onClick={() => void handleDownloadArchive()}
             className="gap-1.5"
           >
             <Download className="h-3.5 w-3.5" aria-hidden="true" />
@@ -649,7 +737,10 @@ export function ExportView({
             size="sm"
             variant="outline"
             data-testid="export-import-archive-btn"
-            onClick={() => archiveInputRef.current?.click()}
+            onClick={() => {
+              if (desktopBridge) void handleArchiveImport();
+              else archiveInputRef.current?.click();
+            }}
             className="gap-1.5"
           >
             <Upload className="h-3.5 w-3.5" aria-hidden="true" />
@@ -661,7 +752,11 @@ export function ExportView({
             type="file"
             accept=".json,.zsx.json,application/json"
             data-testid="export-import-archive-input"
-            onChange={(e) => void handleArchiveFileChange(e)}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (file) void handleArchiveImport(file);
+            }}
             className="hidden"
           />
         </div>

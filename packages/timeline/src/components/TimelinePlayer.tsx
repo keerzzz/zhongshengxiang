@@ -125,7 +125,9 @@ export function TimelinePlayer({
       ? selectedShotId
       : (internalSelectedShotId ?? activeClipInfo?.clip.shotId ?? clips[0]?.shotId ?? null);
   const selectedClip =
-    clips.find((c) => c.shotId === resolvedSelectedShotId) ??
+    (readOnly && onSeek && selectedShotId === undefined
+      ? activeClipInfo?.clip
+      : clips.find((c) => c.shotId === resolvedSelectedShotId)) ??
     activeClipInfo?.clip ??
     clips[0] ??
     null;
@@ -140,8 +142,10 @@ export function TimelinePlayer({
     onToggleExpanded?.(next);
   };
 
-  const handleSelectShot = (shotId: string) => {
-    if (selectedShotId === undefined) {
+  const handleSelectShot = (shotId: string, index: number) => {
+    if (readOnly && onSeek) {
+      onSeek(getTotalDurationSec(clips.slice(0, index)));
+    } else if (selectedShotId === undefined) {
       setInternalSelectedShotId(shotId);
     }
     onSelectShot?.(shotId);
@@ -206,7 +210,7 @@ export function TimelinePlayer({
       )}
     >
       {/* 44px Compact Playback Bar */}
-      <div className="flex h-11 shrink-0 items-center gap-2.5 px-3">
+      <div className={cn("flex h-11 shrink-0 items-center gap-2.5 px-3", readOnly && "@container/preview")}>
         <button
           type="button"
           onClick={onTogglePlay}
@@ -225,7 +229,7 @@ export function TimelinePlayer({
         {/* Active shot badge */}
         <div
           data-testid="timeline-active-shot-badge"
-          className="flex min-w-0 max-w-[200px] shrink-0 items-center gap-1.5 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-muted)] px-2 py-0.5 text-xs"
+          className="flex min-w-0 max-w-[200px] shrink-0 items-center gap-1.5 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-muted)] px-2 py-0.5 text-xs @max-xl/preview:hidden"
         >
           <Film className="h-3 w-3 shrink-0 text-[var(--zsx-text-secondary)]" aria-hidden="true" />
           {activeClipInfo ? (
@@ -247,7 +251,7 @@ export function TimelinePlayer({
         {/* Timecode */}
         <div
           data-testid="timeline-timecode"
-          className="zsx-mono shrink-0 text-xs text-[var(--zsx-text-secondary)]"
+          className="zsx-mono shrink-0 text-xs text-[var(--zsx-text-secondary)] @max-xl/preview:hidden"
         >
           {formatTimecode(clampedCurrent)} / {formatTimecode(totalDurationSec)}
         </div>
@@ -362,6 +366,7 @@ export function TimelinePlayer({
           <div className="zsx-scroll flex flex-col overflow-x-auto">
             {/* Canvas Time Ruler */}
             <TimelineRuler
+              locale={locale}
               totalDurationSec={totalDurationSec}
               currentTimeSec={clampedCurrent}
               zoomPxPerSec={activeZoom}
@@ -383,14 +388,14 @@ export function TimelinePlayer({
                 const rule = getDurationRuleForModel(clip.targetModel, {
                   hasReferenceAssets: clip.hasReferenceAssets,
                 });
-                const isSelected = selectedClip?.shotId === clip.shotId;
+                const isSelected = selectedClip === clip;
                 const widthPx = Math.max(136, Math.round(clip.durationSec * activeZoom));
                 const isRefLockedVeo =
                   clip.targetModel === "veo" && Boolean(clip.hasReferenceAssets);
 
                 return (
                   <div
-                    key={clip.shotId}
+                    key={readOnly ? `${index}-${clip.shotId}` : clip.shotId}
                     data-testid={`timeline-clip-${clip.shotId}`}
                     data-selected={isSelected ? "true" : "false"}
                     style={{
@@ -407,7 +412,7 @@ export function TimelinePlayer({
                     <div className="flex items-start justify-between gap-1.5">
                       <button
                         type="button"
-                        onClick={() => handleSelectShot(clip.shotId)}
+                        onClick={() => handleSelectShot(clip.shotId, index)}
                         className="min-w-0 flex-1 text-left"
                       >
                         <div className="truncate text-xs font-medium text-[var(--zsx-text-primary)]">
