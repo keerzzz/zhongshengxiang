@@ -38,12 +38,13 @@ description: 当需要发布众生相新版本（核心 npm 包、@zsx/mcp 或�
 
 本地运行 `node scripts/release-notes.mjs` 预览未发布内容，追加 `vX.Y.Z` 可检查对应归档。运行 `node --test scripts/release-notes.test.mjs` 验证版本选择和表单字段。
 
-## 三端应用预发布
+## 平台安装包预发布
 
-1. 对齐根目录、Web、桌面、移动应用的 `package.json` 和桌面的 `Cargo.toml`、`Cargo.lock`、`tauri.conf.json` 版本。工程格式与核心包独立版本化。归档变更日志并提交 PR。
-2. [Release apps](../../.github/workflows/release-apps.yml) 在发布配置变更 PR、手动运行和版本标签上构建 Web、移动 Web 独立 HTML 和 Linux x86-64 压缩包。Linux x86-64 本地复现时，按工作流安装依赖，在干净检出中执行 `bash scripts/release-apps.sh`，再执行 `node apps/web/e2e-release/verify.mjs`。重跑前移走旧的 `dist/release/`。
-3. 合并并通过主线检查后，从确认的提交推送版本标签。核对标签的两个工作流均已成功，下载该标签的 `release-apps` 工件，确认 `SOURCE.txt` 指向标签提交，在附件目录运行 `sha256sum -c SHA256SUMS`。按[运行说明](../../docs/try-release.md)复测工程导入、导出、移动端只读预演和 Linux 原生对话框。PR 构建仅供检查。
-4. 在对应的 GitHub Release 上附加工件目录内的全部文件。预发布需勾选 **Set as a pre-release**。发布后重新下载核对清单与校验值。Actions 不写入仓库，也不发布软件包。
+1. 对齐根目录、三个应用的 `package.json` 及桌面 `Cargo.toml`、`Cargo.lock`、`tauri.conf.json` 版本。Android 在 `apps/mobile/android/AndroidManifest.xml` 递增 `versionCode`。工程格式与核心包保持独立。归档变更日志并提交 PR。
+2. [Release apps](../../.github/workflows/release-apps.yml) 在 PR、手动运行和版本标签上生成四个独立工件。工作流只读，无签名密钥。在目标系统的干净检出中安装锁定依赖，执行 `bash scripts/release-apps.sh linux`（也可选 `windows`、`macos`、`android`）。Linux 另执行 `node apps/web/e2e-release/verify.mjs` 复测离线页面。`dist/verification/` 仅供内部验证。
+3. 合入主线且检查通过后，在维护者授权范围内推送新标签。核对标签提交、Release Notes Preview 和四个平台的检查，下载该标签运行的 `installer-*` 工件到同一空目录，核对来源。PR 工件不用于发布。
+4. Android 由维护者在本地使用专用 Beta 密钥签名，保留同一签名以支持升级。使用 `apksigner sign --ks <库路径> --out <目录>/ZhongShengXiang-v<版本>-Android.apk <目录>/ZhongShengXiang-v<版本>-Android-unsigned.apk`，用交互提示或系统钥匙串提供口令。核对证书指纹并实测安装、导入和预演。不要提交或上传密钥、口令或未签名 APK 到 Release。
+5. 在标签对应的干净检出上执行 `bash scripts/release-apps-stage.sh <下载目录> <新目录>`。核对四个文件、SHA-256 和[安装说明](../../docs/try-release.md)。发布草稿仅附加新目录中的 `.exe`、`.dmg`、`.deb`、已签名 `.apk`。正文列出各系统的直接下载链接、签名限制和校验值。预发布勾选 **Set as a pre-release**。公开后重新下载并逐项核对。
 
 ## 校验命令
 

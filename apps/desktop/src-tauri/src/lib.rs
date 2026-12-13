@@ -1,5 +1,7 @@
 pub mod keychain;
 pub mod project_io;
+#[cfg(windows)]
+mod windows;
 
 use keychain::{KeychainBackend, OsKeychainBackend, KEYCHAIN_SERVICE_NAME};
 use project_io::{
@@ -76,8 +78,8 @@ fn desktop_shell_info() -> DesktopShellInfo {
         version: env!("CARGO_PKG_VERSION"),
         keychain_service_name: KEYCHAIN_SERVICE_NAME,
         paid_api_enabled: false,
-        supported_platforms: &["linux"],
-        windows_keychain_supported: false,
+        supported_platforms: &["linux", "macos", "windows"],
+        windows_keychain_supported: true,
     }
 }
 

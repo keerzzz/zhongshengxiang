@@ -16,6 +16,11 @@ Thumbs.db
 *.pem
 *.key
 *.p12
+*.jks
+*.keystore
+*.pfx
+*.apk
+*.idsig
 *.crt
 !**/fixtures/**/*.pem
 

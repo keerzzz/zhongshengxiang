@@ -1,8 +1,8 @@
 {
   "name": "@zsx/desktop",
-  "version": "0.2.0-beta.1",
+  "version": "0.2.0-beta.2",
   "private": true,
-  "description": "ZhongShengXiang Tauri 2 desktop shell with OS keychain and native project archives (Linux beta)",
+  "description": "ZhongShengXiang Tauri 2 desktop shell with OS keychain and native project archives (Windows, macOS and Linux beta)",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -19,8 +19,11 @@
     "lint": "oxlint src"
   },
   "dependencies": {
-    "@zsx/spec": "workspace:*",
-    "@zsx/compiler": "workspace:*"
+    "@zsx/compiler": "workspace:*",
+    "@zsx/spec": "workspace:*"
   },
-  "license": "AGPL-3.0-only"
+  "license": "AGPL-3.0-only",
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.1"
+  }
 }

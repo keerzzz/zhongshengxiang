@@ -34,8 +34,8 @@
 | `@zsx/ui` · `@zsx/canvas` · `@zsx/timeline` · `@zsx/stage3d` | 「墨韵片场 / 素纸分镜」双主题组件库、轻量资产连线画布、时间轴播放器与 R3F/VRM 3D 舞台 | **v0.1 Ready** | AGPL-3.0-only |
 | `apps/web`（`@zsx/web`） | Web 全功能三列实时编译工作台（支持多角色分组、配方锁禁、多模型对比与本地持久化） | **v0.2 Beta** | AGPL-3.0-only |
 | `integrations/mcp`（`@zsx/mcp`） | 标准 stdio MCP Server（暴露查词、编译、配方、16 模型列表 4 工具，含宿主机路径脱敏与 `npx` 独立运行） | **v0.1 Ready** | Apache-2.0 |
-| `apps/desktop` | Tauri 2 桌面壳，提供系统钥匙串、原生选择文件和原子保存。付费派发关闭 | **v0.2 Beta · Linux** | AGPL-3.0-only |
-| `apps/mobile` | 窄屏 Web 端，提供词库、配方复制、分镜和只读时间轴预演 | **v0.2 Beta · 浏览器** | AGPL-3.0-only |
+| `apps/desktop` | Tauri 2 桌面壳，提供系统钥匙串、原生选择文件和原子保存。付费派发关闭 | **v0.2 Beta · Windows / macOS / Linux** | AGPL-3.0-only |
+| `apps/mobile` | Android 与窄屏 Web 端，提供词库、配方复制、分镜和只读时间轴预演 | **v0.2 Beta · Android / Web** | AGPL-3.0-only |
 | `integrations/python` · `comfyui` · `skills-pack` | Python SDK、ComfyUI 自定义节点与外部 Agent 技能包，提供源码，本次不发布到包管理平台 | **v0.2 Alpha** | Apache-2.0 |
 
 ---
@@ -88,8 +88,8 @@ zhongshengxiang/
 │   └── stage3d/               # [v0.1 Ready] Three.js + R3F + VRM 3D 替身舞台（AGPL-3.0-only）
 ├── apps/                      # 三端客户端壳应用（AGPL-3.0-only）
 │   ├── web/                   # [v0.2 Beta] Web 全功能实时编译工作台（React 19 + Vite）
-│   ├── desktop/               # [v0.2 Beta] Linux 桌面壳、系统钥匙串与工程归档
-│   └── mobile/                # [v0.2 Beta] 窄屏 Web 端 4-Tab 只读预演
+│   ├── desktop/               # [v0.2 Beta] 跨平台桌面壳、系统钥匙串与工程归档
+│   └── mobile/                # [v0.2 Beta] Android 与窄屏 Web 端 4-Tab 只读预演
 ├── integrations/              # 外部生态集成（Apache-2.0）
 │   ├── mcp/                   # [v0.1 Ready] 标准 MCP Server（zsx-mcp，支持 npx 启动）
 │   ├── python/                # [v0.2 Alpha] Python SDK 校验与可选 MCP 编译桥
@@ -104,9 +104,7 @@ zhongshengxiang/
 
 ## 快速开始
 
-**免构建试用**。从 [GitHub Releases](https://github.com/keerzzz/zhongshengxiang/releases) 下载对应的程序和 `snow-lanterns.zsx.json`。在 Web 或 Linux 桌面端导入《雪巷灯影》，导出工程副本，再在移动 Web 中播放三镜，共 12 秒。详见[运行与校验说明](./docs/try-release.md)。
-
-桌面 Beta 在 Linux 图形会话中使用 `secret-tool`、Secret Service 和 `zenity`。macOS 与桌面安装包尚未验收，Windows 暂不支持。移动 Beta 已在窄屏 Chromium 中回放，iOS 和 Android 真机性能尚未验收。
+**下载安装**。在 [GitHub Releases](https://github.com/keerzzz/zhongshengxiang/releases) 选择一个文件。Windows x64 用 `.exe`，macOS 通用版用 `.dmg`，Ubuntu 24.04 x86-64 用 `.deb`，Android 11 及以上用 `.apk`。详见[安装、签名与校验说明](./docs/try-release.md)。本次不含 iOS 安装包。
 
 ```bash
 git clone https://github.com/keerzzz/zhongshengxiang.git
@@ -133,7 +131,7 @@ pnpm --filter @zsx/mcp start
 ## 路线图
 
 - **v0.1（核心包）**：开放 `zsx-spec` 标准与 JSON Schema、词库合并与检索、16 模型（10 视频 + 6 图片）编译器与防呆引擎、3D 相机几何编译器、`apps/web` 编译工作台及 `@zsx/mcp` Server
-- **v0.2 Beta**：Web 单文件工作台、Linux 桌面工程读写与移动 Web 只读预演。Python、ComfyUI 和 Agent 技能包处于 Alpha 阶段。
+- **v0.2 Beta**：Web 工作台、三种桌面安装包和 Android 只读预演。Python、ComfyUI 和 Agent 技能包处于 Alpha 阶段。
 - **v0.3**：桌面端自带 API Key（BYOK）多模型异步生成队列、FFmpeg 首尾帧预演合成与团队资产包共享
 - **v1.0**：图像反推分镜场景拆解、深度控制包闭环与企业级私有化部署
 

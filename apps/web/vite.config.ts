@@ -319,7 +319,7 @@ export default defineConfig({
     outDir: "dist/app",
     emptyOutDir: true,
     rollupOptions: {
-      // Keep the hosted workbench split. The downloadable HTML must work over file://.
+      // Keep the hosted workbench split. The offline regression fixture must work over file://.
       output: process.env["ZSX_STANDALONE"] === "1" ? { inlineDynamicImports: true } : {
         manualChunks(id) {
           if (

@@ -11,9 +11,9 @@ on:
       - 'apps/web/e2e-release/**'
       - 'apps/web/vite.config.ts'
       - 'apps/mobile/vite.config.ts'
+      - 'apps/mobile/android/**'
       - 'apps/*/package.json'
-      - 'apps/desktop/src-tauri/tauri.conf.json'
-      - 'apps/desktop/src-tauri/Cargo.toml'
+      - 'apps/desktop/src-tauri/**'
       - 'package.json'
   workflow_dispatch:
   push:
@@ -24,10 +24,21 @@ permissions:
 
 jobs:
   package:
-    name: Build and verify Web, mobile Web and Linux x86-64
+    name: Installer (${{ matrix.platform }})
     if: github.event.deleted != true
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: windows, os: windows-2025, file: Windows-x64-Setup.exe }
+          - { platform: macos, os: macos-15, file: macOS-Universal.dmg }
+          - { platform: linux, os: ubuntu-24.04, file: Linux-x64.deb }
+          - { platform: android, os: ubuntu-24.04, file: Android-unsigned.apk }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,36 +50,89 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
-      - name: Install build and test dependencies
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Prepare Linux desktop and browser tests
+        if: matrix.platform == 'linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth x11-utils dbus-daemon fonts-noto-cjk
-          pnpm install --frozen-lockfile
           pnpm --filter @zsx/web exec playwright install --with-deps chromium
-      - name: Package apps from the same checkout
-        run: bash scripts/release-apps.sh
-      - name: Open offline downloads and check the sample project
-        run: node apps/web/e2e-release/verify.mjs
-      - name: Open the extracted Linux app in a virtual display
+      - name: Prepare universal macOS build
+        if: matrix.platform == 'macos'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Prepare Android SDK
+        if: matrix.platform == 'android'
+        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - name: Build installer from the checked-out revision
+        run: bash scripts/release-apps.sh "${{ matrix.platform }}"
+      - name: Install Linux package and launch the installed desktop app
+        if: matrix.platform == 'linux'
         run: |
-          mkdir "$RUNNER_TEMP/linux-app"
-          tar -xzf dist/release/zsx-linux-*.tar.gz -C "$RUNNER_TEMP/linux-app"
-          cd "$RUNNER_TEMP/linux-app"
+          node apps/web/e2e-release/verify.mjs
+          sudo apt-get install -y ./dist/installers/*.deb
+          dpkg -L zhong-sheng-xiang | grep -E '/applications/.*\.desktop$'
+          grep -F "$GITHUB_SHA" "$(dpkg -L zhong-sheng-xiang | grep '/SOURCE.txt$')"
           export XDG_RUNTIME_DIR="$(mktemp -d)"
           xvfb-run -a dbus-run-session -- bash -eu -c '
-            ./zsx-desktop & pid=$!
+            /usr/bin/zsx-desktop & pid=$!
             trap "kill $pid 2>/dev/null || true" EXIT
             for attempt in {1..60}; do
               kill -0 "$pid"
               if xwininfo -root -tree | grep -q ZhongShengXiang; then exit 0; fi
               sleep 1
             done
-            xwininfo -root -tree
             exit 1
           '
+      - name: Install Windows package, launch and uninstall
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $installer = Get-Item dist/installers/*.exe
+          $dir = Join-Path $env:RUNNER_TEMP 'zsx-install'
+          $setup = Start-Process $installer.FullName -ArgumentList '/S',"/D=$dir" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Installer failed with $($setup.ExitCode)" }
+          if (!(Select-String -Path "$dir/SOURCE.txt" -SimpleMatch $env:GITHUB_SHA)) { throw 'Wrong source revision' }
+          $app = Start-Process "$dir/zsx-desktop.exe" -PassThru
+          try {
+            for ($i = 0; $i -lt 60; $i++) {
+              $app.Refresh()
+              if ($app.HasExited) { throw 'App exited during launch' }
+              if ($app.MainWindowTitle -match 'ZhongShengXiang') { break }
+              Start-Sleep -Seconds 1
+            }
+            if ($app.MainWindowTitle -notmatch 'ZhongShengXiang') { throw 'No desktop window' }
+          } finally {
+            if (!$app.HasExited) { Stop-Process -Id $app.Id }
+          }
+          $remove = Start-Process "$dir/uninstall.exe" -ArgumentList '/S' -Wait -PassThru
+          if ($remove.ExitCode -ne 0 -or (Test-Path "$dir/zsx-desktop.exe")) { throw 'Uninstall failed' }
+      - name: Install macOS app from DMG, check both architectures and launch
+        if: matrix.platform == 'macos'
+        run: |
+          mount="$RUNNER_TEMP/mounted"
+          hdiutil attach dist/installers/*.dmg -readonly -nobrowse -mountpoint "$mount"
+          trap 'hdiutil detach "$mount"' EXIT
+          app="$RUNNER_TEMP/ZhongShengXiang.app"
+          ditto "$mount/ZhongShengXiang.app" "$app"
+          codesign --verify --deep --strict "$app"
+          grep -F "$GITHUB_SHA" "$app/Contents/Resources/SOURCE.txt"
+          exe="$app/Contents/MacOS/zsx-desktop"
+          lipo "$exe" -verify_arch arm64 x86_64
+          "$exe" & pid=$!
+          sleep 8
+          kill -0 "$pid"
+          kill "$pid"
+      - name: Verify Android application payload before offline signing
+        if: matrix.platform == 'android'
+        run: |
+          apk=(dist/installers/*-unsigned.apk)
+          unzip -tq "$apk"
+          unzip -p "$apk" assets/SOURCE.txt | grep -F "$GITHUB_SHA"
+          unzip -p "$apk" assets/index.html | cmp - dist/verification/zsx-mobile-*.html
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-apps
-          path: dist/release/
+          name: installer-${{ matrix.platform }}
+          path: dist/installers/ZhongShengXiang-v*-${{ matrix.file }}
           if-no-files-found: error
           retention-days: 14

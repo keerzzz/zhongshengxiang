@@ -4,8 +4,8 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium, expect } from "@playwright/test";
 
-// Run against the actual downloads without a web server or access to the network.
-const out = resolve(process.argv[2] ?? "dist/release");
+// Exercise the offline test fixtures without a web server or access to the network.
+const out = resolve(process.argv[2] ?? "dist/verification");
 const version = JSON.parse(readFileSync("package.json", "utf8")).version;
 const sample = `${out}/snow-lanterns.zsx.json`;
 const project = JSON.parse(readFileSync(sample, "utf8"));

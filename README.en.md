@@ -33,8 +33,8 @@ See [docs/STANDARD.md](./docs/STANDARD.md) for the `zsx-spec` specification, [DE
 | `@zsx/ui` · `@zsx/canvas` · `@zsx/timeline` · `@zsx/stage3d` | Dual-theme design system ("Ink Cinema" / "Paper Storyboard"), React Flow shot canvas, timeline player & R3F/VRM 3D stage | **v0.1 Ready** | AGPL-3.0-only |
 | `apps/web` (`@zsx/web`) | Full-featured three-column real-time compiler workbench with multi-character groups, recipe locks, multi-model diff & local persistence | **v0.2 Beta** | AGPL-3.0-only |
 | `integrations/mcp` (`@zsx/mcp`) | Standard stdio MCP Server exposing 4 tools with host-path sanitization & standalone `npx` execution | **v0.1 Ready** | Apache-2.0 |
-| `apps/desktop` | Tauri 2 shell with OS keychain, native file selection and atomic saves. Paid dispatch is disabled | **v0.2 Beta · Linux** | AGPL-3.0-only |
-| `apps/mobile` | Narrow-screen web app with lexicon browsing, recipe copying, storyboards and read-only timeline playback | **v0.2 Beta · Browser** | AGPL-3.0-only |
+| `apps/desktop` | Tauri 2 shell with OS keychain, native file selection and atomic saves. Paid dispatch is disabled | **v0.2 Beta · Windows / macOS / Linux** | AGPL-3.0-only |
+| `apps/mobile` | Android and narrow-screen web app with lexicon browsing, recipe copying, storyboards and read-only timeline playback | **v0.2 Beta · Android / Web** | AGPL-3.0-only |
 | `integrations/python` · `comfyui` · `skills-pack` | Python SDK, ComfyUI custom nodes and Agent skills available from source. No registry publication in this release | **v0.2 Alpha** | Apache-2.0 |
 
 ---
@@ -87,8 +87,8 @@ zhongshengxiang/
 │   └── stage3d/               # [v0.1 Ready] Three.js + R3F + VRM 3D stand-in stage (AGPL-3.0-only)
 ├── apps/                      # Three client shells (AGPL-3.0-only)
 │   ├── web/                   # [v0.2 Beta] Full-featured Web compiler workbench (React 19 + Vite)
-│   ├── desktop/               # [v0.2 Beta] Linux desktop shell, OS keychain and project archives
-│   └── mobile/                # [v0.2 Beta] Four-tab read-only preview for narrow web screens
+│   ├── desktop/               # [v0.2 Beta] Cross-platform desktop shell, OS keychain and project archives
+│   └── mobile/                # [v0.2 Beta] Four-tab read-only preview for Android and mobile web
 ├── integrations/              # External ecosystem integrations (Apache-2.0)
 │   ├── mcp/                   # [v0.1 Ready] Standard MCP Server (zsx-mcp, standalone npx ready)
 │   ├── python/                # [v0.2 Alpha] Python SDK validation and optional MCP bridge
@@ -103,9 +103,7 @@ zhongshengxiang/
 
 ## Quick Start
 
-**Try the apps without building.** Download an app and `snow-lanterns.zsx.json` from [GitHub Releases](https://github.com/keerzzz/zhongshengxiang/releases). Import the sample on Web or Linux, export a copy, then open it in mobile Web to play the 12-second storyboard. See the [instructions and checksums](./docs/try-release.md).
-
-The Linux desktop beta uses `secret-tool`, a Secret Service provider and `zenity` in a graphical session. Testing is still pending for macOS and desktop installers. Windows is unsupported. The mobile beta has been tested in narrow Chromium viewports. Performance on physical iOS and Android devices remains unverified.
+**Install the app.** Choose one file from [GitHub Releases](https://github.com/keerzzz/zhongshengxiang/releases) for Windows x64 (`.exe`), macOS Universal (`.dmg`), Ubuntu 24.04 x86-64 (`.deb`) or Android 11+ (`.apk`). See [installation, signing and verification](./docs/try-release.md). No iOS build is included.
 
 ```bash
 git clone https://github.com/keerzzz/zhongshengxiang.git
@@ -132,7 +130,7 @@ pnpm --filter @zsx/mcp start
 ## Roadmap
 
 - **v0.1 (core packages)**: Open `zsx-spec` & JSON Schemas, lexicon merger & registry, 16-model (10 video + 6 image) compiler & guardrail engine, 3D camera geometry compiler, `apps/web` real-time workbench, and `@zsx/mcp` Server
-- **v0.2 Beta** offers a single-file Web workbench, native Linux project I/O and read-only mobile Web playback. Python, ComfyUI and Agent integrations are in alpha.
+- **v0.2 Beta** offers a Web workbench, installers for three desktop platforms and read-only Android playback. Python, ComfyUI and Agent integrations are in alpha.
 - **v0.3**: Desktop BYOK direct multi-model generation queue, local FFmpeg animatic synthesis, and shared character/style packs
 - **v1.0**: Image-to-scene decomposition, end-to-end control-pack synthesis, and enterprise self-hosting
 

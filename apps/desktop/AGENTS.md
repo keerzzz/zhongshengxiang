@@ -1,12 +1,12 @@
 # `apps/desktop` 智能体协作协议
 
-> **状态：v0.2 Beta · Linux 图形会话已回放，安装包和 macOS 待验收，Windows 暂不支持。**
+> **状态：v0.2 Beta · Windows、macOS、Linux 安装包，平台验收见对应版本的发布记录。**
 > 目的：定义桌面端壳应用 `apps/desktop` 的职责、接口契约与安全禁区。 ｜ 最后更新日期：2026-12-13
 
 > **核心定位与最高原则**：众生相 = AI 短剧的「人物 + 镜头」编译层，是可被集成的层而非又一个全流程应用。**最高原则：语义与结构解耦——规格层（D4）严禁进入提示词正文**。完整约束参见根协议 [AGENTS.md](../../AGENTS.md)。
 
 ## 1. 职责
-Tauri 2 加载 `apps/web/dist/app`，通过原生桥提供钥匙串写入、存在性查询和删除，以及用户选择的 `.zsx.json` 文件读取与原子保存。Linux 使用 `secret-tool`、Secret Service 和 `zenity`。v0.2 关闭付费派发，`DesktopRunnerBridge` 仅为后续队列契约。
+Tauri 2 加载 `apps/web/dist/app`，通过原生桥提供钥匙串写入、存在性查询和删除，以及用户选择的 `.zsx.json` 文件读取与原子保存。Linux 使用 `secret-tool`、Secret Service 和 `zenity`，macOS 使用系统钥匙串和文件选择器，Windows 使用 Win32 通用对话框和凭据管理器。v0.2 关闭付费派发，`DesktopRunnerBridge` 仅为后续队列契约。
 
 ## 2. 公开契约（TypeScript）
 
