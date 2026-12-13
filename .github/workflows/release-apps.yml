@@ -61,9 +61,12 @@ jobs:
       - name: Prepare universal macOS build
         if: matrix.platform == 'macos'
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
-      - name: Prepare Android SDK
+      - name: Check the preinstalled Android SDK
         if: matrix.platform == 'android'
-        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+        run: |
+          test -r "$ANDROID_HOME/platforms/android-36/android.jar"
+          test -x "$ANDROID_HOME/build-tools/36.0.0/aapt2"
+          javac -version
       - name: Build installer from the checked-out revision
         run: bash scripts/release-apps.sh "${{ matrix.platform }}"
       - name: Install Linux package and launch the installed desktop app
