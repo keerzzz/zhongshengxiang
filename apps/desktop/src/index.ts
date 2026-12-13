@@ -21,7 +21,7 @@ export interface DesktopShellConfig {
   readonly maxConcurrentJobs: number;
   readonly enforceZeroBlockedBeforeApiCall: true;
   readonly allowPaidApiDispatch: boolean;
-  readonly supportedPlatforms: readonly ("linux")[];
+  readonly supportedPlatforms: readonly ("linux" | "macos" | "windows")[];
 }
 
 export const DEFAULT_DESKTOP_SHELL_CONFIG: DesktopShellConfig = {
@@ -30,7 +30,7 @@ export const DEFAULT_DESKTOP_SHELL_CONFIG: DesktopShellConfig = {
   maxConcurrentJobs: 2,
   enforceZeroBlockedBeforeApiCall: true,
   allowPaidApiDispatch: false,
-  supportedPlatforms: ["linux"],
+  supportedPlatforms: ["linux", "macos", "windows"],
 };
 
 export interface KeychainBridge {

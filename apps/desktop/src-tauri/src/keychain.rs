@@ -9,10 +9,12 @@
 //! Platform implementation status:
 //! - Linux: implemented via `secret-tool` (stdin secret pipe).
 //! - macOS: implemented via `security -i` interactive stdin (never puts secret in argv; pending macOS hardware signoff).
-//! - Windows: NOT implemented yet (explicitly returns Unavailable; Windows is unsupported in v0.2-beta).
+//! - Windows: Credential Manager via the Win32 adapter in `windows.rs`.
 
 use std::fmt;
+#[cfg(unix)]
 use std::io::Write;
+#[cfg(unix)]
 use std::process::{Command, Stdio};
 
 pub const KEYCHAIN_SERVICE_NAME: &str = "org.zhongshengxiang.desktop.keychain";
@@ -274,32 +276,6 @@ impl KeychainBackend for OsKeychainBackend {
     }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-impl KeychainBackend for OsKeychainBackend {
-    fn set_api_key(&self, provider: &str, secret: &str) -> Result<(), KeychainError> {
-        let _ = validate_provider(provider)?;
-        if secret.trim().is_empty() {
-            return Err(KeychainError::EmptySecret);
-        }
-        Err(KeychainError::Unavailable(
-            "Windows Credential Manager is not yet implemented; Windows is unsupported in v0.2-beta".to_string(),
-        ))
-    }
-
-    fn has_api_key(&self, provider: &str) -> Result<bool, KeychainError> {
-        let _ = validate_provider(provider)?;
-        Err(KeychainError::Unavailable(
-            "Windows Credential Manager is not yet implemented; Windows is unsupported in v0.2-beta".to_string(),
-        ))
-    }
-
-    fn delete_api_key(&self, provider: &str) -> Result<(), KeychainError> {
-        let _ = validate_provider(provider)?;
-        Err(KeychainError::Unavailable(
-            "Windows Credential Manager is not yet implemented; Windows is unsupported in v0.2-beta".to_string(),
-        ))
-    }
-}
 
 #[cfg(test)]
 mod tests {

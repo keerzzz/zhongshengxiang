@@ -21,7 +21,7 @@ describe("@zsx/desktop v0.2-beta shell contract & Tauri 2 bridges", () => {
     expect(DEFAULT_DESKTOP_SHELL_CONFIG.enforceZeroBlockedBeforeApiCall).toBe(true);
     expect(DEFAULT_DESKTOP_SHELL_CONFIG.allowPaidApiDispatch).toBe(false);
     expect(DEFAULT_DESKTOP_SHELL_CONFIG.maxConcurrentJobs).toBe(2);
-    expect(DEFAULT_DESKTOP_SHELL_CONFIG.supportedPlatforms).toEqual(["linux"]);
+    expect(DEFAULT_DESKTOP_SHELL_CONFIG.supportedPlatforms).toEqual(["linux", "macos", "windows"]);
   });
 
   it("enforces D4 spec layer isolation for desktop runner payloads", () => {

@@ -14,6 +14,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
+#[cfg(unix)]
 use std::process::Command;
 use std::sync::Mutex;
 use tempfile::NamedTempFile;
@@ -265,17 +266,8 @@ impl NativeFileDialog for OsFileDialog {
     }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-impl NativeFileDialog for OsFileDialog {
-    fn pick_open_archive(&self) -> Result<Option<PathBuf>, String> {
-        Err("Native file dialog is not implemented on this platform in v0.2-beta.".into())
-    }
-    fn pick_save_archive(&self, _suggested_name: &str) -> Result<Option<PathBuf>, String> {
-        Err("Native save dialog is not implemented on this platform in v0.2-beta.".into())
-    }
-}
 
-fn sanitize_suggested_filename(raw: &str) -> String {
+pub(crate) fn sanitize_suggested_filename(raw: &str) -> String {
     let cleaned: String = raw
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_' || *c == '.')

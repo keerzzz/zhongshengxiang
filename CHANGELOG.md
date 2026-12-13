@@ -6,6 +6,17 @@
 
 ## [Unreleased]
 
+## [0.2.0-beta.2] - 2026-12-13
+
+按设备选择一个安装包。Windows x64 用 `.exe`，macOS 用 Intel 与 Apple Silicon 通用的 `.dmg`，Ubuntu 24.04 x86-64 用 `.deb`，Android 用 `.apk`。详见[安装说明](./docs/try-release.md)。
+
+### Added
+- Windows 接入系统文件选择器和凭据管理器。桌面三端复用同一套工程校验和原子保存逻辑，付费派发保持关闭。
+- Android 应用内置四标签移动端，支持离线浏览、系统文件选择器和只读分镜预演。
+
+### Changed
+- 发布附件仅保留平台安装包。来源和许可证随应用分发，示例工程保留在仓库，离线 HTML 仅用于回归测试。
+
 ## [0.2.0-beta.1] - 2026-12-13
 
 本次预发布包含 Web 工作台、Linux x86-64 桌面程序和移动 Web 只读预演。下载对应附件，打开《雪巷灯影》示例工程，即可查看同一组分镜。详见[运行说明](./docs/try-release.md)。移动端已在窄屏 Chromium 验证，iOS 和 Android 真机待测。

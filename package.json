@@ -1,6 +1,6 @@
 {
   "name": "zhongshengxiang",
-  "version": "0.2.0-beta.1",
+  "version": "0.2.0-beta.2",
   "private": true,
   "description": "众生相 (ZhongShengXiang) — AI 短剧「人物 + 镜头」开放编译层与资产标准 monorepo",
   "packageManager": "pnpm@10.34.1",
