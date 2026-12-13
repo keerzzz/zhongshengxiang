@@ -1,0 +1,35 @@
+{
+  "id": "zsx-comfyui-t2v-precompiled-v0.2-alpha",
+  "version": "0.2.0-alpha",
+  "description": "ZhongShengXiang Text-to-Video workflow consuming a precompiled .zsx-manifest.json (zero Node.js dependency, no control pack required).",
+  "nodes": [
+    {
+      "id": 1,
+      "type": "ZSXElementSelector",
+      "inputs": {
+        "dimension": "D1",
+        "keyword": "smile",
+        "limit": 5
+      }
+    },
+    {
+      "id": 2,
+      "type": "ZSXRecipeLoader",
+      "inputs": {
+        "recipe_id": "RCP.009",
+        "element_ids": ["1", 0]
+      }
+    },
+    {
+      "id": 3,
+      "type": "ZSXPromptCompiler",
+      "inputs": {
+        "canonical": ["2", 0],
+        "target_model": "kling",
+        "specs": "{\"input_mode\":\"t2v\",\"aspect_ratio\":\"16:9\",\"duration_and_fps\":{\"duration_sec\":5}}",
+        "precompiled_manifest_path": "<user-selected-project>.zsx-manifest.json",
+        "shot_id": "shot-1"
+      }
+    }
+  ]
+}
