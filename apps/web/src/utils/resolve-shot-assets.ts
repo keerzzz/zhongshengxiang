@@ -507,9 +507,12 @@ export function resolveShotCompileBindings(
   const hasReferenceAssets =
     references.length > 0 || hasBuiltinShotReferenceAssets(shot, inputMode);
 
+  const effectiveSubjectGroups: SubjectGroupInput[] =
+    shot.subjectGroups && shot.subjectGroups.length > 0 ? shot.subjectGroups : subjectGroups;
+
   return {
     mergedElementIds,
-    subjectGroups,
+    subjectGroups: effectiveSubjectGroups,
     inheritedElementIds,
     mergedRecipeIds,
     references,

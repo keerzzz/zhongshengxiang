@@ -3,12 +3,14 @@ import {
   useCallback,
   useEffect,
   useRef,
+  useState,
   type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
 } from "react";
 
 export interface TimelineRulerProps {
+  readonly locale?: "zh-CN" | "en-US";
   readonly totalDurationSec: number;
   readonly currentTimeSec: number;
   readonly zoomPxPerSec?: number | undefined;
@@ -18,15 +20,6 @@ export interface TimelineRulerProps {
 
 const RULER_HEIGHT_PX = 28;
 const MIN_RULER_WIDTH_PX = 320;
-
-function readCssColor(
-  computed: CSSStyleDeclaration,
-  varName: string,
-  fallback: string,
-): string {
-  const value = computed.getPropertyValue(varName).trim();
-  return value.length > 0 ? value : fallback;
-}
 
 function chooseTickStepSec(zoomPxPerSec: number): {
   readonly majorStepSec: number;
@@ -47,6 +40,7 @@ function chooseTickStepSec(zoomPxPerSec: number): {
  * `canvas.getContext("2d")` is unavailable (e.g. in jsdom).
  */
 export function TimelineRuler({
+  locale = "zh-CN",
   totalDurationSec,
   currentTimeSec,
   zoomPxPerSec = 48,
@@ -62,9 +56,40 @@ export function TimelineRuler({
   const canvasWidth = Math.max(MIN_RULER_WIDTH_PX, Math.ceil(safeTotal * safeZoom));
   const clampedCurrent = Math.max(0, Math.min(currentTimeSec, safeTotal));
 
+  // Canvas needs resolved colors, not the raw light-dark() expressions in custom properties.
+  const [palette, setPalette] = useState<{
+    labelColor: string;
+    minorTickColor: string;
+    majorTickColor: string;
+    playheadColor: string;
+  }>();
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) {
+    if (!canvas) return;
+    const updateColors = () => {
+      const css = getComputedStyle(canvas);
+      setPalette({
+        labelColor: css.color,
+        minorTickColor: css.borderTopColor,
+        majorTickColor: css.borderBottomColor,
+        playheadColor: css.accentColor,
+      });
+    };
+    updateColors();
+    const meta = document.querySelector('meta[name="color-scheme"]');
+    const observer = new MutationObserver(updateColors);
+    if (meta) observer.observe(meta, { attributes: true, attributeFilter: ["content"] });
+    const media = window.matchMedia?.("(prefers-color-scheme: dark)");
+    media?.addEventListener("change", updateColors);
+    return () => {
+      observer.disconnect();
+      media?.removeEventListener("change", updateColors);
+    };
+  }, []);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !palette) {
       return;
     }
     const isUnmockedJsdom =
@@ -87,12 +112,7 @@ export function TimelineRuler({
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, canvasWidth, RULER_HEIGHT_PX);
 
-    const computed = getComputedStyle(canvas);
-    const fallbackText = computed.color || "CanvasText";
-    const labelColor = readCssColor(computed, "--zsx-text-secondary", fallbackText);
-    const minorTickColor = readCssColor(computed, "--zsx-border-subtle", fallbackText);
-    const majorTickColor = readCssColor(computed, "--zsx-border-strong", fallbackText);
-    const playheadColor = readCssColor(computed, "--zsx-accent", fallbackText);
+    const { labelColor, minorTickColor, majorTickColor, playheadColor } = palette;
 
     // Baseline
     ctx.strokeStyle = majorTickColor;
@@ -148,7 +168,7 @@ export function TimelineRuler({
     }
 
     ctx.restore();
-  }, [canvasWidth, clampedCurrent, safeTotal, safeZoom]);
+  }, [canvasWidth, clampedCurrent, palette, safeTotal, safeZoom]);
 
   const computeTimeFromClientX = useCallback(
     (clientX: number): number => {
@@ -243,12 +263,19 @@ export function TimelineRuler({
         ref={canvasRef}
         role="slider"
         tabIndex={0}
-        aria-label="Timeline ruler"
+        aria-label={locale === "en-US" ? "Timeline ruler" : "时间轴标尺"}
         aria-valuemin={0}
         aria-valuemax={safeTotal}
         aria-valuenow={clampedCurrent}
         data-testid="timeline-ruler-canvas"
-        style={{ width: `${canvasWidth}px`, height: `${RULER_HEIGHT_PX}px` }}
+        style={{
+          width: `${canvasWidth}px`,
+          height: `${RULER_HEIGHT_PX}px`,
+          color: "var(--zsx-text-secondary)",
+          borderTopColor: "var(--zsx-border-subtle)",
+          borderBottomColor: "var(--zsx-border-strong)",
+          accentColor: "var(--zsx-accent)",
+        }}
         className="block cursor-pointer select-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--zsx-accent)]"
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}

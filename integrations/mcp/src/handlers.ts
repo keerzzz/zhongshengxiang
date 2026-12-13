@@ -6,6 +6,7 @@ import {
   RETIRED_LIFECYCLE_FALLBACK,
   type CompileInput,
   type CompileResult,
+  type CompileWarning,
   type NegativeHandlingMode,
   type PromptLanguage,
   type SubjectGroupInput,
@@ -163,9 +164,7 @@ export const SubjectGroupInputSchema = z.object({
   lookIds: z.array(z.string().trim().min(1)).optional(),
   actionIds: z.array(z.string().trim().min(1)).optional(),
   voiceIds: z.array(z.string().trim().min(1)).optional(),
-  /** Legacy compatibility field: elements are routed by role into traitIds/lookIds/actionIds/voiceIds. */
   attachmentIds: z.array(z.string().trim().min(1)).optional(),
-  /** Legacy compatibility alias for traitIds. */
   roleTraitIds: z.array(z.string().trim().min(1)).optional(),
 });
 
@@ -264,7 +263,7 @@ export const MCP_TOOL_DEFINITIONS: readonly Tool[] = [
   {
     name: "compile_prompt",
     description:
-      "Run the 4-stage ZhongShengXiang cross-model prompt compiler (expandRecipes -> validateGuardrails -> routeModel -> renderModel). Enforces strict D4 spec isolation and never bypasses blocked guardrails.",
+      "Run the 4-stage ZhongShengXiang cross-model prompt compiler (expandRecipes -> routeModel -> validateGuardrails -> renderModel). Enforces strict D4 spec isolation and never bypasses blocked guardrails.",
     inputSchema: {
       type: "object",
       required: ["elementIds", "specs", "targetModel"],
@@ -277,25 +276,46 @@ export const MCP_TOOL_DEFINITIONS: readonly Tool[] = [
         subjectGroups: {
           type: "array",
           description:
-            "Optional multi-character subject groups binding traits/look/actions/voice and actor instance keys (actorId/characterPackId) to a role anchor. Compatible with both structured fields (traitIds/lookIds/actionIds/voiceIds) and legacy attachmentIds/roleTraitIds.",
+            "Optional multi-character subject groups binding traits, looks, actions, and voices to a specific role anchor. Use actorId/characterPackId for spatial bindings. Canonical buckets (traitIds/lookIds/actionIds/voiceIds) take precedence when combined with legacy attachmentIds/roleTraitIds.",
           items: {
             type: "object",
             properties: {
               id: { type: "string" },
               actorId: { type: "string" },
               characterPackId: { type: "string" },
-              anchorId: { type: ["string", "null"] },
-              traitIds: { type: "array", items: { type: "string" } },
-              lookIds: { type: "array", items: { type: "string" } },
-              actionIds: { type: "array", items: { type: "string" } },
-              voiceIds: { type: "array", items: { type: "string" } },
+              anchorId: {
+                anyOf: [{ type: "string" }, { type: "null" }],
+                description: "Primary role anchor element ID, or null for an anchorless subject placeholder.",
+              },
+              traitIds: {
+                type: "array",
+                items: { type: "string" },
+                description: "Canonical role trait element IDs (e.g. D1.ROLE.* traits).",
+              },
+              lookIds: {
+                type: "array",
+                items: { type: "string" },
+                description: "Canonical appearance/wardrobe/prop element IDs (D1.LOOK.*).",
+              },
+              actionIds: {
+                type: "array",
+                items: { type: "string" },
+                description: "Canonical subject performance/action/expression element IDs (D1.ACT.*).",
+              },
+              voiceIds: {
+                type: "array",
+                items: { type: "string" },
+                description: "Canonical per-subject voice/timbre element IDs (SND.VOICE.*).",
+              },
               attachmentIds: {
                 type: "array",
                 items: { type: "string" },
+                description: "Legacy compatible list of look/action/voice/trait IDs auto-classified into canonical buckets.",
               },
               roleTraitIds: {
                 type: "array",
                 items: { type: "string" },
+                description: "Legacy compatible list of role trait IDs merged into traitIds.",
               },
             },
           },
@@ -467,81 +487,159 @@ function buildLanguageFallback(preferred: PromptLanguage | "bilingual"): ModelLa
   };
 }
 
-function pushUniqueStr(list: string[], value: string): void {
-  if (value && !list.includes(value)) {
-    list.push(value);
-  }
+function matchesSemanticPrefix(id: string, prefix: string): boolean {
+  return id === prefix || id.startsWith(`${prefix}.`);
 }
 
-function normalizeMcpSubjectGroup(
-  group: z.infer<typeof SubjectGroupInputSchema>,
-  idx: number,
+function normalizeSubjectGroups(
+  rawGroups: readonly z.infer<typeof SubjectGroupInputSchema>[],
+  baseElementIds: readonly string[],
   registry: LexiconRegistry,
-): SubjectGroupInput {
-  const traitIds: string[] = [];
-  const lookIds: string[] = [];
-  const actionIds: string[] = [];
-  const voiceIds: string[] = [];
+): {
+  readonly subjectGroups: SubjectGroupInput[];
+  readonly elementIds: string[];
+  readonly warnings: CompileWarning[];
+} {
+  const promotedElementIds: string[] = [...baseElementIds];
+  const promotedCanonicalSet = new Set<string>(
+    baseElementIds.map((raw) => registry.getElement(raw)?.id ?? raw),
+  );
+  const warnings: CompileWarning[] = [];
 
-  for (const id of group.traitIds ?? []) pushUniqueStr(traitIds, id);
-  for (const id of group.roleTraitIds ?? []) pushUniqueStr(traitIds, id);
-  for (const id of group.lookIds ?? []) pushUniqueStr(lookIds, id);
-  for (const id of group.actionIds ?? []) pushUniqueStr(actionIds, id);
-  for (const id of group.voiceIds ?? []) pushUniqueStr(voiceIds, id);
+  const subjectGroups: SubjectGroupInput[] = rawGroups.map((group, idx): SubjectGroupInput => {
+    const groupId = group.id ?? `subject_${idx + 1}`;
+    const hasExplicitTrait = group.traitIds !== undefined;
+    const hasExplicitLook = group.lookIds !== undefined;
+    const hasExplicitAction = group.actionIds !== undefined;
+    const hasExplicitVoice = group.voiceIds !== undefined;
 
-  // Route legacy `attachmentIds` by canonical element ID/role back to this actor's structured slots
-  for (const rawId of group.attachmentIds ?? []) {
-    const resolved = registry.getElement(rawId);
-    const canonicalId = resolved?.id ?? rawId;
-    const desc = getElementAssetRole(canonicalId);
-    if (
-      canonicalId.startsWith("D1.ACT.") ||
-      canonicalId.startsWith("PER.ACT.") ||
-      resolved?.field === "1.3_action"
-    ) {
-      pushUniqueStr(actionIds, rawId);
-    } else if (
-      canonicalId.startsWith("D1.LOOK.") ||
-      canonicalId.startsWith("D1.WEAR.") ||
-      canonicalId.startsWith("D1.PROP.") ||
-      resolved?.field === "1.2_appearance"
-    ) {
-      pushUniqueStr(lookIds, rawId);
-    } else if (
-      canonicalId.startsWith("SND.") ||
-      canonicalId.startsWith("AV.SOUND.") ||
-      resolved?.dimension === "SND"
-    ) {
-      pushUniqueStr(voiceIds, rawId);
-    } else if (
-      canonicalId.startsWith("D1.ROLE.") ||
-      canonicalId.startsWith("PER.ROLE.") ||
-      desc.isRoleTrait ||
-      desc.isSubjectEntity ||
-      resolved?.field === "1.1_role"
-    ) {
-      pushUniqueStr(traitIds, rawId);
-    } else {
-      pushUniqueStr(lookIds, rawId);
+    const traitIds: string[] = [];
+    const lookIds: string[] = [];
+    const actionIds: string[] = [];
+    const voiceIds: string[] = [];
+
+    const groupSeenKeys = new Set<string>();
+    const markSeen = (rawId: string, canonicalId?: string): boolean => {
+      const key = canonicalId ?? registry.getElement(rawId)?.id ?? rawId;
+      if (groupSeenKeys.has(rawId) || groupSeenKeys.has(key)) {
+        return false;
+      }
+      groupSeenKeys.add(rawId);
+      groupSeenKeys.add(key);
+      return true;
+    };
+
+    // 1. Canonical buckets take primary precedence and keep exact order.
+    for (const tid of group.traitIds ?? []) {
+      if (markSeen(tid)) traitIds.push(tid);
     }
-  }
+    for (const lid of group.lookIds ?? []) {
+      if (markSeen(lid)) lookIds.push(lid);
+    }
+    for (const aid of group.actionIds ?? []) {
+      if (markSeen(aid)) actionIds.push(aid);
+    }
+    for (const vid of group.voiceIds ?? []) {
+      if (markSeen(vid)) voiceIds.push(vid);
+    }
+
+    // 2. Legacy roleTraitIds merge into traitIds without overriding canonical buckets.
+    for (const rawId of group.roleTraitIds ?? []) {
+      const resolvedEl = registry.getElement(rawId);
+      const canonicalId = resolvedEl?.id ?? rawId;
+      if (!markSeen(rawId, canonicalId)) {
+        continue;
+      }
+      traitIds.push(resolvedEl ? resolvedEl.id : rawId);
+    }
+
+    // 3. Legacy attachmentIds classify via @zsx/compiler's single source of truth after alias resolution.
+    for (const rawId of group.attachmentIds ?? []) {
+      const resolvedEl = registry.getElement(rawId);
+      const canonicalId = resolvedEl?.id ?? rawId;
+      if (!markSeen(rawId, canonicalId)) {
+        continue;
+      }
+
+      // Preserve red-line SPC.* / RCP.* tokens so expandRecipes blocks them with SPEC_IN_ELEMENTS_FORBIDDEN.
+      if (
+        rawId.startsWith("SPC.") ||
+        rawId.startsWith("RCP.") ||
+        registry.getSpecItem(rawId) !== undefined ||
+        registry.getRecipe(rawId) !== undefined
+      ) {
+        actionIds.push(rawId);
+        continue;
+      }
+
+      if (!resolvedEl) {
+        // Unrecognized ID: route to matching subject bucket (default actionIds) so compiler emits UNKNOWN_ELEMENT_ID.
+        if (matchesSemanticPrefix(rawId, "D1.LOOK")) {
+          lookIds.push(rawId);
+        } else if (matchesSemanticPrefix(rawId, "D1.ROLE")) {
+          traitIds.push(rawId);
+        } else if (matchesSemanticPrefix(rawId, "SND.VOICE")) {
+          voiceIds.push(rawId);
+        } else {
+          actionIds.push(rawId);
+        }
+        continue;
+      }
+
+      const desc = getElementAssetRole(resolvedEl.id);
+      if (desc.scope === "subject") {
+        if (matchesSemanticPrefix(resolvedEl.id, "D1.LOOK")) {
+          lookIds.push(resolvedEl.id);
+        } else if (matchesSemanticPrefix(resolvedEl.id, "D1.ACT")) {
+          actionIds.push(resolvedEl.id);
+        } else if (matchesSemanticPrefix(resolvedEl.id, "SND.VOICE")) {
+          voiceIds.push(resolvedEl.id);
+        } else if (matchesSemanticPrefix(resolvedEl.id, "D1.ROLE") || desc.isRoleTrait) {
+          traitIds.push(resolvedEl.id);
+        } else {
+          actionIds.push(resolvedEl.id);
+        }
+        continue;
+      }
+
+      // Non-subject element passed in legacy attachmentIds: promote to top-level elementIds with explicit diagnostic.
+      if (!promotedCanonicalSet.has(resolvedEl.id)) {
+        promotedCanonicalSet.add(resolvedEl.id);
+        promotedElementIds.push(resolvedEl.id);
+      }
+      warnings.push({
+        code: "MCP_SUBJECT_GROUP_NON_SUBJECT_ATTACHMENT",
+        message: sanitizeText(
+          `Legacy attachment "${rawId}" (resolved "${resolvedEl.id}", scope="${desc.scope}") in subjectGroup "${groupId}" is not subject-scoped; promoted to top-level elementIds.`,
+        ),
+        field: "subjectGroups",
+      });
+    }
+
+    const normalized: SubjectGroupInput = {
+      id: groupId,
+      ...(group.actorId !== undefined ? { actorId: group.actorId } : {}),
+      ...(group.characterPackId !== undefined ? { characterPackId: group.characterPackId } : {}),
+      ...(group.anchorId !== undefined ? { anchorId: group.anchorId } : {}),
+      ...(hasExplicitTrait || traitIds.length > 0 ? { traitIds } : {}),
+      ...(hasExplicitLook || lookIds.length > 0 ? { lookIds } : {}),
+      ...(hasExplicitAction || actionIds.length > 0 ? { actionIds } : {}),
+      ...(hasExplicitVoice || voiceIds.length > 0 ? { voiceIds } : {}),
+    };
+    return normalized;
+  });
 
   return {
-    id: group.id ?? `subject_${idx + 1}`,
-    ...(group.actorId !== undefined ? { actorId: group.actorId } : {}),
-    ...(group.characterPackId !== undefined ? { characterPackId: group.characterPackId } : {}),
-    ...(group.anchorId !== undefined ? { anchorId: group.anchorId } : {}),
-    ...(traitIds.length > 0 ? { traitIds } : {}),
-    ...(lookIds.length > 0 ? { lookIds } : {}),
-    ...(actionIds.length > 0 ? { actionIds } : {}),
-    ...(voiceIds.length > 0 ? { voiceIds } : {}),
+    subjectGroups,
+    elementIds: promotedElementIds,
+    warnings,
   };
 }
 
 function normalizeCompileInput(
   parsed: z.infer<typeof CompilePromptArgsSchema>,
   registry: LexiconRegistry,
-): CompileInput {
+): { readonly compileInput: CompileInput; readonly normalizationWarnings: CompileWarning[] } {
   const mergedOverrides =
     parsed.canonicalOverrides !== undefined || parsed.freeText !== undefined
       ? ({
@@ -554,17 +652,16 @@ function normalizeCompileInput(
         } as NonNullable<CompileInput["canonicalOverrides"]>)
       : undefined;
 
-  return {
-    elementIds: parsed.elementIds,
+  const normalizedGroups =
+    parsed.subjectGroups !== undefined
+      ? normalizeSubjectGroups(parsed.subjectGroups, parsed.elementIds, registry)
+      : undefined;
+
+  const compileInput: CompileInput = {
+    elementIds: normalizedGroups ? normalizedGroups.elementIds : parsed.elementIds,
     specs: parsed.specs,
     targetModel: parsed.targetModel,
-    ...(parsed.subjectGroups !== undefined
-      ? {
-          subjectGroups: parsed.subjectGroups.map((group, idx) =>
-            normalizeMcpSubjectGroup(group, idx, registry),
-          ),
-        }
-      : {}),
+    ...(normalizedGroups !== undefined ? { subjectGroups: normalizedGroups.subjectGroups } : {}),
     ...(parsed.spatialDirectives !== undefined
       ? { spatialDirectives: parsed.spatialDirectives }
       : {}),
@@ -580,9 +677,28 @@ function normalizeCompileInput(
     ...(parsed.language !== undefined ? { language: parsed.language } : {}),
     ...(parsed.templateId !== undefined ? { templateId: parsed.templateId } : {}),
   };
+
+  return {
+    compileInput,
+    normalizationWarnings: normalizedGroups?.warnings ?? [],
+  };
 }
 
-function forwardCompileResult(result: CompileResult): CompileResult {
+function forwardCompileResult(
+  result: CompileResult,
+  extraWarnings: readonly CompileWarning[] = [],
+): CompileResult {
+  const warnings =
+    extraWarnings.length === 0
+      ? result.warnings
+      : [
+          ...result.warnings,
+          ...extraWarnings.filter(
+            (ew) =>
+              !result.warnings.some((rw) => rw.code === ew.code && rw.message === ew.message),
+          ),
+        ];
+
   return {
     model: result.model,
     ...(result.routedFromModel !== undefined
@@ -591,7 +707,7 @@ function forwardCompileResult(result: CompileResult): CompileResult {
     prompt: result.prompt,
     ...(result.negative !== undefined ? { negative: result.negative } : {}),
     params: result.params,
-    warnings: result.warnings,
+    warnings,
     blocked: result.blocked,
     ...(result.lockedSlots !== undefined ? { lockedSlots: result.lockedSlots } : {}),
     ...(result.forbiddenIds !== undefined ? { forbiddenIds: result.forbiddenIds } : {}),
@@ -640,9 +756,9 @@ export function createMcpToolHandlers(registry: LexiconRegistry): McpToolHandler
     async compile_prompt(rawArgs: CompileInput): Promise<CompileResult> {
       try {
         const args = parseToolArgs("compile_prompt", CompilePromptArgsSchema, rawArgs);
-        const compileInput = normalizeCompileInput(args, registry);
+        const { compileInput, normalizationWarnings } = normalizeCompileInput(args, registry);
         const result = compiler.compile(compileInput);
-        return forwardCompileResult(result);
+        return forwardCompileResult(result, normalizationWarnings);
       } catch (error) {
         throw new Error(sanitizeError(error));
       }

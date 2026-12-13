@@ -23,7 +23,7 @@
 
 ---
 
-## 模块状态总览（v0.1 真实交付边界）
+## 模块状态总览
 
 | 模块 / 包名 | 说明 | 当前状态 | 开源协议 |
 |---|---|---|---|
@@ -34,7 +34,8 @@
 | `@zsx/ui` · `@zsx/canvas` · `@zsx/timeline` · `@zsx/stage3d` | 「墨韵片场 / 素纸分镜」双主题组件库、轻量资产连线画布、时间轴播放器与 R3F/VRM 3D 舞台 | **v0.1 Ready** | AGPL-3.0-only |
 | `apps/web`（`@zsx/web`） | Web 全功能三列实时编译工作台（支持多角色分组、配方锁禁、多模型对比与本地持久化） | **v0.1 Ready** | AGPL-3.0-only |
 | `integrations/mcp`（`@zsx/mcp`） | 标准 stdio MCP Server（暴露查词、编译、配方、16 模型列表 4 工具，含宿主机路径脱敏与 `npx` 独立运行） | **v0.1 Ready** | Apache-2.0 |
-| `apps/desktop` · `apps/mobile` | Tauri 2 桌面钥匙串/BYOK 队列壳与移动端 4-Tab 只读预演壳（当前含平台契约与测试） | **Planned (v0.2)** | AGPL-3.0-only |
+| `apps/desktop` | Tauri 2 桌面壳，提供系统钥匙串、原生选择文件和原子保存。付费派发关闭 | **v0.2 Beta · Linux** | AGPL-3.0-only |
+| `apps/mobile` | 窄屏 Web 端，提供词库、配方复制、分镜和只读时间轴预演 | **v0.2 Beta · 浏览器** | AGPL-3.0-only |
 | `integrations/python` · `comfyui` · `skills-pack` | Python pip 校验包、ComfyUI 自定义节点与外部 Agent 独立技能包（v0.1 请优先用 JSON Schema 或 `@zsx/mcp`） | **Planned (v0.2)** | Apache-2.0 |
 
 ---
@@ -87,8 +88,8 @@ zhongshengxiang/
 │   └── stage3d/               # [v0.1 Ready] Three.js + R3F + VRM 3D 替身舞台（AGPL-3.0-only）
 ├── apps/                      # 三端客户端壳应用（AGPL-3.0-only）
 │   ├── web/                   # [v0.1 Ready] Web 全功能实时编译工作台（React 19 + Vite）
-│   ├── desktop/               # [Planned v0.2] Tauri 2 桌面端契约骨架（钥匙串与 BYOK 队列）
-│   └── mobile/                # [Planned v0.2] 移动端 4-Tab 只读预演契约骨架
+│   ├── desktop/               # [v0.2 Beta] Linux 桌面壳、系统钥匙串与工程归档
+│   └── mobile/                # [v0.2 Beta] 窄屏 Web 端 4-Tab 只读预演
 ├── integrations/              # 外部生态集成（Apache-2.0）
 │   ├── mcp/                   # [v0.1 Ready] 标准 MCP Server（zsx-mcp，支持 npx 启动）
 │   ├── python/                # [Planned v0.2] Python pip 校验与编译桥接规划
@@ -102,6 +103,8 @@ zhongshengxiang/
 ---
 
 ## 快速开始
+
+桌面 Beta 在 Linux 图形会话中使用 `secret-tool`、Secret Service 和 `zenity`。macOS 与桌面安装包尚未验收，Windows 暂不支持。移动 Beta 已在窄屏 Chromium 中回放，iOS 和 Android 真机性能尚未验收。
 
 ```bash
 git clone https://github.com/keerzzz/zhongshengxiang.git

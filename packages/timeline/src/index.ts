@@ -20,6 +20,7 @@ export {
 
 export {
   createTimelineStore,
+  toTimelineKeyframe,
   findActiveClipAtTime,
   getTotalDurationSec,
   type ActiveClipInfo,

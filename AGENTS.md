@@ -85,7 +85,7 @@
 - **L1 元素层（`element`）**：D1 主体与动作、D2 世界与时空、D3 美学与视听（6 个独立字段）、声音槽位（`SND`）——`prompt_injection_allowed = true`。
 - **L2 规格层（`spec` / D4）**：输入方式、模型适配、画幅、时长帧率、分辨率、工程复用、音轨、版权合规——`prompt_injection_allowed = false`，**严禁注入提示词正文**，只映射为结构化 API `params`、检索过滤、路由决策与风控拦截。
 - **L3 配方层（`recipe`）**：玩法与专题宏触发器，不直接拼接词条，通过 `FORCE_LOCK` / `FORBID` 锁定规格与约束元素。
-- **L4 归一化层（`compiler`）**：`expandRecipes → validate(guardrails) → route → render(model)`。
+- **L4 归一化层（`compiler`）**：`expandRecipes → route → validate(guardrails) → render(model)`（先路由至最终目标模型，再按最终模型与版本执行防呆校验）。
 
 ---
 

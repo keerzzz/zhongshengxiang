@@ -60,9 +60,9 @@ import {
   findActiveClipAtTime,
   getDurationRuleForModel,
   getTotalDurationSec,
+  toTimelineKeyframe,
   type TimelineClip,
   type TimelineKeyframe,
-  type TimelineKeyframePayloadType,
 } from "@zsx/timeline";
 import {
   Badge,
@@ -193,7 +193,6 @@ const INPUT_MODE_OPTIONS: readonly InputMode[] = [
   "t2i",
   "i2i",
 ];
-const KEYFRAME_NOTE_RE = /^\[(pose|camera|expression|image)\]\s*(.*)$/;
 const KNOWN_MODEL_IDS = new Set<string>(MODEL_CATALOG.map((m) => m.id));
 
 function resolveTargetModel(shot: Shot): TargetModelId {
@@ -256,23 +255,6 @@ function getProjectTitle(project: Project, locale: Locale): string {
     return project.name;
   }
   return locale === "en-US" ? project.name.en : project.name.zh;
-}
-
-function toTimelineKeyframe(kf: ShotKeyframe, index: number): TimelineKeyframe {
-  const note = kf.promptNote ?? "";
-  const match = KEYFRAME_NOTE_RE.exec(note);
-  const payloadType: TimelineKeyframePayloadType = match?.[1]
-    ? (match[1] as TimelineKeyframePayloadType)
-    : kf.imageUri
-      ? "image"
-      : "camera";
-  const label = match?.[2]?.trim() || note.trim() || `${payloadType} @ ${kf.timeSec}s`;
-  return {
-    id: `kf-${index}-${kf.timeSec}`,
-    timeOffsetSec: kf.timeSec,
-    label,
-    payloadType,
-  };
 }
 
 function toShotKeyframes(
@@ -1089,7 +1071,7 @@ export function StudioView({
                 maxDurationSec: rule.maxDurationSec,
               }),
           hasReferenceAssets: hasRef,
-          keyframes: shot.keyframes.map((kf, idx) => toTimelineKeyframe(kf, idx)),
+          keyframes: shot.keyframes.map(toTimelineKeyframe),
         };
       }),
     [
@@ -2329,7 +2311,7 @@ export function StudioView({
           if (shot.id !== shotId) {
             return shot;
           }
-          const current = shot.keyframes.map((kf, idx) => toTimelineKeyframe(kf, idx));
+          const current = shot.keyframes.map(toTimelineKeyframe);
           const next = [
             ...current,
             {
@@ -2355,7 +2337,7 @@ export function StudioView({
           if (shot.id !== shotId) {
             return shot;
           }
-          const current = shot.keyframes.map((kf, idx) => toTimelineKeyframe(kf, idx));
+          const current = shot.keyframes.map(toTimelineKeyframe);
           const next = current.map((kf) => {
             if (kf.id !== keyframeId) {
               return kf;
@@ -2388,7 +2370,7 @@ export function StudioView({
           if (shot.id !== shotId) {
             return shot;
           }
-          const current = shot.keyframes.map((kf, idx) => toTimelineKeyframe(kf, idx));
+          const current = shot.keyframes.map(toTimelineKeyframe);
           const next = current.filter((kf) => kf.id !== keyframeId);
           return {
             ...shot,

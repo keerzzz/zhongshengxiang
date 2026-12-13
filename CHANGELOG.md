@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+在 Web 工作台里，你可以按场次整理分镜，在 3D 舞台预览拍摄机位，再导出场记表和工程文件。工程会保留角色分组和镜头补充文本。编译器支持 10 个视频模型和 6 个图片模型，画幅、时长等规格通过结构化参数传递。
+
 ### Added
 - **默认机位双人单镜空间编译（分支 1 / 阶段 S0–S2，`@zsx/spec` + `@zsx/lexicon` + `@zsx/camera` + `@zsx/stage3d` + `@zsx/compiler` + `@zsx/mcp` + `apps/web`）**：
   - **`@zsx/spec`**：`ShotSubjectGroupSchema` 新增可选 `actorId` 与 `characterPackId`（存档往返保真，向后兼容旧档）；新增 `SpatialSubjectDirectiveSchema`（必填非空 `actorId`、4 档 `screenZone`、3 档 `depthLayer`、8 向 `bodyHeading` 及可选显式 `gazeIntent`），并重新导出全部 9 份 JSON Schema。

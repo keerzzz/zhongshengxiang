@@ -2,6 +2,7 @@ import { DEFAULT_MODEL_VERSIONS } from "@zsx/compiler";
 import type { TargetModelId } from "@zsx/spec";
 import { MODEL_CATALOG, type ModelCatalogEntry } from "../data/starter-lexicon.js";
 import type { Locale } from "../i18n.js";
+import { isDesktopNativeRuntime } from "./platform-bridge.js";
 
 export const USER_SETTINGS_STORAGE_KEY = "zsx-user-settings";
 export const SESSION_API_KEY_STORAGE_KEY = "zsx-session-ai-api-key";
@@ -115,9 +116,10 @@ export function readUserSettings(): UserSettings {
     return DEFAULT_USER_SETTINGS;
   }
   try {
+    const desktopNative = isDesktopNativeRuntime();
     let sessionKey = "";
     try {
-      sessionKey = window.sessionStorage?.getItem(SESSION_API_KEY_STORAGE_KEY) ?? "";
+      if (!desktopNative) sessionKey = window.sessionStorage?.getItem(SESSION_API_KEY_STORAGE_KEY) ?? "";
     } catch {
       sessionKey = "";
     }
@@ -166,8 +168,8 @@ export function readUserSettings(): UserSettings {
       : DEFAULT_AI_REFINE_SETTINGS;
     if (typeof rawAiRefine === "object" && rawAiRefine !== null && !Array.isArray(rawAiRefine)) {
       const ar = rawAiRefine as Record<string, unknown>;
-      const rememberApiKey = ar["rememberApiKey"] === true;
-      const persistedKey = typeof ar["apiKey"] === "string" ? ar["apiKey"] : "";
+      const rememberApiKey = !desktopNative && ar["rememberApiKey"] === true;
+      const persistedKey = !desktopNative && typeof ar["apiKey"] === "string" ? ar["apiKey"] : "";
       aiRefine = {
         mode: ar["mode"] === "direct" ? "direct" : "proxy",
         proxyEndpoint:
@@ -206,9 +208,10 @@ export function saveUserSettings(next: UserSettings): void {
   if (typeof window === "undefined") {
     return;
   }
-  const rememberKey = next.aiRefine.rememberApiKey === true;
+  const desktopNative = isDesktopNativeRuntime();
+  const rememberKey = !desktopNative && next.aiRefine.rememberApiKey === true;
   try {
-    if (rememberKey) {
+    if (desktopNative || rememberKey) {
       window.sessionStorage?.removeItem(SESSION_API_KEY_STORAGE_KEY);
     } else if (next.aiRefine.apiKey) {
       window.sessionStorage?.setItem(SESSION_API_KEY_STORAGE_KEY, next.aiRefine.apiKey);
@@ -220,16 +223,17 @@ export function saveUserSettings(next: UserSettings): void {
   }
 
   try {
-    const persistedPayload: UserSettings = rememberKey
-      ? next
-      : {
-          ...next,
-          aiRefine: {
-            ...next.aiRefine,
-            apiKey: "",
-            rememberApiKey: false,
-          },
-        };
+    const persistedPayload: UserSettings =
+      rememberKey
+        ? next
+        : {
+            ...next,
+            aiRefine: {
+              ...next.aiRefine,
+              apiKey: "",
+              rememberApiKey: false,
+            },
+          };
     window.localStorage.setItem(USER_SETTINGS_STORAGE_KEY, JSON.stringify(persistedPayload));
   } catch {
     // Ignore storage write errors in restricted browsing contexts

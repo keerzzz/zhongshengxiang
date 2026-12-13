@@ -1,8 +1,13 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { createCompiler } from "@zsx/compiler";
+import { createLexiconRegistry } from "@zsx/lexicon";
+import type { Element, Spec } from "@zsx/spec";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   clearRedactedPaths,
@@ -317,11 +322,395 @@ describe("@zsx/mcp tool handlers", () => {
     expect(result.model).toBe("kling");
     expect(result.blocked).toEqual([]);
     expect(result.prompt.length).toBeGreaterThan(0);
+    expect(result.prompt).toContain("嘴角轻轻上扬，眼神温柔地微笑");
     expect(result.prompt).not.toContain(d4Sentinel);
     expect(result.prompt).not.toContain(charPackSentinel);
     expect(result.prompt).not.toContain("SPC.D4.SENTINEL_CHECK");
     expect(result.negative ?? "").not.toContain(d4Sentinel);
     expect(result.supportSummary).toBeDefined();
+  });
+
+  it("compile_prompt achieves exact TS parity for single-subject canonical and legacy inputs on public fixture", async () => {
+    const fallbackRegistry = createDefaultRegistry({ fallbackOnly: true });
+    const tsCompiler = createCompiler(fallbackRegistry);
+    const mcpHandlers = createMcpToolHandlers(fallbackRegistry);
+
+    const specs: Spec = {
+      id: "SPC.WP1.PARITY_SINGLE",
+      layer: "spec",
+      dimension: "D4",
+      prompt_injection_allowed: false,
+      input_mode: "t2v",
+      aspect_ratio: "16:9",
+      duration_and_fps: { duration_sec: 5 },
+    };
+
+    const tsResult = tsCompiler.compile({
+      elementIds: ["D3.LIGHT.QUALITY.soft", "D3.MOVE.DOLLY.push_in"],
+      subjectGroups: [
+        {
+          id: "hero",
+          anchorId: "D1.ROLE.HUMAN.AGE.young_adult",
+          actionIds: ["D1.ACT.EXPR.BASIC.JOY.smile_soft"],
+        },
+      ],
+      specs,
+      targetModel: "kling",
+      language: "zh",
+    });
+
+    const mcpCanonical = await mcpHandlers.compile_prompt({
+      elementIds: ["D3.LIGHT.QUALITY.soft", "D3.MOVE.DOLLY.push_in"],
+      subjectGroups: [
+        {
+          id: "hero",
+          anchorId: "D1.ROLE.HUMAN.AGE.young_adult",
+          actionIds: ["D1.ACT.EXPR.BASIC.JOY.smile_soft"],
+        },
+      ],
+      specs,
+      targetModel: "kling",
+      language: "zh",
+    });
+
+    const mcpLegacy = await mcpHandlers.compile_prompt({
+      elementIds: ["D3.LIGHT.QUALITY.soft", "D3.MOVE.DOLLY.push_in"],
+      subjectGroups: [
+        {
+          id: "hero",
+          anchorId: "D1.ROLE.HUMAN.AGE.young_adult",
+          attachmentIds: ["D1.ACT.EXPR.BASIC.JOY.smile_soft"],
+        },
+      ] as never,
+      specs,
+      targetModel: "kling",
+      language: "zh",
+    });
+
+    expect(tsResult.blocked).toEqual([]);
+    expect(tsResult.prompt).toContain("嘴角轻轻上扬，眼神温柔地微笑");
+    expect(mcpCanonical).toEqual(tsResult);
+    expect(mcpLegacy).toEqual(tsResult);
+  });
+
+  it("compile_prompt preserves dual-subject distinct traits/looks/actions/voices without cross-subject leakage, resolves legacy aliases, and supports anchorId: null", async () => {
+    const baseBundle = loadLexiconBundle({ fallbackOnly: true });
+    const extraElements: Element[] = [
+      {
+        id: "D1.ROLE.HUMAN.GENDER.man",
+        layer: "element",
+        dimension: "D1",
+        field: "1.1_role",
+        path: ["人物", "角色", "人类", "性别"],
+        name: { zh: "男性", en: "Man" },
+        prompt: { zh: "一名男子", en: "a man" },
+        prompt_injection_allowed: true,
+        tier: "core",
+        lifecycle: "active",
+        version: "0.1.0",
+      },
+      {
+        id: "D1.ROLE.HUMAN.GENDER.woman",
+        layer: "element",
+        dimension: "D1",
+        field: "1.1_role",
+        path: ["人物", "角色", "人类", "性别"],
+        name: { zh: "女性", en: "Woman" },
+        prompt: { zh: "一名女子", en: "a woman" },
+        prompt_injection_allowed: true,
+        tier: "core",
+        lifecycle: "active",
+        version: "0.1.0",
+      },
+      {
+        id: "D1.ROLE.HUMAN.JOB_FOOD.barista",
+        alias_ids: ["LEGACY_JOB_BARISTA"],
+        layer: "element",
+        dimension: "D1",
+        field: "1.1_role",
+        path: ["人物", "角色", "人类", "职业"],
+        name: { zh: "咖啡师", en: "Barista" },
+        prompt: { zh: "咖啡师", en: "barista" },
+        prompt_injection_allowed: true,
+        tier: "core",
+        lifecycle: "active",
+        version: "0.1.0",
+      },
+      {
+        id: "D1.LOOK.CLOTH.COAT.red_coat",
+        alias_ids: ["LEGACY_LOOK_RED_COAT"],
+        layer: "element",
+        dimension: "D1",
+        field: "1.2_look",
+        path: ["人物", "外观", "服装", "外套"],
+        name: { zh: "红大衣", en: "Red Coat" },
+        prompt: { zh: "身穿红色长风衣", en: "wearing a red trench coat" },
+        prompt_injection_allowed: true,
+        tier: "core",
+        lifecycle: "active",
+        version: "0.1.0",
+      },
+      {
+        id: "D1.LOOK.CLOTH.SUIT.blue_suit",
+        layer: "element",
+        dimension: "D1",
+        field: "1.2_look",
+        path: ["人物", "外观", "服装", "正装"],
+        name: { zh: "蓝西装", en: "Blue Suit" },
+        prompt: { zh: "身穿深蓝色西装", en: "wearing a navy blue suit" },
+        prompt_injection_allowed: true,
+        tier: "core",
+        lifecycle: "active",
+        version: "0.1.0",
+      },
+      {
+        id: "D1.ACT.GESTURE.HAND.wave_hand",
+        layer: "element",
+        dimension: "D1",
+        field: "1.3_action",
+        path: ["表演", "手势", "挥手"],
+        name: { zh: "挥手", en: "Wave Hand" },
+        prompt: { zh: "抬起右手热情挥手", en: "raising right hand to wave warmly" },
+        prompt_injection_allowed: true,
+        tier: "core",
+        lifecycle: "active",
+        version: "0.1.0",
+      },
+      {
+        id: "SND.VOICE.TIMBRE.warm_baritone",
+        layer: "element",
+        dimension: "SND",
+        field: "A.3_voice",
+        path: ["声音", "人声", "音色"],
+        name: { zh: "温暖男中音", en: "Warm Baritone" },
+        prompt: { zh: "温暖低沉的男中音", en: "warm baritone voice" },
+        prompt_injection_allowed: true,
+        tier: "core",
+        lifecycle: "active",
+        version: "0.1.0",
+      },
+    ];
+    const testRegistry = createLexiconRegistry({
+      ...baseBundle,
+      elements: [...baseBundle.elements, ...extraElements],
+    });
+    const tsCompiler = createCompiler(testRegistry);
+    const mcpHandlers = createMcpToolHandlers(testRegistry);
+
+    const specs: Spec = {
+      id: "SPC.WP1.PARITY_DUAL",
+      layer: "spec",
+      dimension: "D4",
+      prompt_injection_allowed: false,
+      input_mode: "t2v",
+      aspect_ratio: "16:9",
+      duration_and_fps: { duration_sec: 5 },
+    };
+
+    const tsResult = tsCompiler.compile({
+      elementIds: ["D3.LIGHT.QUALITY.soft"],
+      subjectGroups: [
+        {
+          id: "sub_1",
+          anchorId: "D1.ROLE.HUMAN.GENDER.man",
+          traitIds: ["D1.ROLE.HUMAN.JOB_FOOD.barista"],
+          lookIds: ["D1.LOOK.CLOTH.COAT.red_coat"],
+          actionIds: ["D1.ACT.EXPR.BASIC.JOY.smile_soft"],
+          voiceIds: ["SND.VOICE.TIMBRE.warm_baritone"],
+        },
+        {
+          id: "sub_2",
+          anchorId: "D1.ROLE.HUMAN.GENDER.woman",
+          lookIds: ["D1.LOOK.CLOTH.SUIT.blue_suit"],
+          actionIds: ["D1.ACT.GESTURE.HAND.wave_hand"],
+        },
+      ],
+      specs,
+      targetModel: "kling",
+      language: "zh",
+    });
+
+    const mcpCanonical = await mcpHandlers.compile_prompt({
+      elementIds: ["D3.LIGHT.QUALITY.soft"],
+      subjectGroups: [
+        {
+          id: "sub_1",
+          anchorId: "D1.ROLE.HUMAN.GENDER.man",
+          traitIds: ["D1.ROLE.HUMAN.JOB_FOOD.barista"],
+          lookIds: ["D1.LOOK.CLOTH.COAT.red_coat"],
+          actionIds: ["D1.ACT.EXPR.BASIC.JOY.smile_soft"],
+          voiceIds: ["SND.VOICE.TIMBRE.warm_baritone"],
+        },
+        {
+          id: "sub_2",
+          anchorId: "D1.ROLE.HUMAN.GENDER.woman",
+          lookIds: ["D1.LOOK.CLOTH.SUIT.blue_suit"],
+          actionIds: ["D1.ACT.GESTURE.HAND.wave_hand"],
+        },
+      ],
+      specs,
+      targetModel: "kling",
+      language: "zh",
+    });
+
+    // Legacy shape using legacy aliases (PER.ACT..., LEGACY_LOOK_RED_COAT, LEGACY_JOB_BARISTA)
+    const mcpLegacy = await mcpHandlers.compile_prompt({
+      elementIds: ["D3.LIGHT.QUALITY.soft"],
+      subjectGroups: [
+        {
+          id: "sub_1",
+          anchorId: "D1.ROLE.HUMAN.GENDER.man",
+          roleTraitIds: ["LEGACY_JOB_BARISTA"],
+          attachmentIds: [
+            "LEGACY_LOOK_RED_COAT",
+            "PER.ACT.EXPR.BASIC.JOY.smile_soft",
+            "SND.VOICE.TIMBRE.warm_baritone",
+          ],
+        },
+        {
+          id: "sub_2",
+          anchorId: "D1.ROLE.HUMAN.GENDER.woman",
+          attachmentIds: ["D1.LOOK.CLOTH.SUIT.blue_suit", "D1.ACT.GESTURE.HAND.wave_hand"],
+        },
+      ] as never,
+      specs,
+      targetModel: "kling",
+      language: "zh",
+    });
+
+    expect(tsResult.blocked).toEqual([]);
+    expect(mcpCanonical).toEqual(tsResult);
+    expect(mcpLegacy).toEqual(tsResult);
+
+    // Assert per-subject attribution without cross-subject leakage
+    const sub1Idx = mcpLegacy.prompt.indexOf("主体1");
+    const sub2Idx = mcpLegacy.prompt.indexOf("主体2");
+    expect(sub1Idx).toBeGreaterThanOrEqual(0);
+    expect(sub2Idx).toBeGreaterThan(sub1Idx);
+    const sub1Clause = mcpLegacy.prompt.slice(sub1Idx, sub2Idx);
+    const sub2Clause = mcpLegacy.prompt.slice(sub2Idx);
+
+    expect(sub1Clause).toContain("咖啡师");
+    expect(sub1Clause).toContain("身穿红色长风衣");
+    expect(sub1Clause).toContain("嘴角轻轻上扬，眼神温柔地微笑");
+    expect(sub1Clause).toContain("温暖低沉的男中音");
+    expect(sub1Clause).not.toContain("深蓝色西装");
+    expect(sub1Clause).not.toContain("热情挥手");
+
+    expect(sub2Clause).toContain("一名女子");
+    expect(sub2Clause).toContain("身穿深蓝色西装");
+    expect(sub2Clause).toContain("抬起右手热情挥手");
+    expect(sub2Clause).not.toContain("红色长风衣");
+    expect(sub2Clause).not.toContain("咖啡师");
+
+    // anchorId: null placeholder group (valid per ShotSubjectGroupSchema / SubjectGroupInput)
+    const nullAnchorTs = tsCompiler.compile({
+      elementIds: [],
+      subjectGroups: [
+        {
+          id: "anon_1",
+          anchorId: null,
+          actionIds: ["D1.ACT.EXPR.BASIC.JOY.smile_soft"],
+        },
+      ],
+      specs,
+      targetModel: "kling",
+      language: "zh",
+    });
+    const nullAnchorMcp = await mcpHandlers.compile_prompt({
+      elementIds: [],
+      subjectGroups: [
+        {
+          id: "anon_1",
+          anchorId: null,
+          actionIds: ["D1.ACT.EXPR.BASIC.JOY.smile_soft"],
+        },
+      ],
+      specs,
+      targetModel: "kling",
+      language: "zh",
+    });
+    expect(nullAnchorMcp).toEqual(nullAnchorTs);
+    expect(nullAnchorMcp.prompt).toContain("嘴角轻轻上扬，眼神温柔地微笑");
+  });
+
+  it("compile_prompt enforces canonical precedence over legacy keys, diagnoses non-subject/unknown legacy items, and blocks SPC.* inside subjectGroups", async () => {
+    const fallbackRegistry = createDefaultRegistry({ fallbackOnly: true });
+    const mcpHandlers = createMcpToolHandlers(fallbackRegistry);
+    const specs: Spec = {
+      id: "SPC.WP1.EDGE_CASES",
+      layer: "spec",
+      dimension: "D4",
+      prompt_injection_allowed: false,
+      input_mode: "t2v",
+      aspect_ratio: "16:9",
+      duration_and_fps: { duration_sec: 5 },
+    };
+
+    // Mixed canonical + legacy: canonical wins without duplicating smile_soft;
+    // non-subject D3.LIGHT.QUALITY.soft is routed to global elementIds with explicit warning;
+    // unknown ID emits UNKNOWN_ELEMENT_ID warning instead of silent drop.
+    const mixed = await mcpHandlers.compile_prompt({
+      elementIds: [],
+      subjectGroups: [
+        {
+          id: "hero",
+          anchorId: "D1.ROLE.HUMAN.AGE.young_adult",
+          actionIds: ["D1.ACT.EXPR.BASIC.JOY.smile_soft"],
+          attachmentIds: [
+            "D1.ACT.EXPR.BASIC.JOY.smile_soft",
+            "D3.LIGHT.QUALITY.soft",
+            "D1.ACT.UNKNOWN.nonexistent_item",
+          ],
+        },
+      ] as never,
+      specs,
+      targetModel: "kling",
+      language: "zh",
+    });
+
+    expect(mixed.blocked).toEqual([]);
+    expect(mixed.prompt).toContain("柔和漫射光");
+    expect(mixed.prompt.match(/嘴角轻轻上扬/g)?.length).toBe(1);
+    expect(mixed.warnings.some((w) => w.code === "UNKNOWN_ELEMENT_ID")).toBe(true);
+    expect(mixed.warnings.some((w) => w.code === "MCP_SUBJECT_GROUP_NON_SUBJECT_ATTACHMENT")).toBe(
+      true,
+    );
+
+    // SPC.* placed inside legacy attachmentIds or canonical actionIds must trigger SPEC_IN_ELEMENTS_FORBIDDEN
+    const specInLegacy = await mcpHandlers.compile_prompt({
+      elementIds: [],
+      subjectGroups: [
+        {
+          id: "hero",
+          anchorId: "D1.ROLE.HUMAN.AGE.young_adult",
+          attachmentIds: ["SPC.RATIO.16_9"],
+        },
+      ] as never,
+      specs,
+      targetModel: "kling",
+    });
+    expect(specInLegacy.prompt).toBe("");
+    expect(specInLegacy.params).toEqual({});
+    expect(specInLegacy.blocked.some((b) => b.ruleId === "SPEC_IN_ELEMENTS_FORBIDDEN")).toBe(true);
+
+    const specInCanonical = await mcpHandlers.compile_prompt({
+      elementIds: [],
+      subjectGroups: [
+        {
+          id: "hero",
+          anchorId: "D1.ROLE.HUMAN.AGE.young_adult",
+          actionIds: ["SPC.RATIO.16_9"],
+        },
+      ],
+      specs,
+      targetModel: "kling",
+    });
+    expect(specInCanonical.prompt).toBe("");
+    expect(specInCanonical.params).toEqual({});
+    expect(specInCanonical.blocked.some((b) => b.ruleId === "SPEC_IN_ELEMENTS_FORBIDDEN")).toBe(
+      true,
+    );
   });
 
   it("compile_prompt blocks D4 spec tokens injected via canonicalOverrides.freeText (D4_SPEC_IN_FREETEXT_FORBIDDEN)", async () => {
@@ -459,6 +848,24 @@ describe("@zsx/mcp MCP Server protocol integration", () => {
         "list_models",
       ]);
 
+      const compileTool = listed.tools.find((t) => t.name === "compile_prompt");
+      expect(compileTool?.description).toContain(
+        "expandRecipes -> routeModel -> validateGuardrails -> renderModel",
+      );
+      const sgItems = (
+        compileTool?.inputSchema?.properties as Record<
+          string,
+          { items?: { required?: string[]; properties?: Record<string, unknown> } }
+        >
+      )?.subjectGroups?.items;
+      expect(sgItems?.required).toBeUndefined();
+      expect(sgItems?.properties).toHaveProperty("traitIds");
+      expect(sgItems?.properties).toHaveProperty("lookIds");
+      expect(sgItems?.properties).toHaveProperty("actionIds");
+      expect(sgItems?.properties).toHaveProperty("voiceIds");
+      expect(sgItems?.properties).toHaveProperty("attachmentIds");
+      expect(sgItems?.properties).toHaveProperty("roleTraitIds");
+
       const modelsRes = await client.callTool({
         name: "list_models",
         arguments: { includeRetired: true },
@@ -496,6 +903,129 @@ describe("@zsx/mcp MCP Server protocol integration", () => {
     } finally {
       await client.close();
       await server.close();
+    }
+  });
+
+  it("matches direct TS compiler output byte-for-byte over real StdioServerTransport JSON-RPC framing", async () => {
+    const fallbackRegistry = createDefaultRegistry({ fallbackOnly: true });
+    const tsCompiler = createCompiler(fallbackRegistry);
+    const server = createZsxMcpServer({ registry: fallbackRegistry });
+
+    const clientToServer = new PassThrough();
+    const serverToClient = new PassThrough();
+    const transport = new StdioServerTransport(clientToServer, serverToClient);
+
+    const pending = new Map<number, (msg: Record<string, unknown>) => void>();
+    let buffer = "";
+    serverToClient.on("data", (chunk: Buffer) => {
+      buffer += chunk.toString("utf8");
+      let nlIdx = buffer.indexOf("\n");
+      while (nlIdx !== -1) {
+        const line = buffer.slice(0, nlIdx).trim();
+        buffer = buffer.slice(nlIdx + 1);
+        if (line.length > 0) {
+          const parsed = JSON.parse(line) as Record<string, unknown>;
+          const id = parsed["id"];
+          if (typeof id === "number" && pending.has(id)) {
+            const resolver = pending.get(id)!;
+            pending.delete(id);
+            resolver(parsed);
+          }
+        }
+        nlIdx = buffer.indexOf("\n");
+      }
+    });
+
+    const rpcRequest = (id: number, method: string, params?: Record<string, unknown>) =>
+      new Promise<Record<string, unknown>>((resolve) => {
+        pending.set(id, resolve);
+        clientToServer.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+      });
+
+    const specs: Spec = {
+      id: "SPC.WP1.STDIO_PARITY",
+      layer: "spec",
+      dimension: "D4",
+      prompt_injection_allowed: false,
+      input_mode: "t2v",
+      aspect_ratio: "16:9",
+      duration_and_fps: { duration_sec: 5 },
+    };
+
+    const tsResult = tsCompiler.compile({
+      elementIds: ["D3.LIGHT.QUALITY.soft", "D3.MOVE.DOLLY.push_in"],
+      subjectGroups: [
+        {
+          id: "hero",
+          anchorId: "D1.ROLE.HUMAN.AGE.young_adult",
+          actionIds: ["D1.ACT.EXPR.BASIC.JOY.smile_soft"],
+        },
+      ],
+      specs,
+      targetModel: "kling",
+      language: "zh",
+    });
+
+    try {
+      await server.connect(transport);
+      await rpcRequest(1, "initialize", {
+        protocolVersion: "2024-11-05",
+        capabilities: {},
+        clientInfo: { name: "zsx-stdio-test", version: "0.1.0" },
+      });
+      clientToServer.write(
+        `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`,
+      );
+
+      const canonicalResp = await rpcRequest(2, "tools/call", {
+        name: "compile_prompt",
+        arguments: {
+          elementIds: ["D3.LIGHT.QUALITY.soft", "D3.MOVE.DOLLY.push_in"],
+          subjectGroups: [
+            {
+              id: "hero",
+              anchorId: "D1.ROLE.HUMAN.AGE.young_adult",
+              actionIds: ["D1.ACT.EXPR.BASIC.JOY.smile_soft"],
+            },
+          ],
+          specs,
+          targetModel: "kling",
+          language: "zh",
+        },
+      });
+      const canonicalResult = canonicalResp["result"] as {
+        isError?: boolean;
+        content: Array<{ type: string; text: string }>;
+      };
+      expect(canonicalResult.isError).toBeFalsy();
+      expect(JSON.parse(canonicalResult.content[0]!.text)).toEqual(tsResult);
+
+      const legacyResp = await rpcRequest(3, "tools/call", {
+        name: "compile_prompt",
+        arguments: {
+          elementIds: ["D3.LIGHT.QUALITY.soft", "D3.MOVE.DOLLY.push_in"],
+          subjectGroups: [
+            {
+              id: "hero",
+              anchorId: "D1.ROLE.HUMAN.AGE.young_adult",
+              attachmentIds: ["D1.ACT.EXPR.BASIC.JOY.smile_soft"],
+            },
+          ],
+          specs,
+          targetModel: "kling",
+          language: "zh",
+        },
+      });
+      const legacyResult = legacyResp["result"] as {
+        isError?: boolean;
+        content: Array<{ type: string; text: string }>;
+      };
+      expect(legacyResult.isError).toBeFalsy();
+      expect(JSON.parse(legacyResult.content[0]!.text)).toEqual(tsResult);
+    } finally {
+      await server.close();
+      clientToServer.end();
+      serverToClient.end();
     }
   });
 });

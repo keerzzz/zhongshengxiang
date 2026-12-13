@@ -238,6 +238,7 @@ export interface RefImageUploaderProps {
   readonly onChange: (nextUri: string) => void;
   readonly testIdPrefix?: string | undefined;
   readonly disabled?: boolean | undefined;
+  readonly localOnly?: boolean;
 }
 
 /**
@@ -250,6 +251,7 @@ export function RefImageUploader({
   onChange,
   testIdPrefix = "ref-image",
   disabled = false,
+  localOnly = false,
 }: RefImageUploaderProps) {
   const { t } = useTranslation();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -500,57 +502,59 @@ export function RefImageUploader({
       )}
 
       {/* Collapsible secondary URL / Data URL fallback */}
-      <div className="flex flex-col gap-1.5">
-        <button
-          type="button"
-          data-testid={`${testIdPrefix}-url-toggle`}
-          aria-expanded={urlExpanded}
-          onClick={() => setUrlExpanded((prev) => !prev)}
-          className="inline-flex w-fit items-center gap-1 text-[11px] text-[var(--zsx-text-secondary)] hover:text-[var(--zsx-text-primary)]"
-        >
-          {urlExpanded ? (
-            <ChevronDown className="h-3 w-3" aria-hidden="true" />
-          ) : (
-            <ChevronRight className="h-3 w-3" aria-hidden="true" />
-          )}
-          <Link2 className="h-3 w-3" aria-hidden="true" />
-          <span>{t("refUploadUrlFallbackToggle")}</span>
-        </button>
+      {!localOnly && (
+        <div className="flex flex-col gap-1.5">
+          <button
+            type="button"
+            data-testid={`${testIdPrefix}-url-toggle`}
+            aria-expanded={urlExpanded}
+            onClick={() => setUrlExpanded((prev) => !prev)}
+            className="inline-flex w-fit items-center gap-1 text-[11px] text-[var(--zsx-text-secondary)] hover:text-[var(--zsx-text-primary)]"
+          >
+            {urlExpanded ? (
+              <ChevronDown className="h-3 w-3" aria-hidden="true" />
+            ) : (
+              <ChevronRight className="h-3 w-3" aria-hidden="true" />
+            )}
+            <Link2 className="h-3 w-3" aria-hidden="true" />
+            <span>{t("refUploadUrlFallbackToggle")}</span>
+          </button>
 
-        {urlExpanded && (
-          <div className="flex flex-col gap-1">
-            <div className="flex items-center gap-1.5">
-              <Input
-                data-testid={`${testIdPrefix}-uri-input`}
-                value={urlDraft}
-                disabled={disabled}
-                onChange={(e) => setUrlDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    handleApplyUrl();
-                  }
-                }}
-                placeholder={t("projectBibleRefUriPlaceholder")}
-                className="h-7 flex-1 text-xs"
-              />
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                disabled={disabled}
-                data-testid={`${testIdPrefix}-uri-apply-btn`}
-                onClick={handleApplyUrl}
-              >
-                {t("refUploadApplyUrlBtn")}
-              </Button>
+          {urlExpanded && (
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center gap-1.5">
+                <Input
+                  data-testid={`${testIdPrefix}-uri-input`}
+                  value={urlDraft}
+                  disabled={disabled}
+                  onChange={(e) => setUrlDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      handleApplyUrl();
+                    }
+                  }}
+                  placeholder={t("projectBibleRefUriPlaceholder")}
+                  className="h-7 flex-1 text-xs"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  disabled={disabled}
+                  data-testid={`${testIdPrefix}-uri-apply-btn`}
+                  onClick={handleApplyUrl}
+                >
+                  {t("refUploadApplyUrlBtn")}
+                </Button>
+              </div>
+              <p className="text-[10px] text-[var(--zsx-text-muted)]">
+                {t("refUploadExternalNotice")}
+              </p>
             </div>
-            <p className="text-[10px] text-[var(--zsx-text-muted)]">
-              {t("refUploadExternalNotice")}
-            </p>
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

@@ -1,15 +1,27 @@
 import type { CompileResult, TargetModelId } from "@zsx/compiler";
-import { SpecSchema, validateLayerIsolation, type Spec } from "@zsx/spec";
+import {
+  findNonPortableMedia,
+  ProjectSchema,
+  SpecSchema,
+  validateLayerIsolation,
+  type NonPortableMediaReference,
+  type Project,
+  type Spec,
+} from "@zsx/spec";
 
-export const DESKTOP_SHELL_STATUS = "planned-v0.2" as const;
+export const DESKTOP_SHELL_STATUS = "v0.2-beta" as const;
 
 export type DesktopShellStatus = typeof DESKTOP_SHELL_STATUS;
+
+export type DesktopKeychainProvider = TargetModelId | "ai_refine";
 
 export interface DesktopShellConfig {
   readonly status: DesktopShellStatus;
   readonly keychainServiceName: string;
   readonly maxConcurrentJobs: number;
   readonly enforceZeroBlockedBeforeApiCall: true;
+  readonly allowPaidApiDispatch: boolean;
+  readonly supportedPlatforms: readonly ("linux")[];
 }
 
 export const DEFAULT_DESKTOP_SHELL_CONFIG: DesktopShellConfig = {
@@ -17,12 +29,14 @@ export const DEFAULT_DESKTOP_SHELL_CONFIG: DesktopShellConfig = {
   keychainServiceName: "org.zhongshengxiang.desktop.keychain",
   maxConcurrentJobs: 2,
   enforceZeroBlockedBeforeApiCall: true,
+  allowPaidApiDispatch: false,
+  supportedPlatforms: ["linux"],
 };
 
 export interface KeychainBridge {
-  setApiKey(provider: TargetModelId, secret: string): Promise<void>;
-  hasApiKey(provider: TargetModelId): Promise<boolean>;
-  deleteApiKey(provider: TargetModelId): Promise<void>;
+  setApiKey(provider: DesktopKeychainProvider, secret: string): Promise<void>;
+  hasApiKey(provider: DesktopKeychainProvider): Promise<boolean>;
+  deleteApiKey(provider: DesktopKeychainProvider): Promise<void>;
 }
 
 export interface LocalGenerationJob {
@@ -40,6 +54,27 @@ export interface DesktopRunnerBridge {
 }
 
 export type DesktopCompiledPayload = CompileResult;
+
+export type TauriInvokeFn = <T = unknown>(
+  command: string,
+  args?: Record<string, unknown>,
+) => Promise<T>;
+
+export type UnportableMediaReference = NonPortableMediaReference;
+export { findNonPortableMedia as auditPortableMediaReferences };
+
+export interface DesktopArchiveLoadResult {
+  readonly path?: string;
+  readonly project: Project;
+  readonly unportableReferences: readonly UnportableMediaReference[];
+}
+
+export interface DesktopProjectFileBridge {
+  pickOpenProjectArchive(): Promise<DesktopArchiveLoadResult | null>;
+  pickSaveProjectArchive(suggestedName: string, project: Project): Promise<string | null>;
+  readProjectArchive(authorizedFilePath: string): Promise<DesktopArchiveLoadResult>;
+  writeProjectArchive(authorizedFilePath: string, project: Project): Promise<void>;
+}
 
 /**
  * Deterministic gate required before dispatching any paid BYOK API request
@@ -74,4 +109,80 @@ export function validateDesktopSpecContract(rawSpec: unknown): Spec {
     throw new Error(`D4 layer isolation violation: ${isolation.errors.join("; ")}`);
   }
   return SpecSchema.parse(rawSpec);
+}
+
+/**
+ * Parses and validates a `.zsx.json` desktop project archive against `@zsx/spec`
+ * `ProjectSchema` and audits cross-device media portability across all media slots.
+ */
+export function parseDesktopProjectArchive(
+  rawJson: string,
+  authorizedPath?: string,
+): DesktopArchiveLoadResult {
+  const parsed: unknown = JSON.parse(rawJson);
+  const project = ProjectSchema.parse(parsed);
+  return {
+    ...(authorizedPath !== undefined ? { path: authorizedPath } : {}),
+    project,
+    unportableReferences: findNonPortableMedia(project),
+  };
+}
+
+/**
+ * Creates a `KeychainBridge` backed by the Tauri 2 Rust OS keychain commands.
+ * Never exposes secret retrieval (`getApiKey`) to the WebView.
+ */
+export function createTauriKeychainBridge(invoke: TauriInvokeFn): KeychainBridge {
+  return {
+    async setApiKey(provider: DesktopKeychainProvider, secret: string): Promise<void> {
+      if (secret.trim().length === 0) {
+        throw new Error("API key secret must not be empty.");
+      }
+      await invoke("desktop_set_api_key", { provider, secret });
+    },
+    async hasApiKey(provider: DesktopKeychainProvider): Promise<boolean> {
+      return Boolean(await invoke<boolean>("desktop_has_api_key", { provider }));
+    },
+    async deleteApiKey(provider: DesktopKeychainProvider): Promise<void> {
+      await invoke("desktop_delete_api_key", { provider });
+    },
+  };
+}
+
+/**
+ * Creates a `DesktopProjectFileBridge` backed by Tauri 2 Rust native-picker-authorized
+ * atomic `.zsx.json` I/O commands.
+ */
+export function createTauriProjectFileBridge(invoke: TauriInvokeFn): DesktopProjectFileBridge {
+  return {
+    async pickOpenProjectArchive(): Promise<DesktopArchiveLoadResult | null> {
+      const opened = await invoke<{ path: string; content: string } | null>(
+        "desktop_pick_open_project_archive",
+        {},
+      );
+      if (!opened) {
+        return null;
+      }
+      return parseDesktopProjectArchive(opened.content, opened.path);
+    },
+    async pickSaveProjectArchive(suggestedName: string, project: Project): Promise<string | null> {
+      const validated = ProjectSchema.parse(project);
+      const content = JSON.stringify(validated, null, 2);
+      return invoke<string | null>("desktop_pick_save_project_archive", {
+        suggestedName,
+        content,
+      });
+    },
+    async readProjectArchive(authorizedFilePath: string): Promise<DesktopArchiveLoadResult> {
+      const rawJson = await invoke<string>("desktop_read_project_archive", {
+        path: authorizedFilePath,
+      });
+      return parseDesktopProjectArchive(rawJson, authorizedFilePath);
+    },
+    async writeProjectArchive(authorizedFilePath: string, project: Project): Promise<void> {
+      const validated = ProjectSchema.parse(project);
+      const content = JSON.stringify(validated, null, 2);
+      await invoke("desktop_write_project_archive", { path: authorizedFilePath, content });
+    },
+  };
 }
