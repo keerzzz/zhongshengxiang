@@ -28,7 +28,7 @@ import {
 } from "@zsx/compiler";
 import { createLexiconRegistry, type LexiconRegistry } from "@zsx/lexicon";
 import type {
-  CanonicalPrompt,
+  CanvasAssetSpec,
   CanvasBindings,
   CharacterPack,
   DialogueLine,
@@ -127,6 +127,7 @@ import {
 import { stripLeakedD4Tokens } from "../utils/ai-refine-client.js";
 import { alignProjectTimeline, type StudioStageMode } from "../utils/project-timeline.js";
 import { isUsableImageUri, resolveShotCompileBindings } from "../utils/resolve-shot-assets.js";
+import { compileShotWithSpatial } from "../utils/shot-spatial-compile.js";
 import { MODEL_VERSIONS_BY_MODEL, type AiRefineSettings } from "../utils/user-settings.js";
 import { CompilerPanel } from "./CompilerPanel.js";
 import { validateRefImageFile, verifyDecodableImageFile } from "./RefImageUploader.js";
@@ -605,9 +606,9 @@ function deriveStageActorsForShot(
 
   if (shot?.stageBlocking && shot.stageBlocking.length > 0) {
     return shot.stageBlocking.map((sb) => {
-      const char = project.characters.find(
-        (c) => c.id === (sb.characterPackId ?? sb.actorId),
-      );
+      const char = sb.characterPackId
+        ? project.characters.find((c) => c.id === sb.characterPackId)
+        : undefined;
       const vrmRef = char?.refs.find((r) => r.kind === "vrm")?.uri;
       const sourceBody = sb.bodyParams ?? char?.vrmParams;
       const rawParams = sourceBody
@@ -627,6 +628,7 @@ function deriveStageActorsForShot(
         : AGE_STAGE_PRESETS.adult;
       return {
         id: sb.actorId,
+        ...(sb.characterPackId !== undefined ? { characterPackId: sb.characterPackId } : {}),
         name: char ? (locale === "en-US" ? char.name.en : char.name.zh) : sb.actorId,
         vrmUrl: sb.vrmUrl ?? sourceBody?.vrmUrl ?? vrmRef ?? "",
         bodyParams: clampVrmBodyParams(rawParams),
@@ -694,6 +696,7 @@ function deriveStageActorsForShot(
       : AGE_STAGE_PRESETS.adult;
     return {
       id: char.id,
+      characterPackId: char.id,
       name: locale === "en-US" ? char.name.en : char.name.zh,
       vrmUrl: char.vrmParams?.vrmUrl ?? vrmRef ?? "",
       bodyParams: clampVrmBodyParams(rawParams),
@@ -1209,65 +1212,65 @@ export function StudioView({
     [project, selectedShot],
   );
 
+  const sharedCanvasAssetsForCompiler = useMemo<CanvasAssetSpec[]>(() => {
+    const persistedById = new Map(
+      (project.canvasBindings?.assets ?? []).map((a) => [a.id, a]),
+    );
+    return sharedAssets.map((asset) => {
+      const persistedPromptText = persistedById.get(asset.id)?.promptText;
+      return {
+        id: asset.id,
+        kind: asset.kind,
+        label: asset.label,
+        ...(asset.elementIds !== undefined
+          ? { elementIds: asset.elementIds as ElementId[] }
+          : {}),
+        ...(asset.recipeId !== undefined ? { recipeId: asset.recipeId as RecipeId } : {}),
+        ...(asset.imageUri !== undefined ? { imageUri: asset.imageUri } : {}),
+        ...(persistedPromptText !== undefined ? { promptText: persistedPromptText } : {}),
+        ...(asset.characterPackId !== undefined
+          ? { characterPackId: asset.characterPackId }
+          : {}),
+        ...(asset.sceneSpecId !== undefined ? { sceneSpecId: asset.sceneSpecId } : {}),
+      };
+    });
+  }, [project.canvasBindings?.assets, sharedAssets]);
+
+  const effectiveModelVersions = useMemo<Record<string, string>>(() => {
+    const merged: Record<string, string> = {};
+    for (const [modelId, versions] of Object.entries(MODEL_VERSIONS_BY_MODEL)) {
+      const first = versions[0];
+      if (first) {
+        merged[modelId] = first;
+      }
+    }
+    for (const [modelId, ver] of Object.entries(activeModelVersions)) {
+      if (ver) {
+        merged[modelId] = ver;
+      }
+    }
+    return merged;
+  }, [activeModelVersions]);
+
   const rawCompileResult = useMemo<CompileResult | null>(() => {
-    if (!selectedShot || !resolvedBindings || !selectedShotEffectiveSpecs) {
+    if (!selectedShot) {
       return null;
     }
-    const sanitizedShotId = selectedShot.id.replace(/[^A-Za-z0-9_]/g, "_") || "ACTIVE";
-    const dialogue = selectedShot.dialogue ?? [];
-    const shotFreeText =
-      selectedShot.freeText &&
-      ((selectedShot.freeText.zh?.trim().length ?? 0) > 0 ||
-        (selectedShot.freeText.en?.trim().length ?? 0) > 0)
-        ? {
-            zh: selectedShot.freeText.zh ?? selectedShot.freeText.en ?? "",
-            en: selectedShot.freeText.en ?? selectedShot.freeText.zh ?? "",
-          }
-        : undefined;
-    const canonicalOverrides: Partial<CanonicalPrompt> = {
-      ...(resolvedBindings.references.length > 0
-        ? { references: resolvedBindings.references }
-        : {}),
-      ...(dialogue.length > 0 ? { dialogue } : {}),
-      ...(shotFreeText ? { freeText: shotFreeText } : {}),
-    };
-    const effectiveSubjectGroups =
-      selectedShot.subjectGroups && selectedShot.subjectGroups.length > 0
-        ? selectedShot.subjectGroups
-        : resolvedBindings.subjectGroups;
-    return compiler.compile({
-      elementIds: resolvedBindings.mergedElementIds,
-      ...(effectiveSubjectGroups.length > 0 ? { subjectGroups: effectiveSubjectGroups } : {}),
-      ...(resolvedBindings.mergedRecipeIds.length > 0
-        ? { recipeIds: resolvedBindings.mergedRecipeIds }
-        : {}),
-      specs: {
-        ...selectedShotEffectiveSpecs.specs,
-        id: selectedShotEffectiveSpecs.specs.id ?? `SPC.SHOT.${sanitizedShotId}`,
-        layer: "spec",
-        prompt_injection_allowed: false,
-        duration_and_fps: {
-          ...selectedShotEffectiveSpecs.specs.duration_and_fps,
-          duration_sec: selectedShot.durationSec,
-        },
-      },
-      targetModel: selectedShotModel,
-      ...(selectedShotVersion ? { modelVersion: selectedShotVersion } : {}),
-      ...(Object.keys(canonicalOverrides).length > 0 ? { canonicalOverrides } : {}),
-      ...(resolvedBindings.firstFrameShotHint !== undefined
-        ? { firstFrameShotHint: resolvedBindings.firstFrameShotHint }
-        : {}),
-      hasReferenceAssets: resolvedBindings.hasReferenceAssets,
+    return compileShotWithSpatial(compiler, project, selectedShot, registry, {
+      sharedCanvasAssets: sharedCanvasAssetsForCompiler,
+      canvasEdges,
+      modelVersions: effectiveModelVersions,
       language: locale === "zh-CN" ? "zh" : "en",
-    });
+    }).result;
   }, [
+    canvasEdges,
     compiler,
+    effectiveModelVersions,
     locale,
-    resolvedBindings,
+    project,
+    registry,
     selectedShot,
-    selectedShotEffectiveSpecs,
-    selectedShotModel,
-    selectedShotVersion,
+    sharedCanvasAssetsForCompiler,
   ]);
 
   const { shotReadinessById, shotThumbnailsById } = useMemo(() => {
@@ -1294,7 +1297,7 @@ export function StudioView({
           ...(bindings.firstFrameIsSchematic ? { isSchematic: true } : {}),
         };
       }
-      const { specs: effectiveSpecs, inputMode: mode } = resolveEffectiveShotSpecs(project, shot);
+      const { inputMode: mode } = resolveEffectiveShotSpecs(project, shot);
       const missingFirstFrame =
         (mode === "i2v" || mode === "flf2v" || mode === "i2i") &&
         !bindings.references.some((r) => r.role === "first_frame") &&
@@ -1305,53 +1308,12 @@ export function StudioView({
         !shot.controlPack?.lastFrameUri;
       const missingFrame = missingFirstFrame || missingLastFrame;
 
-      const model = resolveTargetModel(shot);
-      const version = activeModelVersions[model] ?? MODEL_VERSIONS_BY_MODEL[model]?.[0];
-      const sanitizedShotId = shot.id.replace(/[^A-Za-z0-9_]/g, "_") || "SHOT";
-      const dialogue = shot.dialogue ?? [];
-      const shotFreeText =
-        shot.freeText &&
-        ((shot.freeText.zh?.trim().length ?? 0) > 0 ||
-          (shot.freeText.en?.trim().length ?? 0) > 0)
-          ? {
-              zh: shot.freeText.zh ?? shot.freeText.en ?? "",
-              en: shot.freeText.en ?? shot.freeText.zh ?? "",
-            }
-          : undefined;
-      const canonicalOverrides: Partial<CanonicalPrompt> = {
-        ...(bindings.references.length > 0 ? { references: bindings.references } : {}),
-        ...(dialogue.length > 0 ? { dialogue } : {}),
-        ...(shotFreeText ? { freeText: shotFreeText } : {}),
-      };
-      const shotEffectiveSubjectGroups =
-        shot.subjectGroups && shot.subjectGroups.length > 0
-          ? shot.subjectGroups
-          : bindings.subjectGroups;
-      const compiled = compiler.compile({
-        elementIds: bindings.mergedElementIds,
-        ...(shotEffectiveSubjectGroups.length > 0
-          ? { subjectGroups: shotEffectiveSubjectGroups }
-          : {}),
-        ...(bindings.mergedRecipeIds.length > 0 ? { recipeIds: bindings.mergedRecipeIds } : {}),
-        specs: {
-          ...effectiveSpecs,
-          id: effectiveSpecs.id ?? `SPC.SHOT.${sanitizedShotId}`,
-          layer: "spec",
-          prompt_injection_allowed: false,
-          duration_and_fps: {
-            ...effectiveSpecs.duration_and_fps,
-            duration_sec: shot.durationSec,
-          },
-        },
-        targetModel: model,
-        ...(version ? { modelVersion: version } : {}),
-        ...(Object.keys(canonicalOverrides).length > 0 ? { canonicalOverrides } : {}),
-        ...(bindings.firstFrameShotHint !== undefined
-          ? { firstFrameShotHint: bindings.firstFrameShotHint }
-          : {}),
-        hasReferenceAssets: bindings.hasReferenceAssets,
+      const compiled = compileShotWithSpatial(compiler, project, shot, registry, {
+        sharedCanvasAssets: sharedCanvasAssetsForCompiler,
+        canvasEdges,
+        modelVersions: effectiveModelVersions,
         language: locale === "zh-CN" ? "zh" : "en",
-      });
+      }).result;
 
       if (compiled.blocked.length > 0) {
         readinessMap[shot.id] = "blocked";
@@ -1365,13 +1327,14 @@ export function StudioView({
     }
     return { shotReadinessById: readinessMap, shotThumbnailsById: thumbMap };
   }, [
-    activeModelVersions,
     canvasEdges,
     compiler,
+    effectiveModelVersions,
     locale,
     project,
     registry,
     sharedAssets,
+    sharedCanvasAssetsForCompiler,
   ]);
 
   const localizedDurationWarnings = useMemo(
@@ -2546,33 +2509,76 @@ export function StudioView({
         return;
       }
       updateProject((prev) => {
-        const charIdSet = new Set(prev.characters.map((c) => c.id));
-        const blocking: StageBlockingActor[] = nextActors.map((actor) => ({
-          actorId: actor.id,
-          ...(charIdSet.has(actor.id) ? { characterPackId: actor.id } : {}),
-          position: [actor.position[0], actor.position[1], actor.position[2]],
-          rotationYDeg: actor.rotationYDeg,
-          ...(actor.poseId ? { poseId: actor.poseId } : {}),
-          ...(actor.vrmUrl ? { vrmUrl: actor.vrmUrl } : {}),
-          bodyParams: {
-            ageStage: actor.bodyParams.ageStage,
-            heightMeters: actor.bodyParams.heightMeters,
-            shoulderRatio: actor.bodyParams.shoulderRatio,
-            bodyMassRatio: actor.bodyParams.bodyMassRatio,
+        const prevShot = prev.shots.find((s) => s.id === selectedShot.id);
+        const prevBlockingByActorId = new Map<string, StageBlockingActor>(
+          (prevShot?.stageBlocking ?? []).map((b) => [b.actorId, b]),
+        );
+        const blocking: StageBlockingActor[] = nextActors.map((actor) => {
+          const preservedPackId =
+            actor.characterPackId ?? prevBlockingByActorId.get(actor.id)?.characterPackId;
+          return {
+            actorId: actor.id,
+            ...(preservedPackId !== undefined ? { characterPackId: preservedPackId } : {}),
+            position: [actor.position[0], actor.position[1], actor.position[2]],
+            rotationYDeg: actor.rotationYDeg,
+            ...(actor.poseId ? { poseId: actor.poseId } : {}),
             ...(actor.vrmUrl ? { vrmUrl: actor.vrmUrl } : {}),
-          },
-        }));
-        const actorById = new Map(nextActors.map((a) => [a.id, a]));
+            bodyParams: {
+              ageStage: actor.bodyParams.ageStage,
+              heightMeters: actor.bodyParams.heightMeters,
+              shoulderRatio: actor.bodyParams.shoulderRatio,
+              bodyMassRatio: actor.bodyParams.bodyMassRatio,
+              ...(actor.vrmUrl ? { vrmUrl: actor.vrmUrl } : {}),
+            },
+          };
+        });
+        const actorsByPackId = new Map<string, StageActor[]>();
+        for (let i = 0; i < nextActors.length; i += 1) {
+          const packId = blocking[i]?.characterPackId;
+          if (!packId) continue;
+          const list = actorsByPackId.get(packId) ?? [];
+          list.push(nextActors[i]!);
+          actorsByPackId.set(packId, list);
+        }
         return {
           ...prev,
-          shots: prev.shots.map((shot) =>
-            shot.id === selectedShot.id ? { ...shot, stageBlocking: blocking } : shot,
-          ),
+          shots: prev.shots.map((shot) => {
+            if (shot.id !== selectedShot.id) {
+              return shot;
+            }
+            const hasSavedCameraPath = (shot.cameraPath?.keyframes?.length ?? 0) > 0;
+            return {
+              ...shot,
+              stageBlocking: blocking,
+              ...(!hasSavedCameraPath && activeCameraPath.length > 0
+                ? {
+                    cameraPath: {
+                      keyframes: activeCameraPath.map((kf) => ({
+                        timeSec: kf.timeSec,
+                        position: [kf.position[0], kf.position[1], kf.position[2]] as [
+                          number,
+                          number,
+                          number,
+                        ],
+                        target: [kf.target[0], kf.target[1], kf.target[2]] as [
+                          number,
+                          number,
+                          number,
+                        ],
+                        fovDeg: kf.fovDeg,
+                        ...(kf.rollDeg !== undefined ? { rollDeg: kf.rollDeg } : {}),
+                      })),
+                    },
+                  }
+                : {}),
+            };
+          }),
           characters: prev.characters.map((char) => {
-            const matched = actorById.get(char.id);
-            if (!matched) {
+            const matchedList = actorsByPackId.get(char.id);
+            if (!matchedList || matchedList.length !== 1) {
               return char;
             }
+            const matched = matchedList[0]!;
             return {
               ...char,
               vrmParams: {
@@ -2587,7 +2593,7 @@ export function StudioView({
         };
       });
     },
-    [selectedShot, updateProject],
+    [activeCameraPath, selectedShot, updateProject],
   );
 
   const handleCameraPathChange = useCallback(
@@ -2883,52 +2889,12 @@ export function StudioView({
       if (!shot) {
         return;
       }
-      const bindings = resolveShotCompileBindings(shot, sharedAssets, canvasEdges, {
-        shots: project.shots,
-        characters: project.characters,
-        scenes: project.scenes,
-        styleBibleIds: project.styleBibleIds,
-        defaultSpecs: project.defaultSpecs,
-        registry,
-        locale,
-      });
-      const { specs: effectiveSpecs } = resolveEffectiveShotSpecs(project, shot);
-      const model = resolveTargetModel(shot);
-      const version =
-        activeModelVersions[model] ?? MODEL_VERSIONS_BY_MODEL[model]?.[0];
-      const sanitizedShotId = shot.id.replace(/[^A-Za-z0-9_]/g, "_") || "ACTIVE";
-      const dialogue = shot.dialogue ?? [];
-      const hasFreeText = Boolean(shot.freeText?.zh?.trim() || shot.freeText?.en?.trim());
-      const canonicalOverrides: Partial<CanonicalPrompt> = {
-        ...(bindings.references.length > 0 ? { references: bindings.references } : {}),
-        ...(dialogue.length > 0 ? { dialogue } : {}),
-        ...(hasFreeText && shot.freeText ? { freeText: shot.freeText } : {}),
-      };
-      const result = compiler.compile({
-        elementIds: bindings.mergedElementIds,
-        ...(bindings.subjectGroups.length > 0 ? { subjectGroups: bindings.subjectGroups } : {}),
-        ...(bindings.mergedRecipeIds.length > 0
-          ? { recipeIds: bindings.mergedRecipeIds }
-          : {}),
-        specs: {
-          ...effectiveSpecs,
-          id: effectiveSpecs.id ?? `SPC.SHOT.${sanitizedShotId}`,
-          layer: "spec",
-          prompt_injection_allowed: false,
-          duration_and_fps: {
-            ...effectiveSpecs.duration_and_fps,
-            duration_sec: shot.durationSec,
-          },
-        },
-        targetModel: model,
-        ...(version ? { modelVersion: version } : {}),
-        ...(Object.keys(canonicalOverrides).length > 0 ? { canonicalOverrides } : {}),
-        ...(bindings.firstFrameShotHint !== undefined
-          ? { firstFrameShotHint: bindings.firstFrameShotHint }
-          : {}),
-        hasReferenceAssets: bindings.hasReferenceAssets,
+      const result = compileShotWithSpatial(compiler, project, shot, registry, {
+        sharedCanvasAssets: sharedCanvasAssetsForCompiler,
+        canvasEdges,
+        modelVersions: effectiveModelVersions,
         language: locale === "zh-CN" ? "zh" : "en",
-      });
+      }).result;
       if (!result.prompt) {
         return;
       }
@@ -2941,7 +2907,16 @@ export function StudioView({
       }
       setCameraSyncToast(t("studioShotCopiedToast", { title: getShotTitle(shot, locale) }));
     },
-    [activeModelVersions, canvasEdges, compiler, locale, project.shots, sharedAssets, t],
+    [
+      canvasEdges,
+      compiler,
+      effectiveModelVersions,
+      locale,
+      project,
+      registry,
+      sharedCanvasAssetsForCompiler,
+      t,
+    ],
   );
 
   const handleDuplicateShot = useCallback(

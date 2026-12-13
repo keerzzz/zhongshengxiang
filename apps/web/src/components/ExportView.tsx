@@ -1,5 +1,4 @@
 import {
-  compileProjectSequence,
   formatSequenceExports,
   toBatchPromptsText,
   type CompiledSequenceShot,
@@ -36,6 +35,7 @@ import {
   relinkProjectImage,
   type PortableMediaAuditIssue,
 } from "../utils/platform-bridge.js";
+import { compileProjectSequenceWithSpatial } from "../utils/shot-spatial-compile.js";
 import { RefImageUploader } from "./RefImageUploader.js";
 
 export interface ExportViewProps {
@@ -201,7 +201,7 @@ export function ExportView({
 
   const sequence = useMemo(
     () =>
-      compileProjectSequence(project, registry, {
+      compileProjectSequenceWithSpatial(project, registry, {
         ...(modelVersions ? { modelVersions } : {}),
         language: locale === "en-US" ? "en" : "zh",
       }),

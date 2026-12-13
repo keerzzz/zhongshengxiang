@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   createLexiconRegistry,
+  mergeBuiltinDialogueElements,
   type LexiconBundleInput,
   type LexiconRegistry,
 } from "@zsx/lexicon";
@@ -274,15 +275,20 @@ function buildValidatedRegistry(bundle: LexiconBundleInput): LexiconRegistry {
  * 4. Built-in `@zsx/lexicon/fixtures/sample-lexicon.json` resolved via `import.meta.resolve`
  */
 export function loadLexiconBundle(options?: LoadLexiconBundleOptions): LexiconBundleInput {
-  const bundle = resolveRawLexiconBundle(options);
-  buildValidatedRegistry(bundle);
-  return bundle;
+  const rawBundle = resolveRawLexiconBundle(options);
+  buildValidatedRegistry(rawBundle);
+  const enrichedBundle: LexiconBundleInput = {
+    ...rawBundle,
+    elements: mergeBuiltinDialogueElements(rawBundle.elements),
+  };
+  buildValidatedRegistry(enrichedBundle);
+  return enrichedBundle;
 }
 
 /**
  * Builds an integrity-validated `LexiconRegistry` from the resolved lexicon bundle.
  */
 export function createDefaultRegistry(options?: LoadLexiconBundleOptions): LexiconRegistry {
-  const bundle = resolveRawLexiconBundle(options);
+  const bundle = loadLexiconBundle(options);
   return buildValidatedRegistry(bundle);
 }

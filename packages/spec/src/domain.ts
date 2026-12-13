@@ -130,8 +130,41 @@ export const ShotControlPackRefSchema = z.object({
 });
 export type ShotControlPackRef = z.infer<typeof ShotControlPackRefSchema>;
 
+export const SpatialScreenZoneSchema = z.enum(["left", "center", "right", "offscreen"]);
+export type SpatialScreenZone = z.infer<typeof SpatialScreenZoneSchema>;
+
+export const SpatialDepthLayerSchema = z.enum(["foreground", "midground", "background"]);
+export type SpatialDepthLayer = z.infer<typeof SpatialDepthLayerSchema>;
+
+export const SpatialBodyHeadingSchema = z.enum([
+  "facing_camera",
+  "three_quarter_left",
+  "three_quarter_right",
+  "profile_left",
+  "profile_right",
+  "back_three_quarter_left",
+  "back_three_quarter_right",
+  "back_to_camera",
+]);
+export type SpatialBodyHeading = z.infer<typeof SpatialBodyHeadingSchema>;
+
+export const SpatialGazeIntentSchema = z.enum(["to_camera", "off_camera", "partner"]);
+export type SpatialGazeIntent = z.infer<typeof SpatialGazeIntentSchema>;
+
+export const SpatialSubjectDirectiveSchema = z.object({
+  actorId: z.string().trim().min(1),
+  characterPackId: z.string().trim().min(1).optional(),
+  screenZone: SpatialScreenZoneSchema,
+  depthLayer: SpatialDepthLayerSchema,
+  bodyHeading: SpatialBodyHeadingSchema,
+  gazeIntent: SpatialGazeIntentSchema.optional(),
+});
+export type SpatialSubjectDirective = z.infer<typeof SpatialSubjectDirectiveSchema>;
+
 export const ShotSubjectGroupSchema = z.object({
   id: z.string().trim().min(1),
+  actorId: z.string().trim().min(1).optional(),
+  characterPackId: z.string().trim().min(1).optional(),
   anchorId: ElementIdSchema.nullable().optional(),
   traitIds: z.array(ElementIdSchema).optional(),
   lookIds: z.array(ElementIdSchema).optional(),

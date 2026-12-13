@@ -793,6 +793,146 @@
         "en": "Ambient noise: howling wind"
       },
       "prompt_injection_allowed": true
+    },
+    {
+      "id": "D1.ACT.DIALOGUE.lip_sync",
+      "field": "1.3_action",
+      "path": [
+        "人物和表演",
+        "表演",
+        "对白口型"
+      ],
+      "name": {
+        "zh": "清晰对白口型",
+        "en": "Clear lip-sync dialogue"
+      },
+      "support": {
+        "kling": "native",
+        "seedance": "native",
+        "hailuo": "prompt-weak",
+        "vidu": "prompt",
+        "wan": "prompt",
+        "pixverse": "prompt",
+        "veo": "native",
+        "runway": "prompt",
+        "luma": "prompt",
+        "pika": "prompt",
+        "midjourney": "unsupported",
+        "seedream": "prompt",
+        "nano_banana": "prompt",
+        "gpt_image": "prompt",
+        "flux": "unsupported",
+        "qwen_image": "prompt"
+      },
+      "tier": "core",
+      "lifecycle": "active",
+      "version": "0.1.0",
+      "layer": "element",
+      "dimension": "D1",
+      "prompt": {
+        "zh": "自然说话，对白口型与情绪起伏同步",
+        "en": "speaking naturally with clear lip-sync articulation"
+      },
+      "prompt_injection_allowed": true
+    },
+    {
+      "id": "D1.ACT.VOICE.SPEAK.talk_camera",
+      "alias_ids": [
+        "PER.ACT.VOICE.SPEAK.talk_camera"
+      ],
+      "field": "1.3_action",
+      "path": [
+        "表演",
+        "对白与声音表演",
+        "说话与对白"
+      ],
+      "name": {
+        "zh": "对镜说话",
+        "en": "talking to camera"
+      },
+      "support": {
+        "kling": "prompt",
+        "seedance": "prompt",
+        "hailuo": "prompt",
+        "vidu": "prompt",
+        "wan": "prompt",
+        "pixverse": "prompt",
+        "veo": "prompt",
+        "runway": "unsupported",
+        "luma": "unsupported",
+        "pika": "prompt",
+        "midjourney": "unsupported",
+        "seedream": "prompt",
+        "nano_banana": "prompt",
+        "gpt_image": "prompt",
+        "flux": "unsupported",
+        "qwen_image": "prompt"
+      },
+      "conflict_rules": {
+        "FORBID": [
+          "D3.SHOT.STD.extreme_long",
+          "D3.MOVE.AERIAL.fpv",
+          "D3.MOVE.ROTATE.whip_pan",
+          "D3.ANGLE.VERT.worms_eye"
+        ],
+        "RECOMMEND_LOCK": {
+          "framing_range": [
+            "medium_shot",
+            "close_up"
+          ]
+        }
+      },
+      "tier": "extended",
+      "lifecycle": "active",
+      "version": "0.1.0",
+      "layer": "element",
+      "dimension": "D1",
+      "prompt": {
+        "zh": "看着镜头自然地说话",
+        "en": "speaks naturally to the camera"
+      },
+      "prompt_injection_allowed": true
+    },
+    {
+      "id": "D1.ACT.DIALOGUE.lip_sync_off_axis",
+      "field": "1.3_action",
+      "path": [
+        "人物和表演",
+        "表演",
+        "对白口型"
+      ],
+      "name": {
+        "zh": "偏轴自然对白",
+        "en": "Off-axis natural lip-sync dialogue"
+      },
+      "support": {
+        "kling": "native",
+        "seedance": "native",
+        "hailuo": "prompt-weak",
+        "vidu": "prompt",
+        "wan": "prompt",
+        "pixverse": "prompt",
+        "veo": "native",
+        "runway": "prompt",
+        "luma": "prompt",
+        "pika": "prompt",
+        "midjourney": "unsupported",
+        "seedream": "prompt",
+        "nano_banana": "prompt",
+        "gpt_image": "prompt",
+        "flux": "unsupported",
+        "qwen_image": "prompt"
+      },
+      "tier": "core",
+      "lifecycle": "active",
+      "version": "0.1.0",
+      "layer": "element",
+      "dimension": "D1",
+      "prompt": {
+        "zh": "侧身偏轴向画内对象自然说话，目光朝向镜头外侧，对白口型清晰同步",
+        "en": "speaking naturally off-axis away from the camera with clear lip-sync articulation"
+      },
+      "prompt_injection_allowed": true
     }
   ],
   "specs": [

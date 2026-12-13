@@ -5,6 +5,7 @@ import { createLexiconRegistry, type LexiconBundleInput } from "@zsx/lexicon";
 import type { Element } from "@zsx/spec";
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_STAGE_CAMERA_PATH_KEYFRAMES,
   REGISTERED_CAMERA_D3_IDS,
   analyzeCameraPath,
   buildControlPackManifest,
@@ -12,6 +13,11 @@ import {
   createCameraGeometryCompiler,
   interpolateCameraPath,
   normalize3,
+  parseAspectRatio,
+  projectActorSpatialDirective,
+  projectPointToScreen,
+  projectShotSpatialDirectives,
+  sampleCameraStartEnd,
   sanitizeFinite,
   type CameraAnalysisResult,
   type CameraKeyframe,
@@ -623,5 +629,204 @@ describe("@zsx/camera manifest & LexiconRegistry compiler integration", () => {
       { timeSec: 2, position: [0, 3, 0], target: [0, 0, 0], fovDeg: 50 },
     ]);
     expect(topDownPush.moveElementIds).toEqual(["D3.MOVE.DOLLY.push_in"]);
+  });
+});
+
+describe("@zsx/camera G1 spatial projection, aspect ratio framing, roll & timeSec sampling", () => {
+  it("frames the exact same actor at [1.4, 0, 0] (chest [1.4, ~1.0, 0]) as in-frame in 16:9 and offscreen in 9:16", () => {
+    const cam: CameraKeyframe = {
+      timeSec: 0,
+      position: [0, 1, 4],
+      target: [0, 1, 0],
+      fovDeg: 45,
+      rollDeg: 0,
+    };
+    const actor = {
+      actorId: "actor-edge",
+      characterPackId: "pack-edge",
+      position: [1.4, 0, 0] as [number, number, number],
+      rotationYDeg: 0,
+      bodyParams: { ageStage: "adult" as const, heightMeters: 1.4 },
+    };
+
+    const proj16x9 = projectShotSpatialDirectives({
+      stageBlocking: [actor],
+      cameraPath: { keyframes: [cam] },
+      aspectRatio: "16:9",
+    });
+    expect(proj16x9.directives).toHaveLength(1);
+    expect(proj16x9.directives[0]?.screenZone).toBe("right");
+    expect(proj16x9.actorProjections[0]?.visibleBodyParts).toContain("chest");
+
+    const proj9x16 = projectShotSpatialDirectives({
+      stageBlocking: [actor],
+      cameraPath: { keyframes: [cam] },
+      aspectRatio: "9:16",
+    });
+    expect(proj9x16.directives).toHaveLength(1);
+    expect(proj9x16.directives[0]?.screenZone).toBe("offscreen");
+    expect(proj9x16.actorProjections[0]?.visibleBodyParts).toHaveLength(0);
+    // Unclamped normalized coordinate U exceeds 1.0 in 9:16
+    expect(proj9x16.actorProjections[0]?.u).toBeGreaterThan(1.0);
+  });
+
+  it("samples first and last camera keyframes strictly by ascending timeSec even when input is unsorted [3, 0]", () => {
+    const kf0: CameraKeyframe = {
+      timeSec: 0,
+      position: [0, 1.4, 4.2],
+      target: [0, 1.35, 0],
+      fovDeg: 45,
+      rollDeg: 0,
+    };
+    const kf3: CameraKeyframe = {
+      timeSec: 3,
+      position: [0, 1.4, 1.8],
+      target: [0, 1.35, 0],
+      fovDeg: 45,
+      rollDeg: 0,
+    };
+
+    const sortedSample = sampleCameraStartEnd({ keyframes: [kf0, kf3] });
+    const unsortedSample = sampleCameraStartEnd({ keyframes: [kf3, kf0] });
+    expect(unsortedSample.first).toEqual(sortedSample.first);
+    expect(unsortedSample.last).toEqual(sortedSample.last);
+    expect(unsortedSample.first.timeSec).toBe(0);
+    expect(unsortedSample.last.timeSec).toBe(3);
+
+    const blocking = [
+      {
+        actorId: "actor-a",
+        position: [-0.9, 0, 0] as [number, number, number],
+        rotationYDeg: 45,
+      },
+    ];
+    const fromSorted = projectShotSpatialDirectives({
+      stageBlocking: blocking,
+      cameraPath: { keyframes: [kf0, kf3] },
+      aspectRatio: "16:9",
+      sampleAt: "first",
+    });
+    const fromUnsorted = projectShotSpatialDirectives({
+      stageBlocking: blocking,
+      cameraPath: { keyframes: [kf3, kf0] },
+      aspectRatio: "16:9",
+      sampleAt: "first",
+    });
+    expect(fromUnsorted.sampledCamera).toEqual(fromSorted.sampledCamera);
+    expect(fromUnsorted.directives).toEqual(fromSorted.directives);
+  });
+
+  it("handles vertical out-of-frame, near-clip, rollDeg inversion, multi-part visibility, adaptive ratio, and default camera fallback", () => {
+    const cam: CameraKeyframe = {
+      timeSec: 0,
+      position: [0, 1.2, 4],
+      target: [0, 1.2, 0],
+      fovDeg: 45,
+      rollDeg: 0,
+    };
+
+    // Vertical out-of-frame (actor far above frustum)
+    const highActor = projectActorSpatialDirective(
+      { actorId: "actor-high", position: [0, 6, 0], rotationYDeg: 0 },
+      cam,
+      16 / 9,
+    );
+    expect(highActor.directive.screenZone).toBe("offscreen");
+    expect(highActor.v).toBeLessThan(0);
+
+    // Behind near-clip plane (actor behind camera at z = 5 while camera at z = 4 looks toward -Z)
+    const behindCam = projectActorSpatialDirective(
+      { actorId: "actor-behind", position: [0, 0, 5], rotationYDeg: 0 },
+      cam,
+      16 / 9,
+    );
+    expect(behindCam.directive.screenZone).toBe("offscreen");
+    expect(behindCam.depthMeters).toBeLessThan(0);
+
+    // Close-up where feet are below bottom edge but chest/head are visible -> still in frame
+    const closeUpCam: CameraKeyframe = {
+      timeSec: 0,
+      position: [0, 1.5, 1.2],
+      target: [0, 1.5, 0],
+      fovDeg: 40,
+      rollDeg: 0,
+    };
+    const closeUpActor = projectActorSpatialDirective(
+      { actorId: "actor-cu", position: [0, 0, 0], rotationYDeg: 0 },
+      closeUpCam,
+      16 / 9,
+    );
+    expect(closeUpActor.directive.screenZone).toBe("center");
+    expect(closeUpActor.visibleBodyParts).toContain("head");
+    expect(closeUpActor.visibleBodyParts).not.toContain("feet");
+
+    // 180-degree camera roll flips screen left/right & profile heading
+    const rolledCam: CameraKeyframe = { ...cam, rollDeg: 180 };
+    const normalRight = projectActorSpatialDirective(
+      { actorId: "actor-r", position: [1.0, 0, 0], rotationYDeg: 90 },
+      cam,
+      16 / 9,
+    );
+    const rolledRight = projectActorSpatialDirective(
+      { actorId: "actor-r", position: [1.0, 0, 0], rotationYDeg: 90 },
+      rolledCam,
+      16 / 9,
+    );
+    expect(normalRight.directive.screenZone).toBe("right");
+    expect(normalRight.directive.bodyHeading).toBe("profile_right");
+    expect(rolledRight.directive.screenZone).toBe("left");
+    expect(rolledRight.directive.bodyHeading).toBe("profile_left");
+
+    // Verify all 8 bodyHeading octants and that gazeIntent is NEVER inferred from bodyHeading
+    const headingCases: ReadonlyArray<readonly [number, string]> = [
+      [0, "facing_camera"],
+      [45, "three_quarter_right"],
+      [90, "profile_right"],
+      [135, "back_three_quarter_right"],
+      [180, "back_to_camera"],
+      [-135, "back_three_quarter_left"],
+      [-90, "profile_left"],
+      [-45, "three_quarter_left"],
+    ];
+    for (const [rotY, expectedHeading] of headingCases) {
+      const res = projectActorSpatialDirective(
+        { actorId: `a-${rotY}`, position: [0, 0, 0], rotationYDeg: rotY },
+        cam,
+        16 / 9,
+      );
+      expect(res.directive.bodyHeading).toBe(expectedHeading);
+      expect(res.directive.gazeIntent).toBeUndefined();
+    }
+
+    // Adaptive aspect ratio requires concrete mediaDimensions
+    expect(parseAspectRatio("adaptive")).toBeNull();
+    expect(parseAspectRatio("adaptive", { width: 720, height: 1280 })).toBeCloseTo(9 / 16, 4);
+    const adaptiveUnresolved = projectShotSpatialDirectives({
+      stageBlocking: [{ actorId: "a1", position: [0, 0, 0], rotationYDeg: 0 }],
+      aspectRatio: "adaptive",
+    });
+    expect(adaptiveUnresolved.directives).toEqual([]);
+    expect(adaptiveUnresolved.skippedReason).toBe("adaptive_aspect_unresolved");
+
+    // Blocking without cameraPath uses shared DEFAULT_STAGE_CAMERA_PATH_KEYFRAMES; no blocking skips
+    const defaultFallback = projectShotSpatialDirectives({
+      stageBlocking: [{ actorId: "a1", position: [-1.2, 0, 0], rotationYDeg: 45 }],
+      aspectRatio: "16:9",
+    });
+    expect(defaultFallback.usedDefaultCameraPath).toBe(true);
+    expect(defaultFallback.sampledCamera).toEqual(DEFAULT_STAGE_CAMERA_PATH_KEYFRAMES[0]);
+    expect(defaultFallback.directives[0]?.screenZone).toBe("left");
+
+    const noBlocking = projectShotSpatialDirectives({
+      stageBlocking: [],
+      aspectRatio: "16:9",
+    });
+    expect(noBlocking.directives).toEqual([]);
+    expect(noBlocking.skippedReason).toBe("no_blocking");
+
+    // Verify unclamped projectPointToScreen preserves exact coordinates
+    const offPt = projectPointToScreen([5, 1.2, 0], cam, 1280, 720);
+    expect(offPt.visible).toBe(false);
+    expect(offPt.u).toBeGreaterThan(1);
   });
 });

@@ -11,6 +11,13 @@ import type {
 } from "../types.js";
 import { isHumanAgeElement, isHumanRoleTraitElement } from "./cardinality.js";
 import { buildElementTextBag, pickMsg, pushUniqueWarning, resolveMessageLanguage } from "./helpers.js";
+import {
+  formatGazeIntentPhrase,
+  formatSpatialDirectivePhrase,
+  isDirectCameraGazeElement,
+  isOffAxisDialogueElement,
+  resolveSpatialDirectiveBindings,
+} from "./spatial.js";
 
 // --- R2: 5-tier Speed Vocabulary ---
 export const CAMERA_SPEED_VOCAB: Record<CameraSpeedLevel, { readonly zh: string; readonly en: string }> = {
@@ -1223,9 +1230,19 @@ export function collectNormalizedSlots(
 
   const groupedIds = new Set<string>();
   const recipeSubjectIdentities: string[] = [];
+  const spatialAnchorSummary: string[] = [];
+  const i2vSubjectMotions: string[] = [];
+
+  const spatialBindings = resolveSpatialDirectiveBindings(
+    ctx.input.subjectGroups ?? [],
+    ctx.input.spatialDirectives,
+    warnings,
+    msgLang,
+  );
 
   if (ctx.input.subjectGroups && ctx.input.subjectGroups.length > 0) {
     interface ResolvedSubjectGroup {
+      readonly sourceIndex: number;
       readonly anchor?: Element | undefined;
       readonly traits: Element[];
       readonly looks: Element[];
@@ -1234,7 +1251,8 @@ export function collectNormalizedSlots(
     }
     const resolvedGroups: ResolvedSubjectGroup[] = [];
 
-    for (const group of ctx.input.subjectGroups) {
+    for (let groupIdx = 0; groupIdx < ctx.input.subjectGroups.length; groupIdx += 1) {
+      const group = ctx.input.subjectGroups[groupIdx]!;
       const anchor = group.anchorId ? resolveElementFromMap(group.anchorId, elementById) : undefined;
       if (anchor) groupedIds.add(anchor.id);
 
@@ -1279,9 +1297,24 @@ export function collectNormalizedSlots(
       }
 
       if (anchor || traits.length > 0 || looks.length > 0 || actions.length > 0 || voices.length > 0) {
-        resolvedGroups.push({ anchor, traits, looks, actions, voices });
+        resolvedGroups.push({ sourceIndex: groupIdx, anchor, traits, looks, actions, voices });
       }
     }
+
+    const resolveGroupGazeIntent = (
+      g: ResolvedSubjectGroup,
+      directiveGaze: "to_camera" | "off_camera" | "partner" | undefined,
+    ): "to_camera" | "off_camera" | "partner" | undefined => {
+      const allGroupElements = [...g.actions, ...g.traits, ...g.looks, ...g.voices];
+      // Per-actor explicit camera-gaze exemption takes precedence on that actor only
+      if (allGroupElements.some(isDirectCameraGazeElement)) {
+        return "to_camera";
+      }
+      if (allGroupElements.some(isOffAxisDialogueElement)) {
+        return "off_camera";
+      }
+      return directiveGaze;
+    };
 
     if (resolvedGroups.length === 1) {
       const only = resolvedGroups[0]!;
@@ -1293,9 +1326,21 @@ export function collectNormalizedSlots(
         warnings,
         msgLang,
       );
+      const directive = spatialBindings.directiveByGroupIndex.get(only.sourceIndex);
+      const effectiveGaze = resolveGroupGazeIntent(only, directive?.gazeIntent);
+      const spatialPhrase = directive
+        ? formatSpatialDirectivePhrase(directive, effectiveGaze, lang)
+        : "";
+      const groupSep = lang === "zh" ? "，" : ", ";
+      const subjectWithSpatial = [identity, spatialPhrase].filter(Boolean).join(groupSep);
+      if (subjectWithSpatial) {
+        slots.subject.push(subjectWithSpatial);
+      }
       if (identity) {
-        slots.subject.push(identity);
         recipeSubjectIdentities.push(identity);
+      }
+      if (spatialPhrase) {
+        spatialAnchorSummary.push(subjectWithSpatial || spatialPhrase);
       }
       for (const el of only.looks) {
         const phrase = selectElementPhrase(el, ctx.model, lang, warnings, msgLang);
@@ -1325,6 +1370,11 @@ export function collectNormalizedSlots(
         if (identity) {
           recipeSubjectIdentities.push(identity);
         }
+        const directive = spatialBindings.directiveByGroupIndex.get(g.sourceIndex);
+        const effectiveGaze = resolveGroupGazeIntent(g, directive?.gazeIntent);
+        const spatialPhrase = directive
+          ? formatSpatialDirectivePhrase(directive, effectiveGaze, lang)
+          : "";
         const lookPhrases = g.looks
           .map((el) => selectElementPhrase(el, ctx.model, lang, warnings, msgLang))
           .filter(Boolean);
@@ -1336,16 +1386,29 @@ export function collectNormalizedSlots(
           .filter(Boolean);
         const body = [
           identity,
+          spatialPhrase,
           lookPhrases.join(groupSep),
           actionPhrases.join(groupSep),
           voicePhrases.join(groupSep),
         ]
           .filter((p) => p.length > 0)
           .join(groupSep);
+        const label = lang === "zh" ? `主体${i + 1}` : `Subject ${i + 1}`;
         if (body) {
-          clauseStrings.push(
-            lang === "zh" ? `主体${i + 1}：${body}` : `Subject ${i + 1}: ${body}`,
-          );
+          clauseStrings.push(`${label}${lang === "zh" ? "：" : ": "}${body}`);
+        }
+        if (spatialPhrase) {
+          const anchorBody = [identity, spatialPhrase].filter(Boolean).join(groupSep);
+          spatialAnchorSummary.push(`${label}${lang === "zh" ? "：" : ": "}${anchorBody}`);
+        }
+        const gazeOnlyPhrase =
+          actionPhrases.length === 0 ? formatGazeIntentPhrase(effectiveGaze, lang) : "";
+        const motionBody = [actionPhrases.join(groupSep), gazeOnlyPhrase]
+          .filter((p) => p.length > 0)
+          .join(groupSep);
+        if (motionBody) {
+          const motionLabel = identity ? `${label} (${identity})` : label;
+          i2vSubjectMotions.push(`${motionLabel}${lang === "zh" ? "：" : ": "}${motionBody}`);
         }
       }
       if (clauseStrings.length > 0) {
@@ -1557,5 +1620,7 @@ export function collectNormalizedSlots(
     referencesText,
     dialogueLines,
     segmentsText,
+    spatialAnchorSummary,
+    i2vSubjectMotions,
   };
 }

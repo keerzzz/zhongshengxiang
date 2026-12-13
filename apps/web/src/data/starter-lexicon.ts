@@ -1,4 +1,5 @@
 import {
+  SPATIAL_DIALOGUE_BASE_ELEMENTS,
   validateLexiconIntegrity,
   type LexiconBundleInput,
 } from "@zsx/lexicon";
@@ -333,26 +334,7 @@ const STARTER_ELEMENTS: Element[] = [
     support: ALL_MODEL_SUPPORT_PROMPT,
     tier: "core",
   }),
-  makeElement({
-    id: "D1.ACT.DIALOGUE.lip_sync",
-    field: "1.3_action",
-    path: ["人物和表演", "表演", "对白口型"],
-    name: { zh: "清晰对白口型", en: "Clear lip-sync dialogue" },
-    prompt: {
-      zh: "正面自然说话，对白口型与情绪起伏同步",
-      en: "speaking naturally facing camera with clear lip-sync articulation",
-    },
-    support: {
-      ...ALL_MODEL_SUPPORT_PROMPT,
-      kling: "native",
-      seedance: "native",
-      veo: "native",
-      hailuo: "prompt-weak",
-      midjourney: "unsupported",
-      flux: "unsupported",
-    },
-    tier: "core",
-  }),
+  ...SPATIAL_DIALOGUE_BASE_ELEMENTS,
   makeElement({
     id: "D1.ACT.FX.time_freeze",
     field: "1.3_action",

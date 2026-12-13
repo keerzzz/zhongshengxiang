@@ -15,6 +15,7 @@ import type { LexiconQuery, LexiconRegistry } from "@zsx/lexicon";
 import {
   CanonicalPromptSchema,
   ElementDimensionSchema,
+  SpatialSubjectDirectiveSchema,
   SpecSchema,
   TierSchema,
   validateLayerIsolation,
@@ -156,6 +157,8 @@ const StrictSpecInputSchema = z
 
 export const SubjectGroupInputSchema = z.object({
   id: z.string().trim().min(1).optional(),
+  actorId: z.string().trim().min(1).optional(),
+  characterPackId: z.string().trim().min(1).optional(),
   anchorId: z.string().trim().min(1).nullable().optional(),
   traitIds: z.array(z.string().trim().min(1)).optional(),
   lookIds: z.array(z.string().trim().min(1)).optional(),
@@ -188,6 +191,7 @@ const FlexibleCanonicalOverridesSchema = CanonicalPromptSchema.partial()
 export const CompilePromptArgsSchema = z.object({
   elementIds: z.array(z.string().trim().min(1)),
   subjectGroups: z.array(SubjectGroupInputSchema).optional(),
+  spatialDirectives: z.array(SpatialSubjectDirectiveSchema).optional(),
   recipeIds: z.array(z.string().trim().min(1)).optional(),
   specs: StrictSpecInputSchema,
   targetModel: z.string().trim().min(1),
@@ -272,11 +276,13 @@ export const MCP_TOOL_DEFINITIONS: readonly Tool[] = [
         subjectGroups: {
           type: "array",
           description:
-            "Optional multi-character subject groups binding traits, looks, actions, and voices to a specific role anchor. Canonical buckets (traitIds/lookIds/actionIds/voiceIds) take precedence when combined with legacy attachmentIds/roleTraitIds.",
+            "Optional multi-character subject groups binding traits, looks, actions, and voices to a specific role anchor. Use actorId/characterPackId for spatial bindings. Canonical buckets (traitIds/lookIds/actionIds/voiceIds) take precedence when combined with legacy attachmentIds/roleTraitIds.",
           items: {
             type: "object",
             properties: {
               id: { type: "string" },
+              actorId: { type: "string" },
+              characterPackId: { type: "string" },
               anchorId: {
                 anyOf: [{ type: "string" }, { type: "null" }],
                 description: "Primary role anchor element ID, or null for an anchorless subject placeholder.",
@@ -311,6 +317,35 @@ export const MCP_TOOL_DEFINITIONS: readonly Tool[] = [
                 items: { type: "string" },
                 description: "Legacy compatible list of role trait IDs merged into traitIds.",
               },
+            },
+          },
+        },
+        spatialDirectives: {
+          type: "array",
+          description:
+            "Optional pre-projected per-actor spatial directives keyed by non-empty actorId (single-shot spatial cues; cross-shot diagnostics are not evaluated in single-shot MCP calls).",
+          items: {
+            type: "object",
+            required: ["actorId", "screenZone", "depthLayer", "bodyHeading"],
+            properties: {
+              actorId: { type: "string" },
+              characterPackId: { type: "string" },
+              screenZone: { type: "string", enum: ["left", "center", "right", "offscreen"] },
+              depthLayer: { type: "string", enum: ["foreground", "midground", "background"] },
+              bodyHeading: {
+                type: "string",
+                enum: [
+                  "facing_camera",
+                  "three_quarter_left",
+                  "three_quarter_right",
+                  "profile_left",
+                  "profile_right",
+                  "back_three_quarter_left",
+                  "back_three_quarter_right",
+                  "back_to_camera",
+                ],
+              },
+              gazeIntent: { type: "string", enum: ["to_camera", "off_camera", "partner"] },
             },
           },
         },
@@ -583,6 +618,8 @@ function normalizeSubjectGroups(
 
     const normalized: SubjectGroupInput = {
       id: groupId,
+      ...(group.actorId !== undefined ? { actorId: group.actorId } : {}),
+      ...(group.characterPackId !== undefined ? { characterPackId: group.characterPackId } : {}),
       ...(group.anchorId !== undefined ? { anchorId: group.anchorId } : {}),
       ...(hasExplicitTrait || traitIds.length > 0 ? { traitIds } : {}),
       ...(hasExplicitLook || lookIds.length > 0 ? { lookIds } : {}),
@@ -625,6 +662,9 @@ function normalizeCompileInput(
     specs: parsed.specs,
     targetModel: parsed.targetModel,
     ...(normalizedGroups !== undefined ? { subjectGroups: normalizedGroups.subjectGroups } : {}),
+    ...(parsed.spatialDirectives !== undefined
+      ? { spatialDirectives: parsed.spatialDirectives }
+      : {}),
     ...(parsed.recipeIds !== undefined ? { recipeIds: parsed.recipeIds } : {}),
     ...(parsed.modelVersion !== undefined ? { modelVersion: parsed.modelVersion } : {}),
     ...(mergedOverrides !== undefined ? { canonicalOverrides: mergedOverrides } : {}),

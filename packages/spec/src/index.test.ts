@@ -26,6 +26,8 @@ import {
   ShotControlPackRefSchema,
   ShotRetakeSnapshotSchema,
   ShotSchema,
+  ShotSubjectGroupSchema,
+  SpatialSubjectDirectiveSchema,
   SpecItemSchema,
   SpecMetadataSchema,
   SpecSchema,
@@ -934,6 +936,91 @@ describe("@zsx/spec RFC-0001 closed-loop project schema extensions", () => {
     expect(elementJsonSchema.properties.conflict_rules.propertyNames?.pattern).toContain(
       "REPLACE_FOR_",
     );
+  });
+
+  it("preserves optional actorId/characterPackId on ShotSubjectGroupSchema across roundtrip and validates SpatialSubjectDirectiveSchema", () => {
+    const legacyGroup = ShotSubjectGroupSchema.parse({
+      id: "subject-legacy",
+      anchorId: "D1.ROLE.HUMAN.GENDER.woman",
+    });
+    expect(legacyGroup.actorId).toBeUndefined();
+    expect(legacyGroup.characterPackId).toBeUndefined();
+
+    const boundGroup = ShotSubjectGroupSchema.parse({
+      id: "subject-guard-2",
+      actorId: "inst-guard-right",
+      characterPackId: "pack-guard",
+      anchorId: "D1.ROLE.HUMAN.GENDER.man",
+      actionIds: ["D1.ACT.DIALOGUE.lip_sync_off_axis"],
+    });
+    expect(boundGroup.actorId).toBe("inst-guard-right");
+    expect(boundGroup.characterPackId).toBe("pack-guard");
+
+    // Roundtrip through ProjectSchema must not strip actorId / characterPackId
+    const roundtripped = ProjectSchema.parse({
+      id: "proj-roundtrip-binding",
+      name: { zh: "绑定键往返测试", en: "Binding Key Roundtrip" },
+      version: "0.1.0",
+      characters: [],
+      scenes: [],
+      shots: [
+        {
+          id: "shot-1",
+          elements: ["D1.ROLE.HUMAN.GENDER.man", "D1.ACT.DIALOGUE.lip_sync_off_axis"],
+          subjectGroups: [boundGroup],
+          freeText: { zh: "保留自由补充文本", en: "Preserve free text" },
+          specs: { input_mode: "t2v", aspect_ratio: "16:9" },
+          durationSec: 5,
+          keyframes: [],
+        },
+      ],
+      timeline: {
+        clips: [{ shotId: "shot-1", startSec: 0, durationSec: 5 }],
+      },
+    });
+    expect(roundtripped.shots[0]?.subjectGroups?.[0]?.actorId).toBe("inst-guard-right");
+    expect(roundtripped.shots[0]?.subjectGroups?.[0]?.characterPackId).toBe("pack-guard");
+    expect(roundtripped.shots[0]?.freeText?.zh).toBe("保留自由补充文本");
+
+    // SpatialSubjectDirectiveSchema requires non-empty actorId and supports all 8 bodyHeading octants
+    expect(
+      SpatialSubjectDirectiveSchema.safeParse({
+        actorId: "   ",
+        screenZone: "left",
+        depthLayer: "foreground",
+        bodyHeading: "facing_camera",
+      }).success,
+    ).toBe(false);
+
+    const headings = [
+      "facing_camera",
+      "three_quarter_left",
+      "three_quarter_right",
+      "profile_left",
+      "profile_right",
+      "back_three_quarter_left",
+      "back_three_quarter_right",
+      "back_to_camera",
+    ] as const;
+    for (const bodyHeading of headings) {
+      const parsed = SpatialSubjectDirectiveSchema.parse({
+        actorId: `actor-${bodyHeading}`,
+        characterPackId: "pack-shared",
+        screenZone: "center",
+        depthLayer: "midground",
+        bodyHeading,
+        gazeIntent: "off_camera",
+      });
+      expect(parsed.bodyHeading).toBe(bodyHeading);
+    }
+
+    // Exported shot.schema.json & project.schema.json expose actorId / characterPackId
+    const shotJson = readFileSync(resolve(SCHEMA_DIR, "shot.schema.json"), "utf8");
+    const projectJson = readFileSync(resolve(SCHEMA_DIR, "project.schema.json"), "utf8");
+    expect(shotJson).toContain('"actorId"');
+    expect(shotJson).toContain('"characterPackId"');
+    expect(projectJson).toContain('"actorId"');
+    expect(projectJson).toContain('"characterPackId"');
   });
 
   it("documents and verifies shared fixtures across Zod runtime validation and exported JSON Schema structural bounds (WP1.2 E3 boundary)", () => {

@@ -52,7 +52,7 @@ describe("@zsx/mcp loader & sanitization", () => {
       expect(fallbackWalk?.endsWith("sample-lexicon.json")).toBe(true);
 
       const bundle = loadLexiconBundle({ fallbackOnly: true });
-      expect(bundle.elements.length).toBe(10);
+      expect(bundle.elements.length).toBe(13);
       expect(bundle.specs.length).toBe(3);
       expect(bundle.recipes.length).toBe(2);
       expect(bundle.models.length).toBe(2);
@@ -1027,5 +1027,191 @@ describe("@zsx/mcp MCP Server protocol integration", () => {
       clientToServer.end();
       serverToClient.end();
     }
+  });
+});
+
+describe("@zsx/mcp Branch 1 (G2 & G3): attachmentIds action attribution, spatialDirectives & 3 loading paths", () => {
+  const DIALOGUE_TRIO = [
+    "D1.ACT.DIALOGUE.lip_sync",
+    "D1.ACT.VOICE.SPEAK.talk_camera",
+    "D1.ACT.DIALOGUE.lip_sync_off_axis",
+  ] as const;
+
+  it("G3: resolves and compiles neutral, direct-to-camera, and off-axis dialogue via MCP fallback fixture AND minimal public generated dir (and local generated dir when present)", async () => {
+    // Path A: MCP forced public fixture
+    const fixtureReg = createDefaultRegistry({ fallbackOnly: true });
+    const fixtureHandlers = createMcpToolHandlers(fixtureReg);
+    for (const id of DIALOGUE_TRIO) {
+      expect(fixtureReg.getElement(id)).toBeDefined();
+      const res = await fixtureHandlers.compile_prompt({
+        elementIds: ["D1.ROLE.HUMAN.AGE.young_adult", id],
+        specs: {
+          id: "SPC.MCP.g3_fixture",
+          layer: "spec",
+          prompt_injection_allowed: false,
+          input_mode: "t2v",
+          aspect_ratio: "16:9",
+        },
+        targetModel: "kling",
+        language: "zh",
+      });
+      expect(res.blocked).toEqual([]);
+      expect(res.prompt.length).toBeGreaterThan(0);
+      if (id === "D1.ACT.DIALOGUE.lip_sync") {
+        expect(res.prompt).toContain("自然说话，对白口型与情绪起伏同步");
+        expect(res.prompt).not.toContain("正面自然说话");
+      }
+    }
+
+    // Path B: MCP explicit minimal public generated directory (CI-safe without private data/raw)
+    const sample = loadLexiconBundle({ fallbackOnly: true });
+    const minimalGeneratedDir = mkdtempSync(path.join(tmpdir(), "zsx-mcp-min-gen-"));
+    try {
+      // Strip the 3 dialogue elements to simulate a minimal external generated directory
+      const strippedElements = sample.elements.filter(
+        (el) => !DIALOGUE_TRIO.includes(el.id as (typeof DIALOGUE_TRIO)[number]),
+      );
+      writeFileSync(
+        path.join(minimalGeneratedDir, "elements.json"),
+        JSON.stringify(strippedElements),
+        "utf8",
+      );
+      writeFileSync(path.join(minimalGeneratedDir, "specs.json"), JSON.stringify(sample.specs), "utf8");
+      writeFileSync(
+        path.join(minimalGeneratedDir, "recipes.json"),
+        JSON.stringify(sample.recipes),
+        "utf8",
+      );
+      writeFileSync(
+        path.join(minimalGeneratedDir, "models.json"),
+        JSON.stringify(sample.models),
+        "utf8",
+      );
+
+      const minGenReg = createDefaultRegistry({ dataDir: minimalGeneratedDir });
+      const minGenHandlers = createMcpToolHandlers(minGenReg);
+      for (const id of DIALOGUE_TRIO) {
+        expect(minGenReg.getElement(id)).toBeDefined();
+        const res = await minGenHandlers.compile_prompt({
+          elementIds: ["D1.ROLE.HUMAN.AGE.young_adult", id],
+          specs: {
+            id: "SPC.MCP.g3_min_gen",
+            layer: "spec",
+            prompt_injection_allowed: false,
+            input_mode: "t2v",
+            aspect_ratio: "16:9",
+          },
+          targetModel: "kling",
+          language: "en",
+        });
+        expect(res.blocked).toEqual([]);
+        expect(res.prompt.length).toBeGreaterThan(0);
+      }
+    } finally {
+      rmSync(minimalGeneratedDir, { recursive: true, force: true });
+    }
+
+    // Path C: Default MCP loader (uses local data/generated/ when present)
+    const defaultReg = createDefaultRegistry();
+    const defaultHandlers = createMcpToolHandlers(defaultReg);
+    for (const id of DIALOGUE_TRIO) {
+      expect(defaultReg.getElement(id)).toBeDefined();
+      const res = await defaultHandlers.compile_prompt({
+        elementIds: ["D1.ROLE.HUMAN.AGE.young_adult", id],
+        specs: {
+          id: "SPC.MCP.g3_default",
+          layer: "spec",
+          prompt_injection_allowed: false,
+          input_mode: "t2v",
+          aspect_ratio: "16:9",
+        },
+        targetModel: "kling",
+        language: "zh",
+      });
+      expect(res.blocked).toEqual([]);
+      expect(res.prompt.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("G2: maps legacy attachmentIds actions back to each actor and passes spatialDirectives & binding keys cleanly", async () => {
+    const reg = createDefaultRegistry({ fallbackOnly: true });
+    const handlers = createMcpToolHandlers(reg);
+
+    // Legacy attachmentIds shape (actions in attachmentIds) vs structured actionIds shape must yield identical output
+    const commonArgs = {
+      elementIds: ["D3.SHOT.STD.close_up"],
+      specs: {
+        id: "SPC.MCP.g2_dual",
+        layer: "spec" as const,
+        prompt_injection_allowed: false as const,
+        input_mode: "t2v" as const,
+        aspect_ratio: "16:9" as const,
+      },
+      targetModel: "kling" as const,
+      language: "en" as const,
+      freeText: { zh: "保持自然眼神衔接", en: "keep natural visual rhythm" },
+      spatialDirectives: [
+        {
+          actorId: "actor-left",
+          characterPackId: "pack-twin",
+          screenZone: "left" as const,
+          depthLayer: "foreground" as const,
+          bodyHeading: "three_quarter_right" as const,
+        },
+        {
+          actorId: "actor-right",
+          characterPackId: "pack-twin",
+          screenZone: "right" as const,
+          depthLayer: "midground" as const,
+          bodyHeading: "profile_left" as const,
+        },
+      ],
+    };
+
+    const legacyCall = await handlers.compile_prompt({
+      ...commonArgs,
+      subjectGroups: [
+        {
+          id: "sub-1",
+          actorId: "actor-left",
+          characterPackId: "pack-twin",
+          anchorId: "D1.ROLE.HUMAN.AGE.young_adult",
+          attachmentIds: ["D1.ACT.VOICE.SPEAK.talk_camera"],
+        },
+        {
+          id: "sub-2",
+          actorId: "actor-right",
+          characterPackId: "pack-twin",
+          anchorId: "D1.ROLE.HUMAN.AGE.young_adult",
+          attachmentIds: ["D1.ACT.DIALOGUE.lip_sync_off_axis"],
+        },
+      ],
+    } as unknown as Parameters<typeof handlers.compile_prompt>[0]);
+
+    const structuredCall = await handlers.compile_prompt({
+      ...commonArgs,
+      subjectGroups: [
+        {
+          id: "sub-1",
+          actorId: "actor-left",
+          characterPackId: "pack-twin",
+          anchorId: "D1.ROLE.HUMAN.AGE.young_adult",
+          actionIds: ["D1.ACT.VOICE.SPEAK.talk_camera"],
+        },
+        {
+          id: "sub-2",
+          actorId: "actor-right",
+          characterPackId: "pack-twin",
+          anchorId: "D1.ROLE.HUMAN.AGE.young_adult",
+          actionIds: ["D1.ACT.DIALOGUE.lip_sync_off_axis"],
+        },
+      ],
+    });
+
+    expect(legacyCall.blocked).toEqual([]);
+    expect(legacyCall.prompt).toBe(structuredCall.prompt);
+    expect(legacyCall.prompt).toMatch(/Subject 1:.*positioned on frame left.*speaks naturally to the camera/);
+    expect(legacyCall.prompt).toMatch(/Subject 2:.*positioned on frame right.*off-axis/);
+    expect(legacyCall.prompt).toContain("keep natural visual rhythm");
   });
 });

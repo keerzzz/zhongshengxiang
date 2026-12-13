@@ -1,17 +1,17 @@
 import {
+  NEAR_CLIP_METERS,
   buildControlPackManifest,
   clamp,
-  computeCameraBasis,
   degToRad,
-  dot3,
   interpolateCameraPath,
+  projectPointToScreen,
+  projectSegmentToScreen,
   sanitizeFinite,
-  sanitizeVec3,
-  sub3,
   type CameraKeyframe,
   type ControlPackExportSpec,
   type ControlPackManifest,
-  type Vec3,
+  type ProjectedPoint,
+  type ProjectedSegment,
 } from "@zsx/camera";
 import {
   OPENPOSE_LIMBS,
@@ -31,15 +31,8 @@ export interface StageExportResult {
   readonly manifest: ControlPackManifest;
 }
 
-/** Result of projecting a 3D world point onto a 2D camera viewport. */
-export interface ProjectedPoint {
-  readonly x: number;
-  readonly y: number;
-  readonly depth: number;
-  readonly visible: boolean;
-}
+export { projectPointToScreen, projectSegmentToScreen, type ProjectedPoint, type ProjectedSegment };
 
-const NEAR_CLIP_METERS = 0.05;
 const DEPTH_NEAR_METERS = 0.5;
 const DEPTH_FAR_METERS = 10.0;
 
@@ -177,117 +170,8 @@ function rgbString(r: number, g: number, b: number, a?: number): string {
   return `rgb(${cr}, ${cg}, ${cb})`;
 }
 
-/**
- * Projects a 3D world-space point into 2D pixel coordinates using `@zsx/camera`
- * `computeCameraBasis` and perspective pinhole projection with optional camera roll.
- */
-export function projectPointToScreen(
-  point: Vec3,
-  camera: CameraKeyframe,
-  width: number,
-  height: number,
-): ProjectedPoint {
-  const w = Math.max(1, sanitizeFinite(width, 1280));
-  const h = Math.max(1, sanitizeFinite(height, 720));
-  const safePoint = sanitizeVec3(point);
-  const camPos = sanitizeVec3(camera.position, [0, 1.4, 4]);
-  const camTarget = sanitizeVec3(camera.target, [0, 1.2, 0]);
-  const basis = computeCameraBasis(camPos, camTarget);
-
-  const rollRad = degToRad(sanitizeFinite(camera.rollDeg ?? 0, 0));
-  const cosR = Math.cos(rollRad);
-  const sinR = Math.sin(rollRad);
-
-  const rightRolled: Vec3 = [
-    basis.right[0] * cosR - basis.up[0] * sinR,
-    basis.right[1] * cosR - basis.up[1] * sinR,
-    basis.right[2] * cosR - basis.up[2] * sinR,
-  ];
-  const upRolled: Vec3 = [
-    basis.up[0] * cosR + basis.right[0] * sinR,
-    basis.up[1] * cosR + basis.right[1] * sinR,
-    basis.up[2] * cosR + basis.right[2] * sinR,
-  ];
-
-  const rel = sub3(safePoint, camPos);
-  const depth = dot3(rel, basis.forward);
-  const camX = dot3(rel, rightRolled);
-  const camY = dot3(rel, upRolled);
-
-  const safeDepth = Math.max(depth, NEAR_CLIP_METERS);
-  const aspect = w / h;
-  const halfFovRad = degToRad(clamp(sanitizeFinite(camera.fovDeg, 50), 1, 179)) * 0.5;
-  const tanHalfFov = Math.max(1e-4, Math.tan(halfFovRad));
-
-  const ndcX = camX / (safeDepth * tanHalfFov * aspect);
-  const ndcY = camY / (safeDepth * tanHalfFov);
-
-  const x = Number(((ndcX * 0.5 + 0.5) * w).toFixed(2));
-  const y = Number(((0.5 - ndcY * 0.5) * h).toFixed(2));
-  const visible = depth > NEAR_CLIP_METERS && x >= 0 && x <= w && y >= 0 && y <= h;
-
-  return {
-    x,
-    y,
-    depth: Number(depth.toFixed(4)),
-    visible,
-  };
-}
-
-export interface ProjectedSegment {
-  readonly x1: number;
-  readonly y1: number;
-  readonly x2: number;
-  readonly y2: number;
-}
-
-/**
- * Clips a 3D world-space line segment against the camera near plane (`NEAR_CLIP_METERS`)
- * before projecting both endpoints to 2D screen coordinates, preventing behind-camera
- * perspective projection inversion/explosion.
- */
-export function projectSegmentToScreen(
-  pointA: Vec3,
-  pointB: Vec3,
-  camera: CameraKeyframe,
-  width: number,
-  height: number,
-): ProjectedSegment | null {
-  const safeA = sanitizeVec3(pointA);
-  const safeB = sanitizeVec3(pointB);
-  const camPos = sanitizeVec3(camera.position, [0, 1.4, 4]);
-  const camTarget = sanitizeVec3(camera.target, [0, 1.2, 0]);
-  const basis = computeCameraBasis(camPos, camTarget);
-
-  const dA = dot3(sub3(safeA, camPos), basis.forward);
-  const dB = dot3(sub3(safeB, camPos), basis.forward);
-
-  if (dA <= NEAR_CLIP_METERS && dB <= NEAR_CLIP_METERS) {
-    return null;
-  }
-
-  let clippedA = safeA;
-  let clippedB = safeB;
-  if (dA < NEAR_CLIP_METERS) {
-    const t = clamp((NEAR_CLIP_METERS - dA) / (dB - dA), 0, 1);
-    clippedA = [
-      safeA[0] + (safeB[0] - safeA[0]) * t,
-      safeA[1] + (safeB[1] - safeA[1]) * t,
-      safeA[2] + (safeB[2] - safeA[2]) * t,
-    ];
-  } else if (dB < NEAR_CLIP_METERS) {
-    const t = clamp((NEAR_CLIP_METERS - dA) / (dB - dA), 0, 1);
-    clippedB = [
-      safeA[0] + (safeB[0] - safeA[0]) * t,
-      safeA[1] + (safeB[1] - safeA[1]) * t,
-      safeA[2] + (safeB[2] - safeA[2]) * t,
-    ];
-  }
-
-  const pA = projectPointToScreen(clippedA, camera, width, height);
-  const pB = projectPointToScreen(clippedB, camera, width, height);
-  return { x1: pA.x, y1: pA.y, x2: pB.x, y2: pB.y };
-}
+// Pure 3D-to-2D pinhole projection & near-plane clipping are delegated to `@zsx/camera`
+// (`projectPointToScreen` / `projectSegmentToScreen`) to keep `@zsx/camera` as the single geometric source of truth.
 
 /**
  * Extracts explicit pixel dimensions from a generated SVG or PNG data URL.
@@ -366,10 +250,7 @@ function projectActors(
       const p = projectPointToScreen(joint.position, camera, width, height);
       return {
         ...joint,
-        x: p.x,
-        y: p.y,
-        depth: p.depth,
-        visible: p.visible,
+        ...p,
       };
     });
 
