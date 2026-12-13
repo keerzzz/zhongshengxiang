@@ -5,7 +5,7 @@ description: 当需要发布众生相新版本（核心 npm 包、@zsx/mcp 或�
 
 # 发版流程与 CHANGELOG 规范（release）
 
-> 目的：规范众生相 monorepo 各公开包与标准文档的版本发布门禁、语义化版本升级、Schema 零漂移校验与 CHANGELOG 归档流程。 ｜ 最后更新日期：2026-12-04
+> 目的：规范众生相 monorepo 各公开包与标准文档的版本发布门禁、语义化版本升级、Schema 零漂移校验与 CHANGELOG 归档流程。 ｜ 最后更新日期：2026-12-13
 
 ## 何时使用
 
@@ -26,6 +26,17 @@ description: 当需要发布众生相新版本（核心 npm 包、@zsx/mcp 或�
    - 按 SemVer 更新目标 `package.json` 版本，整理 `CHANGELOG.md`（按 `Added / Changed / Deprecated / Fixed / Security` 分类）。
 5. **创建发版提交与 Tag（需维护者确认后推送）**：
    - 遵循 Conventional Commits：`chore(release): vX.Y.Z`。
+
+## GitHub 发布说明
+
+1. 在 [CHANGELOG.md](../../CHANGELOG.md) 的 `## [Unreleased]` 下先写一段用户能直接看懂的变化，再用 `### Added`、`### Fixed` 等栏目记录详情。归档时保留空的 `Unreleased`，新版本标题用 `## [X.Y.Z] - YYYY-MM-DD`，预发布版可用 `## [X.Y.Z-beta.1] - YYYY-MM-DD`。
+2. 修改变更日志或发布配置的 PR 会运行 [Release Notes Preview](../../.github/workflows/release-notes.yml)。合入默认分支后，也可在 Actions 手动运行。分支和 PR 只预览 `Unreleased`。在运行摘要中查看正文，或下载 `release-notes` 工件里的 `release-notes.md`。
+3. 维护者确认并推送 `vX.Y.Z` 或预发布标签后，工作流从该提交读取同版本的归档条目。版本缺失、重复或正文为空时停止，避免带入其他版本。摘要链接打开预填标签、标题、简介和变更日志链接的发布表单，预发布标签会勾选预发布选项。链接过长时正文仅保留变更日志链接，完整说明仍在工件中。
+4. 需要已合并 PR 和贡献者列表时，在 GitHub 的新建发布页面核对上一个标签，首次发布可留空，点击 **Generate release notes**。分类由 [release.yml](../../.github/release.yml) 按 PR 标签决定。核对最终正文，确认安装包、平台和兼容性陈述都有实测依据。
+
+工作流仅有仓库内容读取权限。推送标签、保存发布草稿、发布 Release 和分发软件包均由维护者另行决定。
+
+本地运行 `node scripts/release-notes.mjs` 预览未发布内容，追加 `vX.Y.Z` 可检查对应归档。运行 `node --test scripts/release-notes.test.mjs` 验证版本选择和表单字段。
 
 ## 校验命令
 
