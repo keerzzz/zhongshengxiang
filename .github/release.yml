@@ -1,0 +1,13 @@
+# GitHub Releases → Generate release notes. Keep the catch-all last for unlabelled PRs.
+changelog:
+  categories:
+    - title: 缺陷修复
+      labels: [bug]
+    - title: 无障碍改进
+      labels: [accessibility]
+    - title: 新功能与体验改进
+      labels: [enhancement]
+    - title: 文档与示例
+      labels: [documentation]
+    - title: 其他变更
+      labels: ['*']

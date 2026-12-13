@@ -1,10 +1,12 @@
 # 变更日志（CHANGELOG）
 
-> 目的：按照 Keep a Changelog 格式记录众生相各版本的标准、词库、模型适配与工程变更。 ｜ 最后更新日期：2026-12-04
+> 目的：按照 Keep a Changelog 格式记录众生相各版本的标准、词库、模型适配与工程变更。 ｜ 最后更新日期：2026-12-13
 
 本文件格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
 ## [Unreleased]
+
+在 Web 工作台里，你可以按场次整理分镜，在 3D 舞台预览拍摄机位，再导出场记表和工程文件。工程会保留角色分组和镜头补充文本。编译器支持 10 个视频模型和 6 个图片模型，画幅、时长等规格通过结构化参数传递。
 
 ### Added
 - 新增非破坏性标准扩展提案 [RFC-0002](./docs/rfcs/0002-shot-subject-groups-and-freetext.md)（`@zsx/spec` + `@zsx/compiler` + `@zsx/mcp` + `apps/web`）：为 `ShotSchema` 补充可选 `subjectGroups`、`freeText` 与 `sceneSpecId` 字段，打通 S1 词库编译台 → S2 分镜工作室 → S4 场记表/清单导出的多主体归属与剧情自由文本保真链路，并重新导出 `packages/spec/schema/` 全部 9 份带原生正则前缀约束的 JSON Schema。
