@@ -1165,7 +1165,7 @@ export interface LoadedWebLexicon {
  * falls back cleanly to `STARTER_LEXICON_BUNDLE` in static production builds.
  */
 export async function loadWebLexicon(): Promise<LoadedWebLexicon> {
-  if (typeof fetch !== "function") {
+  if (typeof fetch !== "function" || globalThis.location?.protocol === "file:") {
     return { bundle: STARTER_LEXICON_BUNDLE, source: "starter" };
   }
 
