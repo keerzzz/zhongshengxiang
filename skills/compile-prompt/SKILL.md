@@ -15,13 +15,13 @@ description: 当需要把用户选定的元素 ID、角色分组、配方 ID 与
 ## 执行步骤
 
 1. **组装合法 `CompileInput`（严格分离语义与规格）**：
-   - 将 `D1.*` / `D2.*` / `D3.*` / `SND.*` 词条放入 `elementIds`（多角色防串色场景通过 `subjectGroups: [{ id, anchorId, attachmentIds, roleTraitIds }]` 绑定），配方放入 `recipeIds`。
+   - 将 `D1.*` / `D2.*` / `D3.*` / `SND.*` 词条放入 `elementIds`（多角色防串色场景通过 `subjectGroups: [{ id, anchorId, traitIds, lookIds, actionIds, voiceIds }]` 绑定；MCP 兼容旧键 `attachmentIds` / `roleTraitIds`），配方放入 `recipeIds`。
    - 将输入模式（`t2v` / `i2v` / `flf2v` / `t2i` 等）、画幅、时长帧率、分辨率、音频与版权合规放入 `specs`（必须满足 `id` 以 `SPC.` 开头、`layer: "spec"`、`dimension: "D4"`、`prompt_injection_allowed: false`）。
    - **严禁**把 `--ar`、`1080p`、`24fps`、`9:16`、`SPC.*` 等 D4 规格词手动写进 `elementIds` 或 `canonicalOverrides.freeText`（编译器将触发 `SPEC_IN_ELEMENTS_FORBIDDEN` 或 `D4_SPEC_IN_FREETEXT_FORBIDDEN` 硬拦截）。
 2. **理解四步编译管线**：
    - ① `expandRecipes`：展开配方绑定元素并注入 `FORCE_LOCK` / `FORBID`。
-   - ② `validateGuardrails`：校验 D4 层隔离、参数互斥、Pan/Truck 冲突、I2V 首帧景别边界与合规红线。
-   - ③ `routeModel`：校验目标模型生命周期（如已退役 `sora_2` 自动经 `LIFECYCLE_FALLBACK` 路由至 `kling` 并附告警）。
+   - ② `routeModel`：校验目标模型生命周期并解析最终路由模型与版本（如已退役 `sora_2` 自动经 `LIFECYCLE_FALLBACK` 路由至 `kling` 并附告警）。
+   - ③ `validateGuardrails`：针对**最终路由模型**校验 D4 层隔离、参数互斥、Pan/Truck 冲突、I2V 首帧景别边界与合规红线。
    - ④ `renderModel`：按目标模型首选语言、槽位顺序、负向模式（`dedicated_field` / `inline_selective` / `positive_rewrite` / Midjourney `cli_flag_no`）与长度上限渲染最终结果。
 3. **处理输出结构 `CompileResult`**：
    - 若 `blocked.length > 0`：**必须中止交付或下游 API 调用**（此时 `prompt` 为空字符串 `""`），先向用户展示拦截原因并消除冲突。

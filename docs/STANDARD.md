@@ -54,8 +54,8 @@
 ```
 选择集(元素ID + 配方ID + 规格)
  → ① 展开配方：应用 FORCE_LOCK / FORBID
- → ② 校验：互斥、生命周期、模型能力（见 §5）
- → ③ 路由：按 specs + support 选模型或校验目标模型
+ → ② 路由：校验目标模型生命周期并按 LIFECYCLE_FALLBACK 确定最终路由模型与版本
+ → ③ 校验：按最终路由模型执行互斥、生命周期、模型能力与合规防呆（见 §5）
  → ④ 渲染：槽位排序、语言、原生参数替换、负向处理
  → 输出 { prompt, negative, params, warnings, blocked[] }
 ```

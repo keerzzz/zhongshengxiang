@@ -2916,9 +2916,11 @@ export function StudioView({
         activeModelVersions[model] ?? MODEL_VERSIONS_BY_MODEL[model]?.[0];
       const sanitizedShotId = shot.id.replace(/[^A-Za-z0-9_]/g, "_") || "ACTIVE";
       const dialogue = shot.dialogue ?? [];
+      const hasFreeText = Boolean(shot.freeText?.zh?.trim() || shot.freeText?.en?.trim());
       const canonicalOverrides: Partial<CanonicalPrompt> = {
         ...(bindings.references.length > 0 ? { references: bindings.references } : {}),
         ...(dialogue.length > 0 ? { dialogue } : {}),
+        ...(hasFreeText && shot.freeText ? { freeText: shot.freeText } : {}),
       };
       const result = compiler.compile({
         elementIds: bindings.mergedElementIds,
