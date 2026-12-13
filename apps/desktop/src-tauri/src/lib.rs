@@ -1,0 +1,165 @@
+pub mod keychain;
+pub mod project_io;
+
+use keychain::{KeychainBackend, OsKeychainBackend, KEYCHAIN_SERVICE_NAME};
+use project_io::{
+    evaluate_dispatch_gate, pick_and_read_project_archive, pick_and_write_project_archive,
+    read_authorized_project_archive, write_authorized_project_archive, AuthorizedPathsState,
+    CompiledJobGateInput, DispatchGateCheck, OpenedProjectArchive, OsFileDialog,
+};
+use serde::Serialize;
+use tauri::State;
+
+/// Injected into every desktop WebView window before app scripts execute so the shared
+/// Web bundle (`apps/web/dist/app`) automatically routes API key storage to the OS keychain
+/// and `.zsx.json` open/save through native picker-authorized Rust IPC commands.
+const DESKTOP_BRIDGE_INIT_SCRIPT: &str = r#"
+(function () {
+  if (window.__ZSX_PLATFORM_BRIDGE__) return;
+  function invokeTauri(cmd, args) {
+    var internals = window.__TAURI_INTERNALS__;
+    if (!internals || typeof internals.invoke !== "function") {
+      return Promise.reject(new Error("Tauri IPC runtime is unavailable."));
+    }
+    return internals.invoke(cmd, args || {});
+  }
+  window.__ZSX_PLATFORM_BRIDGE__ = Object.freeze({
+    isDesktopNative: true,
+    platform: "tauri-desktop",
+    keychain: Object.freeze({
+      setApiKey: function (provider, secret) {
+        return invokeTauri("desktop_set_api_key", { provider: provider, secret: secret });
+      },
+      hasApiKey: function (provider) {
+        return invokeTauri("desktop_has_api_key", { provider: provider });
+      },
+      deleteApiKey: function (provider) {
+        return invokeTauri("desktop_delete_api_key", { provider: provider });
+      },
+    }),
+    projectArchive: Object.freeze({
+      pickOpenArchive: function () {
+        return invokeTauri("desktop_pick_open_project_archive", {});
+      },
+      pickSaveArchive: function (suggestedName, content) {
+        return invokeTauri("desktop_pick_save_project_archive", {
+          suggestedName: suggestedName,
+          content: content,
+        });
+      },
+      readAuthorizedArchive: function (path) {
+        return invokeTauri("desktop_read_project_archive", { path: path });
+      },
+      writeAuthorizedArchive: function (path, content) {
+        return invokeTauri("desktop_write_project_archive", { path: path, content: content });
+      },
+    }),
+  });
+})();
+"#;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopShellInfo {
+    pub status: &'static str,
+    pub version: &'static str,
+    pub keychain_service_name: &'static str,
+    pub paid_api_enabled: bool,
+    pub supported_platforms: &'static [&'static str],
+    pub windows_keychain_supported: bool,
+}
+
+#[tauri::command]
+fn desktop_shell_info() -> DesktopShellInfo {
+    DesktopShellInfo {
+        status: "v0.2-beta",
+        version: env!("CARGO_PKG_VERSION"),
+        keychain_service_name: KEYCHAIN_SERVICE_NAME,
+        paid_api_enabled: false,
+        supported_platforms: &["linux"],
+        windows_keychain_supported: false,
+    }
+}
+
+#[tauri::command]
+fn desktop_set_api_key(provider: String, secret: String) -> Result<(), String> {
+    OsKeychainBackend::new()
+        .set_api_key(&provider, &secret)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn desktop_has_api_key(provider: String) -> Result<bool, String> {
+    OsKeychainBackend::new()
+        .has_api_key(&provider)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn desktop_delete_api_key(provider: String) -> Result<(), String> {
+    OsKeychainBackend::new()
+        .delete_api_key(&provider)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn desktop_pick_open_project_archive(
+    auth: State<'_, AuthorizedPathsState>,
+) -> Result<Option<OpenedProjectArchive>, String> {
+    pick_and_read_project_archive(&OsFileDialog::new(), &auth)
+}
+
+#[tauri::command]
+fn desktop_pick_save_project_archive(
+    suggested_name: String,
+    content: String,
+    auth: State<'_, AuthorizedPathsState>,
+) -> Result<Option<String>, String> {
+    pick_and_write_project_archive(&OsFileDialog::new(), &auth, &suggested_name, &content)
+}
+
+#[tauri::command]
+fn desktop_read_project_archive(
+    path: String,
+    auth: State<'_, AuthorizedPathsState>,
+) -> Result<String, String> {
+    read_authorized_project_archive(&path, &auth)
+}
+
+#[tauri::command]
+fn desktop_write_project_archive(
+    path: String,
+    content: String,
+    auth: State<'_, AuthorizedPathsState>,
+) -> Result<(), String> {
+    write_authorized_project_archive(&path, &content, &auth)
+}
+
+#[tauri::command]
+fn desktop_can_dispatch_compiled_job(payload: CompiledJobGateInput) -> DispatchGateCheck {
+    // v0.2-beta strictly keeps paid BYOK API dispatch disabled until v0.3 G3 authorization.
+    evaluate_dispatch_gate(&payload, false)
+}
+
+pub fn run() {
+    let bridge_plugin = tauri::plugin::Builder::<tauri::Wry, ()>::new("zsx-desktop-bridge")
+        .js_init_script(DESKTOP_BRIDGE_INIT_SCRIPT.to_string())
+        .build();
+
+    tauri::Builder::default()
+        .manage(AuthorizedPathsState::default())
+        .plugin(bridge_plugin)
+        .invoke_handler(tauri::generate_handler![
+            desktop_shell_info,
+            desktop_set_api_key,
+            desktop_has_api_key,
+            desktop_delete_api_key,
+            desktop_pick_open_project_archive,
+            desktop_pick_save_project_archive,
+            desktop_read_project_archive,
+            desktop_write_project_archive,
+            desktop_can_dispatch_compiled_job,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running ZhongShengXiang desktop shell");
+}

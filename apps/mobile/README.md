@@ -1,9 +1,20 @@
-# `@zsx/mobile`（移动端轻量应用）
+# `apps/mobile`（移动端 4-Tab 只读预演壳）
 
-> **状态：Planned Skeleton (v0.2) — v0.1 请优先使用响应式 `apps/web` 工作台或 `@zsx/mcp` 接入**
-> 目的：说明众生相移动端的轻量只读定位（浏览、复制、项目查看、预演）、v0.2 契约与选型策略。 ｜ 最后更新日期：2026-12-04
+> **状态：v0.2-beta（4-Tab 窄屏只读预演 WebView 壳：词库 2 列 + 底部抽屉 / 配方编译复制 / 9:16 竖屏故事板 / `@zsx/timeline` 只读预演；真机 iOS/Android 基准测试与 Tauri 移动 / Expo 最终取舍待真机实测后定）**
+> 目的：说明移动端只读预演壳的功能范围、依赖隔离红线与本地构建校验方法。 ｜ 最后更新日期：2026-12-12
 
-本包在 v0.1 仅提供移动端 4-Tab 竖屏只读预演壳的能力边界与 `ProjectSchema` 校验契约（`MOBILE_SHELL_STATUS = "planned-v0.2"`），不包含原生移动端打包壳代码。规划面向 iOS / Android（首选 Tauri 2 移动端，备选 Expo），聚焦外出查词、切模型复制配方、查看短剧分镜项目与时间轴播放预演。
+## 能力与依赖边界
 
-- 协作规范与接口契约：[AGENTS.md](./AGENTS.md)
-- 架构决策：`docs/decisions/0004-tauri-for-desktop-mobile.md`（本地归档）
+- **四 Tab 只读架构**：`lexicon`（词库 2 列网格 + 底部详情抽屉）、`recipes`（配方编译 + 受 `blocked` 门禁保护的一键复制）、`storyboard`（9:16 竖屏故事板 + 缺图/不可寻址媒体告警 + 权限取消不改工程的相册入口）、`preview`（`@zsx/timeline` 只读顺序预演）。
+- **严格零重型包依赖**：仅消费 `@zsx/spec`、`@zsx/lexicon`、`@zsx/compiler`、`@zsx/ui`、`@zsx/timeline`；**严禁引入或打包 `@zsx/canvas`、`@zsx/stage3d`、`@xyflow/react`、`three` 或 `apps/desktop`**。
+
+## 本地校验
+
+```bash
+pnpm --filter @zsx/mobile typecheck
+pnpm --filter @zsx/mobile build
+pnpm --filter @zsx/mobile test
+```
+
+- 协作协议：[AGENTS.md](./AGENTS.md)
+- 界面与三端外框规范：[../../DESIGN.md](../../DESIGN.md)

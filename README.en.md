@@ -22,7 +22,7 @@ See [docs/STANDARD.md](./docs/STANDARD.md) for the `zsx-spec` specification, [DE
 
 ---
 
-## Module Readiness Overview (v0.1 Delivery Scope)
+## Module Readiness Overview
 
 | Module / Package | Description | Status | License |
 |---|---|---|---|
@@ -33,7 +33,8 @@ See [docs/STANDARD.md](./docs/STANDARD.md) for the `zsx-spec` specification, [DE
 | `@zsx/ui` · `@zsx/canvas` · `@zsx/timeline` · `@zsx/stage3d` | Dual-theme design system ("Ink Cinema" / "Paper Storyboard"), React Flow shot canvas, timeline player & R3F/VRM 3D stage | **v0.1 Ready** | AGPL-3.0-only |
 | `apps/web` (`@zsx/web`) | Full-featured three-column real-time compiler workbench with multi-character groups, recipe locks, multi-model diff & local persistence | **v0.1 Ready** | AGPL-3.0-only |
 | `integrations/mcp` (`@zsx/mcp`) | Standard stdio MCP Server exposing 4 tools with host-path sanitization & standalone `npx` execution | **v0.1 Ready** | Apache-2.0 |
-| `apps/desktop` · `apps/mobile` | Tauri 2 desktop keychain/BYOK runner & 4-Tab mobile readonly preview shells (typed contracts & tests in v0.1) | **Planned (v0.2)** | AGPL-3.0-only |
+| `apps/desktop` | Tauri 2 shell with OS keychain, native file selection and atomic saves. Paid dispatch is disabled | **v0.2 Beta · Linux** | AGPL-3.0-only |
+| `apps/mobile` | Narrow-screen web app with lexicon browsing, recipe copying, storyboards and read-only timeline playback | **v0.2 Beta · Browser** | AGPL-3.0-only |
 | `integrations/python` · `comfyui` · `skills-pack` | Python pip validator, ComfyUI custom nodes & external Agent skill bundle (use `@zsx/spec` JSON Schema or `@zsx/mcp` in v0.1) | **Planned (v0.2)** | Apache-2.0 |
 
 ---
@@ -86,8 +87,8 @@ zhongshengxiang/
 │   └── stage3d/               # [v0.1 Ready] Three.js + R3F + VRM 3D stand-in stage (AGPL-3.0-only)
 ├── apps/                      # Three client shells (AGPL-3.0-only)
 │   ├── web/                   # [v0.1 Ready] Full-featured Web compiler workbench (React 19 + Vite)
-│   ├── desktop/               # [Planned v0.2] Tauri 2 desktop bridge & BYOK contract skeleton
-│   └── mobile/                # [Planned v0.2] 4-Tab mobile readonly preview contract skeleton
+│   ├── desktop/               # [v0.2 Beta] Linux desktop shell, OS keychain and project archives
+│   └── mobile/                # [v0.2 Beta] Four-tab read-only preview for narrow web screens
 ├── integrations/              # External ecosystem integrations (Apache-2.0)
 │   ├── mcp/                   # [v0.1 Ready] Standard MCP Server (zsx-mcp, standalone npx ready)
 │   ├── python/                # [Planned v0.2] Python pip schema validator & compiler bridge
@@ -101,6 +102,8 @@ zhongshengxiang/
 ---
 
 ## Quick Start
+
+The Linux desktop beta uses `secret-tool`, a Secret Service provider and `zenity` in a graphical session. Testing is still pending for macOS and desktop installers. Windows is unsupported. The mobile beta has been tested in narrow Chromium viewports. Performance on physical iOS and Android devices remains unverified.
 
 ```bash
 git clone https://github.com/keerzzz/zhongshengxiang.git

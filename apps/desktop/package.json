@@ -1,8 +1,8 @@
 {
   "name": "@zsx/desktop",
-  "version": "0.1.0",
+  "version": "0.2.0-beta.1",
   "private": true,
-  "description": "ZhongShengXiang Tauri 2 desktop shell contract — Planned Skeleton (v0.2)",
+  "description": "ZhongShengXiang Tauri 2 desktop shell with OS keychain and native project archives (Linux beta)",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

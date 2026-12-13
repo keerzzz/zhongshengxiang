@@ -1,7 +1,8 @@
 import type { CompileWarning, TargetModelId } from "@zsx/compiler";
+import type { ShotKeyframe } from "@zsx/spec";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { clampClipDuration, clampKeyframeOffset } from "./duration.js";
-import type { TimelineClip, TimelineKeyframe } from "./types.js";
+import type { TimelineClip, TimelineKeyframe, TimelineKeyframePayloadType } from "./types.js";
 
 export interface TimelineState {
   clips: TimelineClip[];
@@ -102,6 +103,26 @@ function clampZoom(zoom: number): number {
     return DEFAULT_ZOOM_PX_PER_SEC;
   }
   return Math.max(MIN_ZOOM_PX_PER_SEC, Math.min(MAX_ZOOM_PX_PER_SEC, Math.round(zoom)));
+}
+
+const KEYFRAME_NOTE_RE = /^\[(pose|camera|expression|image)\]\s*(.*)$/;
+
+/** Preserve the studio keyframe IDs and typed note labels in read-only previews. */
+export function toTimelineKeyframe(kf: ShotKeyframe, index: number): TimelineKeyframe {
+  const note = kf.promptNote ?? "";
+  const match = KEYFRAME_NOTE_RE.exec(note);
+  const payloadType: TimelineKeyframePayloadType = match?.[1]
+    ? (match[1] as TimelineKeyframePayloadType)
+    : kf.imageUri
+      ? "image"
+      : "camera";
+  const label = match?.[2]?.trim() || note.trim() || `${payloadType} @ ${kf.timeSec}s`;
+  return {
+    id: `kf-${index}-${kf.timeSec}`,
+    timeOffsetSec: kf.timeSec,
+    label,
+    payloadType,
+  };
 }
 
 export function getTotalDurationSec(clips: readonly TimelineClip[]): number {
