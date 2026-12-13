@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+在 Web 工作台里，你可以按场次整理分镜，在 3D 舞台预览拍摄机位，再导出场记表和工程文件。工程会保留角色分组和镜头补充文本。编译器支持 10 个视频模型和 6 个图片模型，画幅、时长等规格通过结构化参数传递。
+
 ### Added
 - 新增非破坏性标准扩展提案 [RFC-0002](./docs/rfcs/0002-shot-subject-groups-and-freetext.md)（`@zsx/spec` + `@zsx/compiler` + `@zsx/mcp` + `apps/web`）：为 `ShotSchema` 补充可选 `subjectGroups`、`freeText` 与 `sceneSpecId` 字段，打通 S1 词库编译台 → S2 分镜工作室 → S4 场记表/清单导出的多主体归属与剧情自由文本保真链路，并重新导出 `packages/spec/schema/` 全部 9 份带原生正则前缀约束的 JSON Schema。
 - 新增 6 份图片模型中文档案（[midjourney.md](./docs/models/midjourney.md)、[seedream.md](./docs/models/seedream.md)、[nano_banana.md](./docs/models/nano_banana.md)、[gpt_image.md](./docs/models/gpt_image.md)、[flux.md](./docs/models/flux.md)、[qwen_image.md](./docs/models/qwen_image.md)）并同步修订全部 10 份视频模型档案、6 份内置作业技能与中英双语 `README.md` / `README.en.md`。

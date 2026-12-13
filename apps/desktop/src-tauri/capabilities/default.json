@@ -1,0 +1,9 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "identifier": "default",
+  "description": "Minimal least-privilege capability for ZhongShengXiang desktop main window (no raw fs/shell wildcards).",
+  "windows": ["main"],
+  "permissions": [
+    "core:default"
+  ]
+}
