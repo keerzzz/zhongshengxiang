@@ -319,7 +319,8 @@ export default defineConfig({
     outDir: "dist/app",
     emptyOutDir: true,
     rollupOptions: {
-      output: {
+      // Keep the hosted workbench split. The downloadable HTML must work over file://.
+      output: process.env["ZSX_STANDALONE"] === "1" ? { inlineDynamicImports: true } : {
         manualChunks(id) {
           if (
             id.includes("node_modules/three") ||

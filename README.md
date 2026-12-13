@@ -2,7 +2,7 @@
 
 **简体中文** | [English](./README.en.md)
 
-> 目的：众生相开源项目的总览入口、核心定位、16 模型支持矩阵、模块就绪状态、仓库目录结构与快速开始指南。 ｜ 最后更新日期：2026-12-04
+> 目的：众生相开源项目的总览入口、核心定位、16 模型支持矩阵、模块就绪状态、仓库目录结构与快速开始指南。 ｜ 最后更新日期：2026-12-13
 
 > **AI 短剧的「人物 + 镜头」编译层**：一次设定角色、表演、场景与镜头，编译成跨视频/图片模型可直接执行的提示词、结构化 API 参数与控制图规格。
 > Open asset standard & model-neutral compiler for AI short drama — characters, performance, scenes and camera.
@@ -32,11 +32,11 @@
 | `@zsx/compiler` | 四步编译管线、防呆规则引擎与 **10 视频 + 6 图片（16 模型）**适配器 | **v0.1 Ready** | Apache-2.0 |
 | `@zsx/camera` | 3D 相机关键帧路径几何分析、标准运镜词推导与控制图通道契约 | **v0.1 Ready** | Apache-2.0 |
 | `@zsx/ui` · `@zsx/canvas` · `@zsx/timeline` · `@zsx/stage3d` | 「墨韵片场 / 素纸分镜」双主题组件库、轻量资产连线画布、时间轴播放器与 R3F/VRM 3D 舞台 | **v0.1 Ready** | AGPL-3.0-only |
-| `apps/web`（`@zsx/web`） | Web 全功能三列实时编译工作台（支持多角色分组、配方锁禁、多模型对比与本地持久化） | **v0.1 Ready** | AGPL-3.0-only |
+| `apps/web`（`@zsx/web`） | Web 全功能三列实时编译工作台（支持多角色分组、配方锁禁、多模型对比与本地持久化） | **v0.2 Beta** | AGPL-3.0-only |
 | `integrations/mcp`（`@zsx/mcp`） | 标准 stdio MCP Server（暴露查词、编译、配方、16 模型列表 4 工具，含宿主机路径脱敏与 `npx` 独立运行） | **v0.1 Ready** | Apache-2.0 |
 | `apps/desktop` | Tauri 2 桌面壳，提供系统钥匙串、原生选择文件和原子保存。付费派发关闭 | **v0.2 Beta · Linux** | AGPL-3.0-only |
 | `apps/mobile` | 窄屏 Web 端，提供词库、配方复制、分镜和只读时间轴预演 | **v0.2 Beta · 浏览器** | AGPL-3.0-only |
-| `integrations/python` · `comfyui` · `skills-pack` | Python pip 校验包、ComfyUI 自定义节点与外部 Agent 独立技能包（v0.1 请优先用 JSON Schema 或 `@zsx/mcp`） | **Planned (v0.2)** | Apache-2.0 |
+| `integrations/python` · `comfyui` · `skills-pack` | Python SDK、ComfyUI 自定义节点与外部 Agent 技能包，提供源码，本次不发布到包管理平台 | **v0.2 Alpha** | Apache-2.0 |
 
 ---
 
@@ -87,14 +87,14 @@ zhongshengxiang/
 │   ├── timeline/              # [v0.1 Ready] 分镜时间轴与预演播放器组件（AGPL-3.0-only）
 │   └── stage3d/               # [v0.1 Ready] Three.js + R3F + VRM 3D 替身舞台（AGPL-3.0-only）
 ├── apps/                      # 三端客户端壳应用（AGPL-3.0-only）
-│   ├── web/                   # [v0.1 Ready] Web 全功能实时编译工作台（React 19 + Vite）
+│   ├── web/                   # [v0.2 Beta] Web 全功能实时编译工作台（React 19 + Vite）
 │   ├── desktop/               # [v0.2 Beta] Linux 桌面壳、系统钥匙串与工程归档
 │   └── mobile/                # [v0.2 Beta] 窄屏 Web 端 4-Tab 只读预演
 ├── integrations/              # 外部生态集成（Apache-2.0）
 │   ├── mcp/                   # [v0.1 Ready] 标准 MCP Server（zsx-mcp，支持 npx 启动）
-│   ├── python/                # [Planned v0.2] Python pip 校验与编译桥接规划
-│   ├── comfyui/               # [Planned v0.2] ComfyUI 自定义节点规划
-│   └── skills-pack/           # [Planned v0.2] 面向外部 Agent 的独立技能分发包规划
+│   ├── python/                # [v0.2 Alpha] Python SDK 校验与可选 MCP 编译桥
+│   ├── comfyui/               # [v0.2 Alpha] ComfyUI 自定义节点
+│   └── skills-pack/           # [v0.2 Alpha] 面向外部 Agent 的独立技能包
 ├── data/                      # 数据管线说明（原始只读 data/raw/ 仅本地归档）
 ├── scripts/                   # 词库原子构建、完整性校验与企业级变更分级门禁脚本
 └── .github/                   # Issue / PR 模板与分级门禁 CI（含 Schema 漂移与 E2E 检查）
@@ -103,6 +103,8 @@ zhongshengxiang/
 ---
 
 ## 快速开始
+
+**免构建试用**。从 [GitHub Releases](https://github.com/keerzzz/zhongshengxiang/releases) 下载对应的程序和 `snow-lanterns.zsx.json`。在 Web 或 Linux 桌面端导入《雪巷灯影》，导出工程副本，再在移动 Web 中播放三镜，共 12 秒。详见[运行与校验说明](./docs/try-release.md)。
 
 桌面 Beta 在 Linux 图形会话中使用 `secret-tool`、Secret Service 和 `zenity`。macOS 与桌面安装包尚未验收，Windows 暂不支持。移动 Beta 已在窄屏 Chromium 中回放，iOS 和 Android 真机性能尚未验收。
 
@@ -130,8 +132,8 @@ pnpm --filter @zsx/mcp start
 
 ## 路线图
 
-- **v0.1（当前版本）**：开放 `zsx-spec` 标准与 JSON Schema、词库合并与检索、16 模型（10 视频 + 6 图片）编译器与防呆引擎、3D 相机几何编译器、`apps/web` 编译工作台及 `@zsx/mcp` Server
-- **v0.2**：`integrations/python` pip 包、`integrations/comfyui` 自定义节点、`integrations/skills-pack` 分发包、`apps/desktop`（Tauri 2 钥匙串与本地导出）及 `apps/mobile` 竖屏只读预演端
+- **v0.1（核心包）**：开放 `zsx-spec` 标准与 JSON Schema、词库合并与检索、16 模型（10 视频 + 6 图片）编译器与防呆引擎、3D 相机几何编译器、`apps/web` 编译工作台及 `@zsx/mcp` Server
+- **v0.2 Beta**：Web 单文件工作台、Linux 桌面工程读写与移动 Web 只读预演。Python、ComfyUI 和 Agent 技能包处于 Alpha 阶段。
 - **v0.3**：桌面端自带 API Key（BYOK）多模型异步生成队列、FFmpeg 首尾帧预演合成与团队资产包共享
 - **v1.0**：图像反推分镜场景拆解、深度控制包闭环与企业级私有化部署
 

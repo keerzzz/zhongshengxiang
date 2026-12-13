@@ -1,14 +1,21 @@
 # 变更日志（CHANGELOG）
 
-> 目的：按照 Keep a Changelog 格式记录众生相各版本的标准、词库、模型适配与工程变更。 ｜ 最后更新日期：2026-12-11
+> 目的：按照 Keep a Changelog 格式记录众生相各版本的标准、词库、模型适配与工程变更。 ｜ 最后更新日期：2026-12-13
 
 本文件格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
 ## [Unreleased]
 
+## [0.2.0-beta.1] - 2026-12-13
+
+本次预发布包含 Web 工作台、Linux x86-64 桌面程序和移动 Web 只读预演。下载对应附件，打开《雪巷灯影》示例工程，即可查看同一组分镜。详见[运行说明](./docs/try-release.md)。移动端已在窄屏 Chromium 验证，iOS 和 Android 真机待测。
+
 在 Web 工作台里，你可以按场次整理分镜，在 3D 舞台预览拍摄机位，再导出场记表和工程文件。工程会保留角色分组和镜头补充文本。编译器支持 10 个视频模型和 6 个图片模型，画幅、时长等规格通过结构化参数传递。
 
 ### Added
+- Web 和移动 Web 提供可下载的独立 HTML，内含公开样例词库。Linux 桌面复用 Web 工作台，支持原生文件选择器、工程原子保存和系统钥匙串。桌面付费派发关闭。
+- 移动 Web 可浏览词库、复制配方结果，按剪辑顺序只读预演分镜。示例工程含三张原创图片，三镜共 12 秒。
+- GitHub Actions 校验应用版本与变更日志，构建、试运行三端附件并生成 SHA-256 校验清单。发布由维护者确认。
 - **默认机位双人单镜空间编译（分支 1 / 阶段 S0–S2，`@zsx/spec` + `@zsx/lexicon` + `@zsx/camera` + `@zsx/stage3d` + `@zsx/compiler` + `@zsx/mcp` + `apps/web`）**：
   - **`@zsx/spec`**：`ShotSubjectGroupSchema` 新增可选 `actorId` 与 `characterPackId`（存档往返保真，向后兼容旧档）；新增 `SpatialSubjectDirectiveSchema`（必填非空 `actorId`、4 档 `screenZone`、3 档 `depthLayer`、8 向 `bodyHeading` 及可选显式 `gazeIntent`），并重新导出全部 9 份 JSON Schema。
   - **`@zsx/lexicon`**：抽离共享基础口型/视线词条 `SPATIAL_DIALOGUE_BASE_ELEMENTS`（中性化 `D1.ACT.DIALOGUE.lip_sync`、复用 `D1.ACT.VOICE.SPEAK.talk_camera`、新增 `D1.ACT.DIALOGUE.lip_sync_off_axis`），按主 ID/别名去重同步分发至 Web starter、词库构建管线（`mergeLexiconSources`）与公开 MCP fixture（`sample-lexicon.json`）。
@@ -37,7 +44,7 @@
 
 ### Changed
 - 调整 `@zsx/compiler` 四步编译管线执行顺序为 `expandRecipes → routeModel → validateGuardrails → renderModel`，使废弃模型（如 `sora_2`）先路由至替代模型再执行目标模型防呆校验；统一 `cardinality.ts` 与 `rules.ts` 人类特征融合逻辑；规范化多版本 `params.model`（`seedance-2.5`、`wan-3.0`、`viduq3`、`kling-4.0`/`kling-3.0`、`veo-3.1-generate-001`/`veo-3.0-generate-001`）。
-- 完善可发布包元数据与 v0.1 边界声明：移除 `@zsx/{spec,lexicon,compiler,camera,mcp}` 的 `"private": true` 并配置导出清单；将尚未进入 v0.1 实现范围的 `apps/{desktop,mobile}` 与 `integrations/{python,comfyui,skills-pack}` 显式标注为 `Planned Skeleton (v0.2)`，移除空占位文件并替换为真实 `@zsx/spec` 契约单测。
+- 完善可发布包元数据与 v0.1 边界声明：移除 `@zsx/{spec,lexicon,compiler,camera,mcp}` 的 `"private": true` 并配置导出清单；桌面与移动应用现为 Beta。Python SDK、ComfyUI 节点与 Agent 技能包以 Alpha 源码提供，本次未向软件包注册表发布。
 - 优化 `apps/web` 首屏分包与运行性能：将 `StudioView`、`ExportView`、`SettingsView`、`AssetDetailDialog`、`CommandDialog` 及 `Stage3DViewport` 全部改为 `React.lazy` 按需加载并拆分 `vendor-ui` / `zsx-core` 基础包；搜索输入接入 `useDeferredValue`；抽离 `StudioTimelineController` 消除 `canvas2d` 播放态 10Hz 全画布重渲染。
 - 下沉资产选词正交单/多选边界与模态闭环（`@zsx/lexicon` + `@zsx/compiler` + `@zsx/ui` + `apps/web`）：将 14 条非创作型 `SND.SYNTAX.*` 标记为 `lifecycle: "deprecated"`（严守红线 2 永不删改已发布 ID），按正交物理轴精准控制单选替换与多选叠加。
 - 加固治理门禁与 CI 工作流（`scripts/classify-change.mjs`、`scripts/validate-data.mjs`、`scripts/build-lexicon.mjs`、`.github/workflows/ci.yml`）：固定全部 GitHub Actions 40 位 Commit SHA，增加底层 4 包单向依赖与零 UI 污染检查、JSON Schema 零漂移校验、16 模型档案完整性校验、原子文件写入及独立 `web-e2e` 任务。

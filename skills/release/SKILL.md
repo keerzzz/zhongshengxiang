@@ -9,7 +9,7 @@ description: 当需要发布众生相新版本（核心 npm 包、@zsx/mcp 或�
 
 ## 何时使用
 
-- 准备发布公开 npm 包（`@zsx/spec`、`@zsx/lexicon`、`@zsx/compiler`、`@zsx/camera`、`@zsx/mcp`）或归档里程碑版本（注：`apps/desktop`、`apps/mobile`、`integrations/{python,comfyui,skills-pack}` 在 v0.1 标注为 `Planned (v0.2)`，暂不对外发布空包）。
+- 准备发布公开 npm 包（`@zsx/spec`、`@zsx/lexicon`、`@zsx/compiler`、`@zsx/camera`、`@zsx/mcp`）、发布三端应用或归档里程碑版本。应用附件与包管理平台分开发布。
 - 准备将 `CHANGELOG.md` 中的 `[Unreleased]` 条目归档为正式版本号。
 
 ## 执行步骤
@@ -37,6 +37,13 @@ description: 当需要发布众生相新版本（核心 npm 包、@zsx/mcp 或�
 工作流仅有仓库内容读取权限。推送标签、保存发布草稿、发布 Release 和分发软件包均由维护者另行决定。
 
 本地运行 `node scripts/release-notes.mjs` 预览未发布内容，追加 `vX.Y.Z` 可检查对应归档。运行 `node --test scripts/release-notes.test.mjs` 验证版本选择和表单字段。
+
+## 三端应用预发布
+
+1. 对齐根目录、Web、桌面、移动应用的 `package.json` 和桌面的 `Cargo.toml`、`Cargo.lock`、`tauri.conf.json` 版本。工程格式与核心包独立版本化。归档变更日志并提交 PR。
+2. [Release apps](../../.github/workflows/release-apps.yml) 在发布配置变更 PR、手动运行和版本标签上构建 Web、移动 Web 独立 HTML 和 Linux x86-64 压缩包。Linux x86-64 本地复现时，按工作流安装依赖，在干净检出中执行 `bash scripts/release-apps.sh`，再执行 `node apps/web/e2e-release/verify.mjs`。重跑前移走旧的 `dist/release/`。
+3. 合并并通过主线检查后，从确认的提交推送版本标签。核对标签的两个工作流均已成功，下载该标签的 `release-apps` 工件，确认 `SOURCE.txt` 指向标签提交，在附件目录运行 `sha256sum -c SHA256SUMS`。按[运行说明](../../docs/try-release.md)复测工程导入、导出、移动端只读预演和 Linux 原生对话框。PR 构建仅供检查。
+4. 在对应的 GitHub Release 上附加工件目录内的全部文件。预发布需勾选 **Set as a pre-release**。发布后重新下载核对清单与校验值。Actions 不写入仓库，也不发布软件包。
 
 ## 校验命令
 
