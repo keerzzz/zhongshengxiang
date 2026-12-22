@@ -835,6 +835,9 @@ describe("@zsx/stage3d engineering guardrails: GPU dispose, WebGL context listen
   });
 
   it("renders Stage3DViewport safely when actor IDs collide with Object.prototype keys, including selecting __proto__ and setting/clearing VRM errors (A3)", () => {
+    const getContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockImplementation(() => null);
     const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       const store = createStage3DStore();
@@ -924,8 +927,15 @@ describe("@zsx/stage3d engineering guardrails: GPU dispose, WebGL context listen
       errMap = updateVrmErrorMap(errMap, "constructor", null);
       expect(errMap.size).toBe(0);
       expect(errMap.get("constructor")).toBeUndefined();
+
+      errMap = updateVrmErrorMap(errMap, "toString", "VRM load failed: timeout");
+      expect(errMap.get("toString")).toBe("VRM load failed: timeout");
+      errMap = updateVrmErrorMap(errMap, "toString", null);
+      expect(errMap.size).toBe(0);
+      expect(errMap.get("toString")).toBeUndefined();
     } finally {
       consoleErrorSpy.mockRestore();
+      getContextSpy.mockRestore();
     }
   });
 });
