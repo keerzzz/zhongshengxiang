@@ -3,6 +3,7 @@ import {
   validateLexiconIntegrity,
   type LexiconBundleInput,
 } from "@zsx/lexicon";
+import sampleLexiconFixture from "@zsx/lexicon/fixtures/sample-lexicon.json" with { type: "json" };
 import {
   ElementSchema,
   ModelProfileSchema,
@@ -996,8 +997,25 @@ const STARTER_MODELS: ModelProfile[] = [
   }),
 ];
 
+const SAMPLE_EXPRESSION_IDS = new Set(["D1.ACT.EXPR.BASIC.JOY.smile_soft"]);
+const SAMPLE_STARTER_EXPRESSIONS: Element[] = (sampleLexiconFixture.elements as unknown[])
+  .filter(
+    (item): item is Element =>
+      typeof item === "object" &&
+      item !== null &&
+      "id" in item &&
+      typeof (item as { id: unknown }).id === "string" &&
+      SAMPLE_EXPRESSION_IDS.has((item as { id: string }).id),
+  )
+  .map((item) => ElementSchema.parse(item));
+
 export const STARTER_LEXICON_BUNDLE: LexiconBundleInput = {
-  elements: STARTER_ELEMENTS,
+  elements: [
+    ...STARTER_ELEMENTS,
+    ...SAMPLE_STARTER_EXPRESSIONS.filter(
+      (el) => !STARTER_ELEMENTS.some((existing) => existing.id === el.id),
+    ),
+  ],
   specs: STARTER_SPECS,
   recipes: STARTER_RECIPES,
   models: STARTER_MODELS,
@@ -1060,7 +1078,7 @@ export function mergeLocalWithStarterBundle(local: LexiconBundleInput): LexiconB
   };
 
   const mergedElements = [...local.elements];
-  for (const el of STARTER_ELEMENTS) {
+  for (const el of STARTER_LEXICON_BUNDLE.elements) {
     if (!usedIds.has(el.id)) {
       usedIds.add(el.id);
       mergedElements.push(filterAliases(el));

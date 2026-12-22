@@ -5,14 +5,24 @@ import { fileURLToPath } from "node:url";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { analyzeCameraPath, REGISTERED_CAMERA_D3_IDS, type CameraAnalysisResult } from "@zsx/camera";
 import { CameraKeyframeSchema, VrmBodyParamsSchema } from "@zsx/spec";
-import type * as THREE from "three";
+import {
+  VRMExpression,
+  VRMExpressionManager,
+  VRMExpressionMorphTargetBind,
+} from "@pixiv/three-vrm";
+import * as THREE from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { detectWebGLAvailability } from "./components/Stage3DViewport.js";
+import { detectWebGLAvailability, updateVrmErrorMap } from "./components/Stage3DViewport.js";
+import {
+  applyMappedExpressionToVrmManager,
+  restoreVrmExpressionBaseline,
+} from "./vrm-expressions.js";
 import * as headlessExports from "./headless.js";
 import {
   AGE_STAGE_PRESETS,
   CAMERA_PATH_PRESETS,
   Stage3DViewport,
+  VRM_EXPRESSION_PRESET_MAP,
   attachWebGLContextListeners,
   checkVrmMetaCompliance,
   clampVrmBodyParams,
@@ -27,6 +37,7 @@ import {
   disposeObject3D,
   exportControlPack,
   loadVrmFromUrl,
+  mapActorExpressionsToVrmPreset,
   mapD1ActionToStagePose,
   parseAspectRatio,
   projectPointToScreen,
@@ -107,6 +118,37 @@ describe("@zsx/stage3d VRM parametric body & bounds", () => {
     expect(mapD1ActionToStagePose(["D1.ACT.HAND.reach_for_cup"])).toBe("reach");
     expect(mapD1ActionToStagePose(["D1.EXPR.SMILE.soft", "D2.SCENE.room"])).toBe("idle");
     expect(mapD1ActionToStagePose([])).toBe("idle");
+  });
+
+  it("isolates D1.ACT.EXPR.* from body pose heuristics regardless of action order (Defect A)", () => {
+    const eyebrow = "D1.ACT.EXPR.MICRO.EYE.eyebrow_raise";
+    const walk = "D1.ACT.DAILY.WALK.walk_casual";
+    const sit = "D1.ACT.POSTURE.sit_on_chair";
+    const reach = "D1.ACT.HAND.reach_for_cup";
+
+    expect(mapD1ActionToStagePose([eyebrow])).toBe("idle");
+    expect(mapD1ActionToStagePose([eyebrow, walk])).toBe("walk");
+    expect(mapD1ActionToStagePose([walk, eyebrow])).toBe("walk");
+    expect(mapD1ActionToStagePose([eyebrow, sit])).toBe("sit");
+    expect(mapD1ActionToStagePose([sit, eyebrow])).toBe("sit");
+    expect(mapD1ActionToStagePose([eyebrow, reach])).toBe("reach");
+    expect(mapD1ActionToStagePose([reach, eyebrow])).toBe("reach");
+  });
+
+  it("never reuses deleted actor IDs or collides with reservedActorIds in createStage3DStore (Defect C)", () => {
+    const store = createStage3DStore({});
+    const second = store.getState().addActor("adult");
+    expect(second.id).toBe("actor-2");
+    store.getState().removeActor(second.id);
+    const third = store.getState().addActor("adult");
+    expect(third.id).not.toBe(second.id);
+    expect(third.id).toBe("actor-3");
+
+    const reservedStore = createStage3DStore({
+      reservedActorIds: ["actor-4", "actor-7"],
+    });
+    const next = reservedStore.getState().addActor("adult");
+    expect(next.id).toBe("actor-8");
   });
 
   it("rejects empty or unsafe VRM URLs cleanly without throwing", async () => {
@@ -451,11 +493,13 @@ describe("@zsx/stage3d engineering guardrails: GPU dispose, WebGL context listen
     expect(headlessExports.parseAspectRatio).toBe(parseAspectRatio);
     expect(headlessExports.exportControlPack).toBe(exportControlPack);
     expect(headlessExports.decodeDataUrlDimensions).toBe(decodeDataUrlDimensions);
+    expect(headlessExports.mapActorExpressionsToVrmPreset).toBe(mapActorExpressionsToVrmPreset);
+    expect(headlessExports.VRM_EXPRESSION_PRESET_MAP).toBe(VRM_EXPRESSION_PRESET_MAP);
 
     const srcDir = path.dirname(fileURLToPath(import.meta.url));
     const forbiddenImportRe = /(?:from|import\s*\()\s*["'](?:three(?:\/[^"']*)?|@react-three\/[^"']+|@pixiv\/three-vrm)["']/;
 
-    for (const file of ["vrm.ts", "headless.ts", "control-pack.ts", "store.ts"]) {
+    for (const file of ["vrm.ts", "headless.ts", "control-pack.ts", "store.ts", "expressions.ts"]) {
       const content = readFileSync(path.join(srcDir, file), "utf8");
       expect(content).not.toMatch(forbiddenImportRe);
     }
@@ -622,5 +666,266 @@ describe("@zsx/stage3d engineering guardrails: GPU dispose, WebGL context listen
     const wide = CameraKeyframeSchema.parse({ ...cam, fovDeg: 170 });
     assertNormalizedParity("9:16", [20, 1.2, 0], true, wide.fovDeg);
     assertNormalizedParity("21:9", [100, 1.2, 0], true, wide.fovDeg);
+  });
+
+  it("maps static facial expressions, handles real VRMExpressionManager partial resets, binary/missing/empty binds, and preserves blink/lookAt/mouth (Work Package E)", () => {
+    const smile = "D1.ACT.EXPR.BASIC.JOY.smile_soft";
+    const brow = "D1.ACT.EXPR.MICRO.EYE.eyebrow_raise";
+
+    expect(mapActorExpressionsToVrmPreset([])).toMatchObject({ status: "neutral", preset: null });
+    expect(mapActorExpressionsToVrmPreset([brow])).toMatchObject({
+      status: "unmapped",
+      preset: null,
+      unmappedIds: [brow],
+    });
+    expect(mapActorExpressionsToVrmPreset([smile, smile, brow])).toMatchObject({
+      status: "mapped",
+      preset: "happy",
+      weight: 0.75,
+      calibrated: false,
+      matchedIds: [smile],
+      unmappedIds: [brow],
+    });
+    expect(
+      mapActorExpressionsToVrmPreset({
+        expressionIds: ["D1.ACT.DAILY.WALK.walk_casual"],
+      }),
+    ).toMatchObject({ status: "neutral", preset: null });
+
+    // Real three-vrm VRMExpressionManager + morph targets
+    const manager = new VRMExpressionManager();
+    const mesh = new THREE.Mesh();
+    mesh.morphTargetInfluences = [0, 0, 0];
+    const happyExpr = new VRMExpression("happy");
+    happyExpr.overrideBlink = "block";
+    happyExpr.addBind(new VRMExpressionMorphTargetBind({ primitives: [mesh], index: 0, weight: 1 }));
+    const sadExpr = new VRMExpression("sad");
+    sadExpr.addBind(new VRMExpressionMorphTargetBind({ primitives: [mesh], index: 1, weight: 1 }));
+    const blinkExpr = new VRMExpression("blink");
+    blinkExpr.addBind(new VRMExpressionMorphTargetBind({ primitives: [mesh], index: 2, weight: 1 }));
+    manager.registerExpression(happyExpr);
+    manager.registerExpression(sadExpr);
+    manager.registerExpression(blinkExpr);
+
+    // Pre-existing blink weight must NOT be wiped by partial reset
+    manager.setValue("blink", 0.35);
+    manager.update();
+    const baseline = new Map<string, number>();
+
+    const applied = applyMappedExpressionToVrmManager(
+      "actor-A",
+      manager,
+      mapActorExpressionsToVrmPreset([smile]),
+      baseline,
+    );
+    expect(applied.code).toBe("applied");
+    expect(applied.mappedPreset).toBe("happy");
+    expect(applied.appliedWeight).toBeCloseTo(0.75, 4);
+    expect(applied.calibrated).toBe(false);
+    expect(applied.overrideBlink).toBe("block");
+    expect(mesh.morphTargetInfluences[0]).toBeCloseTo(0.75, 4);
+    // Because happy has overrideBlink="block", manager temporarily outputs 0 for blink while keeping blink's stored value 0.35
+    expect(manager.getValue("blink")).toBeCloseTo(0.35, 4);
+
+    // Clearing back to neutral restores ONLY happy -> 0, leaving blink's stored 0.35 untouched
+    const cleared = applyMappedExpressionToVrmManager(
+      "actor-A",
+      manager,
+      mapActorExpressionsToVrmPreset([]),
+      baseline,
+    );
+    expect(cleared.code).toBe("neutral");
+    expect(mesh.morphTargetInfluences[0]).toBe(0);
+    expect(mesh.morphTargetInfluences[2]).toBeCloseTo(0.35, 4);
+
+    // Binary preset reports isBinary=true and appliedWeight=1
+    happyExpr.isBinary = true;
+    const binaryApplied = applyMappedExpressionToVrmManager(
+      "actor-A",
+      manager,
+      mapActorExpressionsToVrmPreset([smile]),
+      baseline,
+    );
+    expect(binaryApplied.code).toBe("applied");
+    expect(binaryApplied.isBinary).toBe(true);
+    expect(binaryApplied.appliedWeight).toBe(1);
+    expect(mesh.morphTargetInfluences[0]).toBe(1);
+    restoreVrmExpressionBaseline(manager, baseline);
+    manager.update();
+    expect(mesh.morphTargetInfluences[0]).toBe(0);
+    expect(mesh.morphTargetInfluences[2]).toBeCloseTo(0.35, 4);
+
+    // Missing manager
+    expect(
+      applyMappedExpressionToVrmManager("actor-A", null, mapActorExpressionsToVrmPreset([smile]), new Map()).code,
+    ).toBe("missing_manager");
+
+    // Missing preset
+    const emptyManager = new VRMExpressionManager();
+    expect(
+      applyMappedExpressionToVrmManager("actor-A", emptyManager, mapActorExpressionsToVrmPreset([smile]), new Map()).code,
+    ).toBe("missing_preset");
+
+    // Registered preset with empty binds
+    const unboundManager = new VRMExpressionManager();
+    unboundManager.registerExpression(new VRMExpression("happy"));
+    expect(
+      applyMappedExpressionToVrmManager("actor-A", unboundManager, mapActorExpressionsToVrmPreset([smile]), new Map()).code,
+    ).toBe("empty_binds");
+
+    mesh.geometry.dispose();
+    if (Array.isArray(mesh.material)) {
+      mesh.material.forEach((m) => m.dispose());
+    } else {
+      mesh.material.dispose();
+    }
+
+    // Viewport fallback UI explicitly marks procedural avatar when smile is bound without VRM
+    const store = createStage3DStore();
+    const actor = store.getState().actors[0]!;
+    render(
+      <Stage3DViewport
+        actors={[actor]}
+        cameraPath={[...store.getState().cameraPath]}
+        previewTimeSec={0}
+        locale="zh"
+        actorExpressions={{
+          [actor.id]: { expressionIds: [smile], source: "shot_group" },
+        }}
+      />,
+    );
+    const statusBox = screen.getByTestId("actor-expression-status");
+    expect(statusBox.getAttribute("data-expression-status")).toBe("no_vrm");
+    expect(statusBox.textContent).toContain("程序化替身");
+    expect(statusBox.textContent).toContain("本镜分组");
+  });
+
+  it("handles unsafe-integer / huge numeric actor IDs without hanging and decouples spawn position from historical sequence (A2 & A4)", () => {
+    // A2: MAX_SAFE_INTEGER + 1 (9007199254740992) & arbitrary-length numeric suffixes terminate immediately
+    const storeHuge = createStage3DStore({
+      reservedActorIds: ["actor-9007199254740992"],
+    });
+    const addedHuge = storeHuge.getState().addActor("adult");
+    expect(addedHuge.id).toBe("actor-9007199254740993");
+    expect(addedHuge.position).toEqual([0.9, 0, 0]);
+
+    const addedExtraLong = storeHuge
+      .getState()
+      .addActor("adult", ["actor-999999999999999999999999999"]);
+    expect(addedExtraLong.id).toBe("actor-1000000000000000000000000000");
+    expect(addedExtraLong.position).toEqual([-1.35, 0, 0]);
+
+    // A4: Repeated add/remove 19 times keeps second actor at slot 2 [0.9, 0, 0] instead of drifting to [-9.45, 0, 0]
+    const storeRepeat = createStage3DStore();
+    for (let i = 0; i < 19; i += 1) {
+      const temp = storeRepeat.getState().addActor("adult");
+      storeRepeat.getState().removeActor(temp.id);
+    }
+    const actor21 = storeRepeat.getState().addActor("adult");
+    expect(actor21.id).toBe("actor-21");
+    expect(actor21.position).toEqual([0.9, 0, 0]);
+
+    // A4: High historical reserved ID does not push new actor off-stage ([-45.45, 0, 0])
+    const storeHighReserved = createStage3DStore({
+      reservedActorIds: ["actor-100"],
+    });
+    const actor101 = storeHighReserved.getState().addActor("adult");
+    expect(actor101.id).toBe("actor-101");
+    expect(actor101.position).toEqual([0.9, 0, 0]);
+  });
+
+  it("renders Stage3DViewport safely when actor IDs collide with Object.prototype keys, including selecting __proto__ and setting/clearing VRM errors (A3)", () => {
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const store = createStage3DStore();
+      const base = store.getState().actors[0]!;
+      const exprMap = Object.create(null) as Record<
+        string,
+        { readonly expressionIds: readonly string[]; readonly source: "shot_group" }
+      >;
+      exprMap["constructor"] = {
+        expressionIds: ["D1.ACT.EXPR.BASIC.JOY.smile_soft"],
+        source: "shot_group",
+      };
+      exprMap["__proto__"] = {
+        expressionIds: ["D1.ACT.EXPR.BASIC.JOY.smile_soft"],
+        source: "shot_group",
+      };
+
+      // 1. Default-selected __proto__ actor + neutral toString actor: zero crash, zero false vrm-load-error
+      const protoFirstActors = [
+        { ...base, id: "__proto__", name: "Proto First" },
+        { ...base, id: "toString", name: "ToString Neutral", position: [0.9, 0, 0] as [number, number, number] },
+      ];
+      const firstRender = render(
+        <Stage3DViewport
+          actors={protoFirstActors}
+          cameraPath={[...store.getState().cameraPath]}
+          previewTimeSec={0}
+          locale="zh"
+          actorExpressions={exprMap}
+        />,
+      );
+      expect(screen.getByTestId("actor-expression-status").getAttribute("data-expression-status")).toBe("no_vrm");
+      expect(screen.queryByTestId("vrm-load-error")).toBeNull();
+
+      // Switch to neutral toString actor: must stay neutral with no false VRM error alert
+      fireEvent.click(screen.getByRole("button", { name: "ToString Neutral" }));
+      expect(screen.getByTestId("actor-expression-status").getAttribute("data-expression-status")).toBe("neutral");
+      expect(screen.queryByTestId("vrm-load-error")).toBeNull();
+      firstRender.unmount();
+
+      // 2. constructor -> __proto__ active switch: neither key triggers React child error or false VRM alert
+      const constructorFirstActors = [
+        { ...base, id: "constructor", name: "Constructor Actor" },
+        { ...base, id: "__proto__", name: "Proto Actor", position: [0.9, 0, 0] as [number, number, number] },
+      ];
+      render(
+        <Stage3DViewport
+          actors={constructorFirstActors}
+          cameraPath={[...store.getState().cameraPath]}
+          previewTimeSec={0}
+          locale="zh"
+          actorExpressions={exprMap}
+        />,
+      );
+      expect(screen.getByTestId("actor-expression-status").getAttribute("data-expression-status")).toBe("no_vrm");
+      expect(screen.queryByTestId("vrm-load-error")).toBeNull();
+
+      fireEvent.click(screen.getByRole("button", { name: "Proto Actor" }));
+      expect(screen.getByTestId("actor-expression-status").getAttribute("data-expression-status")).toBe("no_vrm");
+      expect(screen.queryByTestId("vrm-load-error")).toBeNull();
+
+      // Zero React invalid-child warnings or console errors
+      expect(consoleErrorSpy).not.toHaveBeenCalled();
+
+      // 3. Real VRM error set / idempotent update / clear on __proto__, constructor, toString
+      let errMap: ReadonlyMap<string, string> = new Map();
+      expect(errMap.get("__proto__")).toBeUndefined();
+      expect(errMap.get("constructor")).toBeUndefined();
+      expect(errMap.get("toString")).toBeUndefined();
+
+      errMap = updateVrmErrorMap(errMap, "__proto__", "VRM load failed: unsupported protocol");
+      expect(errMap.get("__proto__")).toBe("VRM load failed: unsupported protocol");
+      expect(errMap.get("constructor")).toBeUndefined();
+
+      const sameRef = updateVrmErrorMap(errMap, "__proto__", "VRM load failed: unsupported protocol");
+      expect(sameRef).toBe(errMap);
+
+      errMap = updateVrmErrorMap(errMap, "constructor", "VRM load failed: 404");
+      expect(errMap.get("__proto__")).toBe("VRM load failed: unsupported protocol");
+      expect(errMap.get("constructor")).toBe("VRM load failed: 404");
+
+      errMap = updateVrmErrorMap(errMap, "__proto__", null);
+      expect(errMap.has("__proto__")).toBe(false);
+      expect(errMap.get("__proto__")).toBeUndefined();
+      expect(errMap.get("constructor")).toBe("VRM load failed: 404");
+
+      errMap = updateVrmErrorMap(errMap, "constructor", null);
+      expect(errMap.size).toBe(0);
+      expect(errMap.get("constructor")).toBeUndefined();
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
   });
 });

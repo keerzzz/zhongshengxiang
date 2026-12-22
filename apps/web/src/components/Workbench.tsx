@@ -1,3 +1,4 @@
+import { resolveExistingSubjectGroupsForAppend } from "../utils/actor-expressions.js";
 import { getDesktopPlatformBridge, openProjectArchive } from "../utils/platform-bridge.js";
 import { createCompiler } from "@zsx/compiler";
 import { createLexiconRegistry, type LexiconBundleInput } from "@zsx/lexicon";
@@ -2149,9 +2150,13 @@ function WorkbenchInner({
         const mergedElements = nextElements.filter((id): id is ElementId =>
           /^(D1|D2|D3|SND)\./.test(id),
         );
+        const existingGroups: NonNullable<Shot["subjectGroups"]> =
+          appendedGroups.length > 0
+            ? resolveExistingSubjectGroupsForAppend(prev, shot, registry)
+            : (shot.subjectGroups ?? []);
         const mergedGroups =
           appendedGroups.length > 0
-            ? [...(shot.subjectGroups ?? []), ...appendedGroups]
+            ? [...existingGroups, ...appendedGroups]
             : shot.subjectGroups;
         const mergedFreeText = trimmedFreeText
           ? {

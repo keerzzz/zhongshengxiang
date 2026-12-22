@@ -128,6 +128,10 @@ import { stripLeakedD4Tokens } from "../utils/ai-refine-client.js";
 import { alignProjectTimeline, type StudioStageMode } from "../utils/project-timeline.js";
 import { isUsableImageUri, resolveShotCompileBindings } from "../utils/resolve-shot-assets.js";
 import { compileShotWithSpatial } from "../utils/shot-spatial-compile.js";
+import {
+  deriveActorExpressionsForShot,
+  toMutableShotSubjectGroup,
+} from "../utils/actor-expressions.js";
 import { MODEL_VERSIONS_BY_MODEL, type AiRefineSettings } from "../utils/user-settings.js";
 import { CompilerPanel } from "./CompilerPanel.js";
 import { validateRefImageFile, verifyDecodableImageFile } from "./RefImageUploader.js";
@@ -1252,7 +1256,7 @@ export function StudioView({
     return merged;
   }, [activeModelVersions]);
 
-  const rawCompileResult = useMemo<CompileResult | null>(() => {
+  const spatialCompileResult = useMemo(() => {
     if (!selectedShot) {
       return null;
     }
@@ -1261,7 +1265,7 @@ export function StudioView({
       canvasEdges,
       modelVersions: effectiveModelVersions,
       language: locale === "zh-CN" ? "zh" : "en",
-    }).result;
+    });
   }, [
     canvasEdges,
     compiler,
@@ -1272,6 +1276,7 @@ export function StudioView({
     selectedShot,
     sharedCanvasAssetsForCompiler,
   ]);
+  const rawCompileResult = spatialCompileResult?.result ?? null;
 
   const { shotReadinessById, shotThumbnailsById } = useMemo(() => {
     const readinessMap: Record<string, ShotReadinessStatus> = {};
@@ -2038,6 +2043,12 @@ export function StudioView({
     [selectedShotId, updateProject],
   );
 
+  const [expressionEditNotice, setExpressionEditNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    setExpressionEditNotice(null);
+  }, [selectedShotId]);
+
   const handleSaveRetake = useCallback(() => {
     if (!selectedShot) {
       return;
@@ -2048,6 +2059,10 @@ export function StudioView({
       label: t("studioRetakeLabel", { index: existing.length + 1 }),
       createdAt: new Date().toISOString(),
       elements: [...selectedShot.elements],
+      subjectGroups: structuredClone(selectedShot.subjectGroups ?? []),
+      ...(selectedShot.freeText !== undefined
+        ? { freeText: structuredClone(selectedShot.freeText) }
+        : {}),
       ...(selectedShot.targetModel !== undefined
         ? { targetModel: selectedShot.targetModel }
         : {}),
@@ -2056,6 +2071,7 @@ export function StudioView({
         ? { compiledPromptPreview: effectiveCompileResult.prompt }
         : {}),
     };
+    setExpressionEditNotice(null);
     updateSelectedShot((shot) => ({
       ...shot,
       retakes: [...(shot.retakes ?? []), snapshot],
@@ -2064,22 +2080,41 @@ export function StudioView({
 
   const handleRestoreRetake = useCallback(
     (retakeId: string) => {
+      const targetSnapshot = selectedShot?.retakes?.find((r) => r.id === retakeId);
+      if (targetSnapshot && targetSnapshot.subjectGroups === undefined) {
+        setExpressionEditNotice(t("studioRetakeLegacyNotice"));
+      } else {
+        setExpressionEditNotice(null);
+      }
       updateSelectedShot((shot) => {
         const target = shot.retakes?.find((r) => r.id === retakeId);
         if (!target) {
           return shot;
         }
         const restoredDuration = target.specs.duration_and_fps?.duration_sec ?? shot.durationSec;
+        const isModernSnapshot = target.subjectGroups !== undefined;
+        const baseShot = isModernSnapshot
+          ? (() => {
+              const { freeText: _clearedFreeText, ...rest } = shot;
+              return rest;
+            })()
+          : shot;
         return {
-          ...shot,
+          ...baseShot,
           elements: [...target.elements],
+          ...(target.subjectGroups !== undefined
+            ? { subjectGroups: structuredClone(target.subjectGroups) }
+            : {}),
+          ...(target.freeText !== undefined
+            ? { freeText: structuredClone(target.freeText) }
+            : {}),
           specs: structuredClone(target.specs),
           durationSec: restoredDuration,
           ...(target.targetModel !== undefined ? { targetModel: target.targetModel } : {}),
         };
       });
     },
-    [updateSelectedShot],
+    [selectedShot, t, updateSelectedShot],
   );
 
   const handleDeleteRetake = useCallback(
@@ -2406,6 +2441,153 @@ export function StudioView({
   const stageActors = useMemo<StageActor[]>(() => {
     return deriveStageActorsForShot(project, selectedShot, locale, canvasEdges, sharedAssets);
   }, [canvasEdges, locale, project, selectedShot, sharedAssets]);
+
+  const reservedActorIds = useMemo<string[]>(() => {
+    if (!selectedShot) return [];
+    const ids = new Set<string>();
+    for (const b of selectedShot.stageBlocking ?? []) ids.add(b.actorId);
+    for (const g of selectedShot.subjectGroups ?? []) {
+      if (g.actorId) ids.add(g.actorId);
+    }
+    for (const r of selectedShot.retakes ?? []) {
+      for (const g of r.subjectGroups ?? []) {
+        if (g.actorId) ids.add(g.actorId);
+      }
+    }
+    return Array.from(ids);
+  }, [selectedShot]);
+
+  const derivedShotExpressions = useMemo(() => {
+    if (!selectedShot || !spatialCompileResult) {
+      return null;
+    }
+    return deriveActorExpressionsForShot({
+      shot: selectedShot,
+      effectiveSubjectGroups: spatialCompileResult.built.effectiveSubjectGroups,
+      flatElementIds: spatialCompileResult.built.elementIds,
+      stageActors,
+      characters: project.characters,
+      registry,
+      language: locale === "zh-CN" ? "zh" : "en",
+    });
+  }, [locale, project.characters, registry, selectedShot, spatialCompileResult, stageActors]);
+
+  const handleBindGroupToActor = useCallback(
+    (groupIndex: number, targetActorId: string) => {
+      if (!selectedShot || !spatialCompileResult || !targetActorId) return;
+      const targetActor = stageActors.find((a) => a.id === targetActorId);
+      if (!targetActor) return;
+      const baseGroups =
+        selectedShot.subjectGroups && selectedShot.subjectGroups.length > 0
+          ? selectedShot.subjectGroups
+          : spatialCompileResult.built.effectiveSubjectGroups;
+      const nextGroups: NonNullable<Shot["subjectGroups"]> = baseGroups.map((g, idx) => {
+        const cloned = toMutableShotSubjectGroup(g);
+        if (idx !== groupIndex) {
+          return cloned;
+        }
+        return {
+          ...cloned,
+          actorId: targetActor.id,
+          ...(targetActor.characterPackId !== undefined
+            ? { characterPackId: targetActor.characterPackId }
+            : {}),
+        };
+      });
+      setExpressionEditNotice(null);
+      updateSelectedShot((shot) => ({
+        ...shot,
+        subjectGroups: nextGroups,
+      }));
+    },
+    [selectedShot, spatialCompileResult, stageActors, updateSelectedShot],
+  );
+
+  const handleRemoveExpressionFromGroup = useCallback(
+    (groupIndex: number, exprId: string) => {
+      if (!selectedShot || !spatialCompileResult) return;
+      const wasExplicit = Boolean(
+        selectedShot.subjectGroups && selectedShot.subjectGroups.length > 0,
+      );
+      const baseGroups = wasExplicit
+        ? selectedShot.subjectGroups!
+        : spatialCompileResult.built.effectiveSubjectGroups;
+      const matchesExpr = (rawId: string): boolean => {
+        const el = registry.getElement(rawId);
+        return (el?.id ?? rawId) === exprId;
+      };
+      const nextGroups: NonNullable<Shot["subjectGroups"]> = baseGroups.map((g, idx) => {
+        const cloned = toMutableShotSubjectGroup(g);
+        if (idx !== groupIndex) {
+          return cloned;
+        }
+        return {
+          ...cloned,
+          ...(cloned.anchorId && matchesExpr(cloned.anchorId) ? { anchorId: null } : {}),
+          ...(cloned.traitIds ? { traitIds: cloned.traitIds.filter((tid) => !matchesExpr(tid)) } : {}),
+          ...(cloned.lookIds ? { lookIds: cloned.lookIds.filter((lid) => !matchesExpr(lid)) } : {}),
+          ...(cloned.actionIds ? { actionIds: cloned.actionIds.filter((aid) => !matchesExpr(aid)) } : {}),
+          ...(cloned.voiceIds ? { voiceIds: cloned.voiceIds.filter((vid) => !matchesExpr(vid)) } : {}),
+        };
+      });
+      setExpressionEditNotice(wasExplicit ? null : t("studioExprMaterializedNotice"));
+      updateSelectedShot((shot) => ({
+        ...shot,
+        subjectGroups: nextGroups,
+      }));
+    },
+    [registry, selectedShot, spatialCompileResult, t, updateSelectedShot],
+  );
+
+  const handleAssignFlatExpressionToActor = useCallback(
+    (exprId: string, targetActorId: string) => {
+      if (!selectedShot || !spatialCompileResult || !targetActorId) return;
+      const targetActor = stageActors.find((a) => a.id === targetActorId);
+      if (!targetActor) return;
+      const baseGroups =
+        selectedShot.subjectGroups && selectedShot.subjectGroups.length > 0
+          ? selectedShot.subjectGroups
+          : spatialCompileResult.built.effectiveSubjectGroups;
+      const matchedIdx = derivedShotExpressions?.bindingEntries.find(
+        (entry) => entry.actor?.actorId === targetActor.id,
+      )?.groupIndex;
+      let nextGroups: NonNullable<Shot["subjectGroups"]>;
+      if (matchedIdx !== undefined && baseGroups[matchedIdx]) {
+        nextGroups = baseGroups.map((g, idx) => {
+          const cloned = toMutableShotSubjectGroup(g);
+          if (idx !== matchedIdx) return cloned;
+          const existingActions = cloned.actionIds ?? [];
+          if (existingActions.includes(exprId as ElementId)) return cloned;
+          return {
+            ...cloned,
+            actorId: targetActor.id,
+            ...(targetActor.characterPackId !== undefined && cloned.characterPackId === undefined
+              ? { characterPackId: targetActor.characterPackId }
+              : {}),
+            actionIds: [...existingActions, exprId as ElementId],
+          };
+        });
+      } else {
+        nextGroups = [
+          ...baseGroups.map((g) => toMutableShotSubjectGroup(g)),
+          {
+            id: `subject-${targetActor.id}`,
+            actorId: targetActor.id,
+            ...(targetActor.characterPackId !== undefined
+              ? { characterPackId: targetActor.characterPackId }
+              : {}),
+            actionIds: [exprId as ElementId],
+          },
+        ];
+      }
+      setExpressionEditNotice(null);
+      updateSelectedShot((shot) => ({
+        ...shot,
+        subjectGroups: nextGroups,
+      }));
+    },
+    [derivedShotExpressions, selectedShot, spatialCompileResult, stageActors, updateSelectedShot],
+  );
 
   const activeCameraPath = useMemo<readonly CameraKeyframe[]>(() => {
     if (selectedShot?.cameraPath?.keyframes && selectedShot.cameraPath.keyframes.length > 0) {
@@ -3801,6 +3983,8 @@ export function StudioView({
                         onApplyCameraElements={handleApplyCameraElements}
                         onExportControlPack={handleExportControlPack}
                         onBindControlPackToShot={handleBindControlPackToShot}
+                        actorExpressions={derivedShotExpressions?.actorExpressions}
+                        reservedActorIds={reservedActorIds}
                         className={stageMode === "stage3d" ? "h-full min-h-0 flex-1" : undefined}
                       />
                     </Suspense>
@@ -4446,6 +4630,213 @@ export function StudioView({
                 />
               </div>
 
+              {/* Subject Group & Facial Expression Provenance / Binding Controls */}
+              {derivedShotExpressions &&
+                (derivedShotExpressions.groupRows.length > 0 ||
+                  derivedShotExpressions.unassignedExpressionIds.length > 0 ||
+                  derivedShotExpressions.packInheritedInFlatIds.length > 0 ||
+                  expressionEditNotice !== null) && (
+                  <section
+                    data-testid="studio-expression-bindings"
+                    aria-label={t("studioExprBindingsTitle")}
+                    className="mx-3 mb-3 flex flex-col gap-2 rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-2.5 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-[var(--zsx-text-primary)]">
+                        {t("studioExprBindingsTitle")}
+                      </span>
+                      <Badge variant="outline" className="h-4 px-1.5 text-[10px]">
+                        {derivedShotExpressions.hasExplicitGroups
+                          ? t("studioExprSourceGroup")
+                          : t("studioExprSourcePack")}
+                      </Badge>
+                    </div>
+
+                    {expressionEditNotice && (
+                      <p
+                        role="status"
+                        data-testid="studio-expression-notice"
+                        className="rounded border border-[var(--zsx-warning)]/50 bg-[var(--zsx-warning-soft)] px-2 py-1 text-[11px] text-[var(--zsx-warning)]"
+                      >
+                        {expressionEditNotice}
+                      </p>
+                    )}
+
+                    {derivedShotExpressions.groupRows.map((row) => {
+                      const matchedActor = row.binding.actor
+                        ? stageActors.find((a) => a.id === row.binding.actor!.actorId)
+                        : undefined;
+                      const statusText = (() => {
+                        switch (row.binding.status) {
+                          case "matched_actor_id":
+                          case "matched_pack_id":
+                            return t("studioExprBoundTo", {
+                              actor: matchedActor?.name ?? row.binding.actor!.actorId,
+                            });
+                          case "actor_not_found":
+                            return t("studioExprStatusActorNotFound", {
+                              actor: row.actorId ?? row.groupId,
+                            });
+                          case "key_conflict":
+                            return t("studioExprStatusKeyConflict");
+                          case "ambiguous_binding":
+                            return t("studioExprStatusAmbiguous");
+                          case "duplicate_actor_id":
+                            return t("studioExprStatusDuplicate");
+                          case "unresolved":
+                          default:
+                            return t("studioExprStatusUnresolved");
+                        }
+                      })();
+                      const isMatched =
+                        row.binding.status === "matched_actor_id" ||
+                        row.binding.status === "matched_pack_id";
+                      return (
+                        <div
+                          key={`${row.groupId}-${row.groupIndex}`}
+                          data-testid={`expr-group-row-${row.groupId}`}
+                          className="flex flex-col gap-1.5 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-2"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-1">
+                            <span className="font-medium text-[var(--zsx-text-primary)]">
+                              {matchedActor?.name ?? row.actorId ?? row.groupId}
+                            </span>
+                            <span
+                              className={
+                                isMatched
+                                  ? "text-[10px] text-[var(--zsx-text-secondary)]"
+                                  : "text-[10px] font-medium text-[var(--zsx-warning)]"
+                              }
+                            >
+                              {statusText}
+                            </span>
+                          </div>
+
+                          {!isMatched && stageActors.length > 0 && (
+                            <select
+                              data-testid={`bind-group-actor-${row.groupId}`}
+                              aria-label={`${t("studioExprBindToActor")}: ${row.groupId}`}
+                              value=""
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                if (val) {
+                                  handleBindGroupToActor(row.groupIndex, val);
+                                }
+                              }}
+                              className="rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-1.5 py-1 text-[11px] text-[var(--zsx-text-primary)]"
+                            >
+                              <option value="">{t("studioExprBindActorPlaceholder")}</option>
+                              {stageActors.map((actor) => (
+                                <option key={actor.id} value={actor.id}>
+                                  {actor.name ?? actor.id} ({actor.id})
+                                </option>
+                              ))}
+                            </select>
+                          )}
+
+                          {row.expressionIds.length > 0 && (
+                            <div className="flex flex-wrap gap-1">
+                              {row.expressionIds.map((exprId) => {
+                                const el = registry.getElement(exprId);
+                                const label = el
+                                  ? locale === "en-US"
+                                    ? el.name.en
+                                    : el.name.zh
+                                  : exprId;
+                                return (
+                                  <span
+                                    key={exprId}
+                                    className="inline-flex items-center gap-1 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-1.5 py-0.5 text-[11px]"
+                                  >
+                                    <span>{label}</span>
+                                    <button
+                                      type="button"
+                                      data-testid={`remove-group-expr-${row.groupIndex}-${exprId}`}
+                                      aria-label={`${t("studioExprRemoveFromActor")}: ${label}`}
+                                      onClick={() =>
+                                        handleRemoveExpressionFromGroup(row.groupIndex, exprId)
+                                      }
+                                      className="rounded p-0.5 text-[var(--zsx-text-muted)] hover:text-[var(--zsx-blocked)]"
+                                    >
+                                      <X className="h-2.5 w-2.5" aria-hidden="true" />
+                                    </button>
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+
+                    {derivedShotExpressions.packInheritedInFlatIds.length > 0 && (
+                      <div
+                        data-testid="studio-expr-pack-inherited-notice"
+                        className="rounded border border-[var(--zsx-warning)]/40 bg-[var(--zsx-warning-soft)] px-2 py-1 text-[11px] text-[var(--zsx-warning)]"
+                      >
+                        <p>{t("studioExprPackInheritedNotice")}</p>
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          {derivedShotExpressions.packInheritedInFlatIds.map((exprId) => {
+                            const el = registry.getElement(exprId);
+                            return (
+                              <code key={exprId} className="zsx-mono text-[10px]">
+                                {el ? (locale === "en-US" ? el.name.en : el.name.zh) : exprId}
+                              </code>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {derivedShotExpressions.unassignedExpressionIds.length > 0 && (
+                      <div
+                        data-testid="studio-expr-unassigned-notice"
+                        className="flex flex-col gap-1.5 rounded border border-[var(--zsx-border-strong)] bg-[var(--zsx-bg-panel)] p-2 text-[11px]"
+                      >
+                        <span className="text-[var(--zsx-text-secondary)]">
+                          {t("studioExprFlatUnassignedNotice")}
+                        </span>
+                        {derivedShotExpressions.unassignedExpressionIds.map((exprId) => {
+                          const el = registry.getElement(exprId);
+                          const label = el
+                            ? locale === "en-US"
+                              ? el.name.en
+                              : el.name.zh
+                            : exprId;
+                          return (
+                            <div key={exprId} className="flex items-center justify-between gap-2">
+                              <span className="truncate font-medium text-[var(--zsx-text-primary)]">
+                                {label}
+                              </span>
+                              {stageActors.length > 0 && (
+                                <select
+                                  data-testid={`assign-flat-expr-${exprId}`}
+                                  aria-label={`${t("studioExprBindToActor")}: ${label}`}
+                                  value=""
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    if (val) {
+                                      handleAssignFlatExpressionToActor(exprId, val);
+                                    }
+                                  }}
+                                  className="rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-1.5 py-0.5 text-[10px]"
+                                >
+                                  <option value="">{t("studioExprBindActorPlaceholder")}</option>
+                                  {stageActors.map((actor) => (
+                                    <option key={actor.id} value={actor.id}>
+                                      {actor.name ?? actor.id}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+                )}
+
               {/* Reuse CompilerPanel directly for live compilation of selected shot */}
               <CompilerPanel
                 key={selectedShot.id}
@@ -4479,19 +4870,22 @@ export function StudioView({
                   });
                 }}
                 onRemoveElement={(id) => {
+                  const canonicalTarget = registry.getElement(id)?.id ?? id;
+                  const keepId = (rawId: string) =>
+                    rawId !== id && (registry.getElement(rawId)?.id ?? rawId) !== canonicalTarget;
                   updateSelectedShot((shot) => ({
                     ...shot,
-                    elements: shot.elements.filter((elId) => elId !== id),
+                    elements: shot.elements.filter(keepId),
                     ...(shot.subjectGroups
                       ? {
                           subjectGroups: shot.subjectGroups
                             .map((g) => ({
                               ...g,
-                              ...(g.anchorId === id ? { anchorId: null } : {}),
-                              ...(g.traitIds ? { traitIds: g.traitIds.filter((tid) => tid !== id) } : {}),
-                              ...(g.lookIds ? { lookIds: g.lookIds.filter((lid) => lid !== id) } : {}),
-                              ...(g.actionIds ? { actionIds: g.actionIds.filter((aid) => aid !== id) } : {}),
-                              ...(g.voiceIds ? { voiceIds: g.voiceIds.filter((vid) => vid !== id) } : {}),
+                              ...(g.anchorId && !keepId(g.anchorId) ? { anchorId: null } : {}),
+                              ...(g.traitIds ? { traitIds: g.traitIds.filter(keepId) } : {}),
+                              ...(g.lookIds ? { lookIds: g.lookIds.filter(keepId) } : {}),
+                              ...(g.actionIds ? { actionIds: g.actionIds.filter(keepId) } : {}),
+                              ...(g.voiceIds ? { voiceIds: g.voiceIds.filter(keepId) } : {}),
                             }))
                             .filter(
                               (g) =>
@@ -4667,11 +5061,38 @@ export function StudioView({
         onPatchSpecs={handleShotSpecsPatch}
         onResizeDuration={handleTimelineResizeClip}
         onRemoveElement={(shotId, elementId) => {
+          const canonicalTarget = registry.getElement(elementId)?.id ?? elementId;
+          const keepId = (rawId: string) =>
+            rawId !== elementId && (registry.getElement(rawId)?.id ?? rawId) !== canonicalTarget;
           updateProject((prev) => ({
             ...prev,
             shots: prev.shots.map((s) =>
               s.id === shotId
-                ? { ...s, elements: s.elements.filter((id) => id !== elementId) }
+                ? {
+                    ...s,
+                    elements: s.elements.filter(keepId),
+                    ...(s.subjectGroups
+                      ? {
+                          subjectGroups: s.subjectGroups
+                            .map((g) => ({
+                              ...g,
+                              ...(g.anchorId && !keepId(g.anchorId) ? { anchorId: null } : {}),
+                              ...(g.traitIds ? { traitIds: g.traitIds.filter(keepId) } : {}),
+                              ...(g.lookIds ? { lookIds: g.lookIds.filter(keepId) } : {}),
+                              ...(g.actionIds ? { actionIds: g.actionIds.filter(keepId) } : {}),
+                              ...(g.voiceIds ? { voiceIds: g.voiceIds.filter(keepId) } : {}),
+                            }))
+                            .filter(
+                              (g) =>
+                                Boolean(g.anchorId) ||
+                                (g.traitIds?.length ?? 0) > 0 ||
+                                (g.lookIds?.length ?? 0) > 0 ||
+                                (g.actionIds?.length ?? 0) > 0 ||
+                                (g.voiceIds?.length ?? 0) > 0,
+                            ),
+                        }
+                      : {}),
+                  }
                 : s,
             ),
           }));

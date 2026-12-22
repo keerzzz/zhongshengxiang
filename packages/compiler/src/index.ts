@@ -31,6 +31,14 @@ export { expandRecipes } from "./pipeline/expand-recipes.js";
 export { detectD4LeakInFreeText, elementMatchesToken } from "./pipeline/helpers.js";
 export { validateGuardrails } from "./pipeline/guardrails.js";
 export {
+  resolveSubjectGroupActorBindings,
+  type ActorIdentityCandidate,
+  type SubjectGroupActorBindingEntry,
+  type SubjectGroupActorBindingIssueCode,
+  type SubjectGroupActorBindingResolution,
+  type SubjectGroupActorBindingStatus,
+} from "./pipeline/spatial.js";
+export {
   DEFAULT_MODEL_VERSIONS,
   RETIRED_LIFECYCLE_FALLBACK,
   VERSION_GATES,

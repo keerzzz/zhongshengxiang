@@ -20,6 +20,24 @@ function includesAny(haystack: string, needles: readonly string[]): boolean {
   return needles.some((needle) => lower.includes(needle.toLowerCase()));
 }
 
+const VOICE_LIPSYNC_WORD_RE =
+  /\b(?:dialogue|lip[\s_-]*sync|lipsync|sing|singing|sings|sang|sung|singer|singers|song|songs)\b/i;
+
+function isVoiceOrSingingAction(ctx: InheritanceContext): boolean {
+  if (
+    ctx.id.startsWith("D1.ACT.VOICE.SING.") ||
+    ctx.id.startsWith("D1.ACT.VOICE.LIPSYNC.") ||
+    ctx.id.startsWith("D1.ACT.DIALOGUE.")
+  ) {
+    return true;
+  }
+  const normalizedEn = `${ctx.id} ${ctx.path.join(" ")} ${ctx.nameEn}`.replace(/[._-]+/g, " ");
+  if (VOICE_LIPSYNC_WORD_RE.test(normalizedEn)) {
+    return true;
+  }
+  return includesAny(`${ctx.path.join(" ")} ${ctx.nameZh}`, ["对白", "口型", "台词", "唱歌", "演唱", "播客"]);
+}
+
 /**
  * Merges base `ConflictRules` with inherited rules, preserving explicit `core` fields
  * while deep-merging `FORCE_LOCK` and deduplicating `FORBID`.
@@ -237,8 +255,7 @@ export function inheritDefaultConflictRules(
   if (
     ctx.field === "A.3_voice" ||
     ctx.id.startsWith("SND.VOICE.") ||
-    (ctx.field === "1.3_action" &&
-      includesAny(textBag, ["dialogue", "lip-sync", "lipsync", "sing", "对白", "口型", "台词", "唱歌", "播客"]))
+    (ctx.field === "1.3_action" && isVoiceOrSingingAction(ctx))
   ) {
     return {
       ruleName: "tree.voice_lipsync_guard",

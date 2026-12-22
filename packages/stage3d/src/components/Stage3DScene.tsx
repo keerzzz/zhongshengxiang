@@ -16,6 +16,15 @@ import * as THREE from "three";
 import { TransformControls as ThreeTransformControls } from "three/examples/jsm/controls/TransformControls.js";
 import { computeCanvasFovForSafeFrame, parseAspectRatio } from "../control-pack.js";
 import { disposeObject3D } from "../dispose.js";
+import {
+  mapActorExpressionsToVrmPreset,
+  type ActorExpressionInput,
+  type VrmExpressionRuntimeStatus,
+} from "../expressions.js";
+import {
+  applyMappedExpressionToVrmManager,
+  restoreVrmExpressionBaseline,
+} from "../vrm-expressions.js";
 import { loadVrmFromUrl } from "../vrm-loader.js";
 import {
   computeActorOpenPoseJoints,
@@ -45,6 +54,8 @@ export interface Stage3DSceneProps {
       ) => void)
     | undefined;
   readonly onVrmLoadError?: ((actorId: string, error: string | null) => void) | undefined;
+  readonly actorExpressions?: Readonly<Record<string, ActorExpressionInput>> | undefined;
+  readonly onActorExpressionStatus?: ((actorId: string, status: VrmExpressionRuntimeStatus) => void) | undefined;
   readonly ghostActors?: readonly StageActor[] | undefined;
   readonly ghostCamera?: CameraKeyframe | undefined;
   readonly isPlaying?: boolean | undefined;
@@ -381,6 +392,8 @@ interface ProceduralActorMeshProps {
       ) => void)
     | undefined;
   readonly onVrmLoadError?: ((actorId: string, error: string | null) => void) | undefined;
+  readonly expressionInput?: ActorExpressionInput | undefined;
+  readonly onExpressionStatus?: ((actorId: string, status: VrmExpressionRuntimeStatus) => void) | undefined;
 }
 
 function ProceduralActorMesh({
@@ -395,15 +408,24 @@ function ProceduralActorMesh({
   onDragStateChange,
   onTransformChange,
   onVrmLoadError,
+  expressionInput,
+  onExpressionStatus,
 }: ProceduralActorMeshProps) {
   const invalidate = useThree((s) => s.invalidate);
   const [loadedVrm, setLoadedVrm] = useState<VRM | null>(null);
   const vrmSettleSecRef = useRef<number>(0);
   const groupRef = useRef<THREE.Group | null>(null);
+  const expressionBaselineRef = useRef<Map<string, number>>(new Map());
   const onVrmLoadErrorRef = useRef(onVrmLoadError);
   onVrmLoadErrorRef.current = onVrmLoadError;
+  const onExpressionStatusRef = useRef(onExpressionStatus);
+  onExpressionStatusRef.current = onExpressionStatus;
   const latestPoseRef = useRef(actor.poseId);
   latestPoseRef.current = actor.poseId;
+  const mappedExpression = useMemo(
+    () => mapActorExpressionsToVrmPreset(expressionInput),
+    [expressionInput],
+  );
   const scales = useMemo(() => computeVrmBoneScales(actor.bodyParams), [actor.bodyParams]);
 
   // Compute local-space OpenPose joints by passing zeroed world transform so the group handles placement
@@ -437,7 +459,9 @@ function ProceduralActorMesh({
       }
       if (res.ok) {
         currentVrm = res.vrm;
+        expressionBaselineRef.current = new Map();
         applyPoseToVrm(res.vrm, latestPoseRef.current);
+        res.vrm.update(0);
         vrmSettleSecRef.current = 0.6;
         setLoadedVrm(res.vrm);
         onVrmLoadErrorRef.current?.(actor.id, null);
@@ -452,11 +476,54 @@ function ProceduralActorMesh({
     return () => {
       active = false;
       if (currentVrm) {
+        if (restoreVrmExpressionBaseline(currentVrm.expressionManager, expressionBaselineRef.current)) {
+          currentVrm.expressionManager?.update();
+        }
+        expressionBaselineRef.current.clear();
         disposeObject3D(currentVrm.scene);
         currentVrm = null;
       }
     };
   }, [actor.id, actor.vrmUrl, ghost]);
+
+  useEffect(() => {
+    if (ghost) return;
+    if (!loadedVrm) {
+      const code =
+        mappedExpression.status === "neutral"
+          ? "neutral"
+          : mappedExpression.status === "conflict"
+            ? "conflict"
+            : mappedExpression.status === "unmapped"
+              ? "unmapped"
+              : "no_vrm";
+      onExpressionStatusRef.current?.(actor.id, {
+        actorId: actor.id,
+        code,
+        mappedPreset: mappedExpression.preset,
+        appliedWeight: null,
+        calibrated: mappedExpression.calibrated,
+        isBinary: false,
+        overrideBlink: null,
+        overrideLookAt: null,
+        overrideMouth: null,
+        matchedIds: mappedExpression.matchedIds,
+        unmappedIds: mappedExpression.unmappedIds,
+        conflictingPresets: mappedExpression.conflictingPresets,
+      });
+      return;
+    }
+    const status = applyMappedExpressionToVrmManager(
+      actor.id,
+      loadedVrm.expressionManager,
+      mappedExpression,
+      expressionBaselineRef.current,
+    );
+    loadedVrm.update(0);
+    vrmSettleSecRef.current = Math.max(vrmSettleSecRef.current, 0.1);
+    onExpressionStatusRef.current?.(actor.id, status);
+    invalidate();
+  }, [actor.id, ghost, invalidate, loadedVrm, mappedExpression]);
 
   useEffect(() => {
     if (loadedVrm) {
@@ -1080,6 +1147,8 @@ export function Stage3DScene({
   onDirectorCameraMove,
   onActorTransformChange,
   onVrmLoadError,
+  actorExpressions,
+  onActorExpressionStatus,
   ghostActors,
   ghostCamera,
   isPlaying = false,
@@ -1105,6 +1174,7 @@ export function Stage3DScene({
   useEffect(() => {
     invalidate();
   }, [
+    actorExpressions,
     actors,
     aspectRatio,
     cameraMode,
@@ -1172,6 +1242,12 @@ export function Stage3DScene({
           onDragStateChange={setIsDraggingActor}
           onTransformChange={onActorTransformChange}
           onVrmLoadError={onVrmLoadError}
+          expressionInput={
+            actorExpressions && Object.prototype.hasOwnProperty.call(actorExpressions, actor.id)
+              ? actorExpressions[actor.id]
+              : undefined
+          }
+          onExpressionStatus={onActorExpressionStatus}
         />
       ))}
 
