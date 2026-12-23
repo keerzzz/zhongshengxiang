@@ -12,6 +12,7 @@ import {
 } from "@pixiv/three-vrm";
 import * as THREE from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { applyPoseToVrm } from "./components/Stage3DScene.js";
 import { detectWebGLAvailability, updateVrmErrorMap } from "./components/Stage3DViewport.js";
 import {
   applyMappedExpressionToVrmManager,
@@ -937,5 +938,134 @@ describe("@zsx/stage3d engineering guardrails: GPU dispose, WebGL context listen
       consoleErrorSpy.mockRestore();
       getContextSpy.mockRestore();
     }
+  });
+
+  it("preserves VRM rest hips height in applyPoseToVrm across idle/sit/walk transitions", () => {
+    const bones = new Map<string, { position: { y: number }; rotation: { set: (x: number, y: number, z: number) => void; x: number; y: number; z: number } }>();
+    const makeBone = (y = 0) => ({
+      position: { y },
+      rotation: {
+        x: 0,
+        y: 0,
+        z: 0,
+        set(x: number, ry: number, z: number) {
+          this.x = x;
+          this.y = ry;
+          this.z = z;
+        },
+      },
+    });
+    const hips = makeBone(0.789);
+    bones.set("hips", hips);
+    bones.set("leftUpperArm", makeBone(0));
+    bones.set("rightUpperArm", makeBone(0));
+    let updateCalls = 0;
+
+    const fakeVrm = {
+      humanoid: {
+        getNormalizedBoneNode: (name: string) => bones.get(name) ?? null,
+      },
+      update: () => {
+        updateCalls += 1;
+      },
+    } as unknown as Parameters<typeof applyPoseToVrm>[0];
+
+    applyPoseToVrm(fakeVrm, "idle");
+    expect(hips.position.y).toBeCloseTo(0.789, 5);
+
+    applyPoseToVrm(fakeVrm, "sit");
+    expect(hips.position.y).toBeCloseTo(0.789 - 0.36, 5);
+
+    applyPoseToVrm(fakeVrm, "walk");
+    expect(hips.position.y).toBeCloseTo(0.789, 5);
+
+    applyPoseToVrm(fakeVrm, "sit");
+    expect(hips.position.y).toBeCloseTo(0.789 - 0.36, 5);
+
+    applyPoseToVrm(fakeVrm, "idle");
+    expect(hips.position.y).toBeCloseTo(0.789, 5);
+    expect(updateCalls).toBe(5);
+  });
+
+  it("positions arms and legs anatomically in VRM 1.0 normalized space across idle/walk/sit/reach", async () => {
+    const THREE = await import("three");
+    const root = new THREE.Group();
+    const bones = new Map<string, InstanceType<typeof THREE.Object3D>>();
+    const addBone = (name: string, parent: InstanceType<typeof THREE.Object3D>, x: number, y: number, z: number) => {
+      const node = new THREE.Object3D();
+      node.position.set(x, y, z);
+      parent.add(node);
+      bones.set(name, node);
+      return node;
+    };
+
+    // Standard VRM 1.0 normalized T-pose hierarchy (+X left, -X right, +Y up, +Z forward)
+    const hips = addBone("hips", root, 0, 0.9, 0);
+    const spine = addBone("spine", hips, 0, 0.15, 0);
+    const chest = addBone("chest", spine, 0, 0.2, 0);
+    const head = addBone("head", chest, 0, 0.25, 0);
+    const leftShoulder = addBone("leftShoulder", chest, 0.12, 0.15, 0);
+    const leftUpperArm = addBone("leftUpperArm", leftShoulder, 0.06, 0, 0);
+    const leftLowerArm = addBone("leftLowerArm", leftUpperArm, 0.26, 0, 0);
+    const leftHand = addBone("leftHand", leftLowerArm, 0.24, 0, 0);
+
+    const rightShoulder = addBone("rightShoulder", chest, -0.12, 0.15, 0);
+    const rightUpperArm = addBone("rightUpperArm", rightShoulder, -0.06, 0, 0);
+    const rightLowerArm = addBone("rightLowerArm", rightUpperArm, -0.26, 0, 0);
+    const rightHand = addBone("rightHand", rightLowerArm, -0.24, 0, 0);
+
+    const leftUpperLeg = addBone("leftUpperLeg", hips, 0.1, -0.05, 0);
+    const leftLowerLeg = addBone("leftLowerLeg", leftUpperLeg, 0, -0.4, 0);
+    const leftFoot = addBone("leftFoot", leftLowerLeg, 0, -0.4, 0);
+
+    const rightUpperLeg = addBone("rightUpperLeg", hips, -0.1, -0.05, 0);
+    const rightLowerLeg = addBone("rightLowerLeg", rightUpperLeg, 0, -0.4, 0);
+    const rightFoot = addBone("rightFoot", rightLowerLeg, 0, -0.4, 0);
+
+    const fakeVrm = {
+      humanoid: {
+        getNormalizedBoneNode: (name: string) => bones.get(name) ?? null,
+      },
+      update: () => {
+        root.updateMatrixWorld(true);
+      },
+    } as unknown as Parameters<typeof applyPoseToVrm>[0];
+
+    const worldPos = (node: InstanceType<typeof THREE.Object3D>) =>
+      node.getWorldPosition(new THREE.Vector3());
+
+    // idle: both arms lowered symmetrically below shoulders and head
+    applyPoseToVrm(fakeVrm, "idle");
+    const idleHead = worldPos(head);
+    const idleLSh = worldPos(leftShoulder);
+    const idleRSh = worldPos(rightShoulder);
+    const idleLHand = worldPos(leftHand);
+    const idleRHand = worldPos(rightHand);
+    expect(idleLHand.y).toBeLessThan(idleLSh.y - 0.35);
+    expect(idleRHand.y).toBeLessThan(idleRSh.y - 0.35);
+    expect(idleLHand.y).toBeLessThan(idleHead.y);
+    expect(idleRHand.y).toBeCloseTo(idleLHand.y, 4);
+
+    // walk: both hands below shoulders, contralateral swing (left leg forward, right arm forward)
+    applyPoseToVrm(fakeVrm, "walk");
+    expect(worldPos(leftHand).y).toBeLessThan(worldPos(leftShoulder).y - 0.3);
+    expect(worldPos(rightHand).y).toBeLessThan(worldPos(rightShoulder).y - 0.3);
+    expect(worldPos(leftFoot).z).toBeGreaterThan(worldPos(rightFoot).z + 0.2);
+    expect(worldPos(rightHand).z).toBeGreaterThan(worldPos(leftHand).z + 0.15);
+
+    // sit: hips drop, hands below shoulders and forward toward lap, knees forward
+    applyPoseToVrm(fakeVrm, "sit");
+    expect(hips.position.y).toBeCloseTo(0.9 - 0.36, 5);
+    expect(worldPos(leftHand).y).toBeLessThan(worldPos(leftShoulder).y - 0.25);
+    expect(worldPos(rightHand).y).toBeLessThan(worldPos(rightShoulder).y - 0.25);
+    expect(worldPos(leftHand).z).toBeGreaterThan(worldPos(leftShoulder).z + 0.12);
+    expect(worldPos(rightHand).z).toBeGreaterThan(worldPos(rightShoulder).z + 0.12);
+    expect(worldPos(leftLowerLeg).z).toBeGreaterThan(worldPos(hips).z + 0.25);
+
+    // reach: left arm lowered at side, right arm reaches forward (+Z) near/above shoulder
+    applyPoseToVrm(fakeVrm, "reach");
+    expect(worldPos(leftHand).y).toBeLessThan(worldPos(leftShoulder).y - 0.3);
+    expect(worldPos(rightHand).z).toBeGreaterThan(worldPos(rightShoulder).z + 0.35);
+    expect(worldPos(rightHand).y).toBeGreaterThan(worldPos(rightShoulder).y - 0.1);
   });
 });

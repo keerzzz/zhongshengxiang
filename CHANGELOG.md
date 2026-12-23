@@ -1,6 +1,6 @@
 # 变更日志（CHANGELOG）
 
-> 目的：按照 Keep a Changelog 格式记录众生相各版本的标准、词库、模型适配与工程变更。 ｜ 最后更新日期：2026-12-22
+> 目的：按照 Keep a Changelog 格式记录众生相各版本的标准、词库、模型适配与工程变更。 ｜ 最后更新日期：2026-12-23
 
 本文件格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
@@ -11,9 +11,10 @@
   - **`@zsx/compiler`**：从 `resolveSpatialDirectiveBindings` 提取并公开最小身份匹配函数 `resolveSubjectGroupActorBindings`（零猜测、`actorId` 精确优先、缺失/冲突/重复不降级猜测、仅唯一 `characterPackId` 回退），既有空间诊断与 16 模型适配器输出保持不变。
   - **`@zsx/stage3d`**：新增无 Three.js 依赖的 `headless` 静态表情映射（`expressions.ts`：`D1.ACT.EXPR.BASIC.JOY.smile_soft → happy`，权重 `0.75`，明确标注待真实合规 VRM 资产标定）与局部复位控制器（`vrm-expressions.ts`：只还原实际修改槽位，严禁调用全局 `resetValues()`，兼容 `isBinary` 预设、缺失管理器/预设/空绑定检测与覆盖提示）；`Stage3DViewport` 展示演员表情预演状态与来源，不修改 `StageActor`/`Project`/`Spec` 或提示词正文。
   - **`apps/web`**：`STARTER_LEXICON_BUNDLE` 直接复用公开夹具 `@zsx/lexicon/fixtures/sample-lexicon.json` 的 `smile_soft`（离线 37 条，合并全量词库时本地优先零重复）；新增共用 `actor-expressions.ts` 复用 `compileShotWithSpatial(...).built.effectiveSubjectGroups` 与 `resolveSubjectGroupActorBindings` 派生只读演员表情；`StudioView` 补充「主体分组与表情归属」管理（区分单演员移除与整镜移除、显式覆盖时提示角色卡默认仍在正文、未归属全局表情不驱动替身、重绑失效演员）；`ShotRetakeSnapshot` 持久化与恢复 `subjectGroups` / `freeText`（旧版缺字段快照保留当前分组并显式提示）。
-  - **待验证项**：当前仓库不含符合红线 4 合规策略的真实 `.vrm` 资产，真实 VRM 正向渲染帧与跨模型权重标定待补充合规资产后验收；GNM / MHR / MPFB2 仍处于调研与离线实验评估阶段。
+  - **已验证边界与待验证项**：已在真实 WebGL 主视口使用两份 CC0 MakeHuman / VRM Public License 1.0 写实成人角色资产完成 `smile_soft → happy (0.75)` 中性/微笑/局部复位、双演员隔离、共享角色包双实例互换、重拍恢复及异步延迟加载实测；因尚未覆盖动漫风、全年龄体型与 `isBinary: true` 合规真实 VRM 资产，且柔和微笑强度需人工观感确认，当前仍保留 `weight: 0.75` 与 `calibrated: false`；GNM / MHR / MPFB2 仍处于调研与离线实验评估阶段。
 
 ### Fixed
+- **`@zsx/stage3d`（真实 VRM 1.0 骨盆高度下沉与四姿态手臂坐标系修复）**：`applyPoseToVrm` 改为通过 `WeakMap<VRM, number>` 记录每个 VRM 实例的初始规范化 `hips` 静息高度，在 `idle`/`walk`/`reach` 复位时还原静息高度，在 `sit` 姿态时以 `restHipsY - 0.36` 相对下蹲，消除硬编码 `hips.position.y = 0` 导致真实 VRM 1.0 角色陷入地面的缺陷；同时按 VRM 1.0 规范化骨骼坐标系修正 `idle`/`walk`/`sit`/`reach` 的上臂 Z 轴方向、前臂 Y 轴屈肘及 `reach` 右臂前伸朝向，消除待机/行走/坐姿双臂异常高举与伸手偏侧问题。
 - **`@zsx/stage3d`（缺陷 A）**：`mapD1ActionToStagePose` 在身体姿态识别前隔离全部 `D1.ACT.EXPR.*`，消除 `eyebrow_raise` 误判为 `reach` 及干扰 `walk_casual` 顺序的问题。
 - **`@zsx/lexicon`（缺陷 B）**：`inheritDefaultConflictRules` 的口型保护规则改用语义路径与完整英文单词边界匹配，消除 `sing` 子串对 17 条非演唱动作（15 条扩展告警、2 条核心阻断）的误判，同时完整保留 7 条真实演唱与对白正例。
 - **`@zsx/stage3d`（缺陷 C 及边界加固）**：`createStage3DStore` 的 `addActor` 改用 `BigInt` 单调递增序列并支持 `reservedActorIds`（避免 `actor-9007199254740992` 等超安全整数 ID 导致死循环），同时将默认出生坐标与历史身份序号解耦，按当前场景空位排布以消除反复增删或高编号引用引发的位置漂移。

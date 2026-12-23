@@ -183,16 +183,26 @@ const POSE_BONE_NAMES: readonly HumanBoneName[] = [
   "rightLowerLeg",
 ];
 
-function applyPoseToVrm(vrm: VRM, poseId: string | undefined): void {
+const vrmRestHipsY = new WeakMap<VRM, number>();
+
+export function applyPoseToVrm(vrm: VRM, poseId: string | undefined): void {
   const humanoid = vrm.humanoid;
   if (!humanoid) return;
+
+  const hipsNode = humanoid.getNormalizedBoneNode("hips");
+  let restHipsY = vrmRestHipsY.get(vrm);
+  if (hipsNode && restHipsY === undefined) {
+    const initialY = hipsNode.position.y;
+    restHipsY = initialY;
+    vrmRestHipsY.set(vrm, initialY);
+  }
 
   for (const boneName of POSE_BONE_NAMES) {
     const node = humanoid.getNormalizedBoneNode(boneName);
     if (node) {
       node.rotation.set(0, 0, 0);
-      if (boneName === "hips") {
-        node.position.y = 0;
+      if (boneName === "hips" && restHipsY !== undefined) {
+        node.position.y = restHipsY;
       }
     }
   }
@@ -204,37 +214,41 @@ function applyPoseToVrm(vrm: VRM, poseId: string | undefined): void {
     }
   };
 
+  // VRM 1.0 normalized T-pose axes: +X left arm, -X right arm, +Y up, +Z forward.
+  // Lowering arms: leftUpperArm uses -Z, rightUpperArm uses +Z.
+  // Bending elbows forward (+Z): leftLowerArm uses -Y, rightLowerArm uses +Y.
   if (poseId === "walk") {
     setBoneRot("spine", 0.08, 0, 0);
-    setBoneRot("leftUpperArm", 0.42, 0, 1.15);
-    setBoneRot("leftLowerArm", -0.35, 0, 0);
-    setBoneRot("rightUpperArm", -0.45, 0, -1.15);
-    setBoneRot("rightLowerArm", -0.25, 0, 0);
+    setBoneRot("leftUpperArm", 0.35, 0, -1.15);
+    setBoneRot("leftLowerArm", 0, -0.35, 0);
+    setBoneRot("rightUpperArm", -0.4, 0, 1.15);
+    setBoneRot("rightLowerArm", 0, 0.45, 0);
     setBoneRot("leftUpperLeg", -0.38, 0, 0);
     setBoneRot("leftLowerLeg", 0.3, 0, 0);
     setBoneRot("rightUpperLeg", 0.42, 0, 0);
     setBoneRot("rightLowerLeg", 0.15, 0, 0);
   } else if (poseId === "sit") {
-    const hips = humanoid.getNormalizedBoneNode("hips");
-    if (hips) hips.position.y = -0.36;
-    setBoneRot("leftUpperArm", 0.15, 0, 1.15);
-    setBoneRot("leftLowerArm", -0.55, 0, 0);
-    setBoneRot("rightUpperArm", 0.15, 0, -1.15);
-    setBoneRot("rightLowerArm", -0.55, 0, 0);
+    if (hipsNode && restHipsY !== undefined) {
+      hipsNode.position.y = restHipsY - 0.36;
+    }
+    setBoneRot("leftUpperArm", -0.15, 0, -1.15);
+    setBoneRot("leftLowerArm", 0, -0.75, 0);
+    setBoneRot("rightUpperArm", -0.15, 0, 1.15);
+    setBoneRot("rightLowerArm", 0, 0.75, 0);
     setBoneRot("leftUpperLeg", -1.35, 0, 0);
     setBoneRot("leftLowerLeg", 1.35, 0, 0);
     setBoneRot("rightUpperLeg", -1.35, 0, 0);
     setBoneRot("rightLowerLeg", 1.35, 0, 0);
   } else if (poseId === "reach") {
     setBoneRot("spine", 0.12, -0.1, 0);
-    setBoneRot("rightUpperArm", -1.35, 0, -0.2);
-    setBoneRot("rightLowerArm", -0.25, 0, 0);
-    setBoneRot("leftUpperArm", 0.15, 0, 1.15);
-    setBoneRot("leftLowerArm", -0.3, 0, 0);
+    setBoneRot("rightUpperArm", 0, 1.35, -0.25);
+    setBoneRot("rightLowerArm", 0, 0.2, 0);
+    setBoneRot("leftUpperArm", -0.1, 0, -1.15);
+    setBoneRot("leftLowerArm", 0, -0.3, 0);
   } else {
     // idle
-    setBoneRot("leftUpperArm", 0, 0, 1.22);
-    setBoneRot("rightUpperArm", 0, 0, -1.22);
+    setBoneRot("leftUpperArm", 0, 0, -1.22);
+    setBoneRot("rightUpperArm", 0, 0, 1.22);
   }
 
   vrm.update(0);
