@@ -1046,12 +1046,29 @@ describe("@zsx/stage3d engineering guardrails: GPU dispose, WebGL context listen
     expect(idleLHand.y).toBeLessThan(idleHead.y);
     expect(idleRHand.y).toBeCloseTo(idleLHand.y, 4);
 
-    // walk: both hands below shoulders, contralateral swing (left leg forward, right arm forward)
+    // walk: both hands below shoulders, contralateral swing (left leg forward, right arm forward),
+    // right upper arm explicitly swings forward, and both forearms flex forward (+Z) around Y axis
     applyPoseToVrm(fakeVrm, "walk");
-    expect(worldPos(leftHand).y).toBeLessThan(worldPos(leftShoulder).y - 0.3);
-    expect(worldPos(rightHand).y).toBeLessThan(worldPos(rightShoulder).y - 0.3);
+    const walkLSh = worldPos(leftShoulder);
+    const walkLElbow = worldPos(leftLowerArm);
+    const walkLHand = worldPos(leftHand);
+    const walkRSh = worldPos(rightShoulder);
+    const walkRElbow = worldPos(rightLowerArm);
+    const walkRHand = worldPos(rightHand);
+    expect(walkLHand.y).toBeLessThan(walkLSh.y - 0.3);
+    expect(walkRHand.y).toBeLessThan(walkRSh.y - 0.3);
     expect(worldPos(leftFoot).z).toBeGreaterThan(worldPos(rightFoot).z + 0.2);
-    expect(worldPos(rightHand).z).toBeGreaterThan(worldPos(leftHand).z + 0.15);
+    expect(walkRHand.z).toBeGreaterThan(walkLHand.z + 0.15);
+    expect(walkRElbow.z).toBeGreaterThan(walkRSh.z + 0.05);
+    expect(walkRHand.z).toBeGreaterThan(walkRSh.z + 0.15);
+    const walkLUpperDir = walkLElbow.clone().sub(walkLSh).normalize();
+    const walkLForeDir = walkLHand.clone().sub(walkLElbow).normalize();
+    const walkRUpperDir = walkRElbow.clone().sub(walkRSh).normalize();
+    const walkRForeDir = walkRHand.clone().sub(walkRElbow).normalize();
+    expect(walkLForeDir.z).toBeGreaterThan(walkLUpperDir.z + 0.08);
+    expect(walkRForeDir.z).toBeGreaterThan(walkRUpperDir.z + 0.1);
+    expect(leftLowerArm.rotation.x).toBeCloseTo(0, 5);
+    expect(rightLowerArm.rotation.x).toBeCloseTo(0, 5);
 
     // sit: hips drop, hands below shoulders and forward toward lap, knees forward
     applyPoseToVrm(fakeVrm, "sit");
@@ -1062,10 +1079,349 @@ describe("@zsx/stage3d engineering guardrails: GPU dispose, WebGL context listen
     expect(worldPos(rightHand).z).toBeGreaterThan(worldPos(rightShoulder).z + 0.12);
     expect(worldPos(leftLowerLeg).z).toBeGreaterThan(worldPos(hips).z + 0.25);
 
-    // reach: left arm lowered at side, right arm reaches forward (+Z) near/above shoulder
+    // reach: left arm lowered with forward elbow flex, right arm reaches forward (+Z) with inward Y-axis flex
     applyPoseToVrm(fakeVrm, "reach");
-    expect(worldPos(leftHand).y).toBeLessThan(worldPos(leftShoulder).y - 0.3);
-    expect(worldPos(rightHand).z).toBeGreaterThan(worldPos(rightShoulder).z + 0.35);
-    expect(worldPos(rightHand).y).toBeGreaterThan(worldPos(rightShoulder).y - 0.1);
+    const reachLSh = worldPos(leftShoulder);
+    const reachLElbow = worldPos(leftLowerArm);
+    const reachLHand = worldPos(leftHand);
+    const reachRSh = worldPos(rightShoulder);
+    const reachRElbow = worldPos(rightLowerArm);
+    const reachRHand = worldPos(rightHand);
+    expect(reachLHand.y).toBeLessThan(reachLSh.y - 0.3);
+    expect(reachRHand.z).toBeGreaterThan(reachRSh.z + 0.35);
+    expect(reachRHand.y).toBeGreaterThan(reachRSh.y - 0.1);
+    const reachLUpperDir = reachLElbow.clone().sub(reachLSh).normalize();
+    const reachLForeDir = reachLHand.clone().sub(reachLElbow).normalize();
+    const reachRUpperDir = reachRElbow.clone().sub(reachRSh).normalize();
+    const reachRForeDir = reachRHand.clone().sub(reachRElbow).normalize();
+    expect(reachLForeDir.z).toBeGreaterThan(reachLUpperDir.z + 0.05);
+    expect(reachRForeDir.x).toBeGreaterThan(reachRUpperDir.x + 0.1);
+    expect(leftLowerArm.rotation.x).toBeCloseTo(0, 5);
+    expect(rightLowerArm.rotation.x).toBeCloseTo(0, 5);
+
+    // reach -> idle round-trip: residual spine/forearm rotations cleared and hand positions match initial idle
+    applyPoseToVrm(fakeVrm, "idle");
+    expect(spine.rotation.x).toBeCloseTo(0, 5);
+    expect(spine.rotation.y).toBeCloseTo(0, 5);
+    expect(spine.rotation.z).toBeCloseTo(0, 5);
+    expect(leftLowerArm.rotation.x).toBeCloseTo(0, 5);
+    expect(leftLowerArm.rotation.y).toBeCloseTo(0, 5);
+    expect(leftLowerArm.rotation.z).toBeCloseTo(0, 5);
+    expect(rightLowerArm.rotation.x).toBeCloseTo(0, 5);
+    expect(rightLowerArm.rotation.y).toBeCloseTo(0, 5);
+    expect(rightLowerArm.rotation.z).toBeCloseTo(0, 5);
+    const resetLHand = worldPos(leftHand);
+    const resetRHand = worldPos(rightHand);
+    expect(resetLHand.distanceTo(idleLHand)).toBeLessThan(1e-5);
+    expect(resetRHand.distanceTo(idleRHand)).toBeLessThan(1e-5);
   });
+
+  it("grounds skinned VRM shoe vertices to Y=0 across poses, leg lengths, sole offsets, and parent transforms", async () => {
+    const THREE = await import("three");
+
+    const buildSkinnedVrm = (legSegmentLen: number, soleOffsetBelowFoot: number) => {
+      const scene = new THREE.Group();
+      const bones = new Map<string, InstanceType<typeof THREE.Bone>>();
+      const addBone = (
+        name: string,
+        parent: InstanceType<typeof THREE.Object3D>,
+        x: number,
+        y: number,
+        z: number,
+      ) => {
+        const bone = new THREE.Bone();
+        bone.name = name;
+        bone.position.set(x, y, z);
+        parent.add(bone);
+        bones.set(name, bone);
+        return bone;
+      };
+
+      const restHipsY = legSegmentLen * 2 + 0.08;
+      const hips = addBone("hips", scene, 0, restHipsY, 0);
+      addBone("spine", hips, 0, 0.15, 0);
+      const lUpperLeg = addBone("leftUpperLeg", hips, 0.1, -0.05, 0);
+      const lLowerLeg = addBone("leftLowerLeg", lUpperLeg, 0, -legSegmentLen, 0);
+      const lFoot = addBone("leftFoot", lLowerLeg, 0, -legSegmentLen, 0);
+      const rUpperLeg = addBone("rightUpperLeg", hips, -0.1, -0.05, 0);
+      const rLowerLeg = addBone("rightLowerLeg", rUpperLeg, 0, -legSegmentLen, 0);
+      const rFoot = addBone("rightFoot", rLowerLeg, 0, -legSegmentLen, 0);
+
+      scene.updateMatrixWorld(true);
+      const lFootY = lFoot.getWorldPosition(new THREE.Vector3()).y;
+      const rFootY = rFoot.getWorldPosition(new THREE.Vector3()).y;
+
+      // Two-shoe SkinnedMesh bound to leftFoot (bone 0) and rightFoot (bone 1)
+      const geometry = new THREE.BufferGeometry();
+      const positions = new Float32Array([
+        0.1, lFootY - soleOffsetBelowFoot, 0.05,
+        0.1, lFootY - soleOffsetBelowFoot, -0.05,
+        -0.1, rFootY - soleOffsetBelowFoot, 0.05,
+        -0.1, rFootY - soleOffsetBelowFoot, -0.05,
+      ]);
+      const skinIndices = new Uint16Array([
+        0, 0, 0, 0,
+        0, 0, 0, 0,
+        1, 0, 0, 0,
+        1, 0, 0, 0,
+      ]);
+      const skinWeights = new Float32Array([
+        1, 0, 0, 0,
+        1, 0, 0, 0,
+        1, 0, 0, 0,
+        1, 0, 0, 0,
+      ]);
+      geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+      geometry.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(skinIndices, 4));
+      geometry.setAttribute("skinWeight", new THREE.Float32BufferAttribute(skinWeights, 4));
+
+      const shoeMesh = new THREE.SkinnedMesh(geometry);
+      shoeMesh.name = "test_shoes";
+      scene.add(shoeMesh);
+      const skeleton = new THREE.Skeleton([lFoot, rFoot]);
+      shoeMesh.bind(skeleton);
+
+      const fakeVrm = {
+        scene,
+        humanoid: {
+          getNormalizedBoneNode: (name: string) => bones.get(name) ?? null,
+        },
+        update: () => {
+          scene.updateWorldMatrix(true, true);
+        },
+      } as unknown as Parameters<typeof applyPoseToVrm>[0];
+
+      const measureMinWorldY = () => {
+        scene.updateWorldMatrix(true, true);
+        let minY = Infinity;
+        const v = new THREE.Vector3();
+        for (let i = 0; i < geometry.attributes.position.count; i += 1) {
+          shoeMesh.getVertexPosition(i, v).applyMatrix4(shoeMesh.matrixWorld);
+          minY = Math.min(minY, v.y);
+        }
+        return minY;
+      };
+
+      return { fakeVrm, scene, hips, measureMinWorldY };
+    };
+
+    // Short-legged avatar with -2 cm initial sole sink (mimics blouse asset)
+    const shortAvatar = buildSkinnedVrm(0.32, 0.05);
+    // Tall-legged avatar with -0.3 cm initial sole sink (mimics suit asset)
+    const tallAvatar = buildSkinnedVrm(0.45, 0.033);
+
+    for (const avatar of [shortAvatar, tallAvatar]) {
+      for (const pose of ["idle", "walk", "sit", "reach", "idle"] as const) {
+        applyPoseToVrm(avatar.fakeVrm, pose);
+        expect(avatar.measureMinWorldY()).toBeCloseTo(0, 4);
+      }
+    }
+
+    // Parent transform with position, rotation, and non-uniform scale preserves floor contact at parent Y=0
+    const parentGroup = new THREE.Group();
+    parentGroup.position.set(1.2, 0, -0.8);
+    parentGroup.rotation.set(0, 0.7, 0);
+    parentGroup.scale.set(1.15, 1.25, 1.05);
+    parentGroup.add(shortAvatar.scene);
+    parentGroup.updateMatrixWorld(true);
+
+    for (const pose of ["sit", "idle", "walk", "reach", "sit", "idle"] as const) {
+      applyPoseToVrm(shortAvatar.fakeVrm, pose);
+      expect(shortAvatar.measureMinWorldY()).toBeCloseTo(0, 4);
+    }
+
+    // P2 regression: cold-cache pose switch immediately after parent scale/Y change
+    // without a preceding render updateMatrixWorld must not read stale bindMatrixInverse
+    const scaledShotAvatar = buildSkinnedVrm(0.32, 0.05);
+    applyPoseToVrm(scaledShotAvatar.fakeVrm, "idle");
+    const actorScale = new THREE.Group();
+    actorScale.add(scaledShotAvatar.scene);
+    actorScale.updateMatrixWorld(true);
+
+    // Increase height (1.72m -> 2.15m => 1.25x) and switch to sit in the same tick
+    actorScale.scale.setScalar(1.25);
+    applyPoseToVrm(scaledShotAvatar.fakeVrm, "sit");
+    actorScale.updateMatrixWorld(true);
+    const firstScaledSitY = scaledShotAvatar.measureMinWorldY();
+
+    applyPoseToVrm(scaledShotAvatar.fakeVrm, "idle");
+    actorScale.updateMatrixWorld(true);
+    applyPoseToVrm(scaledShotAvatar.fakeVrm, "sit");
+    actorScale.updateMatrixWorld(true);
+    const repeatScaledSitY = scaledShotAvatar.measureMinWorldY();
+    expect(firstScaledSitY).toBeCloseTo(0, 4);
+    expect(repeatScaledSitY).toBeCloseTo(0, 4);
+
+    // Shrink height (0.8x) and switch to walk cold-cache
+    actorScale.scale.setScalar(0.8);
+    applyPoseToVrm(scaledShotAvatar.fakeVrm, "walk");
+    actorScale.updateMatrixWorld(true);
+    expect(scaledShotAvatar.measureMinWorldY()).toBeCloseTo(0, 4);
+
+    // Parent Y translation must be preserved (grounding is relative to VRM local Y=0)
+    const elevatedAvatar = buildSkinnedVrm(0.32, 0.05);
+    applyPoseToVrm(elevatedAvatar.fakeVrm, "idle");
+    const actorElevated = new THREE.Group();
+    actorElevated.add(elevatedAvatar.scene);
+    actorElevated.updateMatrixWorld(true);
+    actorElevated.position.set(0, 0.4, 0);
+    applyPoseToVrm(elevatedAvatar.fakeVrm, "sit");
+    actorElevated.updateMatrixWorld(true);
+    expect(elevatedAvatar.measureMinWorldY()).toBeCloseTo(0.4, 4);
+  });
+
+  it("ignores unreferenced vertices, hidden materials, drawRange clips, and unrigged root meshes during grounding", () => {
+    const scene = new THREE.Group();
+    const hips = new THREE.Object3D();
+    hips.position.set(0, 0.85, 0);
+    const lUpperLeg = new THREE.Object3D();
+    lUpperLeg.position.set(0.1, -0.05, 0);
+    const lLowerLeg = new THREE.Object3D();
+    lLowerLeg.position.set(0, -0.35, 0);
+    const lFoot = new THREE.Object3D();
+    lFoot.position.set(0, -0.35, 0);
+    hips.add(lUpperLeg);
+    lUpperLeg.add(lLowerLeg);
+    lLowerLeg.add(lFoot);
+    scene.add(hips);
+    scene.updateMatrixWorld(true);
+
+    const lFootY = lFoot.getWorldPosition(new THREE.Vector3()).y;
+
+    // Indexed SkinnedMesh with non-contiguous vertex indices (vertex 0 & 1 are unreferenced low
+    // vertices so treating index-buffer slots 0..2 as vertex IDs immediately fails):
+    // - vertex 0: unreferenced stray vertex at y = -0.50 (not in index buffer)
+    // - vertex 1: unreferenced stray vertex at y = -0.55 (not in index buffer)
+    // - vertices 2, 4, 6: visible sole triangle at lFootY - 0.03 (drawn by group 0)
+    // - vertices 3, 5, 7: hidden material group triangle at y = -0.45 (group 1, material.visible = false)
+    // - vertices 8, 9, 10: outside drawRange at y = -0.60
+    const geometry = new THREE.BufferGeometry();
+    const positions = new Float32Array([
+      0.10, -0.50, 0.00,
+      0.10, -0.55, 0.00,
+      0.08, lFootY - 0.03, 0.04,
+      0.08, -0.45, 0.04,
+      0.12, lFootY - 0.03, 0.04,
+      0.12, -0.45, 0.04,
+      0.10, lFootY - 0.03, -0.04,
+      0.10, -0.45, -0.04,
+      0.08, -0.60, 0.04,
+      0.12, -0.60, 0.04,
+      0.10, -0.60, -0.04,
+    ]);
+    const skinIndices = new Uint16Array(11 * 4);
+    const skinWeights = new Float32Array(11 * 4);
+    for (let i = 0; i < 11; i += 1) {
+      skinIndices[i * 4] = 0;
+      skinWeights[i * 4] = 1;
+    }
+    geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(skinIndices, 4));
+    geometry.setAttribute("skinWeight", new THREE.Float32BufferAttribute(skinWeights, 4));
+    geometry.setIndex([2, 4, 6, 3, 5, 7, 8, 9, 10]);
+    geometry.clearGroups();
+    geometry.addGroup(0, 3, 0);
+    geometry.addGroup(3, 3, 1);
+    geometry.addGroup(6, 3, 0);
+    geometry.setDrawRange(0, 6);
+
+    const visibleMat = new THREE.MeshBasicMaterial({ visible: true });
+    const hiddenMat = new THREE.MeshBasicMaterial({ visible: false });
+    const shoeMesh = new THREE.SkinnedMesh(geometry, [visibleMat, hiddenMat]);
+    scene.add(shoeMesh);
+    shoeMesh.bind(new THREE.Skeleton([lFoot]));
+
+    // Unrigged static root mesh at y = -0.30 (does not move with hips)
+    const rootPlaneGeo = new THREE.BufferGeometry();
+    rootPlaneGeo.setAttribute(
+      "position",
+      new THREE.BufferAttribute(new Float32Array([-1, -0.3, -1, 1, -0.3, -1, 0, -0.3, 1]), 3),
+    );
+    const rootPlane = new THREE.Mesh(rootPlaneGeo, new THREE.MeshBasicMaterial());
+    scene.add(rootPlane);
+
+    const bones = new Map<string, THREE.Object3D>([
+      ["hips", hips],
+      ["leftUpperLeg", lUpperLeg],
+      ["leftLowerLeg", lLowerLeg],
+      ["leftFoot", lFoot],
+    ]);
+    const fakeVrm = {
+      scene,
+      humanoid: {
+        getRawBoneNode: (name: string) => bones.get(name) ?? null,
+        getNormalizedBoneNode: (name: string) => bones.get(name) ?? null,
+      },
+      update: () => {
+        scene.updateWorldMatrix(true, true);
+      },
+    } as unknown as Parameters<typeof applyPoseToVrm>[0];
+
+    const measureDrawnSoleY = () => {
+      scene.updateMatrixWorld(true);
+      let minY = Infinity;
+      const v = new THREE.Vector3();
+      for (const idx of [2, 4, 6]) {
+        shoeMesh.getVertexPosition(idx, v).applyMatrix4(shoeMesh.matrixWorld);
+        minY = Math.min(minY, v.y);
+      }
+      return minY;
+    };
+
+    for (const pose of ["idle", "sit", "walk", "idle"] as const) {
+      applyPoseToVrm(fakeVrm, pose);
+      expect(measureDrawnSoleY()).toBeCloseTo(0, 4);
+    }
+  });
+
+  it.each(["fixed-only", "shared", "same-geometry"] as const)(
+    "grounds hips-weighted vertices independently of stationary root-weighted vertices (%s)",
+    (kind) => {
+      const scene = new THREE.Group();
+      const root = new THREE.Bone();
+      const hips = new THREE.Bone();
+      scene.add(root);
+      root.add(hips);
+      hips.position.y = 0.85;
+      scene.updateMatrixWorld(true);
+
+      const meshFor = (joints: THREE.Bone[], triangles: [number, number][]) => {
+        const g = new THREE.BufferGeometry();
+        const pos: number[] = [];
+        const idx: number[] = [];
+        const weights: number[] = [];
+        for (const [y, j] of triangles) {
+          pos.push(-0.1, y, -0.1, 0, y, 0.1, 0.1, y, -0.1);
+          for (let k = 0; k < 3; k += 1) {
+            idx.push(j, 0, 0, 0);
+            weights.push(1, 0, 0, 0);
+          }
+        }
+        g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+        g.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(idx, 4));
+        g.setAttribute("skinWeight", new THREE.Float32BufferAttribute(weights, 4));
+        const mesh = new THREE.SkinnedMesh(g, new THREE.MeshBasicMaterial());
+        scene.add(mesh);
+        mesh.bind(new THREE.Skeleton(joints));
+        return mesh;
+      };
+
+      const together = kind === "same-geometry";
+      const shoe = meshFor([root, hips], together ? [[0.07, 1], [0, 0]] : [[0.07, 1]]);
+      const floor = together ? shoe : meshFor(kind === "shared" ? [root, hips] : [root], [[0, 0]]);
+      const bone = (name: string) => (name === "hips" ? hips : null);
+      const vrm = {
+        scene,
+        humanoid: { getRawBoneNode: bone, getNormalizedBoneNode: bone },
+        update: () => scene.updateWorldMatrix(true, true),
+      } as unknown as Parameters<typeof applyPoseToVrm>[0];
+
+      for (const pose of ["sit", "idle", "sit"] as const) {
+        applyPoseToVrm(vrm, pose);
+        scene.updateMatrixWorld(true);
+        expect(floor.getVertexPosition(together ? 3 : 0, new THREE.Vector3()).y).toBeCloseTo(0, 4);
+        expect(shoe.getVertexPosition(0, new THREE.Vector3()).y).toBeCloseTo(0, 4);
+      }
+    },
+  );
 });
