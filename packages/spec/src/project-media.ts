@@ -298,6 +298,8 @@ export type ProjectMediaOwnerKind =
   | "generation_camera_keyframe"
   | "generation_character_ref"
   | "generation_scene_ref"
+  | "semantic_layer_ref"
+  | "project_media_asset"
   | "nested_param_uri"
   | "external_media_uri";
 
@@ -316,6 +318,8 @@ type MediaLocation =
   | { ownerKind: "generation_reference"; field: "uri" }
   | { ownerKind: "generation_camera_keyframe"; field: "imageUri"; itemIndex: number }
   | { ownerKind: "generation_character_ref" | "generation_scene_ref"; field: "uri"; itemIndex: number }
+  | { ownerKind: "semantic_layer_ref"; field: "referenceUri"; itemIndex: number }
+  | { ownerKind: "project_media_asset"; field: "uri"; itemIndex: number }
   | { ownerKind: "nested_param_uri"; field: string }
   | { ownerKind: "external_media_uri"; field: string };
 
@@ -337,6 +341,10 @@ export type ProjectMediaSlot = Readonly<
     declaredSizeBytes?: number | undefined;
     licenseStatus: ProjectMediaLicenseStatus;
     missingReason?: string | undefined;
+    /** B1: mapped project asset slot when declared on the owning reference/asset. */
+    assetSlot?: string | undefined;
+    /** B1: intake origin when declared on the owning reference/asset. */
+    origin?: string | undefined;
   }
 >;
 
@@ -484,6 +492,8 @@ export function collectProjectMediaSlots(project: Project): ProjectMediaSlot[] {
       ...(ref.size_bytes !== undefined ? { declaredSizeBytes: ref.size_bytes } : {}),
       licenseStatus: licenseStatusFromRef(ref),
       ...(ref.missing_reason !== undefined ? { missingReason: ref.missing_reason } : {}),
+      ...(ref.slot !== undefined ? { assetSlot: ref.slot } : {}),
+      ...(ref.origin !== undefined ? { origin: ref.origin } : {}),
     });
   };
   const pushControlPack = (
@@ -620,6 +630,27 @@ export function collectProjectMediaSlots(project: Project): ProjectMediaSlot[] {
       pushRef("scene_ref", `${scene.id}:${ref.id}`, ownerIndex, ref, itemIndex, ["scenes", ownerIndex, "refs", itemIndex, "uri"]);
     });
   });
+  (project.mediaAssets ?? []).forEach((ref, itemIndex) => {
+    pushSlot({
+      ownerKind: "project_media_asset",
+      ownerId: ref.id,
+      ownerIndex: itemIndex,
+      path: ["mediaAssets", itemIndex, "uri"],
+      field: "uri",
+      itemIndex,
+      mediaKind: ref.kind,
+      uri: ref.uri,
+      purpose: ref.purpose ?? ref.slot ?? "project_media_asset",
+      ...(ref.version !== undefined ? { version: ref.version } : {}),
+      ...(ref.sha256 !== undefined ? { declaredSha256: ref.sha256 } : {}),
+      ...(ref.mime_type !== undefined ? { declaredMimeType: ref.mime_type } : {}),
+      ...(ref.size_bytes !== undefined ? { declaredSizeBytes: ref.size_bytes } : {}),
+      licenseStatus: licenseStatusFromRef(ref),
+      ...(ref.missing_reason !== undefined ? { missingReason: ref.missing_reason } : {}),
+      ...(ref.slot !== undefined ? { assetSlot: ref.slot } : {}),
+      ...(ref.origin !== undefined ? { origin: ref.origin } : {}),
+    });
+  });
   (project.canvasBindings?.assets ?? []).forEach((asset, ownerIndex) => {
     if (asset.imageUri === undefined) return;
     pushSlot({
@@ -630,14 +661,32 @@ export function collectProjectMediaSlots(project: Project): ProjectMediaSlot[] {
       field: "imageUri",
       mediaKind: "image",
       uri: asset.imageUri,
-      purpose: "canvas_asset",
+      purpose: asset.purpose ?? "canvas_asset",
       licenseStatus: "unknown",
+      ...(asset.slot !== undefined ? { assetSlot: asset.slot } : {}),
+      ...(asset.origin !== undefined ? { origin: asset.origin } : {}),
     });
   });
   pushSpecBindings("project:defaultSpecs", 0, project.defaultSpecs, ["defaultSpecs"]);
 
   project.shots.forEach((shot, ownerIndex) => {
     pushKeyframes("shot_keyframe", shot.id, ownerIndex, shot.keyframes, ["shots", ownerIndex, "keyframes"]);
+    (shot.semanticLayers ?? []).forEach((layer, itemIndex) => {
+      if (layer.referenceUri === undefined) return;
+      pushSlot({
+        ownerKind: "semantic_layer_ref",
+        ownerId: `${shot.id}:${layer.id}`,
+        ownerIndex,
+        path: ["shots", ownerIndex, "semanticLayers", itemIndex, "referenceUri"],
+        field: "referenceUri",
+        itemIndex,
+        mediaKind: "image",
+        uri: layer.referenceUri,
+        purpose: layer.layerKind ?? "semantic_layer",
+        licenseStatus: "unknown",
+        ...(layer.referenceSlot !== undefined ? { assetSlot: layer.referenceSlot } : {}),
+      });
+    });
     if (shot.controlPack) {
       pushControlPack("control_pack", shot.id, ownerIndex, shot.controlPack, ["shots", ownerIndex, "controlPack"]);
     }
@@ -708,6 +757,8 @@ export function collectProjectMediaSlots(project: Project): ProjectMediaSlot[] {
     "mediaManifest",
     "generationRecords",
     "refineAdoptions",
+    "workflowImports",
+    "mediaAssets",
   ]);
   for (const [key, value] of Object.entries(project as unknown as Record<string, unknown>)) {
     if (knownTopLevel.has(key)) continue;

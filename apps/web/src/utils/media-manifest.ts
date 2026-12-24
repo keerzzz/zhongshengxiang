@@ -40,6 +40,7 @@ import {
 } from "@zsx/spec";
 
 export type MediaKind = ProjectMediaManifestEntry["mediaKind"];
+import { detectImageMetadataFromUri } from "./media-intake.js";
 export type MediaSource = NonNullable<ProjectMediaManifestEntry["source"]>;
 export type MediaLicenseStatus = NonNullable<ProjectMediaManifestEntry["licenseStatus"]>;
 export type MediaRelinkStatus = NonNullable<ProjectMediaManifestEntry["relinkStatus"]>;
@@ -77,6 +78,8 @@ export interface MediaSlot {
   readonly declaredSizeBytes?: number;
   readonly licenseStatus: MediaLicenseStatus;
   readonly missingReason?: string;
+  readonly assetSlot?: string;
+  readonly origin?: string;
 }
 
 export interface ReconcileResult {
@@ -437,6 +440,8 @@ function toMediaSlot(slot: ProjectMediaSlot): MediaSlot {
     ...(slot.declaredSizeBytes !== undefined ? { declaredSizeBytes: slot.declaredSizeBytes } : {}),
     licenseStatus: slot.licenseStatus,
     ...(slot.missingReason !== undefined ? { missingReason: slot.missingReason } : {}),
+    ...(slot.assetSlot !== undefined ? { assetSlot: slot.assetSlot } : {}),
+    ...(slot.origin !== undefined ? { origin: slot.origin } : {}),
   };
 }
 
@@ -467,6 +472,8 @@ async function buildEntry(slot: MediaSlot, options: MediaManifestOptions): Promi
   const licenseStatus: MediaLicenseStatus =
     slot.licenseStatus !== "unknown" ? slot.licenseStatus : (provided?.licenseStatus ?? "unknown");
   const uri = manifestUriFor(classification, slot.uri);
+  const decodedImage =
+    slot.mediaKind === "image" && slot.uri !== undefined ? detectImageMetadataFromUri(slot.uri) : undefined;
   return {
     id: slot.id,
     ownerKind: slot.ownerKind,
@@ -483,6 +490,16 @@ async function buildEntry(slot: MediaSlot, options: MediaManifestOptions): Promi
     licenseStatus,
     ...(classification.missingReason !== undefined ? { missingReason: classification.missingReason } : {}),
     relinkStatus: classification.relinkStatus,
+    ...(slot.assetSlot !== undefined ? { assetSlot: slot.assetSlot as ProjectMediaManifestEntry["assetSlot"] } : {}),
+    ...(slot.origin !== undefined ? { origin: slot.origin as ProjectMediaManifestEntry["origin"] } : {}),
+    ...(decodedImage && decodedImage.format !== "unknown"
+      ? {
+          detectedFormat: decodedImage.format,
+          ...(decodedImage.width !== undefined ? { width: decodedImage.width } : {}),
+          ...(decodedImage.height !== undefined ? { height: decodedImage.height } : {}),
+          hasMetadata: decodedImage.hasMetadata,
+        }
+      : {}),
   };
 }
 

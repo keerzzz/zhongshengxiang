@@ -47,6 +47,11 @@ import {
   type ProjectArchiveExportMode,
 } from "../utils/media-manifest.js";
 import { resolveActiveRefineAdoption } from "../utils/refine-adoption.js";
+import {
+  applyPortableMediaPack,
+  buildPortableMediaPack,
+  parsePortableMediaPack,
+} from "../utils/media-intake.js";
 import { MODEL_VERSIONS_BY_MODEL } from "../utils/user-settings.js";
 import { RefImageUploader } from "./RefImageUploader.js";
 
@@ -384,6 +389,7 @@ export function ExportView({
 
   const [relinking, setRelinking] = useState<PortableMediaAuditIssue | null>(null);
   const [replacement, setReplacement] = useState("");
+  const [packNotice, setPackNotice] = useState<string | null>(null);
   const selectedIssue = relinking && unportableMediaIssues.includes(relinking) ? relinking : null;
 
   const applyReplacement = async () => {
@@ -932,6 +938,105 @@ export function ExportView({
         </div>
 
         {/* R12: separate row so the primary deliverables layout stays stable */}
+        {/* B1: portable media pack embeds local images with fingerprint verification */}
+        <div className="flex flex-wrap items-center gap-2 border-t border-[var(--zsx-border-subtle)] pt-2">
+          <span className="text-[11px] text-[var(--zsx-text-secondary)]">
+            {locale === "en-US"
+              ? "Portable media pack embeds local images with fingerprint verification for cross-device handoff."
+              : "便携媒体包内嵌本地图片并校验指纹，用于跨设备交接。"}
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            data-testid="export-download-media-pack"
+            onClick={() => {
+              void (async () => {
+                try {
+                  const manifest = (await buildProjectMediaManifest(project)).map((entry) => ({
+                    ...entry,
+                    relativeRef: entry.relativeRef,
+                  }));
+                  const built = buildPortableMediaPack(project, manifest);
+                  triggerFileDownload(
+                    `${fileSlug}.zsx-media-pack.json`,
+                    JSON.stringify(built.pack, null, 2),
+                    "application/json;charset=utf-8",
+                  );
+                  setPackNotice(
+                    locale === "en-US"
+                      ? `Exported portable media pack (${built.pack.entries.length} embedded, ${built.skipped.length} skipped).`
+                      : `已导出便携媒体包（内嵌 ${built.pack.entries.length} 项，跳过 ${built.skipped.length} 项）。`,
+                  );
+                } catch (err) {
+                  setPackNotice(err instanceof Error ? err.message : String(err));
+                }
+              })();
+            }}
+            className="gap-1.5"
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{locale === "en-US" ? "Portable media pack" : "便携媒体包"}</span>
+          </Button>
+          <input
+            type="file"
+            accept=".json,application/json"
+            data-testid="export-import-media-pack-input"
+            className="hidden"
+            id="export-import-media-pack-input"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (!file) return;
+              const reader = new FileReader();
+              reader.onload = () => {
+                if (typeof reader.result !== "string") return;
+                try {
+                  const parsedPack = parsePortableMediaPack(JSON.parse(reader.result) as unknown);
+                  if (!parsedPack.ok) {
+                    setPackNotice(parsedPack.error);
+                    return;
+                  }
+                  const applied = applyPortableMediaPack(project, parsedPack.pack);
+                  setPackNotice(
+                    locale === "en-US"
+                      ? `Applied portable media pack (${applied.appliedSlotIds.length} applied, ${applied.skippedSlotIds.length} skipped).`
+                      : `已应用便携媒体包（应用 ${applied.appliedSlotIds.length} 项，跳过 ${applied.skippedSlotIds.length} 项）。`,
+                  );
+                  if (applied.appliedSlotIds.length > 0) {
+                    void onImportProject(applied.project, {
+                      ...(preservedUnknown !== undefined ? { preservedUnknown } : {}),
+                      ...(compatibility?.report !== undefined ? { report: compatibility.report } : {}),
+                      readonlyOnly: Boolean(compatibility?.readOnly),
+                      preserveCompatibility: true,
+                      relink: true,
+                    });
+                  }
+                } catch (err) {
+                  setPackNotice(err instanceof Error ? err.message : String(err));
+                }
+              };
+              reader.readAsText(file);
+            }}
+          />
+          <Button
+            size="sm"
+            variant="outline"
+            data-testid="export-import-media-pack-btn"
+            onClick={() => {
+              const input = document.getElementById("export-import-media-pack-input") as HTMLInputElement | null;
+              input?.click();
+            }}
+            className="gap-1.5"
+          >
+            <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{locale === "en-US" ? "Apply media pack" : "应用媒体包"}</span>
+          </Button>
+        </div>
+        {packNotice && (
+          <div data-testid="export-media-pack-notice" role="status" className="text-[11px] text-[var(--zsx-text-secondary)]">
+            {packNotice}
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-2 border-t border-[var(--zsx-border-subtle)] pt-2">
           <span className="text-[11px] text-[var(--zsx-text-secondary)]">
             {locale === "en-US"

@@ -106,4 +106,33 @@ impl KeychainBackend for OsKeychainBackend {
         credential_result(unsafe { CredDeleteW(name.as_ptr(), CRED_TYPE_GENERIC, 0) })?;
         Ok(())
     }
+
+    fn get_api_key(&self, provider: &str) -> Result<Option<String>, KeychainError> {
+        let name = target(provider)?;
+        let mut credential: *mut CREDENTIALW = std::ptr::null_mut();
+        // SAFETY: name is NUL terminated. Windows allocates credential on success; we copy the
+        // blob, wipe the temporary buffer and free the allocation before returning.
+        unsafe {
+            if !credential_result(CredReadW(name.as_ptr(), CRED_TYPE_GENERIC, 0, &mut credential))? {
+                return Ok(None);
+            }
+            let cred = &*credential;
+            let size = cred.CredentialBlobSize as usize;
+            let secret = if size == 0 || cred.CredentialBlob.is_null() {
+                None
+            } else {
+                let mut buf = std::slice::from_raw_parts(cred.CredentialBlob, size).to_vec();
+                let mut text = String::from_utf8_lossy(&buf).into_owned();
+                for byte in buf.iter_mut() {
+                    *byte = 0;
+                }
+                while text.ends_with('\0') {
+                    text.pop();
+                }
+                if text.trim().is_empty() { None } else { Some(text) }
+            };
+            CredFree(credential.cast());
+            Ok(secret)
+        }
+    }
 }

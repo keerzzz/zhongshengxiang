@@ -175,6 +175,49 @@
                 "mime_type": {
                   "type": "string",
                   "minLength": 1
+                },
+                "slot": {
+                  "type": "string",
+                  "enum": [
+                    "subject",
+                    "action",
+                    "environment",
+                    "scene",
+                    "prop",
+                    "wardrobe",
+                    "style",
+                    "voice",
+                    "reference"
+                  ]
+                },
+                "origin": {
+                  "type": "string",
+                  "enum": [
+                    "file",
+                    "paste",
+                    "url",
+                    "webpage",
+                    "imported",
+                    "generated",
+                    "unknown"
+                  ]
+                },
+                "detected_format": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "detected_width": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "detected_height": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "has_metadata": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -746,6 +789,49 @@
                 "mime_type": {
                   "type": "string",
                   "minLength": 1
+                },
+                "slot": {
+                  "type": "string",
+                  "enum": [
+                    "subject",
+                    "action",
+                    "environment",
+                    "scene",
+                    "prop",
+                    "wardrobe",
+                    "style",
+                    "voice",
+                    "reference"
+                  ]
+                },
+                "origin": {
+                  "type": "string",
+                  "enum": [
+                    "file",
+                    "paste",
+                    "url",
+                    "webpage",
+                    "imported",
+                    "generated",
+                    "unknown"
+                  ]
+                },
+                "detected_format": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "detected_width": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "detected_height": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "has_metadata": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -1642,6 +1728,93 @@
             ],
             "additionalProperties": false
           },
+          "semanticLayers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "group": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "order": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "hidden": {
+                  "type": "boolean"
+                },
+                "locked": {
+                  "type": "boolean"
+                },
+                "layerKind": {
+                  "type": "string",
+                  "enum": [
+                    "subject",
+                    "background",
+                    "prop",
+                    "style",
+                    "lighting",
+                    "effect",
+                    "other"
+                  ]
+                },
+                "prompt": {
+                  "type": "object",
+                  "properties": {
+                    "zh": {
+                      "type": "string"
+                    },
+                    "en": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "notes": {
+                  "type": "string"
+                },
+                "referenceAssetId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "referenceUri": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^(?!(?:javascript|vbscript):|data:text\\/html)"
+                },
+                "referenceSlot": {
+                  "type": "string",
+                  "enum": [
+                    "subject",
+                    "action",
+                    "environment",
+                    "scene",
+                    "prop",
+                    "wardrobe",
+                    "style",
+                    "voice",
+                    "reference"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "order"
+              ],
+              "additionalProperties": false
+            }
+          },
           "retakes": {
             "type": "array",
             "items": {
@@ -2326,6 +2499,49 @@
                       "mime_type": {
                         "type": "string",
                         "minLength": 1
+                      },
+                      "slot": {
+                        "type": "string",
+                        "enum": [
+                          "subject",
+                          "action",
+                          "environment",
+                          "scene",
+                          "prop",
+                          "wardrobe",
+                          "style",
+                          "voice",
+                          "reference"
+                        ]
+                      },
+                      "origin": {
+                        "type": "string",
+                        "enum": [
+                          "file",
+                          "paste",
+                          "url",
+                          "webpage",
+                          "imported",
+                          "generated",
+                          "unknown"
+                        ]
+                      },
+                      "detected_format": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "detected_width": {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "detected_height": {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "has_metadata": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -2975,6 +3191,90 @@
               "sceneSpecId": {
                 "type": "string",
                 "minLength": 1
+              },
+              "slot": {
+                "type": "string",
+                "enum": [
+                  "subject",
+                  "action",
+                  "environment",
+                  "scene",
+                  "prop",
+                  "wardrobe",
+                  "style",
+                  "voice",
+                  "reference"
+                ]
+              },
+              "purpose": {
+                "type": "string",
+                "minLength": 1
+              },
+              "origin": {
+                "type": "string",
+                "enum": [
+                  "file",
+                  "paste",
+                  "url",
+                  "webpage",
+                  "imported",
+                  "generated",
+                  "unknown"
+                ]
+              },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "local",
+                  "url",
+                  "embedded",
+                  "desktop",
+                  "imported",
+                  "unknown"
+                ]
+              },
+              "license_status": {
+                "type": "string",
+                "enum": [
+                  "unknown",
+                  "verified",
+                  "unverified",
+                  "restricted"
+                ]
+              },
+              "version": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sha256": {
+                "type": "string",
+                "minLength": 1
+              },
+              "size_bytes": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "mime_type": {
+                "type": "string",
+                "minLength": 1
+              },
+              "detected_format": {
+                "type": "string",
+                "minLength": 1
+              },
+              "detected_width": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "detected_height": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "has_metadata": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -3374,6 +3674,53 @@
               "missing",
               "relinked"
             ]
+          },
+          "relativeRef": {
+            "type": "string",
+            "minLength": 1
+          },
+          "assetSlot": {
+            "type": "string",
+            "enum": [
+              "subject",
+              "action",
+              "environment",
+              "scene",
+              "prop",
+              "wardrobe",
+              "style",
+              "voice",
+              "reference"
+            ]
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "file",
+              "paste",
+              "url",
+              "webpage",
+              "imported",
+              "generated",
+              "unknown"
+            ]
+          },
+          "detectedFormat": {
+            "type": "string",
+            "minLength": 1
+          },
+          "width": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "height": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "hasMetadata": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -3577,6 +3924,49 @@
                           "mime_type": {
                             "type": "string",
                             "minLength": 1
+                          },
+                          "slot": {
+                            "type": "string",
+                            "enum": [
+                              "subject",
+                              "action",
+                              "environment",
+                              "scene",
+                              "prop",
+                              "wardrobe",
+                              "style",
+                              "voice",
+                              "reference"
+                            ]
+                          },
+                          "origin": {
+                            "type": "string",
+                            "enum": [
+                              "file",
+                              "paste",
+                              "url",
+                              "webpage",
+                              "imported",
+                              "generated",
+                              "unknown"
+                            ]
+                          },
+                          "detected_format": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "detected_width": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "detected_height": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "has_metadata": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -3740,6 +4130,49 @@
                           "mime_type": {
                             "type": "string",
                             "minLength": 1
+                          },
+                          "slot": {
+                            "type": "string",
+                            "enum": [
+                              "subject",
+                              "action",
+                              "environment",
+                              "scene",
+                              "prop",
+                              "wardrobe",
+                              "style",
+                              "voice",
+                              "reference"
+                            ]
+                          },
+                          "origin": {
+                            "type": "string",
+                            "enum": [
+                              "file",
+                              "paste",
+                              "url",
+                              "webpage",
+                              "imported",
+                              "generated",
+                              "unknown"
+                            ]
+                          },
+                          "detected_format": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "detected_width": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "detected_height": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "has_metadata": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -5100,6 +5533,93 @@
                     ],
                     "additionalProperties": false
                   },
+                  "semanticLayers": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "name": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "group": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "order": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "hidden": {
+                          "type": "boolean"
+                        },
+                        "locked": {
+                          "type": "boolean"
+                        },
+                        "layerKind": {
+                          "type": "string",
+                          "enum": [
+                            "subject",
+                            "background",
+                            "prop",
+                            "style",
+                            "lighting",
+                            "effect",
+                            "other"
+                          ]
+                        },
+                        "prompt": {
+                          "type": "object",
+                          "properties": {
+                            "zh": {
+                              "type": "string"
+                            },
+                            "en": {
+                              "type": "string"
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        "notes": {
+                          "type": "string"
+                        },
+                        "referenceAssetId": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "referenceUri": {
+                          "type": "string",
+                          "minLength": 1,
+                          "pattern": "^(?!(?:javascript|vbscript):|data:text\\/html)"
+                        },
+                        "referenceSlot": {
+                          "type": "string",
+                          "enum": [
+                            "subject",
+                            "action",
+                            "environment",
+                            "scene",
+                            "prop",
+                            "wardrobe",
+                            "style",
+                            "voice",
+                            "reference"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "order"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
                   "retakes": {
                     "type": "array",
                     "items": {
@@ -5784,6 +6304,49 @@
                               "mime_type": {
                                 "type": "string",
                                 "minLength": 1
+                              },
+                              "slot": {
+                                "type": "string",
+                                "enum": [
+                                  "subject",
+                                  "action",
+                                  "environment",
+                                  "scene",
+                                  "prop",
+                                  "wardrobe",
+                                  "style",
+                                  "voice",
+                                  "reference"
+                                ]
+                              },
+                              "origin": {
+                                "type": "string",
+                                "enum": [
+                                  "file",
+                                  "paste",
+                                  "url",
+                                  "webpage",
+                                  "imported",
+                                  "generated",
+                                  "unknown"
+                                ]
+                              },
+                              "detected_format": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "detected_width": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "detected_height": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "has_metadata": {
+                                "type": "boolean"
                               }
                             },
                             "required": [
@@ -6419,6 +6982,10 @@
                       "revokedAt": {
                         "type": "string",
                         "minLength": 1
+                      },
+                      "workflowImportId": {
+                        "type": "string",
+                        "minLength": 1
                       }
                     },
                     "required": [
@@ -6737,6 +7304,204 @@
           "rebindConfirmedAt": {
             "type": "string",
             "minLength": 1
+          },
+          "structuredChanges": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "field": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "before": {
+                  "type": "string"
+                },
+                "after": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "add",
+                    "remove",
+                    "replace"
+                  ]
+                },
+                "status": {
+                  "default": "pending",
+                  "type": "string",
+                  "enum": [
+                    "pending",
+                    "accepted",
+                    "rejected",
+                    "locked"
+                  ]
+                },
+                "evidence": {
+                  "type": "string"
+                },
+                "inference": {
+                  "type": "string"
+                },
+                "goal": {
+                  "type": "string"
+                },
+                "regionId": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "id",
+                "field",
+                "before",
+                "after",
+                "kind",
+                "status"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "regionAnalysis": {
+            "type": "object",
+            "properties": {
+              "imageKind": {
+                "type": "string",
+                "enum": [
+                  "image",
+                  "video",
+                  "unknown"
+                ]
+              },
+              "hasMetadata": {
+                "type": "boolean"
+              },
+              "regions": {
+                "default": [],
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "label": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "box": {
+                      "type": "object",
+                      "properties": {
+                        "x": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "y": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "width": {
+                          "type": "number",
+                          "exclusiveMinimum": 0,
+                          "maximum": 1
+                        },
+                        "height": {
+                          "type": "number",
+                          "exclusiveMinimum": 0,
+                          "maximum": 1
+                        }
+                      },
+                      "required": [
+                        "x",
+                        "y",
+                        "width",
+                        "height"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "evidence": {
+                      "default": [],
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "inference": {
+                      "default": [],
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "goal": {
+                      "default": [],
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "timecodeSec": {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "label",
+                    "box",
+                    "evidence",
+                    "inference",
+                    "goal"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "evidence": {
+                "default": [],
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "inference": {
+                "default": [],
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "goals": {
+                "default": [],
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "fixture",
+                  "llm",
+                  "manual",
+                  "desktop"
+                ]
+              }
+            },
+            "required": [
+              "regions",
+              "evidence",
+              "inference",
+              "goals"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -6748,6 +7513,308 @@
           "refinedPrompt",
           "diff",
           "recompileResult"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "workflowImports": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "comfyui",
+              "zsx",
+              "unknown"
+            ]
+          },
+          "formatVersion": {
+            "type": "string",
+            "minLength": 1
+          },
+          "toolName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "toolVersion": {
+            "type": "string",
+            "minLength": 1
+          },
+          "importedAt": {
+            "type": "string",
+            "minLength": 1
+          },
+          "executionPolicy": {
+            "default": "parse_only",
+            "type": "string",
+            "enum": [
+              "parse_only",
+              "approved_contract_replay"
+            ]
+          },
+          "compatibility": {
+            "type": "string",
+            "enum": [
+              "compatible",
+              "partial",
+              "incompatible"
+            ]
+          },
+          "artifactKind": {
+            "type": "string",
+            "enum": [
+              "plain_text",
+              "api_request",
+              "native_project",
+              "media",
+              "comfyui_control_pack",
+              "canvas",
+              "executable_request",
+              "comfyui_workflow",
+              "unknown"
+            ]
+          },
+          "rawSha256": {
+            "type": "string",
+            "minLength": 1
+          },
+          "replayApprovedAt": {
+            "type": "string",
+            "minLength": 1
+          },
+          "nodeTypes": {
+            "default": [],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "nodeVersions": {
+            "default": {},
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "missingNodeTypes": {
+            "default": [],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "warnings": {
+            "default": [],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "lossNotes": {
+            "default": [],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "artifactPurpose": {
+            "type": "string",
+            "const": "executable_request"
+          },
+          "resultBackfilledAt": {
+            "type": "string",
+            "minLength": 1
+          },
+          "generationRecordId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "candidateId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "format",
+          "importedAt",
+          "executionPolicy",
+          "compatibility",
+          "nodeTypes",
+          "nodeVersions",
+          "missingNodeTypes",
+          "warnings",
+          "lossNotes"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "mediaAssets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video",
+              "audio",
+              "vrm"
+            ]
+          },
+          "uri": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^(?!(?:javascript|vbscript):|data:text\\/html)"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "front",
+              "side",
+              "three_quarter",
+              "full_body",
+              "expression",
+              "voice_sample",
+              "other"
+            ]
+          },
+          "angle": {
+            "type": "string",
+            "enum": [
+              "front",
+              "side",
+              "back",
+              "three_quarter"
+            ]
+          },
+          "license_verified": {
+            "type": "boolean"
+          },
+          "notes": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "local",
+              "url",
+              "embedded",
+              "desktop",
+              "imported",
+              "unknown"
+            ]
+          },
+          "purpose": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sha256": {
+            "type": "string",
+            "minLength": 1
+          },
+          "license_status": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "verified",
+              "unverified",
+              "restricted"
+            ]
+          },
+          "missing_reason": {
+            "type": "string",
+            "minLength": 1
+          },
+          "original_uri": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^(?!(?:javascript|vbscript):|data:text\\/html)"
+          },
+          "relinked_at": {
+            "type": "string",
+            "minLength": 1
+          },
+          "size_bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "mime_type": {
+            "type": "string",
+            "minLength": 1
+          },
+          "slot": {
+            "type": "string",
+            "enum": [
+              "subject",
+              "action",
+              "environment",
+              "scene",
+              "prop",
+              "wardrobe",
+              "style",
+              "voice",
+              "reference"
+            ]
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "file",
+              "paste",
+              "url",
+              "webpage",
+              "imported",
+              "generated",
+              "unknown"
+            ]
+          },
+          "detected_format": {
+            "type": "string",
+            "minLength": 1
+          },
+          "detected_width": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "detected_height": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "has_metadata": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "uri"
         ],
         "additionalProperties": false
       }

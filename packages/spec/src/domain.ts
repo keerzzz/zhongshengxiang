@@ -19,6 +19,30 @@ import { InputModeSchema, SpecMetadataSchema } from "./spec-metadata.js";
 export { ElementIdSchema, RecipeIdSchema, SpecIdSchema };
 export type { ElementId, RecipeId, SpecId };
 
+export const MediaAssetSlotSchema = z.enum([
+  "subject",
+  "action",
+  "environment",
+  "scene",
+  "prop",
+  "wardrobe",
+  "style",
+  "voice",
+  "reference",
+]);
+export type MediaAssetSlot = z.infer<typeof MediaAssetSlotSchema>;
+
+export const MediaIntakeOriginSchema = z.enum([
+  "file",
+  "paste",
+  "url",
+  "webpage",
+  "imported",
+  "generated",
+  "unknown",
+]);
+export type MediaIntakeOrigin = z.infer<typeof MediaIntakeOriginSchema>;
+
 export const ReferenceAssetSchema = z.object({
   id: z.string().trim().min(1),
   kind: z.enum(["image", "video", "audio", "vrm"]),
@@ -39,6 +63,15 @@ export const ReferenceAssetSchema = z.object({
   relinked_at: z.string().trim().min(1).optional(),
   size_bytes: z.number().int().nonnegative().optional(),
   mime_type: z.string().trim().min(1).optional(),
+  /** B1: project asset slot this reference is mapped to (subject/action/environment/scene/prop/wardrobe/style/voice). */
+  slot: MediaAssetSlotSchema.optional(),
+  /** B1: how the media entered the project (local file, paste, URL, webpage candidate, import). */
+  origin: MediaIntakeOriginSchema.optional(),
+  /** B1: detected image metadata (format/dimensions/metadata chunks), never a fetched remote value. */
+  detected_format: z.string().trim().min(1).optional(),
+  detected_width: z.number().int().positive().optional(),
+  detected_height: z.number().int().positive().optional(),
+  has_metadata: z.boolean().optional(),
 });
 export type ReferenceAsset = z.infer<typeof ReferenceAssetSchema>;
 
@@ -140,6 +173,31 @@ export const ShotControlPackRefSchema = z.object({
 });
 export type ShotControlPackRef = z.infer<typeof ShotControlPackRefSchema>;
 
+export const SemanticLayerPromptSchema = z.object({
+  zh: z.string().optional(),
+  en: z.string().optional(),
+});
+export type SemanticLayerPrompt = z.infer<typeof SemanticLayerPromptSchema>;
+
+export const SemanticLayerSchema = z.object({
+  id: z.string().trim().min(1),
+  name: z.string().trim().min(1),
+  group: z.string().trim().min(1).optional(),
+  order: z.number().int().nonnegative(),
+  hidden: z.boolean().optional(),
+  locked: z.boolean().optional(),
+  layerKind: z
+    .enum(["subject", "background", "prop", "style", "lighting", "effect", "other"])
+    .optional(),
+  prompt: SemanticLayerPromptSchema.optional(),
+  notes: z.string().optional(),
+  /** B3: optional reference binding to a project asset or uploaded image. */
+  referenceAssetId: z.string().trim().min(1).optional(),
+  referenceUri: SafeAssetUriSchema.optional(),
+  referenceSlot: MediaAssetSlotSchema.optional(),
+});
+export type SemanticLayer = z.infer<typeof SemanticLayerSchema>;
+
 export const SpatialScreenZoneSchema = z.enum(["left", "center", "right", "offscreen"]);
 export type SpatialScreenZone = z.infer<typeof SpatialScreenZoneSchema>;
 
@@ -227,6 +285,8 @@ export const ShotSchema = z.object({
   dialogue: z.array(DialogueLineSchema).optional(),
   stageBlocking: z.array(StageBlockingActorSchema).optional(),
   controlPack: ShotControlPackRefSchema.optional(),
+  /** B3: ordered image semantic layers (grouping, hide, lock, reference binding and layered prompts). */
+  semanticLayers: z.array(SemanticLayerSchema).optional(),
   retakes: z.array(ShotRetakeSnapshotSchema).optional(),
   derivedFromGeneration: z
     .object({
@@ -276,6 +336,16 @@ export const ProjectMediaManifestEntrySchema = z.object({
   licenseStatus: z.enum(["unknown", "verified", "unverified", "restricted"]).optional(),
   missingReason: z.string().optional(),
   relinkStatus: z.enum(["portable", "needs_relink", "missing", "relinked"]).optional(),
+  /** B1: stable relative reference inside a portable media pack (never a local absolute path). */
+  relativeRef: z.string().trim().min(1).optional(),
+  /** B1: mapped project asset slot and intake origin. */
+  assetSlot: MediaAssetSlotSchema.optional(),
+  origin: MediaIntakeOriginSchema.optional(),
+  /** B1: detected image metadata for embedded content. */
+  detectedFormat: z.string().trim().min(1).optional(),
+  width: z.number().int().positive().optional(),
+  height: z.number().int().positive().optional(),
+  hasMetadata: z.boolean().optional(),
 });
 export type ProjectMediaManifestEntry = z.infer<typeof ProjectMediaManifestEntrySchema>;
 
@@ -309,6 +379,52 @@ export const RefineAdoptionSchema = z.object({
   /** R08: set when the baseline changed after proposal creation; adoption requires explicit rebind. */
   needsReconfirm: z.boolean().optional(),
   rebindConfirmedAt: z.string().trim().min(1).optional(),
+  /** B2: structured field-level modifications accepted/rejected/locked for this adoption. */
+  structuredChanges: z
+    .array(
+      z.object({
+        id: z.string().trim().min(1),
+        field: z.string().trim().min(1),
+        before: z.string(),
+        after: z.string(),
+        kind: z.enum(["add", "remove", "replace"]),
+        status: z.enum(["pending", "accepted", "rejected", "locked"]).default("pending"),
+        evidence: z.string().optional(),
+        inference: z.string().optional(),
+        goal: z.string().optional(),
+        regionId: z.string().trim().min(1).optional(),
+      }),
+    )
+    .optional(),
+  /** B2: image region analysis separating raw record evidence, model inference and user goals. */
+  regionAnalysis: z
+    .object({
+      imageKind: z.enum(["image", "video", "unknown"]).optional(),
+      hasMetadata: z.boolean().optional(),
+      regions: z
+        .array(
+          z.object({
+            id: z.string().trim().min(1),
+            label: z.string().trim().min(1),
+            box: z.object({
+              x: z.number().min(0).max(1),
+              y: z.number().min(0).max(1),
+              width: z.number().positive().max(1),
+              height: z.number().positive().max(1),
+            }),
+            evidence: z.array(z.string()).default([]),
+            inference: z.array(z.string()).default([]),
+            goal: z.array(z.string()).default([]),
+            timecodeSec: z.number().nonnegative().optional(),
+          }),
+        )
+        .default([]),
+      evidence: z.array(z.string()).default([]),
+      inference: z.array(z.string()).default([]),
+      goals: z.array(z.string()).default([]),
+      source: z.enum(["fixture", "llm", "manual", "desktop"]).optional(),
+    })
+    .optional(),
 });
 export type RefineAdoption = z.infer<typeof RefineAdoptionSchema>;
 
@@ -437,6 +553,8 @@ export const GenerationCandidateSchema = z.object({
   updatedAt: z.string().trim().min(1),
   adoptedAt: z.string().trim().min(1).optional(),
   revokedAt: z.string().trim().min(1).optional(),
+  /** B3: workflow import whose controlled replay/result produced this candidate. */
+  workflowImportId: z.string().trim().min(1).optional(),
 });
 export type GenerationCandidate = z.infer<typeof GenerationCandidateSchema>;
 
@@ -495,6 +613,47 @@ export const GenerationRecordSchema = z.object({
 });
 export type GenerationRecord = z.infer<typeof GenerationRecordSchema>;
 
+export const WorkflowImportRecordSchema = z.object({
+  id: z.string().trim().min(1),
+  name: z.string().trim().min(1),
+  format: z.enum(["comfyui", "zsx", "unknown"]),
+  formatVersion: z.string().trim().min(1).optional(),
+  toolName: z.string().trim().min(1).optional(),
+  toolVersion: z.string().trim().min(1).optional(),
+  importedAt: z.string().trim().min(1),
+  /** B3: importing a workflow only parses/validates/diagnoses; it never auto-executes. */
+  executionPolicy: z.enum(["parse_only", "approved_contract_replay"]).default("parse_only"),
+  compatibility: z.enum(["compatible", "partial", "incompatible"]),
+  /** B3: artifact purpose detected separately for each import (never implies execution). */
+  artifactKind: z
+    .enum([
+      "plain_text",
+      "api_request",
+      "native_project",
+      "media",
+      "comfyui_control_pack",
+      "canvas",
+      "executable_request",
+      "comfyui_workflow",
+      "unknown",
+    ])
+    .optional(),
+  /** B3: byte SHA-256 of the imported source text for dedupe/evidence. */
+  rawSha256: z.string().trim().min(1).optional(),
+  /** B3: explicit user approval timestamp for contract replay (still never auto-executed on import). */
+  replayApprovedAt: z.string().trim().min(1).optional(),
+  nodeTypes: z.array(z.string()).default([]),
+  nodeVersions: z.record(z.string(), z.string()).default({}),
+  missingNodeTypes: z.array(z.string()).default([]),
+  warnings: z.array(z.string()).default([]),
+  lossNotes: z.array(z.string()).default([]),
+  artifactPurpose: z.literal("executable_request").optional(),
+  resultBackfilledAt: z.string().trim().min(1).optional(),
+  generationRecordId: z.string().trim().min(1).optional(),
+  candidateId: z.string().trim().min(1).optional(),
+});
+export type WorkflowImportRecord = z.infer<typeof WorkflowImportRecordSchema>;
+
 export const NarrativeSceneGroupSchema = z.object({
   id: z.string().trim().min(1),
   name: z.union([z.string().trim().min(1), BilingualTextSchema]),
@@ -547,6 +706,20 @@ export const CanvasAssetSpecSchema = z.object({
   promptText: z.string().optional(),
   characterPackId: z.string().trim().min(1).optional(),
   sceneSpecId: z.string().trim().min(1).optional(),
+  /** B1: project-level asset mapping metadata for portable media handoff. */
+  slot: MediaAssetSlotSchema.optional(),
+  purpose: z.string().trim().min(1).optional(),
+  origin: MediaIntakeOriginSchema.optional(),
+  source: z.enum(["local", "url", "embedded", "desktop", "imported", "unknown"]).optional(),
+  license_status: z.enum(["unknown", "verified", "unverified", "restricted"]).optional(),
+  version: z.string().trim().min(1).optional(),
+  sha256: z.string().trim().min(1).optional(),
+  size_bytes: z.number().int().nonnegative().optional(),
+  mime_type: z.string().trim().min(1).optional(),
+  detected_format: z.string().trim().min(1).optional(),
+  detected_width: z.number().int().positive().optional(),
+  detected_height: z.number().int().positive().optional(),
+  has_metadata: z.boolean().optional(),
 });
 export type CanvasAssetSpec = z.infer<typeof CanvasAssetSpecSchema>;
 
@@ -597,6 +770,10 @@ export const ProjectSchema = z.object({
   generationRecords: z.array(GenerationRecordSchema).optional(),
   /** Persisted LLM refinement adoptions with baseline, diff and deterministic recompile. */
   refineAdoptions: z.array(RefineAdoptionSchema).optional(),
+  /** B3: imported workflow diagnostics and result association (never auto-executed). */
+  workflowImports: z.array(WorkflowImportRecordSchema).optional(),
+  /** B1: project-level media asset library mapped to asset slots (subject/action/scene/prop/wardrobe/style/voice). */
+  mediaAssets: z.array(ReferenceAssetSchema).optional(),
 });
 export type Project = z.infer<typeof ProjectSchema>;
 

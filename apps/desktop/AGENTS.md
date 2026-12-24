@@ -52,6 +52,7 @@ export interface DesktopRunnerBridge {
 ## 6. 已完成基线与待办（v0.2+）
 - [x] 初始化 `src-tauri/` Rust 工程壳，绑定系统钥匙串和原生文件选择命令（25 MiB UTF-8 预检、原子写入与未知字段无损保留）。
 - [x] Linux `.deb` 安装包（`ZhongShengXiang_0.2.0-beta.2_amd64.deb`）隔离环境真实桌面端烟雾与 A1–A6 工程往返验收（23/23 通过）。
+- [x] Phase B 受控 AI 润色通道：`ai_refine.rs` 仅在 Rust 侧通过系统钥匙串内部读取 `ai_refine` Key（Linux `secret-tool`、macOS `security`、Windows Credential Manager，密钥永不返回 WebView），校验端点仅允许 HTTPS 或字面 localhost 并拒绝内网/链路本地/元数据地址；`desktop_ai_refine_available` / `desktop_ai_refine_request` 命令与 `createTauriAiRefineBridge` 已接通，错误与内容脱敏。
 - [ ] 验收 Windows、macOS 目标平台桌面安装包。
 - [ ] 实现本地 FFmpeg 首尾帧与预演视频合成队列。
 - [ ] 实现自带 Key 直连各大模型 API 的异步轮询与本地归档。

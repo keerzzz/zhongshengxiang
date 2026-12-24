@@ -13,6 +13,8 @@ import {
   type RefineRecompileResult,
   type TargetModelId,
 } from "@zsx/spec";
+type RefineStructuredChanges = NonNullable<RefineAdoption["structuredChanges"]>;
+type RefineRegionAnalysis = NonNullable<RefineAdoption["regionAnalysis"]>;
 /* -------------------------------------------------------------------------- */
 /* Types                                                                       */
 /* -------------------------------------------------------------------------- */
@@ -47,6 +49,10 @@ export interface RefineAdoptionProposal {
   readonly baselineFingerprint?: string | undefined;
   readonly baselineShotRevision?: string | undefined;
   readonly targetModelVersion?: string | undefined;
+  /** B2: structured field-level changes (accepted/rejected/locked/pending) for this proposal. */
+  readonly structuredChanges?: RefineStructuredChanges | undefined;
+  /** B2: region analysis separating record evidence, inference and user goals. */
+  readonly regionAnalysis?: RefineRegionAnalysis | undefined;
 }
 
 export interface CreateRefineAdoptionProposalInput {
@@ -64,6 +70,8 @@ export interface CreateRefineAdoptionProposalInput {
   /** R08: fingerprint of the effective shot conditions at proposal time (computed when omitted). */
   readonly baselineFingerprint?: string | undefined;
   readonly baselineShotRevision?: string | undefined;
+  readonly structuredChanges?: RefineStructuredChanges | undefined;
+  readonly regionAnalysis?: RefineRegionAnalysis | undefined;
 }
 
 export interface AdoptRefineProposalOptions {
@@ -420,6 +428,8 @@ export function createRefineAdoptionProposal(
     baselineFingerprint,
     ...(baselineShotRevision !== undefined ? { baselineShotRevision } : {}),
     ...(input.modelVersion !== undefined ? { targetModelVersion: input.modelVersion } : {}),
+    ...(input.structuredChanges !== undefined ? { structuredChanges: input.structuredChanges } : {}),
+    ...(input.regionAnalysis !== undefined ? { regionAnalysis: input.regionAnalysis } : {}),
   };
   return deepFreeze(proposal);
 }
@@ -447,6 +457,8 @@ function toAdoption(
     ...(proposal.baselineFingerprint !== undefined ? { baselineFingerprint: proposal.baselineFingerprint } : {}),
     ...(proposal.baselineShotRevision !== undefined ? { baselineShotRevision: proposal.baselineShotRevision } : {}),
     ...(proposal.targetModelVersion !== undefined ? { targetModelVersion: proposal.targetModelVersion } : {}),
+    ...(proposal.structuredChanges !== undefined ? { structuredChanges: proposal.structuredChanges } : {}),
+    ...(proposal.regionAnalysis !== undefined ? { regionAnalysis: proposal.regionAnalysis } : {}),
     usedVersion: proposal.id,
   });
 }

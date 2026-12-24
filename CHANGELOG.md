@@ -7,6 +7,11 @@
 ## [Unreleased]
 
 ### Added
+- **Phase B（B1–B3）媒体入库、区域反推与工作流导入（Web + 桌面端）**：
+  - **B1 媒体入库**：`@zsx/spec` 新增 `MediaAssetSlotSchema`/`MediaIntakeOriginSchema`、`ReferenceAssetSchema` 可选槽位/来源/检测元数据字段、`Project.mediaAssets` 与 `mediaManifest` 可选检测字段；`apps/web` 新增 `utils/media-intake.ts`（PNG/JPEG/GIF/WebP 本地格式/尺寸/元数据检测、同内容+槽位 SHA-256 去重、外链授权/过期/无权限/离线/格式不符/损坏诊断与手动本地回退、网页候选提取不联网抓取、便携媒体包构建/解析/指纹校验应用）与 `ProjectMediaAssetsSection` 面板；`/export` 增加便携媒体包导出/应用。
+  - **B2 区域反推**：`RefineAdoptionSchema` 新增可选 `structuredChanges` 与 `regionAnalysis`；`apps/web` 新增 `utils/region-analysis.ts` 与 `utils/reverse-inference.ts`（固定数据与受控通道、证据/推断/目标分离、逐项采纳/拒绝/锁定/撤销、仅应用 accepted、断流保留原稿、手动改正），`ReverseInferenceDialog` 接入编译面板与 `recordRefineAdoption` 持久化；桌面端 Rust 新增 `ai_refine.rs`（仅 HTTPS 或字面 localhost、拒绝内网/元数据地址、系统钥匙串内部读取 Key、错误/内容脱敏）与 `desktop_ai_refine_available`/`desktop_ai_refine_request` 命令，TypeScript 侧新增 `createTauriAiRefineBridge`（Key 不跨越边界）；Windows 凭据管理器补齐内部读取实现。
+  - **B3 语义图层与工作流导入**：`Shot.semanticLayers` 可选图层（分组/顺序/隐藏/锁定/中英提示词/参考绑定）进入 `@zsx/compiler` 自由文本编译（隐藏排除、锁定保留，未绑定参考产生 `SEMANTIC_LAYER_REFERENCE_UNBOUND`）；`Project.workflowImports` 记录导入诊断（固定工具/节点版本、缺失节点、兼容性、丢失说明、`artifactKind`、`executionPolicy` 默认 `parse_only`、显式批准重放、结果回填关联生成记录/候选与丢失说明），`SemanticLayerEditor`/`WorkflowImportPanel` 接入 Studio；`generation-records` 手工候选支持 `workflowImportId`；`integrations/comfyui/workflow_diagnostics.py` 提供离线 Python 诊断与缺失节点固定夹具。
+  - **测试与边界**：新增 Web 单元/UI/夹具测试、桌面桥测试、Rust `ai_refine`/钥匙串测试、ComfyUI 诊断测试；真实 LLM、真实 ComfyUI 执行、Windows/macOS 原生构建与真实 .deb 外其余平台安装包未在本环境验证。
 - **A1–A6 桌面/Web 闭环升级（工程可靠保存、词库与媒体边界、主体表情一致性、五模式预检、生成记录与双端往返）**：
   - **A1 工程可靠保存与双端往返**：`@zsx/spec` 新增 `project-compat.ts` 与 `hash.ts`（25 MiB UTF-8 字节边界、当前/旧版/未来版本与未知字段保留、信封字段不误判）；`apps/web` 本地工程库改为串行写入、revision 递增、IndexedDB→localStorage→memory 回退并上报 `too_large`/`stale_revision`/`quota_exceeded`；桌面端 `project_io.rs` 与 `platform-bridge.ts` 统一原生授权路径、原子写入、取消不落盘、未知字段/旧版/未来版本无损往返。
   - **A2 生产词库与媒体边界**：生产构建将 `data/generated` 全量词库（4353 元素 / 105 specs / 118 recipes / 16 模型）打包为同源静态资源 `__zsx_local_lexicon.json`，缺失时回退 37 条 starter 并显式告警；`Project.lexiconRef` 记录来源/版本/摘要/计数/模型档案版本/缺失项；`Project.mediaManifest` 记录图片/视频/音频/VRM/URL 的来源、用途、版本、sha256、授权与缺失原因，签名/过期 URL、blob URL、绝对/相对路径、旧占位均判为不可携带；错误重连文件不覆盖已确认引用。

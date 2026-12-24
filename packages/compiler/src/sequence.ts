@@ -90,6 +90,8 @@ export interface BuiltShotCompileInput {
   readonly effectiveSubjectGroups: SubjectGroupInput[];
   readonly suppressedExpressionIds: string[];
   readonly elementSources: Readonly<Record<string, "project" | "pack" | "shot" | "scene" | "canvas">>;
+  /** B3: semantic layer ids whose referenceUri has no bound referenceAssetId. */
+  readonly semanticLayerWarnings?: string[] | undefined;
 }
 
 export interface ResolvedEffectiveShotAspectRatio {
@@ -684,6 +686,7 @@ export function buildShotCompileInput(
   const references: CanonicalReference[] = [];
   const freeTextPartsZh: string[] = [];
   const freeTextPartsEn: string[] = [];
+  const semanticLayerWarnings: string[] = [];
   const continuityDependencies: string[] = [];
   const shotUnresolvedUris: string[] = [];
   let firstFrameShotHint: string | undefined;
@@ -770,6 +773,25 @@ export function buildShotCompileInput(
   }
   if (shot.freeText?.en?.trim()) {
     freeTextPartsEn.push(shot.freeText.en.trim());
+  }
+  // B3: layered semantic prompts. Hidden layers are excluded; locked layers remain
+  // included (lock protects from edits, not from compilation). Order is deterministic.
+  const orderedSemanticLayers = (shot.semanticLayers ?? [])
+    .map((layer, index) => ({ layer, index }))
+    .filter(({ layer }) => layer.hidden !== true)
+    .sort((a, b) => (a.layer.order - b.layer.order) || (a.index - b.index));
+  for (const { layer } of orderedSemanticLayers) {
+    const zh = layer.prompt?.zh?.trim();
+    const en = layer.prompt?.en?.trim();
+    if (layer.referenceUri && !layer.referenceAssetId) {
+      semanticLayerWarnings.push(layer.id);
+    }
+    if (zh) {
+      freeTextPartsZh.push(zh);
+    }
+    if (en) {
+      freeTextPartsEn.push(en);
+    }
   }
 
   // 2. Canvas bindings targeting this shot
@@ -1030,6 +1052,7 @@ export function buildShotCompileInput(
     effectiveSubjectGroups,
     suppressedExpressionIds,
     elementSources,
+    ...(semanticLayerWarnings.length > 0 ? { semanticLayerWarnings } : {}),
   };
 }
 
@@ -1113,6 +1136,17 @@ export function compileProjectSequence(
 
     const extraWarnings: CompileWarning[] = [
       ...(options?.spatialWarningsByShotId?.[shot.id] ?? []),
+      ...((built.semanticLayerWarnings ?? []).length > 0
+        ? [
+            {
+              code: "SEMANTIC_LAYER_REFERENCE_UNBOUND",
+              message: preferEn
+                ? `Semantic layer(s) in shot "${shot.id}" reference media without a bound asset id: ${(built.semanticLayerWarnings ?? []).join(", ")}.`
+                : `镜头「${shot.id}」的语义图层引用了媒体但未绑定资产 ID：${(built.semanticLayerWarnings ?? []).join("、")}。`,
+              field: "semanticLayers",
+            },
+          ]
+        : []),
       ...(shotUnresolvedUris.length > 0
         ? [
             {

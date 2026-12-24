@@ -65,3 +65,4 @@ export interface ModelProfile { /* id, versions, language, maxLength, negativePo
 - [x] 编写构建脚本自动导出无损层前缀正则 JSON Schema 到 `packages/spec/schema/*.schema.json`，并与 `integrations/python` 校验 Schema 字节级同步。
 - [x] 补充完整的语义点分 ID 原生正则校验、规格层零 `overrides` 严格约束与版本区间校验。
 - [x] 完成 Phase A（A1–A5）向后兼容扩展：工程原始版本与未知字段审计、词库版本摘要（`lexiconRef`）与便携媒体清单（`mediaManifest`）、镜头表情显式清除（`expressionMode`）、生成批次/候选/定版记录（`generationRecords`）及润色采纳追踪（`refineAdoptions`）。
+- [x] 完成 Phase B（B1–B3）向后兼容扩展：媒体资产槽位/入库来源/检测元数据与 `Project.mediaAssets`、语义图层 `Shot.semanticLayers`、润色采纳的结构化差异与区域分析、工作流导入诊断记录 `Project.workflowImports`（固定工具/节点版本、缺失节点、兼容性、`artifactKind`、`executionPolicy` 与结果回填关联）；全部为可选字段，未改变既有元素 ID 与 9 个 schema 文件集合。

@@ -20,6 +20,25 @@ export interface DesktopKeychainAdapter {
   deleteApiKey(provider: string): Promise<void>;
 }
 
+export interface DesktopAiRefineRequest {
+  readonly baseUrl: string;
+  readonly model: string;
+  readonly systemPrompt: string;
+  readonly userPrompt: string;
+  readonly timeoutMs?: number | undefined;
+}
+
+export interface DesktopAiRefineResponse {
+  readonly content: string;
+  readonly model: string;
+  readonly status: number;
+}
+
+export interface DesktopAiRefineAdapter {
+  isAvailable(): Promise<boolean>;
+  request(payload: DesktopAiRefineRequest): Promise<DesktopAiRefineResponse>;
+}
+
 export interface OpenedNativeProjectArchive {
   readonly path: string;
   readonly content: string;
@@ -37,6 +56,8 @@ export interface DesktopPlatformBridge {
   readonly platform: string;
   readonly keychain: DesktopKeychainAdapter;
   readonly projectArchive: DesktopProjectArchiveAdapter;
+  /** B2: optional Rust-side controlled AI request; key stays inside the OS keychain. */
+  readonly aiRefine?: DesktopAiRefineAdapter | undefined;
 }
 
 export type PortableMediaAuditIssue = NonPortableMediaReference;

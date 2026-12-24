@@ -1373,6 +1373,8 @@ export interface ManualGenerationCandidateInput {
   readonly source?: GenerationCandidate["source"] | undefined;
   readonly createdAt?: string | undefined;
   readonly updatedAt?: string | undefined;
+  /** B3: workflow import that produced this candidate (never implies auto-execution). */
+  readonly workflowImportId?: string | undefined;
 }
 
 export interface ParseManualCandidateOptions {
@@ -1666,6 +1668,9 @@ export function parseManualCandidateInput(
     ...(estimatedCost !== undefined ? { estimatedCost } : {}),
     ...(paidCost !== undefined ? { paidCost } : {}),
     source: (rawSource as ManualGenerationCandidateInput["source"]) ?? "manual",
+    ...(optionalTrimmedString(raw.workflowImportId) !== undefined
+      ? { workflowImportId: optionalTrimmedString(raw.workflowImportId) }
+      : {}),
     ...(createdAt !== undefined ? { createdAt } : {}),
     ...(updatedAt !== undefined ? { updatedAt } : {}),
   };
@@ -1845,6 +1850,7 @@ export function addManualGenerationCandidate(
         ...(input.estimatedCost !== undefined ? { estimatedCost: input.estimatedCost } : {}),
         ...(input.paidCost !== undefined ? { paidCost: input.paidCost } : {}),
         ...(input.source !== undefined ? { source: input.source } : {}),
+        ...(input.workflowImportId !== undefined ? { workflowImportId: input.workflowImportId } : {}),
         createdAt,
         updatedAt,
       };
@@ -1905,6 +1911,7 @@ export function addManualGenerationCandidate(
       ...(input.estimatedCost !== undefined ? { estimatedCost: input.estimatedCost } : {}),
       ...(input.paidCost !== undefined ? { paidCost: input.paidCost } : {}),
       ...(input.source !== undefined ? { source: input.source } : {}),
+      ...(input.workflowImportId !== undefined ? { workflowImportId: input.workflowImportId } : {}),
       updatedAt,
     };
     return persistManualCandidate(workingProject, record, batch, filled, true, false, now);
@@ -1938,6 +1945,7 @@ export function addManualGenerationCandidate(
     ...(input.estimatedCost !== undefined ? { estimatedCost: input.estimatedCost } : {}),
     ...(input.paidCost !== undefined ? { paidCost: input.paidCost } : {}),
     ...(input.source !== undefined ? { source: input.source } : {}),
+    ...(input.workflowImportId !== undefined ? { workflowImportId: input.workflowImportId } : {}),
     createdAt,
     updatedAt,
   };

@@ -169,6 +169,9 @@ import {
 import { MODEL_VERSIONS_BY_MODEL, type AiRefineSettings } from "../utils/user-settings.js";
 import { CompilerPanel } from "./CompilerPanel.js";
 import { validateRefImageFile, verifyDecodableImageFile } from "./RefImageUploader.js";
+import { getDesktopPlatformBridge } from "../utils/platform-bridge.js";
+import type { ReverseInferenceAdoptPayload } from "./ReverseInferenceDialog.js";
+import { SemanticLayerEditor, WorkflowImportDialog } from "./SemanticWorkflowPanels.js";
 import { ShotDirectorControls, type ShotSpecsPatch } from "./ShotDirectorControls.js";
 import { ShotFocusDialog } from "./ShotFocusDialog.js";
 
@@ -2113,6 +2116,7 @@ export function StudioView({
   );
 
   const [expressionEditNotice, setExpressionEditNotice] = useState<string | null>(null);
+  const [workflowDialogOpen, setWorkflowDialogOpen] = useState(false);
 
   useEffect(() => {
     setExpressionEditNotice(null);
@@ -5747,6 +5751,35 @@ export function StudioView({
               )}
 
               {/* Reuse CompilerPanel directly for live compilation of selected shot */}
+              {selectedShot && (
+                <section
+                  data-testid="studio-semantic-layers"
+                  className="mx-3 mb-3 flex flex-col gap-2"
+                >
+                  <SemanticLayerEditor
+                    locale={locale}
+                    shot={selectedShot}
+                    onChange={(updater) => updateSelectedShot(updater)}
+                  />
+                </section>
+              )}
+              <div className="mx-3 mb-3 flex items-center justify-end">
+                <Button
+                  variant="outline"
+                  size="xs"
+                  data-testid="studio-open-workflow-import-btn"
+                  onClick={() => setWorkflowDialogOpen(true)}
+                >
+                  <span>{locale === "en-US" ? "Workflow import (B3)" : "工作流导入（B3）"}</span>
+                </Button>
+              </div>
+              <WorkflowImportDialog
+                open={workflowDialogOpen}
+                locale={locale}
+                project={project}
+                onClose={() => setWorkflowDialogOpen(false)}
+                onProjectChange={(updater) => updateProject(updater)}
+              />
               <CompilerPanel
                 key={selectedShot.id}
                 locale={locale}
@@ -5827,6 +5860,39 @@ export function StudioView({
                 persistedRefineAdoptions={(project.refineAdoptions ?? []).filter(
                   (a) => a.shotId === selectedShot.id,
                 )}
+                project={project}
+                desktopAiAdapter={getDesktopPlatformBridge()?.aiRefine}
+                onAdoptReverseInference={(payload, baselinePrompt) => {
+                  const baselineFingerprint = computeRefineBaselineFingerprint({
+                    project,
+                    shotId: selectedShot.id,
+                    registry,
+                    targetModel: selectedShotModel,
+                    language: locale === "zh-CN" ? "zh" : "en",
+                    ...(selectedShotVersion !== undefined ? { modelVersion: selectedShotVersion } : {}),
+                  });
+                  const result = recordRefineAdoption(project, {
+                    project,
+                    shotId: selectedShot.id,
+                    registry,
+                    baselinePrompt,
+                    refinedPrompt: payload.refinedPrompt,
+                    source: payload.source,
+                    targetModel: selectedShotModel,
+                    language: locale === "zh-CN" ? "zh" : "en",
+                    ...(selectedShotVersion !== undefined ? { modelVersion: selectedShotVersion } : {}),
+                    baselineFingerprint,
+                    structuredChanges: payload.structuredChanges,
+                    regionAnalysis: payload.regionAnalysis,
+                  });
+                  if (!result.ok) {
+                    setExpressionEditNotice(result.reasons.join("; "));
+                    return false;
+                  }
+                  updateProject(result.project);
+                  setExpressionEditNotice(null);
+                  return true;
+                }}
                 onAdoptRefinement={(refinedPrompt, baselinePrompt) => {
                   // R08: bind the adoption to the live effective baseline fingerprint and model version.
                   const baselineFingerprint = computeRefineBaselineFingerprint({

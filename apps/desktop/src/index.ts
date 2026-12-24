@@ -138,6 +138,35 @@ export interface DesktopProjectFileBridge {
   ): Promise<void>;
 }
 
+/** B2: sanitized request/response contract for Rust-side controlled AI refinement. */
+export interface DesktopAiRefineRequestPayload {
+  readonly baseUrl: string;
+  readonly model: string;
+  readonly systemPrompt: string;
+  readonly userPrompt: string;
+  readonly timeoutMs?: number | undefined;
+}
+
+export interface DesktopAiRefineResultPayload {
+  readonly content: string;
+  readonly model: string;
+  readonly status: number;
+}
+
+export interface DesktopAiRefineBridge {
+  isAvailable(): Promise<boolean>;
+  request(payload: DesktopAiRefineRequestPayload): Promise<DesktopAiRefineResultPayload>;
+}
+
+export class DesktopAiRefineError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = "DesktopAiRefineError";
+    this.code = code;
+  }
+}
+
 /**
  * Deterministic gate required before dispatching any paid BYOK API request
  * in the desktop runner: rejects blocked compilations or empty prompts.
@@ -330,6 +359,44 @@ export function createTauriProjectFileBridge(invoke: TauriInvokeFn): DesktopProj
     ): Promise<void> {
       const content = serializeDesktopProjectArchive(project, preservedUnknown);
       await invoke("desktop_write_project_archive", { path: authorizedFilePath, content });
+    },
+  };
+}
+
+/**
+ * Creates a `DesktopAiRefineBridge` backed by the Rust-side controlled AI request command.
+ * The API key never crosses this boundary: Rust reads it from the OS keychain internally.
+ */
+export function createTauriAiRefineBridge(invoke: TauriInvokeFn): DesktopAiRefineBridge {
+  return {
+    async isAvailable(): Promise<boolean> {
+      return Boolean(await invoke<boolean>("desktop_ai_refine_available", {}));
+    },
+    async request(payload: DesktopAiRefineRequestPayload): Promise<DesktopAiRefineResultPayload> {
+      try {
+        const result = await invoke<DesktopAiRefineResultPayload>("desktop_ai_refine_request", {
+          payload,
+        });
+        if (!result || typeof result.content !== "string") {
+          throw new DesktopAiRefineError("invalid_response", "Desktop AI request returned no content.");
+        }
+        return result;
+      } catch (err) {
+        if (err instanceof DesktopAiRefineError) {
+          throw err;
+        }
+        if (err !== null && typeof err === "object" && "code" in err && "message" in err) {
+          const record = err as { code?: unknown; message?: unknown };
+          throw new DesktopAiRefineError(
+            typeof record.code === "string" ? record.code : "desktop_ai_error",
+            typeof record.message === "string" ? record.message : "Desktop AI request failed.",
+          );
+        }
+        throw new DesktopAiRefineError(
+          "desktop_ai_error",
+          err instanceof Error ? err.message : String(err),
+        );
+      }
     },
   };
 }

@@ -3435,6 +3435,7 @@ function WorkbenchInner({
                 onRenameCustomCategory={handleRenameCustomCategory}
                 onDeleteCustomCategory={handleDeleteCustomCategory}
                 onAddSelectedToCustomCategory={handleAddSelectedToCustomCategory}
+                onUpdateProject={(updater) => updateAndPersistProject(updater)}
               />
             ) : scope === "RCP" ? (
               <RecipeGrid

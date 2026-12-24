@@ -1,8 +1,10 @@
+pub mod ai_refine;
 pub mod keychain;
 pub mod project_io;
 #[cfg(windows)]
 mod windows;
 
+use ai_refine::{run_ai_refine_request, DesktopAiRefineError, DesktopAiRefineRequest, DesktopAiRefineResult};
 use keychain::{KeychainBackend, OsKeychainBackend, KEYCHAIN_SERVICE_NAME};
 use project_io::{
     evaluate_dispatch_gate, pick_and_read_project_archive, pick_and_write_project_archive,
@@ -54,6 +56,14 @@ const DESKTOP_BRIDGE_INIT_SCRIPT: &str = r#"
       },
       writeAuthorizedArchive: function (path, content) {
         return invokeTauri("desktop_write_project_archive", { path: path, content: content });
+      },
+    }),
+    aiRefine: Object.freeze({
+      isAvailable: function () {
+        return invokeTauri("desktop_ai_refine_available", {});
+      },
+      request: function (payload) {
+        return invokeTauri("desktop_ai_refine_request", { payload: payload });
       },
     }),
   });
@@ -143,6 +153,27 @@ fn desktop_can_dispatch_compiled_job(payload: CompiledJobGateInput) -> DispatchG
     evaluate_dispatch_gate(&payload, false)
 }
 
+#[tauri::command]
+fn desktop_ai_refine_available() -> bool {
+    OsKeychainBackend::new()
+        .has_api_key(ai_refine::AI_REFINE_PROVIDER)
+        .unwrap_or(false)
+}
+
+/// Performs a controlled OpenAI-compatible refinement request using the OS-keychain-stored
+/// `ai_refine` key entirely inside Rust. The key is never returned to the WebView.
+#[tauri::command]
+async fn desktop_ai_refine_request(
+    payload: DesktopAiRefineRequest,
+) -> Result<DesktopAiRefineResult, DesktopAiRefineError> {
+    tauri::async_runtime::spawn_blocking(move || run_ai_refine_request(payload))
+        .await
+        .map_err(|e| DesktopAiRefineError {
+            code: "runtime_error".into(),
+            message: format!("Controlled AI request task failed: {e}"),
+        })?
+}
+
 pub fn run() {
     let bridge_plugin = tauri::plugin::Builder::<tauri::Wry, ()>::new("zsx-desktop-bridge")
         .js_init_script(DESKTOP_BRIDGE_INIT_SCRIPT.to_string())
@@ -161,6 +192,8 @@ pub fn run() {
             desktop_read_project_archive,
             desktop_write_project_archive,
             desktop_can_dispatch_compiled_job,
+            desktop_ai_refine_available,
+            desktop_ai_refine_request,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ZhongShengXiang desktop shell");

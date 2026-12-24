@@ -51,6 +51,8 @@ import {
   type AiRefineSettings,
 } from "../utils/user-settings.js";
 import { AiRefineDrawer } from "./AiRefineDrawer.js";
+import { ReverseInferenceDialog, type ReverseInferenceAdoptPayload } from "./ReverseInferenceDialog.js";
+import type { DesktopAiRefineAdapter } from "../utils/platform-bridge.js";
 
 const ASPECT_RATIO_OPTIONS = ["16:9", "9:16", "1:1", "21:9", "4:3", "3:4", "adaptive"] as const;
 const INPUT_MODE_OPTIONS: readonly InputMode[] = [
@@ -105,6 +107,11 @@ export interface CompilerPanelProps {
   readonly onAdoptRefinement?: ((refinedPrompt: string, baselinePrompt: string) => boolean | void) | undefined;
   /** Previously persisted adoption records for this shot, newest last. */
   readonly persistedRefineAdoptions?: readonly RefineAdoption[] | undefined;
+  /** B2: project + desktop adapter for region reverse inference. */
+  readonly project?: import("@zsx/spec").Project | undefined;
+  readonly desktopAiAdapter?: DesktopAiRefineAdapter | undefined;
+  /** B2: persists structured reverse-inference adoption with region analysis. */
+  readonly onAdoptReverseInference?: ((payload: ReverseInferenceAdoptPayload, baselinePrompt: string) => boolean | void) | undefined;
 }
 
 /**
@@ -149,11 +156,15 @@ export function CompilerPanel({
   showSemanticIds = false,
   onAdoptRefinement,
   persistedRefineAdoptions,
+  project,
+  desktopAiAdapter,
+  onAdoptReverseInference,
 }: CompilerPanelProps) {
   const { t } = useTranslation();
   const [toastText, setToastText] = useState<string | null>(null);
   const [d4Open, setD4Open] = useState(false);
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
+  const [reverseDialogOpen, setReverseDialogOpen] = useState(false);
   const [adoptedRefine, setAdoptedRefine] = useState<{
     readonly text: string;
     readonly baselineSnapshot: string;
@@ -1136,6 +1147,18 @@ export function CompilerPanel({
               <Sparkles className="h-3 w-3 text-[var(--zsx-accent)]" aria-hidden="true" />
               <span>{t("aiRefineBtn")}</span>
             </Button>
+            {project && (
+              <Button
+                variant="outline"
+                size="xs"
+                data-testid="compiler-reverse-inference-btn"
+                disabled={isBlocked || !compileResult.prompt}
+                onClick={() => setReverseDialogOpen(true)}
+              >
+                <Sparkles className="h-3 w-3 text-[var(--zsx-accent)]" aria-hidden="true" />
+                <span>{locale === "en-US" ? "Region reverse" : "区域反推"}</span>
+              </Button>
+            )}
           </div>
         </div>
 
@@ -1362,6 +1385,31 @@ export function CompilerPanel({
           setViewingBaseline(false);
         }}
       />
+      {project && (
+        <ReverseInferenceDialog
+          open={reverseDialogOpen}
+          locale={locale}
+          project={project}
+          baselinePrompt={compileResult.prompt}
+          targetModel={targetModel}
+          targetModelLabel={targetModelLabel}
+          aiSettings={effectiveAiSettings}
+          {...(desktopAiAdapter ? { desktopAdapter: desktopAiAdapter } : {})}
+          onClose={() => setReverseDialogOpen(false)}
+          onAdopt={(payload) => {
+            const ok = onAdoptReverseInference?.(payload, compileResult.prompt);
+            if (ok === false) {
+              return false;
+            }
+            setAdoptedRefine({
+              text: payload.refinedPrompt,
+              baselineSnapshot: compileResult.prompt,
+            });
+            setViewingBaseline(false);
+            return true;
+          }}
+        />
+      )}
     </div>
   );
 }

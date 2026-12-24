@@ -3,10 +3,12 @@ import { describe, expect, it, vi } from "vitest";
 import {
   auditPortableMediaReferences,
   canDispatchCompiledJob,
+  createTauriAiRefineBridge,
   createTauriKeychainBridge,
   createTauriProjectFileBridge,
   DEFAULT_DESKTOP_SHELL_CONFIG,
   DESKTOP_SHELL_STATUS,
+  DesktopAiRefineError,
   parseDesktopProjectArchive,
   validateDesktopSpecContract,
 } from "./index.js";
@@ -210,5 +212,60 @@ describe("@zsx/desktop v0.2-beta shell contract & Tauri 2 bridges", () => {
     expect(reopened?.path).toBe("/authorized/demo.zsx.json");
     expect(reopened?.project).toEqual(parsed.project);
     expect(auditPortableMediaReferences(reopened!.project)).toHaveLength(5);
+  });
+});
+
+describe("B2 desktop controlled AI refine bridge", () => {
+  it("routes availability/request through Tauri invoke without accepting or returning API keys", async () => {
+    const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => {
+      if (command === "desktop_ai_refine_available") return true;
+      if (command === "desktop_ai_refine_request") {
+        const payload = args?.["payload"] as Record<string, unknown>;
+        expect(Object.keys(payload).sort()).toEqual(["baseUrl", "model", "systemPrompt", "userPrompt"]);
+        return { content: "refined prompt", model: payload["model"], status: 200 };
+      }
+      throw new Error(`unexpected command ${command}`);
+    });
+    const bridge = createTauriAiRefineBridge(invoke as never);
+    expect(await bridge.isAvailable()).toBe(true);
+    const result = await bridge.request({
+      baseUrl: "https://api.example.com/v1",
+      model: "gpt-4o-mini",
+      systemPrompt: "sys",
+      userPrompt: "user",
+    });
+    expect(result.content).toBe("refined prompt");
+    expect(result.model).toBe("gpt-4o-mini");
+    expect(invoke).toHaveBeenCalledWith("desktop_ai_refine_request", {
+      payload: {
+        baseUrl: "https://api.example.com/v1",
+        model: "gpt-4o-mini",
+        systemPrompt: "sys",
+        userPrompt: "user",
+      },
+    });
+  });
+
+  it("normalizes Rust-side errors without leaking secrets", async () => {
+    const invoke = vi.fn(async () => {
+      throw { code: "keychain_unavailable", message: "Keychain unavailable" };
+    });
+    const bridge = createTauriAiRefineBridge(invoke as never);
+    await expect(
+      bridge.request({
+        baseUrl: "https://api.example.com/v1",
+        model: "m",
+        systemPrompt: "s",
+        userPrompt: "u",
+      }),
+    ).rejects.toMatchObject({ name: "DesktopAiRefineError", code: "keychain_unavailable" });
+    await expect(
+      bridge.request({
+        baseUrl: "https://api.example.com/v1",
+        model: "m",
+        systemPrompt: "s",
+        userPrompt: "u",
+      }),
+    ).rejects.toBeInstanceOf(DesktopAiRefineError);
   });
 });

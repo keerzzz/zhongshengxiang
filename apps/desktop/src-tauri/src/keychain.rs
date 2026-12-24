@@ -78,6 +78,8 @@ pub trait KeychainBackend: Send + Sync {
     fn set_api_key(&self, provider: &str, secret: &str) -> Result<(), KeychainError>;
     fn has_api_key(&self, provider: &str) -> Result<bool, KeychainError>;
     fn delete_api_key(&self, provider: &str) -> Result<(), KeychainError>;
+    /// Internal-only read used by Rust-side controlled requests. NEVER exposed to the WebView.
+    fn get_api_key(&self, provider: &str) -> Result<Option<String>, KeychainError>;
 }
 
 pub struct OsKeychainBackend;
@@ -193,6 +195,46 @@ impl KeychainBackend for OsKeychainBackend {
             }))
         }
     }
+
+    fn get_api_key(&self, provider: &str) -> Result<Option<String>, KeychainError> {
+        let provider = validate_provider(provider)?;
+        let output = Command::new("secret-tool")
+            .args([
+                "lookup",
+                "service",
+                KEYCHAIN_SERVICE_NAME,
+                "provider",
+                provider,
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|e| KeychainError::Unavailable(format!("secret-tool not executable: {e}")))?;
+
+        if output.status.success() {
+            let mut secret = String::from_utf8_lossy(&output.stdout).into_owned();
+            while secret.ends_with('\n') || secret.ends_with('\r') {
+                secret.pop();
+            }
+            if secret.trim().is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(secret))
+            }
+        } else {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            if output.status.code() == Some(1) && stderr.is_empty() {
+                Ok(None)
+            } else {
+                Err(KeychainError::Unavailable(if stderr.is_empty() {
+                    "libsecret lookup failed".to_string()
+                } else {
+                    stderr
+                }))
+            }
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -274,6 +316,34 @@ impl KeychainBackend for OsKeychainBackend {
             ))
         }
     }
+
+    fn get_api_key(&self, provider: &str) -> Result<Option<String>, KeychainError> {
+        let provider = validate_provider(provider)?;
+        let output = Command::new("security")
+            .args(["find-generic-password", "-s", KEYCHAIN_SERVICE_NAME, "-a", provider, "-w"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|e| KeychainError::Unavailable(format!("macOS security CLI unavailable: {e}")))?;
+        if output.status.success() {
+            let mut secret = String::from_utf8_lossy(&output.stdout).into_owned();
+            while secret.ends_with('\n') || secret.ends_with('\r') {
+                secret.pop();
+            }
+            if secret.trim().is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(secret))
+            }
+        } else if output.status.code() == Some(44) {
+            Ok(None)
+        } else {
+            Err(KeychainError::Unavailable(
+                String::from_utf8_lossy(&output.stderr).trim().to_string(),
+            ))
+        }
+    }
 }
 
 
@@ -303,6 +373,10 @@ mod tests {
             self.0.lock().unwrap().remove(p);
             Ok(())
         }
+        fn get_api_key(&self, provider: &str) -> Result<Option<String>, KeychainError> {
+            let p = validate_provider(provider)?;
+            Ok(self.0.lock().unwrap().get(p).cloned())
+        }
     }
 
     struct UnavailableKeychain;
@@ -320,6 +394,10 @@ mod tests {
             Err(KeychainError::Unavailable("dbus session absent".into()))
         }
         fn delete_api_key(&self, provider: &str) -> Result<(), KeychainError> {
+            let _ = validate_provider(provider)?;
+            Err(KeychainError::Unavailable("dbus session absent".into()))
+        }
+        fn get_api_key(&self, provider: &str) -> Result<Option<String>, KeychainError> {
             let _ = validate_provider(provider)?;
             Err(KeychainError::Unavailable("dbus session absent".into()))
         }
@@ -352,5 +430,14 @@ mod tests {
         let display = err.to_string();
         assert!(display.contains("Plaintext fallback is disabled"));
         assert!(!display.contains(secret));
+    }
+
+    #[test]
+    fn keychain_read_is_internal_and_returns_none_when_absent() {
+        let kc = MemoryKeychain(Mutex::new(HashMap::new()));
+        assert_eq!(kc.get_api_key("ai_refine").unwrap(), None);
+        kc.set_api_key("ai_refine", "sk-internal-read").unwrap();
+        assert_eq!(kc.get_api_key("ai_refine").unwrap().as_deref(), Some("sk-internal-read"));
+        assert!(matches!(kc.get_api_key("bad"), Err(KeychainError::InvalidProvider(_))));
     }
 }
