@@ -1748,9 +1748,20 @@ export function Stage3DViewport({
           {/* Age Stage Buttons */}
           {selectedActor && (
             <div className="flex flex-col gap-2 border-t border-[var(--zsx-border-subtle)] pt-2">
-              <div className="text-[11px] font-medium text-[var(--zsx-text-secondary)]">
-                {locale === "zh" ? "全年龄段体型基线" : "Age Stage Preset"}
-              </div>
+              {selectedActor.nonHuman ? (
+                <div
+                  data-testid="stage3d-nonhuman-notice"
+                  className="rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-2 py-1.5 text-[11px] text-[var(--zsx-text-secondary)]"
+                >
+                  {locale === "zh"
+                    ? "当前主体为非人角色：未套用成人年龄、皮肤纹理或人形骨架默认值。"
+                    : "Non-human subject: adult age, skin texture and humanoid skeleton defaults were not applied."}
+                </div>
+              ) : (
+                <>
+                  <div className="text-[11px] font-medium text-[var(--zsx-text-secondary)]">
+                    {locale === "zh" ? "全年龄段体型基线" : "Age Stage Preset"}
+                  </div>
               <div className="grid grid-cols-4 gap-1">
                 {(["child", "teen", "adult", "elder"] as const).map((stage) => (
                   <button
@@ -1819,25 +1830,27 @@ export function Stage3DViewport({
                 />
               </label>
 
-              {/* Pose Preset Buttons */}
-              <div className="grid grid-cols-4 gap-1 pt-0.5">
-                {(["idle", "walk", "sit", "reach"] as const).map((pose) => (
-                  <button
-                    key={pose}
-                    type="button"
-                    disabled={readOnly}
-                    onClick={() => handleUpdatePose(pose)}
-                    className={cn(
-                      "rounded border py-0.5 text-[11px]",
-                      (selectedActor.poseId ?? "idle") === pose
-                        ? "border-[var(--zsx-dim-d1)] bg-[var(--zsx-bg-muted)] font-medium"
-                        : "border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] text-[var(--zsx-text-secondary)]",
-                    )}
-                  >
-                    {POSE_LABELS[pose][locale]}
-                  </button>
-                ))}
-              </div>
+                  {/* Pose Preset Buttons */}
+                  <div className="grid grid-cols-4 gap-1 pt-0.5">
+                    {(["idle", "walk", "sit", "reach"] as const).map((pose) => (
+                      <button
+                        key={pose}
+                        type="button"
+                        disabled={readOnly}
+                        onClick={() => handleUpdatePose(pose)}
+                        className={cn(
+                          "rounded border py-0.5 text-[11px]",
+                          (selectedActor.poseId ?? "idle") === pose
+                            ? "border-[var(--zsx-dim-d1)] bg-[var(--zsx-bg-muted)] font-medium"
+                            : "border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] text-[var(--zsx-text-secondary)]",
+                        )}
+                      >
+                        {POSE_LABELS[pose][locale]}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
 
               {/* Spatial Blocking: Gizmo Mode & Numeric X / Z / Heading */}
               <div className="flex flex-col gap-1.5 border-t border-[var(--zsx-border-subtle)] pt-2">

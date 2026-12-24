@@ -33,6 +33,7 @@ import type {
   CharacterPack,
   DialogueLine,
   ElementId,
+  GenerationCost,
   InputMode,
   NarrativeSceneGroup,
   Project,
@@ -41,6 +42,7 @@ import type {
   ShotControlPackRef,
   ShotKeyframe,
   ShotRetakeSnapshot,
+  ShotSubjectGroup,
   StageBlockingActor,
   TargetModelId,
 } from "@zsx/spec";
@@ -129,7 +131,39 @@ import { alignProjectTimeline, type StudioStageMode } from "../utils/project-tim
 import { isUsableImageUri, resolveShotCompileBindings } from "../utils/resolve-shot-assets.js";
 import { compileShotWithSpatial } from "../utils/shot-spatial-compile.js";
 import {
+  computeRefineBaselineFingerprint,
+  recordRefineAdoption,
+  resolveActiveRefineAdoption,
+} from "../utils/refine-adoption.js";
+import { applyProjectLexiconProvenance, type LexiconMetadata } from "../utils/lexicon-info.js";
+import type { LexiconBundleInput } from "@zsx/lexicon";
+import { buildLexiconMetadata } from "../data/starter-lexicon.js";
+import {
+  analyzeModePreflight,
+  resolvePreflightActions,
+  resolvePreflightCapabilities,
+  type ModePreflightResult,
+} from "../utils/mode-preflight.js";
+import {
+  abandonAllGenerationCandidates,
+  addManualGenerationCandidate,
+  adoptGenerationCandidate,
+  computeProjectGenerationMetrics,
+  createKnownGenerationCost,
+  createOrReuseGenerationRecord,
+  createUnknownGenerationCost,
+  deriveNextShotFromAdoption,
+  getActiveAdoption,
+  getAdoptedCandidate,
+  restoreGenerationAdoption,
+  retryGenerationBatch,
+  revokeGenerationAdoption,
+  startGenerationBatch,
+  type ManualCandidateStatus,
+} from "../utils/generation-records.js";
+import {
   deriveActorExpressionsForShot,
+  isHumanSubjectPack,
   toMutableShotSubjectGroup,
 } from "../utils/actor-expressions.js";
 import { MODEL_VERSIONS_BY_MODEL, type AiRefineSettings } from "../utils/user-settings.js";
@@ -182,6 +216,9 @@ export interface StudioViewProps {
     | undefined;
   readonly aiRefineSettings?: AiRefineSettings | undefined;
   readonly onOpenAiSettings?: (() => void) | undefined;
+  /** R11: current available lexicon metadata/bundle for compiled-source provenance on capture. */
+  readonly lexiconMetadata?: LexiconMetadata | undefined;
+  readonly bundle?: LexiconBundleInput | undefined;
 }
 
 const NO_RECIPE_VALUE = "__none__";
@@ -194,6 +231,8 @@ const INPUT_MODE_OPTIONS: readonly InputMode[] = [
   "i2v",
   "flf2v",
   "r2v",
+  "v2v",
+  "edit",
   "t2i",
   "i2i",
 ];
@@ -599,6 +638,22 @@ function deriveCanvasEdges(project: Project): CanvasEdgeRecord[] {
   return edges;
 }
 
+function isFlatNonHumanShot(shot: Shot | null | undefined): boolean {
+  if (!shot) return false;
+  const roleIds: string[] = [];
+  for (const id of shot.elements) {
+    if (id.startsWith("D1.ROLE.")) roleIds.push(id);
+  }
+  for (const g of shot.subjectGroups ?? []) {
+    if (g.anchorId && g.anchorId.startsWith("D1.ROLE.")) roleIds.push(g.anchorId);
+    for (const tid of g.traitIds ?? []) {
+      if (tid.startsWith("D1.ROLE.")) roleIds.push(tid);
+    }
+  }
+  if (roleIds.length === 0) return false;
+  return !isHumanSubjectPack({ elements: roleIds });
+}
+
 function deriveStageActorsForShot(
   project: Project,
   shot: Shot | null,
@@ -607,6 +662,7 @@ function deriveStageActorsForShot(
   sharedAssets: readonly SharedCanvasAsset[] = [],
 ): StageActor[] {
   const defaultPose = mapD1ActionToStagePose(shot?.elements ?? []);
+  const flatNonHuman = isFlatNonHumanShot(shot);
 
   if (shot?.stageBlocking && shot.stageBlocking.length > 0) {
     return shot.stageBlocking.map((sb) => {
@@ -630,11 +686,13 @@ function deriveStageActorsForShot(
               : {}),
           }
         : AGE_STAGE_PRESETS.adult;
+      const nonHuman = char !== undefined ? !isHumanSubjectPack(char) : flatNonHuman;
       return {
         id: sb.actorId,
         ...(sb.characterPackId !== undefined ? { characterPackId: sb.characterPackId } : {}),
+        ...(nonHuman ? { nonHuman: true } : {}),
         name: char ? (locale === "en-US" ? char.name.en : char.name.zh) : sb.actorId,
-        vrmUrl: sb.vrmUrl ?? sourceBody?.vrmUrl ?? vrmRef ?? "",
+        vrmUrl: nonHuman ? "" : (sb.vrmUrl ?? sourceBody?.vrmUrl ?? vrmRef ?? ""),
         bodyParams: clampVrmBodyParams(rawParams),
         position: [sb.position[0], sb.position[1], sb.position[2]],
         rotationYDeg: sb.rotationYDeg,
@@ -670,6 +728,7 @@ function deriveStageActorsForShot(
     return [
       {
         id: "actor-default",
+        ...(flatNonHuman ? { nonHuman: true } : {}),
         name: webI18n.t("studioDefaultActor", { lng: locale }),
         vrmUrl: "",
         bodyParams: clampVrmBodyParams(AGE_STAGE_PRESETS.adult),
@@ -698,12 +757,14 @@ function deriveStageActorsForShot(
             : {}),
         }
       : AGE_STAGE_PRESETS.adult;
+    const nonHuman = !isHumanSubjectPack(char);
     return {
       id: char.id,
       characterPackId: char.id,
+      ...(nonHuman ? { nonHuman: true } : {}),
       name: locale === "en-US" ? char.name.en : char.name.zh,
-      vrmUrl: char.vrmParams?.vrmUrl ?? vrmRef ?? "",
-      bodyParams: clampVrmBodyParams(rawParams),
+      vrmUrl: nonHuman ? "" : (char.vrmParams?.vrmUrl ?? vrmRef ?? ""),
+      bodyParams: clampVrmBodyParams(nonHuman ? AGE_STAGE_PRESETS.adult : rawParams),
       position: [offset, 0, 0],
       rotationYDeg: 0,
       poseId: defaultPose,
@@ -756,8 +817,15 @@ export function StudioView({
   onModelVersionChange,
   aiRefineSettings,
   onOpenAiSettings,
+  lexiconMetadata: providedLexiconMetadata,
+  bundle: providedBundle,
 }: StudioViewProps) {
   const { t } = useTranslation();
+  // R11: fall back to starter metadata/bundle when the host does not pass current lexicon props.
+  const lexiconMetadata = useMemo<LexiconMetadata>(() => {
+    return providedLexiconMetadata ?? buildLexiconMetadata(STARTER_LEXICON_BUNDLE, "starter");
+  }, [providedLexiconMetadata]);
+  const bundle = providedBundle ?? STARTER_LEXICON_BUNDLE;
   const fallbackRegistry = useMemo(
     () => createLexiconRegistry(STARTER_LEXICON_BUNDLE),
     [],
@@ -1011,6 +1079,7 @@ export function StudioView({
   const [dropAlert, setDropAlert] = useState<CanvasGuardrailAlert | null>(null);
   const [durationWarnings, setDurationWarnings] = useState<CompileWarning[]>([]);
   const [saveToast, setSaveToast] = useState<string | null>(null);
+  const [persistMemoryOnly, setPersistMemoryOnly] = useState(false);
   const [cameraSyncToast, setCameraSyncToast] = useState<string | null>(null);
   const [focusedShotId, setFocusedShotId] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -1302,7 +1371,7 @@ export function StudioView({
           ...(bindings.firstFrameIsSchematic ? { isSchematic: true } : {}),
         };
       }
-      const { inputMode: mode } = resolveEffectiveShotSpecs(project, shot);
+      const mode = bindings.effectiveInputMode;
       const missingFirstFrame =
         (mode === "i2v" || mode === "flf2v" || mode === "i2i") &&
         !bindings.references.some((r) => r.role === "first_frame") &&
@@ -2503,6 +2572,40 @@ export function StudioView({
     [selectedShot, spatialCompileResult, stageActors, updateSelectedShot],
   );
 
+  const handleSetGroupExpressionMode = useCallback(
+    (groupIndex: number, mode: NonNullable<ShotSubjectGroup["expressionMode"]>) => {
+      if (!selectedShot || !spatialCompileResult) return;
+      const wasExplicit = Boolean(
+        selectedShot.subjectGroups && selectedShot.subjectGroups.length > 0,
+      );
+      const baseGroups = wasExplicit
+        ? selectedShot.subjectGroups!
+        : spatialCompileResult.built.effectiveSubjectGroups;
+      const nextGroups: NonNullable<Shot["subjectGroups"]> = baseGroups.map((g, idx) => {
+        const cloned = toMutableShotSubjectGroup(g);
+        if (idx !== groupIndex) return cloned;
+        const next: ShotSubjectGroup = { ...cloned, expressionMode: mode };
+        if (mode === "clear" || mode === "neutral") {
+          // Clearing/neutral semantics remove explicit expression action IDs for this shot only.
+          next.actionIds = (cloned.actionIds ?? []).filter((id) => {
+            const canonical = registry.getElement(id)?.id ?? id;
+            return !canonical.startsWith("D1.ACT.EXPR.");
+          });
+        }
+        return next;
+      });
+      setExpressionEditNotice(
+        mode === "clear"
+          ? t("studioExprModeClearNotice")
+          : mode === "neutral"
+            ? t("studioExprModeNeutralNotice")
+            : null,
+      );
+      updateSelectedShot((shot) => ({ ...shot, subjectGroups: nextGroups }));
+    },
+    [registry, selectedShot, spatialCompileResult, t, updateSelectedShot],
+  );
+
   const handleRemoveExpressionFromGroup = useCallback(
     (groupIndex: number, exprId: string) => {
       if (!selectedShot || !spatialCompileResult) return;
@@ -2698,6 +2801,9 @@ export function StudioView({
         const blocking: StageBlockingActor[] = nextActors.map((actor) => {
           const preservedPackId =
             actor.characterPackId ?? prevBlockingByActorId.get(actor.id)?.characterPackId;
+          const prevBlocking = prevBlockingByActorId.get(actor.id);
+          const preserveExplicitNonHumanBody =
+            actor.nonHuman && prevBlocking?.bodyParams !== undefined;
           return {
             actorId: actor.id,
             ...(preservedPackId !== undefined ? { characterPackId: preservedPackId } : {}),
@@ -2705,13 +2811,18 @@ export function StudioView({
             rotationYDeg: actor.rotationYDeg,
             ...(actor.poseId ? { poseId: actor.poseId } : {}),
             ...(actor.vrmUrl ? { vrmUrl: actor.vrmUrl } : {}),
-            bodyParams: {
-              ageStage: actor.bodyParams.ageStage,
-              heightMeters: actor.bodyParams.heightMeters,
-              shoulderRatio: actor.bodyParams.shoulderRatio,
-              bodyMassRatio: actor.bodyParams.bodyMassRatio,
-              ...(actor.vrmUrl ? { vrmUrl: actor.vrmUrl } : {}),
-            },
+            // A3: non-human actors never persist adult human age/skeleton defaults.
+            ...(actor.nonHuman && !preserveExplicitNonHumanBody
+              ? {}
+              : {
+                  bodyParams: {
+                    ageStage: actor.bodyParams.ageStage,
+                    heightMeters: actor.bodyParams.heightMeters,
+                    shoulderRatio: actor.bodyParams.shoulderRatio,
+                    bodyMassRatio: actor.bodyParams.bodyMassRatio,
+                    ...(actor.vrmUrl ? { vrmUrl: actor.vrmUrl } : {}),
+                  },
+                }),
           };
         });
         const actorsByPackId = new Map<string, StageActor[]>();
@@ -2761,6 +2872,10 @@ export function StudioView({
               return char;
             }
             const matched = matchedList[0]!;
+            // A3: non-human packs do not inherit humanoid body/age params from preview actors.
+            if (matched.nonHuman || !isHumanSubjectPack(char)) {
+              return char;
+            }
             return {
               ...char,
               vrmParams: {
@@ -3058,12 +3173,43 @@ export function StudioView({
     setIsSaving(true);
     try {
       const aligned = alignProjectTimeline(project);
-      await projectStore.saveProject(aligned);
-      setSaveToast(t("studioSavedToast"));
+      const storeWithStatus = projectStore as LocalProjectStore & {
+        saveProjectWithStatus?: (p: Project) => Promise<{
+          ok: boolean;
+          durable: boolean;
+          backend: string;
+          reason?: string | undefined;
+          errorMessage?: string | undefined;
+        }>;
+      };
+      const res = storeWithStatus.saveProjectWithStatus
+        ? await storeWithStatus.saveProjectWithStatus(aligned)
+        : (await projectStore.saveProject(aligned), { ok: true, durable: true, backend: "custom" });
+      if (res.durable) {
+        setPersistMemoryOnly(false);
+        setSaveToast(t("studioSavedToast"));
+      } else {
+        setPersistMemoryOnly(true);
+        setSaveToast(null);
+      }
     } finally {
       setIsSaving(false);
     }
   }, [project, projectStore, t]);
+
+  // R08: active (non-stale) refinement adoption for the selected shot. Copy/capture use the same
+  // verified active version; a stale adoption requires reconfirmation and is not silently used.
+  const activeRefineAdoption = useMemo(() => {
+    if (!selectedShot) return undefined;
+    return resolveActiveRefineAdoption({
+      project,
+      shotId: selectedShot.id,
+      registry,
+      targetModel: selectedShotModel,
+      language: locale === "zh-CN" ? "zh" : "en",
+      ...(selectedShotVersion !== undefined ? { modelVersion: selectedShotVersion } : {}),
+    }).adoption;
+  }, [locale, project, registry, selectedShot, selectedShotModel, selectedShotVersion]);
 
   const handleCopyShotPrompt = useCallback(
     async (shotId: string) => {
@@ -3077,12 +3223,23 @@ export function StudioView({
         modelVersions: effectiveModelVersions,
         language: locale === "zh-CN" ? "zh" : "en",
       }).result;
-      if (!result.prompt) {
+      // A4: blocked shots must not copy/adopt/export production requests; drafts stay editable.
+      if (result.blocked.length > 0 || !result.prompt) {
+        setCameraSyncToast(
+          locale === "en-US"
+            ? "Blocked by compiler guardrails; resolve conflicts before copying."
+            : "编译被防呆规则阻断，请先解除冲突再复制。",
+        );
         return;
       }
+      // R08: copy the same active verified refinement version that capture/export use.
+      const copyText =
+        shotId === selectedShot?.id && activeRefineAdoption?.recompileResult.valid
+          ? activeRefineAdoption.refinedPrompt
+          : result.prompt;
       try {
         if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-          await navigator.clipboard.writeText(result.prompt);
+          await navigator.clipboard.writeText(copyText);
         }
       } catch {
         // Ignore clipboard errors in restricted environments
@@ -3090,12 +3247,14 @@ export function StudioView({
       setCameraSyncToast(t("studioShotCopiedToast", { title: getShotTitle(shot, locale) }));
     },
     [
+      activeRefineAdoption,
       canvasEdges,
       compiler,
       effectiveModelVersions,
       locale,
       project,
       registry,
+      selectedShot?.id,
       sharedCanvasAssetsForCompiler,
       t,
     ],
@@ -3382,6 +3541,352 @@ export function StudioView({
     .filter(Boolean)
     .join(locale === "en-US" ? ", " : "、");
 
+  // A4: five-mode preflight reusing the authoritative compile result the user sees
+  // (same final route/prompt/params/warnings/blocked) and the real effective inputs.
+  const modePreflight = useMemo<ModePreflightResult | null>(() => {
+    if (!selectedShot || !selectedShotEffectiveSpecs || !resolvedBindings || !effectiveCompileResult) {
+      return null;
+    }
+    return analyzeModePreflight({
+      registry,
+      elementIds: selectedShot.elements,
+      ...(selectedShot.recipeId ? { recipeIds: [selectedShot.recipeId] } : {}),
+      specs: selectedShotEffectiveSpecs.specs,
+      targetModel: selectedShotModel,
+      ...(selectedShotVersion !== undefined ? { modelVersion: selectedShotVersion } : {}),
+      mode: currentStudioMode,
+      requestedMode: (selectedShot.specs.input_mode as InputMode | undefined) ?? selectedShotEffectiveSpecs.inputMode,
+      compileResult: effectiveCompileResult,
+      references: spatialCompileResult?.built.references ?? resolvedBindings.references,
+      hasReferenceAssets:
+        spatialCompileResult?.built.compileInput.hasReferenceAssets ??
+        resolvedBindings.hasReferenceAssets,
+      freeText: selectedShot.freeText,
+      ...(selectedShot.subjectGroups && selectedShot.subjectGroups.length > 0
+        ? { subjectGroups: selectedShot.subjectGroups }
+        : {}),
+      ...(selectedShot.dialogue && selectedShot.dialogue.length > 0
+        ? { dialogue: selectedShot.dialogue.map((d) => ({ ...(d.speaker !== undefined ? { speaker: d.speaker } : {}), text: d.text })) }
+        : {}),
+      ...(selectedShot.stageBlocking && selectedShot.stageBlocking.length > 0
+        ? { stageBlocking: selectedShot.stageBlocking.map((s) => ({ actorId: s.actorId })) }
+        : {}),
+      language: locale === "zh-CN" ? "zh" : "en",
+      capabilities: resolvePreflightCapabilities("web"),
+    });
+  }, [
+    currentStudioMode,
+    effectiveCompileResult,
+    locale,
+    registry,
+    resolvedBindings,
+    selectedShot,
+    selectedShotEffectiveSpecs,
+    selectedShotModel,
+    selectedShotVersion,
+    spatialCompileResult,
+  ]);
+  const preflightActions = useMemo(
+    () => (modePreflight ? resolvePreflightActions(modePreflight) : null),
+    [modePreflight],
+  );
+
+  // A5: generation records and candidate/adoption state for the selected shot.
+  const selectedGenerationRecords = useMemo(
+    () =>
+      (project.generationRecords ?? []).filter(
+        (record) => record.shotId === selectedShot?.id,
+      ),
+    [project.generationRecords, selectedShot?.id],
+  );
+  const latestGenerationRecord =
+    selectedGenerationRecords.length > 0
+      ? selectedGenerationRecords[selectedGenerationRecords.length - 1]
+      : undefined;
+  const [generationNotice, setGenerationNotice] = useState<string | null>(null);
+  const handleCreateGenerationRecord = useCallback(() => {
+    if (!selectedShot || !effectiveCompileResult || !selectedShotEffectiveSpecs) return;
+    // R07: a blocked main compile must never capture/adopt a production request.
+    if (preflightActions && !preflightActions.canAdopt) {
+      setGenerationNotice(
+        locale === "en-US"
+          ? "Blocked compilation cannot be captured; fix guardrails first."
+          : "编译被防呆规则阻断，不可固化；请先解除冲突。",
+      );
+      return;
+    }
+    try {
+      // R08: use the same active verified refinement version as copy/export, and record it.
+      const activeRefine = activeRefineAdoption?.recompileResult.valid ? activeRefineAdoption : undefined;
+      // R11: record the lexicon actually used by the compile (current available metadata).
+      const compiledLexiconRef = applyProjectLexiconProvenance(project, lexiconMetadata, {
+        bundle,
+        ...(activeRefine !== undefined ? { compiledMetadata: lexiconMetadata } : {}),
+      }).compiledLexiconRef ?? project.lexiconRef;
+      const result = createOrReuseGenerationRecord(project, {
+        project,
+        shot: selectedShot,
+        targetModel: selectedShotModel,
+        routedModel: effectiveCompileResult.model,
+        ...(selectedShotVersion !== undefined ? { modelVersion: selectedShotVersion } : {}),
+        inputMode: currentStudioMode,
+        language: locale === "zh-CN" ? "zh" : "en",
+        prompt: activeRefine?.refinedPrompt ?? effectiveCompileResult.prompt,
+        ...(effectiveCompileResult.negative !== undefined
+          ? { negative: effectiveCompileResult.negative }
+          : {}),
+        params: effectiveCompileResult.params,
+        references: spatialCompileResult?.built.references ?? resolvedBindings?.references ?? [],
+        styleBibleIds: project.styleBibleIds,
+        ...(compiledLexiconRef !== undefined ? { lexiconRef: compiledLexiconRef } : {}),
+        ...(activeRefine !== undefined ? { refineAdoptionId: activeRefine.id } : {}),
+        shotSnapshot: selectedShot,
+        createdAt: new Date().toISOString(),
+      });
+      updateProject(result.project);
+      setGenerationNotice(
+        result.reused
+          ? locale === "en-US"
+            ? "Same conditions already captured; reused the existing immutable snapshot."
+            : "相同条件已固化，复用既有不可变快照，未重复生成记录。"
+          : locale === "en-US"
+            ? "Captured an immutable generation request snapshot."
+            : "已固化生成条件快照（不调用外部服务）。",
+      );
+    } catch (err) {
+      setGenerationNotice(err instanceof Error ? err.message : String(err));
+    }
+  }, [
+    activeRefineAdoption,
+    bundle,
+    currentStudioMode,
+    effectiveCompileResult,
+    lexiconMetadata,
+    locale,
+    preflightActions,
+    project,
+    resolvedBindings,
+    selectedShot,
+    selectedShotEffectiveSpecs,
+    selectedShotModel,
+    selectedShotVersion,
+    spatialCompileResult,
+    updateProject,
+  ]);
+  const handleStartGenerationBatch = useCallback(() => {
+    if (!latestGenerationRecord) return;
+    try {
+      updateProject(startGenerationBatch(project, latestGenerationRecord.id));
+      setGenerationNotice(
+        locale === "en-US"
+          ? "Queued a new batch; backfill external candidates after generation completes."
+          : "已创建新批次；外部生成完成后请回填候选。",
+      );
+    } catch (err) {
+      setGenerationNotice(err instanceof Error ? err.message : String(err));
+    }
+  }, [latestGenerationRecord, locale, project, updateProject]);
+  // R05: manual candidate entry state (no sample/example writes). Supports local image/video,
+  // external prompt/negative/params edits, status, reason, currency and estimated/paid cost.
+  const [manualCandidateOpen, setManualCandidateOpen] = useState(false);
+  const [manualStatus, setManualStatus] = useState<ManualCandidateStatus>("generated");
+  const [manualMediaUri, setManualMediaUri] = useState("");
+  const [manualMediaKind, setManualMediaKind] = useState<"image" | "video" | "audio" | "other" | "">("");
+  const [manualReason, setManualReason] = useState("");
+  const [manualExternalPrompt, setManualExternalPrompt] = useState("");
+  const [manualCurrency, setManualCurrency] = useState("CNY");
+  const [manualPaidAmount, setManualPaidAmount] = useState("");
+  const [manualEstimatedAmount, setManualEstimatedAmount] = useState("");
+  const [manualBatchId, setManualBatchId] = useState("");
+  const manualFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const parseAmountToCost = (raw: string, currency: string): GenerationCost | undefined => {
+    const trimmed = raw.trim();
+    if (!trimmed) return undefined;
+    const lower = trimmed.toLowerCase();
+    if (lower === "unknown" || lower === "未知" || lower === "未报告" || lower === "n/a") {
+      return createUnknownGenerationCost("manually marked unknown");
+    }
+    const value = Number(trimmed);
+    if (!Number.isFinite(value) || value < 0) return undefined;
+    return createKnownGenerationCost(value, currency.trim().toUpperCase() || "CNY");
+  };
+
+  const handleManualCandidateFile = (file: File | undefined) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === "string" ? reader.result : "";
+      if (!dataUrl) return;
+      setManualMediaUri(dataUrl);
+      if (file.type.startsWith("video/")) setManualMediaKind("video");
+      else if (file.type.startsWith("audio/")) setManualMediaKind("audio");
+      else if (file.type.startsWith("image/")) setManualMediaKind("image");
+      setManualStatus("generated");
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleAddManualCandidate = useCallback(() => {
+    if (!latestGenerationRecord) return;
+    try {
+      const paidCost = parseAmountToCost(manualPaidAmount, manualCurrency);
+      const estimatedCost = parseAmountToCost(manualEstimatedAmount, manualCurrency);
+      const externalModifications =
+        manualExternalPrompt.trim().length > 0
+          ? { prompt: manualExternalPrompt.trim() }
+          : undefined;
+      const result = addManualGenerationCandidate(
+        project,
+        latestGenerationRecord.id,
+        manualBatchId || undefined,
+        {
+          status: manualStatus,
+          ...(manualMediaUri.trim().length > 0 ? { mediaUri: manualMediaUri.trim() } : {}),
+          ...(manualMediaKind !== "" ? { mediaKind: manualMediaKind } : {}),
+          ...(manualReason.trim().length > 0 ? { reason: manualReason.trim() } : {}),
+          ...(externalModifications !== undefined ? { externalModifications } : {}),
+          ...(paidCost !== undefined ? { paidCost, cost: paidCost } : {}),
+          ...(estimatedCost !== undefined ? { estimatedCost } : {}),
+          source: "manual",
+        },
+        { defaultCurrency: manualCurrency.trim().toUpperCase() || "CNY" },
+      );
+      if (result.duplicate) {
+        setGenerationNotice(
+          locale === "en-US"
+            ? "This candidate already exists; existing status and cost were preserved."
+            : "该候选已存在，已保留原有状态与费用，未重复计数。",
+        );
+        return;
+      }
+      updateProject(result.project);
+      setGenerationNotice(
+        locale === "en-US"
+          ? `Recorded candidate #${result.candidate.index + 1} (${result.candidate.status}).`
+          : `已录入候选 #${result.candidate.index + 1}（${result.candidate.status}）。`,
+      );
+      setManualMediaUri("");
+      setManualReason("");
+      setManualExternalPrompt("");
+      setManualPaidAmount("");
+      setManualEstimatedAmount("");
+    } catch (err) {
+      setGenerationNotice(err instanceof Error ? err.message : String(err));
+    }
+  }, [
+    latestGenerationRecord,
+    locale,
+    manualBatchId,
+    manualCurrency,
+    manualEstimatedAmount,
+    manualExternalPrompt,
+    manualMediaKind,
+    manualMediaUri,
+    manualPaidAmount,
+    manualReason,
+    manualStatus,
+    project,
+    updateProject,
+  ]);
+
+  const handleRevokeAdoption = useCallback(() => {
+    if (!latestGenerationRecord) return;
+    try {
+      updateProject(revokeGenerationAdoption(project, latestGenerationRecord.id));
+      setGenerationNotice(locale === "en-US" ? "Revoked the active adoption." : "已撤销定版。");
+    } catch (err) {
+      setGenerationNotice(err instanceof Error ? err.message : String(err));
+    }
+  }, [latestGenerationRecord, locale, project, updateProject]);
+
+  const handleRestoreAdoption = useCallback(() => {
+    if (!latestGenerationRecord) return;
+    if (preflightActions && !preflightActions.canAdopt) {
+      setGenerationNotice(
+        locale === "en-US"
+          ? "Blocked compilation cannot restore adoption; fix guardrails first."
+          : "编译被防呆规则阻断，不可恢复定版；请先解除冲突。",
+      );
+      return;
+    }
+    try {
+      updateProject(
+        restoreGenerationAdoption(project, latestGenerationRecord.id, { confirmedByUser: true }),
+      );
+      setGenerationNotice(locale === "en-US" ? "Restored the revoked adoption." : "已恢复撤销前的定版。");
+    } catch (err) {
+      setGenerationNotice(err instanceof Error ? err.message : String(err));
+    }
+  }, [latestGenerationRecord, locale, preflightActions, project, updateProject]);
+
+  const handleAdoptCandidate = useCallback(
+    (batchId: string, candidateId: string) => {
+      if (!latestGenerationRecord) return;
+      if (preflightActions && !preflightActions.canAdopt) {
+        setGenerationNotice(
+          locale === "en-US"
+            ? "Blocked compilation cannot be adopted; fix guardrails first."
+            : "编译被防呆规则阻断，不可采纳；请先解除冲突。",
+        );
+        return;
+      }
+      try {
+        updateProject(
+          adoptGenerationCandidate(project, latestGenerationRecord.id, batchId, candidateId, {
+            confirmedByUser: true,
+          }),
+        );
+        setGenerationNotice(
+          locale === "en-US" ? "Adopted candidate for this shot." : "已定版该候选。",
+        );
+      } catch (err) {
+        setGenerationNotice(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [latestGenerationRecord, locale, preflightActions, project, updateProject],
+  );
+  const handleRetryLatestBatch = useCallback(() => {
+    if (!latestGenerationRecord) return;
+    const batch = latestGenerationRecord.batches[latestGenerationRecord.batches.length - 1];
+    if (!batch) return;
+    try {
+      updateProject(retryGenerationBatch(project, latestGenerationRecord.id, batch.id));
+      setGenerationNotice(
+        locale === "en-US" ? "Created retry batch with 4 pending candidates." : "已创建重试批次（4 个待生成候选）。",
+      );
+    } catch (err) {
+      setGenerationNotice(err instanceof Error ? err.message : String(err));
+    }
+  }, [latestGenerationRecord, locale, project, updateProject]);
+  const handleAbandonAllCandidates = useCallback(() => {
+    if (!latestGenerationRecord) return;
+    try {
+      updateProject(abandonAllGenerationCandidates(project, latestGenerationRecord.id));
+      setGenerationNotice(
+        locale === "en-US" ? "Abandoned all candidates and revoked adoption." : "已放弃全部候选并撤销定版。",
+      );
+    } catch (err) {
+      setGenerationNotice(err instanceof Error ? err.message : String(err));
+    }
+  }, [latestGenerationRecord, locale, project, updateProject]);
+  const handleDeriveNextShot = useCallback(() => {
+    if (!latestGenerationRecord) return;
+    const nextId = `shot-${Date.now()}`;
+    try {
+      const nextProject = deriveNextShotFromAdoption(project, latestGenerationRecord.id, {
+        newShotId: nextId,
+      });
+      updateProject(nextProject);
+      handleSelectShot(nextId);
+      setGenerationNotice(
+        locale === "en-US" ? "Derived the next shot from the adopted candidate." : "已从定版候选派生下一镜。",
+      );
+    } catch (err) {
+      setGenerationNotice(err instanceof Error ? err.message : String(err));
+    }
+  }, [handleSelectShot, latestGenerationRecord, locale, project, updateProject]);
+
   const stage3dSuspenseFallback = (
     <div
       data-testid="stage3d-loading-fallback"
@@ -3486,6 +3991,24 @@ export function StudioView({
             >
               <Check className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{saveToast}</span>
+            </div>
+          )}
+
+          {persistMemoryOnly && (
+            <div
+              role="alert"
+              data-testid="studio-persist-memory-warning"
+              className="inline-flex max-w-[360px] items-center gap-1.5 rounded-md border border-[var(--zsx-warning)] bg-[var(--zsx-warning-soft)] px-2 py-1 text-xs font-medium text-[var(--zsx-warning)]"
+            >
+              <span>{t("saveStateMemoryOnly")}</span>
+              <Button
+                variant="outline"
+                size="xs"
+                data-testid="studio-persist-retry-btn"
+                onClick={() => void handleSaveProject()}
+              >
+                {t("saveStateRetry")}
+              </Button>
             </div>
           )}
 
@@ -4712,6 +5235,36 @@ export function StudioView({
                             </span>
                           </div>
 
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <label
+                              htmlFor={`expr-mode-${row.groupId}`}
+                              className="text-[10px] text-[var(--zsx-text-secondary)]"
+                            >
+                              {t("studioExprModeLabel")}
+                            </label>
+                            <select
+                              id={`expr-mode-${row.groupId}`}
+                              data-testid={`expr-mode-${row.groupId}`}
+                              aria-label={`${t("studioExprModeLabel")}: ${row.groupId}`}
+                              value={
+                                selectedShot?.subjectGroups?.find((g) => g.id === row.groupId)
+                                  ?.expressionMode ?? "inherit"
+                              }
+                              onChange={(e) =>
+                                handleSetGroupExpressionMode(
+                                  row.groupIndex,
+                                  e.target.value as NonNullable<ShotSubjectGroup["expressionMode"]>,
+                                )
+                              }
+                              className="rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-1.5 py-0.5 text-[11px] text-[var(--zsx-text-primary)]"
+                            >
+                              <option value="inherit">{t("studioExprModeInherit")}</option>
+                              <option value="override">{t("studioExprModeOverride")}</option>
+                              <option value="clear">{t("studioExprModeClear")}</option>
+                              <option value="neutral">{t("studioExprModeNeutral")}</option>
+                            </select>
+                          </div>
+
                           {!isMatched && stageActors.length > 0 && (
                             <select
                               data-testid={`bind-group-actor-${row.groupId}`}
@@ -4837,6 +5390,362 @@ export function StudioView({
                   </section>
                 )}
 
+              {/* A4 five-mode preflight & capability disclosure */}
+              {modePreflight && preflightActions && (
+                <section
+                  data-testid="studio-mode-preflight"
+                  aria-label={locale === "en-US" ? "Mode preflight" : "模式预检"}
+                  className="mx-3 mb-3 flex flex-col gap-1.5 rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-2.5 text-[11px]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-[var(--zsx-text-primary)]">
+                      {locale === "en-US" ? "Mode Preflight" : "模式预检"}
+                    </span>
+                    <Badge
+                      variant={modePreflight.compileStatus === "compiled" ? "success" : "danger"}
+                      className="h-4 px-1.5 text-[10px]"
+                    >
+                      {modePreflight.compileStatus === "compiled"
+                        ? locale === "en-US" ? "Compiled" : "可编译"
+                        : locale === "en-US" ? "Blocked" : "已阻断"}
+                    </Badge>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 text-[10px] text-[var(--zsx-text-secondary)]">
+                    {modePreflight.requestedMode && modePreflight.requestedMode !== modePreflight.mode && (
+                      <span data-testid="preflight-requested-mode">
+                        {locale === "en-US" ? "Requested: " : "原意："}{modePreflight.requestedMode}
+                      </span>
+                    )}
+                    <span data-testid="preflight-mode">{modePreflight.mode}</span>
+                    <span data-testid="preflight-model">{modePreflight.effectiveModel}@{modePreflight.effectiveVersion}</span>
+                    {modePreflight.routedFromModel && (
+                      <span data-testid="preflight-routed-from">
+                        {locale === "en-US" ? "Routed from: " : "路由自："}{modePreflight.routedFromModel}
+                      </span>
+                    )}
+                    <span data-testid="preflight-measured">
+                      {locale === "en-US" ? "Measured: " : "实测："}{modePreflight.measuredStatus}
+                    </span>
+                    <span data-testid="preflight-local-exec">
+                      {locale === "en-US" ? "Runtime: " : "当前端："}
+                      {modePreflight.localExecution.executable
+                        ? locale === "en-US" ? "executable" : "可执行"
+                        : locale === "en-US" ? "export only" : "仅导出交接"}
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-[var(--zsx-text-muted)]">
+                    {locale === "en-US"
+                      ? (modePreflight.measuredReasonEn ?? modePreflight.measuredReason)
+                      : modePreflight.measuredReason}
+                  </p>
+                  <p data-testid="preflight-local-reason" className="text-[10px] text-[var(--zsx-text-muted)]">
+                    {locale === "en-US"
+                      ? (modePreflight.localExecution.reasonEn ?? modePreflight.localExecution.reason)
+                      : modePreflight.localExecution.reason}
+                  </p>
+                  {modePreflight.modeNotes.map((note, idx) => (
+                    <p
+                      key={`${note.code}-${idx}`}
+                      data-preflight-note={note.code}
+                      className={
+                        note.severity === "warning"
+                          ? "text-[var(--zsx-warning)]"
+                          : "text-[var(--zsx-text-secondary)]"
+                      }
+                    >
+                      {locale === "en-US" ? (note.messageEn ?? note.message) : note.message}
+                    </p>
+                  ))}
+                  <div className="flex max-h-48 flex-wrap gap-1 overflow-y-auto">
+                    {modePreflight.requirementDispositions.map((d, idx) => (
+                      <span
+                        key={`${d.label}-${idx}`}
+                        data-preflight-destination={d.destination}
+                        data-preflight-handling={d.handling ?? ""}
+                        title={locale === "en-US" ? (d.noteEn ?? d.note ?? "") : (d.note ?? "")}
+                        className="rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-1.5 py-0.5 text-[10px]"
+                      >
+                        {(locale === "en-US" ? (d.labelEn ?? d.label) : d.label)} → {d.destination}
+                        {d.handling && d.handling !== "prompt" && d.handling !== "native" ? ` (${d.handling})` : ""}
+                      </span>
+                    ))}
+                  </div>
+                  <div className="text-[10px] text-[var(--zsx-text-muted)]">
+                    {locale === "en-US"
+                      ? `Production exports: ${modePreflight.exports.filter((e) => e.available).map((e) => e.id).join(", ")}`
+                      : `可导出：${modePreflight.exports.filter((e) => e.available).map((e) => e.id).join("、")}`}
+                  </div>
+                  {!preflightActions.canCopy && (
+                    <p data-testid="preflight-copy-blocked" className="text-[var(--zsx-warning)]">
+                      {preflightActions.reasons.copy}
+                    </p>
+                  )}
+                  {preflightActions.canEditDraft && (
+                    <p data-testid="preflight-draft-editable" className="text-[10px] text-[var(--zsx-text-muted)]">
+                      {locale === "en-US" ? "Draft remains editable and savable." : "草稿仍可编辑与保存。"}
+                    </p>
+                  )}
+                </section>
+              )}
+
+              {/* A5 generation records, manual candidate entry, adoption and continuation */}
+              {selectedShot && (
+                <section
+                  data-testid="studio-generation-records"
+                  aria-label={locale === "en-US" ? "Generation records" : "生成记录"}
+                  className="mx-3 mb-3 flex flex-col gap-2 rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-2.5 text-[11px]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-[var(--zsx-text-primary)]">
+                      {locale === "en-US" ? "Generation Records" : "生成记录"}
+                    </span>
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      data-testid="generation-capture-btn"
+                      disabled={!effectiveCompileResult || effectiveCompileResult.blocked.length > 0 || (preflightActions ? !preflightActions.canAdopt : false)}
+                      onClick={handleCreateGenerationRecord}
+                    >
+                      {locale === "en-US" ? "Capture conditions" : "固化生成条件"}
+                    </Button>
+                  </div>
+                  {generationNotice && (
+                    <p role="status" data-testid="generation-notice" className="text-[var(--zsx-warning)]">
+                      {generationNotice}
+                    </p>
+                  )}
+                  {latestGenerationRecord ? (
+                    <>
+                      <p data-testid="generation-record-id" className="zsx-mono text-[10px] text-[var(--zsx-text-secondary)]">
+                        {latestGenerationRecord.id} · {latestGenerationRecord.request.targetModel}@{latestGenerationRecord.request.modelVersion ?? "-"}
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        <Button variant="outline" size="xs" data-testid="generation-start-batch-btn" onClick={handleStartGenerationBatch}>
+                          {locale === "en-US" ? "Start batch" : "新建批次"}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="xs"
+                          data-testid="generation-manual-entry-toggle"
+                          aria-expanded={manualCandidateOpen}
+                          onClick={() => setManualCandidateOpen((v) => !v)}
+                        >
+                          {locale === "en-US" ? "Add manual candidate" : "手工录入候选"}
+                        </Button>
+                        <Button variant="outline" size="xs" data-testid="generation-retry-btn" onClick={handleRetryLatestBatch}>
+                          {locale === "en-US" ? "Retry" : "重试"}
+                        </Button>
+                        <Button variant="outline" size="xs" data-testid="generation-abandon-btn" onClick={handleAbandonAllCandidates}>
+                          {locale === "en-US" ? "Abandon all" : "全部放弃"}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="xs"
+                          data-testid="generation-revoke-btn"
+                          disabled={!getActiveAdoption(latestGenerationRecord)}
+                          onClick={handleRevokeAdoption}
+                        >
+                          {locale === "en-US" ? "Revoke adoption" : "撤销定版"}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="xs"
+                          data-testid="generation-restore-btn"
+                          disabled={
+                            !latestGenerationRecord.adoptionHistory.some((a) => a.revokedAt !== undefined) ||
+                            (preflightActions ? !preflightActions.canAdopt : false)
+                          }
+                          onClick={handleRestoreAdoption}
+                        >
+                          {locale === "en-US" ? "Restore adoption" : "恢复定版"}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="xs"
+                          data-testid="generation-derive-next-btn"
+                          disabled={!getActiveAdoption(latestGenerationRecord)}
+                          onClick={handleDeriveNextShot}
+                        >
+                          {locale === "en-US" ? "Derive next shot" : "派生下一镜"}
+                        </Button>
+                      </div>
+                      {manualCandidateOpen && (
+                        <div
+                          data-testid="generation-manual-form"
+                          className="flex flex-col gap-1.5 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-2 text-[10px]"
+                        >
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <label className="flex items-center gap-1">
+                              <span>{locale === "en-US" ? "Status" : "状态"}</span>
+                              <select
+                                data-testid="manual-candidate-status"
+                                value={manualStatus}
+                                onChange={(e) => setManualStatus(e.target.value as ManualCandidateStatus)}
+                                className="rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-1 py-0.5"
+                              >
+                                <option value="generated">{locale === "en-US" ? "generated" : "已生成"}</option>
+                                <option value="failed">{locale === "en-US" ? "failed" : "失败"}</option>
+                                <option value="abandoned">{locale === "en-US" ? "abandoned" : "放弃"}</option>
+                              </select>
+                            </label>
+                            <label className="flex items-center gap-1">
+                              <span>{locale === "en-US" ? "Batch" : "批次"}</span>
+                              <select
+                                data-testid="manual-candidate-batch"
+                                value={manualBatchId}
+                                onChange={(e) => setManualBatchId(e.target.value)}
+                                className="max-w-[150px] rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-1 py-0.5"
+                              >
+                                <option value="">{locale === "en-US" ? "latest" : "最新批次"}</option>
+                                {latestGenerationRecord.batches.map((b) => (
+                                  <option key={b.id} value={b.id}>{b.id}</option>
+                                ))}
+                              </select>
+                            </label>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Button
+                              variant="outline"
+                              size="xs"
+                              data-testid="manual-candidate-pick-file"
+                              onClick={() => manualFileInputRef.current?.click()}
+                            >
+                              {locale === "en-US" ? "Pick local image/video" : "选择本地图片/视频"}
+                            </Button>
+                            <input
+                              ref={manualFileInputRef}
+                              type="file"
+                              accept="image/*,video/*,audio/*"
+                              data-testid="manual-candidate-file-input"
+                              className="hidden"
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                e.target.value = "";
+                                handleManualCandidateFile(file);
+                              }}
+                            />
+                            <input
+                              data-testid="manual-candidate-uri"
+                              placeholder={locale === "en-US" ? "media URI or data URL" : "媒体 URI 或 data URL"}
+                              value={manualMediaUri}
+                              onChange={(e) => setManualMediaUri(e.target.value)}
+                              className="min-w-0 flex-1 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-1 py-0.5"
+                            />
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <input
+                              data-testid="manual-candidate-reason"
+                              placeholder={locale === "en-US" ? "reason / failure reason" : "采用/失败/放弃原因"}
+                              value={manualReason}
+                              onChange={(e) => setManualReason(e.target.value)}
+                              className="min-w-0 flex-1 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-1 py-0.5"
+                            />
+                            <input
+                              data-testid="manual-candidate-external-prompt"
+                              placeholder={locale === "en-US" ? "actual external prompt (optional)" : "外部实际修改后的 prompt（可选）"}
+                              value={manualExternalPrompt}
+                              onChange={(e) => setManualExternalPrompt(e.target.value)}
+                              className="min-w-0 flex-1 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-1 py-0.5"
+                            />
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <label className="flex items-center gap-1">
+                              <span>{locale === "en-US" ? "Paid" : "实付"}</span>
+                              <input
+                                data-testid="manual-candidate-paid"
+                                placeholder={locale === "en-US" ? "amount or unknown" : "金额或 未知"}
+                                value={manualPaidAmount}
+                                onChange={(e) => setManualPaidAmount(e.target.value)}
+                                className="w-24 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-1 py-0.5"
+                              />
+                            </label>
+                            <label className="flex items-center gap-1">
+                              <span>{locale === "en-US" ? "Estimated" : "估计"}</span>
+                              <input
+                                data-testid="manual-candidate-estimated"
+                                placeholder={locale === "en-US" ? "amount or unknown" : "金额或 未知"}
+                                value={manualEstimatedAmount}
+                                onChange={(e) => setManualEstimatedAmount(e.target.value)}
+                                className="w-24 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-1 py-0.5"
+                              />
+                            </label>
+                            <label className="flex items-center gap-1">
+                              <span>{locale === "en-US" ? "Currency" : "币种"}</span>
+                              <input
+                                data-testid="manual-candidate-currency"
+                                value={manualCurrency}
+                                onChange={(e) => setManualCurrency(e.target.value)}
+                                className="w-16 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-1 py-0.5"
+                              />
+                            </label>
+                            <Button
+                              variant="default"
+                              size="xs"
+                              data-testid="manual-candidate-add-btn"
+                              onClick={handleAddManualCandidate}
+                            >
+                              {locale === "en-US" ? "Record candidate" : "录入候选"}
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+                      {latestGenerationRecord.batches.map((batch) => (
+                        <div key={batch.id} data-testid={`generation-batch-${batch.id}`} className="flex flex-col gap-1 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-1.5">
+                          <div className="flex items-center justify-between gap-2 text-[10px] text-[var(--zsx-text-secondary)]">
+                            <span className="zsx-mono">{batch.id}</span>
+                            <span data-testid={`generation-batch-cost-${batch.id}`}>
+                              {batch.taskStatus} · {batch.cost.known ? `${batch.cost.amount} ${batch.cost.currency}` : (locale === "en-US" ? "cost unknown" : "费用未知")}
+                            </span>
+                          </div>
+                          {batch.candidates.map((candidate) => (
+                            <div key={candidate.id} data-testid={`generation-candidate-${candidate.id}`} className="flex items-center justify-between gap-2 text-[10px]">
+                              <span className="zsx-mono">
+                                #{candidate.index + 1} · {candidate.status}
+                                {candidate.cost?.known ? ` · ${candidate.cost.amount} ${candidate.cost.currency}` : ""}
+                              </span>
+                              <Button
+                                variant="outline"
+                                size="xs"
+                                data-testid={`generation-adopt-${candidate.id}`}
+                                disabled={
+                                  (candidate.status !== "generated" && candidate.status !== "adopted") ||
+                                  !candidate.mediaUri ||
+                                  (preflightActions ? !preflightActions.canAdopt : false)
+                                }
+                                onClick={() => handleAdoptCandidate(batch.id, candidate.id)}
+                              >
+                                {candidate.status === "adopted" ? (locale === "en-US" ? "Adopted" : "已定版") : (locale === "en-US" ? "Adopt" : "定版")}
+                              </Button>
+                            </div>
+                          ))}
+                        </div>
+                      ))}
+                      {getAdoptedCandidate(latestGenerationRecord) && (
+                        <p data-testid="generation-adopted-summary" className="text-[10px] text-[var(--zsx-support-native)]">
+                          {locale === "en-US" ? "Adopted: " : "已定版："}{getAdoptedCandidate(latestGenerationRecord)?.id}
+                        </p>
+                      )}
+                      {(() => {
+                        const metrics = computeProjectGenerationMetrics(project);
+                        return (
+                          <p data-testid="generation-metrics" className="zsx-mono text-[10px] text-[var(--zsx-text-muted)]">
+                            {locale === "en-US"
+                              ? `first-round adoption ${metrics.firstRoundDirectAdoptionRate === null ? "n/a" : Math.round(metrics.firstRoundDirectAdoptionRate * 100) + "%"} · candidates/finalized ${metrics.candidatesPerFinalizedShot ?? "n/a"} · known cost ${Object.entries(metrics.knownCostByCurrency).map(([c, a]) => `${a} ${c}`).join(", ") || "0"} · coverage ${metrics.knownCostCoverage === null ? "n/a" : `${metrics.knownCostBatchCount}/${metrics.totalBillGroupCount}`}`
+                              : `首轮直接采用率 ${metrics.firstRoundDirectAdoptionRate === null ? "无" : Math.round(metrics.firstRoundDirectAdoptionRate * 100) + "%"} · 每定版镜头候选 ${metrics.candidatesPerFinalizedShot ?? "无"} · 已知成本 ${Object.entries(metrics.knownCostByCurrency).map(([c, a]) => `${a} ${c}`).join("、") || "0"} · 费用覆盖 ${metrics.knownCostCoverage === null ? "无" : `${metrics.knownCostBatchCount}/${metrics.totalBillGroupCount}`}`}
+                          </p>
+                        );
+                      })()}
+                    </>
+                  ) : (
+                    <p className="text-[10px] text-[var(--zsx-text-muted)]">
+                      {locale === "en-US"
+                        ? "No generation record yet; capture conditions before external generation."
+                        : "暂无生成记录；外部生成前请先固化生成条件。"}
+                    </p>
+                  )}
+                </section>
+              )}
+
               {/* Reuse CompilerPanel directly for live compilation of selected shot */}
               <CompilerPanel
                 key={selectedShot.id}
@@ -4915,6 +5824,39 @@ export function StudioView({
                 showSemanticIds={showSemanticIds}
                 aiRefineSettings={aiRefineSettings}
                 onOpenAiSettings={onOpenAiSettings}
+                persistedRefineAdoptions={(project.refineAdoptions ?? []).filter(
+                  (a) => a.shotId === selectedShot.id,
+                )}
+                onAdoptRefinement={(refinedPrompt, baselinePrompt) => {
+                  // R08: bind the adoption to the live effective baseline fingerprint and model version.
+                  const baselineFingerprint = computeRefineBaselineFingerprint({
+                    project,
+                    shotId: selectedShot.id,
+                    registry,
+                    targetModel: selectedShotModel,
+                    language: locale === "zh-CN" ? "zh" : "en",
+                    ...(selectedShotVersion !== undefined ? { modelVersion: selectedShotVersion } : {}),
+                  });
+                  const result = recordRefineAdoption(project, {
+                    project,
+                    shotId: selectedShot.id,
+                    registry,
+                    baselinePrompt,
+                    refinedPrompt,
+                    source: "llm",
+                    targetModel: selectedShotModel,
+                    language: locale === "zh-CN" ? "zh" : "en",
+                    ...(selectedShotVersion !== undefined ? { modelVersion: selectedShotVersion } : {}),
+                    baselineFingerprint,
+                  });
+                  if (!result.ok) {
+                    setExpressionEditNotice(result.reasons.join("; "));
+                    return false;
+                  }
+                  updateProject(result.project);
+                  setExpressionEditNotice(null);
+                  return true;
+                }}
               />
             </div>
           )}

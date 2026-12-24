@@ -159,6 +159,8 @@ export const SubjectGroupInputSchema = z.object({
   id: z.string().trim().min(1).optional(),
   actorId: z.string().trim().min(1).optional(),
   characterPackId: z.string().trim().min(1).optional(),
+  /** R09: per-shot expression semantics (inherit/override/clear/neutral). */
+  expressionMode: z.enum(["inherit", "override", "clear", "neutral"]).optional(),
   anchorId: z.string().trim().min(1).nullable().optional(),
   traitIds: z.array(z.string().trim().min(1)).optional(),
   lookIds: z.array(z.string().trim().min(1)).optional(),
@@ -283,6 +285,11 @@ export const MCP_TOOL_DEFINITIONS: readonly Tool[] = [
               id: { type: "string" },
               actorId: { type: "string" },
               characterPackId: { type: "string" },
+              expressionMode: {
+                type: "string",
+                enum: ["inherit", "override", "clear", "neutral"],
+                description: "Per-shot expression semantics: inherit pack default, override with explicit actions, clear default expressions, or require a neutral expression.",
+              },
               anchorId: {
                 anyOf: [{ type: "string" }, { type: "null" }],
                 description: "Primary role anchor element ID, or null for an anchorless subject placeholder.",
@@ -620,6 +627,7 @@ function normalizeSubjectGroups(
       id: groupId,
       ...(group.actorId !== undefined ? { actorId: group.actorId } : {}),
       ...(group.characterPackId !== undefined ? { characterPackId: group.characterPackId } : {}),
+      ...(group.expressionMode !== undefined ? { expressionMode: group.expressionMode } : {}),
       ...(group.anchorId !== undefined ? { anchorId: group.anchorId } : {}),
       ...(hasExplicitTrait || traitIds.length > 0 ? { traitIds } : {}),
       ...(hasExplicitLook || lookIds.length > 0 ? { lookIds } : {}),

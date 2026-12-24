@@ -25,6 +25,8 @@ export interface SubjectGroupInput {
   readonly id: string;
   readonly actorId?: string | undefined;
   readonly characterPackId?: string | undefined;
+  /** Per-shot expression inheritance/override/clear/neutral semantics. */
+  readonly expressionMode?: "inherit" | "override" | "clear" | "neutral" | undefined;
   readonly anchorId?: string | null | undefined;
   readonly traitIds?: readonly string[] | undefined;
   readonly lookIds?: readonly string[] | undefined;

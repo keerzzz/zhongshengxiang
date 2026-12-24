@@ -1,11 +1,20 @@
 import type { CompileResult, TargetModelId } from "@zsx/compiler";
 import {
-  findNonPortableMedia,
+  MAX_PROJECT_ARCHIVE_BYTES,
   ProjectSchema,
   SpecSchema,
+  extractPreservedUnknown,
+  findNonPortableMedia,
+  inspectProjectCompatibility,
+  parseProjectArchiveText,
+  reattachPreservedUnknown,
+  sha256Hex,
+  utf8ByteLength,
   validateLayerIsolation,
   type NonPortableMediaReference,
+  type ParsedProjectArchive,
   type Project,
+  type ProjectCompatibilityReport,
   type Spec,
 } from "@zsx/spec";
 
@@ -63,17 +72,70 @@ export type TauriInvokeFn = <T = unknown>(
 export type UnportableMediaReference = NonPortableMediaReference;
 export { findNonPortableMedia as auditPortableMediaReferences };
 
+export type DesktopArchiveErrorCode =
+  | "invalid_json"
+  | "schema_invalid"
+  | "too_large"
+  | "future_version"
+  | "unsupported";
+
+export interface DesktopArchiveErrorDetails {
+  readonly code: DesktopArchiveErrorCode;
+  readonly report?: ProjectCompatibilityReport | undefined;
+  readonly rawText?: string | undefined;
+  readonly rawBytes?: number | undefined;
+  readonly digest?: string | undefined;
+  readonly preservedUnknown?: Readonly<Record<string, unknown>> | undefined;
+  readonly path?: string | undefined;
+}
+
+/** Structured archive failure shared by desktop parsing, serialization and Tauri bridge calls. */
+export class DesktopProjectArchiveError extends Error {
+  readonly code: DesktopArchiveErrorCode;
+  readonly report: ProjectCompatibilityReport | undefined;
+  readonly rawText: string | undefined;
+  readonly rawBytes: number | undefined;
+  readonly digest: string | undefined;
+  readonly preservedUnknown: Readonly<Record<string, unknown>> | undefined;
+  readonly path: string | undefined;
+
+  constructor(message: string, details: DesktopArchiveErrorDetails) {
+    super(message);
+    this.name = "DesktopProjectArchiveError";
+    this.code = details.code;
+    this.report = details.report;
+    this.rawText = details.rawText;
+    this.rawBytes = details.rawBytes;
+    this.digest = details.digest;
+    this.preservedUnknown = details.preservedUnknown;
+    this.path = details.path;
+  }
+}
+
 export interface DesktopArchiveLoadResult {
   readonly path?: string;
   readonly project: Project;
   readonly unportableReferences: readonly UnportableMediaReference[];
+  readonly report?: ProjectCompatibilityReport | undefined;
+  readonly rawText?: string | undefined;
+  readonly rawBytes?: number | undefined;
+  readonly digest?: string | undefined;
+  readonly preservedUnknown?: Readonly<Record<string, unknown>> | undefined;
 }
 
 export interface DesktopProjectFileBridge {
   pickOpenProjectArchive(): Promise<DesktopArchiveLoadResult | null>;
-  pickSaveProjectArchive(suggestedName: string, project: Project): Promise<string | null>;
+  pickSaveProjectArchive(
+    suggestedName: string,
+    project: Project,
+    preservedUnknown?: Readonly<Record<string, unknown>> | undefined,
+  ): Promise<string | null>;
   readProjectArchive(authorizedFilePath: string): Promise<DesktopArchiveLoadResult>;
-  writeProjectArchive(authorizedFilePath: string, project: Project): Promise<void>;
+  writeProjectArchive(
+    authorizedFilePath: string,
+    project: Project,
+    preservedUnknown?: Readonly<Record<string, unknown>> | undefined,
+  ): Promise<void>;
 }
 
 /**
@@ -111,21 +173,100 @@ export function validateDesktopSpecContract(rawSpec: unknown): Spec {
   return SpecSchema.parse(rawSpec);
 }
 
+function toDesktopLoadResult(
+  parsed: ParsedProjectArchive,
+  authorizedPath?: string,
+): DesktopArchiveLoadResult {
+  return {
+    ...(authorizedPath !== undefined ? { path: authorizedPath } : {}),
+    project: parsed.project,
+    unportableReferences: findNonPortableMedia(parsed.project),
+    report: parsed.report,
+    rawText: parsed.rawText,
+    rawBytes: parsed.rawBytes,
+    digest: parsed.digest,
+    ...(parsed.preservedUnknown !== undefined ? { preservedUnknown: parsed.preservedUnknown } : {}),
+  };
+}
+
+function desktopArchiveErrorFromRaw(
+  rawJson: string,
+  code: DesktopArchiveErrorCode,
+  message: string,
+  authorizedPath: string | undefined,
+): DesktopProjectArchiveError {
+  const rawBytes = utf8ByteLength(rawJson);
+  const digest = code === "too_large" ? undefined : sha256Hex(rawJson);
+  let report: ProjectCompatibilityReport | undefined;
+  let preservedUnknown: Readonly<Record<string, unknown>> | undefined;
+  if (code === "future_version") {
+    try {
+      const raw: unknown = JSON.parse(rawJson);
+      report = inspectProjectCompatibility(raw);
+      preservedUnknown = extractPreservedUnknown(raw, report);
+    } catch {
+      // Leave report/preservedUnknown absent when raw JSON is unexpectedly invalid.
+    }
+  }
+  return new DesktopProjectArchiveError(message, {
+    code,
+    ...(report !== undefined ? { report } : {}),
+    rawText: rawJson,
+    rawBytes,
+    ...(digest !== undefined ? { digest } : {}),
+    ...(preservedUnknown !== undefined ? { preservedUnknown } : {}),
+    ...(authorizedPath !== undefined ? { path: authorizedPath } : {}),
+  });
+}
+
 /**
- * Parses and validates a `.zsx.json` desktop project archive against `@zsx/spec`
- * `ProjectSchema` and audits cross-device media portability across all media slots.
+ * Parses and validates a `.zsx.json` desktop project archive with full compatibility details:
+ * 25 MiB UTF-8 byte limit, legacy/future version classification, unknown-field preservation and
+ * cross-device media portability audit. Throws `DesktopProjectArchiveError` on failure.
+ */
+export function parseDesktopProjectArchiveDetailed(
+  rawJson: string,
+  authorizedPath?: string,
+): DesktopArchiveLoadResult {
+  const parsed = parseProjectArchiveText(rawJson);
+  if (parsed.ok) {
+    return toDesktopLoadResult(parsed.value, authorizedPath);
+  }
+  throw desktopArchiveErrorFromRaw(rawJson, parsed.code, parsed.error, authorizedPath);
+}
+
+/**
+ * Backwards-compatible parser returning the same enriched `DesktopArchiveLoadResult` shape.
  */
 export function parseDesktopProjectArchive(
   rawJson: string,
   authorizedPath?: string,
 ): DesktopArchiveLoadResult {
-  const parsed: unknown = JSON.parse(rawJson);
-  const project = ProjectSchema.parse(parsed);
-  return {
-    ...(authorizedPath !== undefined ? { path: authorizedPath } : {}),
-    project,
-    unportableReferences: findNonPortableMedia(project),
-  };
+  return parseDesktopProjectArchiveDetailed(rawJson, authorizedPath);
+}
+
+/**
+ * Serializes a desktop project archive while preserving unknown fields from an opened archive.
+ * Enforces the 25 MiB UTF-8 byte boundary before any disk write.
+ */
+export function serializeDesktopProjectArchive(
+  project: Project,
+  preservedUnknown?: Readonly<Record<string, unknown>> | undefined,
+): string {
+  const validated = ProjectSchema.parse(project);
+  const merged = reattachPreservedUnknown(
+    validated,
+    preservedUnknown as Record<string, unknown> | undefined,
+  );
+  const serialized = JSON.stringify(merged, null, 2);
+  const bytes = utf8ByteLength(serialized);
+  if (bytes > MAX_PROJECT_ARCHIVE_BYTES) {
+    throw new DesktopProjectArchiveError(
+      `Project archive exceeds 25 MiB limit (${bytes} UTF-8 bytes).`,
+      { code: "too_large", rawBytes: bytes },
+    );
+  }
+  return serialized;
 }
 
 /**
@@ -151,7 +292,7 @@ export function createTauriKeychainBridge(invoke: TauriInvokeFn): KeychainBridge
 
 /**
  * Creates a `DesktopProjectFileBridge` backed by Tauri 2 Rust native-picker-authorized
- * atomic `.zsx.json` I/O commands.
+ * atomic `.zsx.json` I/O commands. Unknown fields are preserved across read/write round-trips.
  */
 export function createTauriProjectFileBridge(invoke: TauriInvokeFn): DesktopProjectFileBridge {
   return {
@@ -163,11 +304,14 @@ export function createTauriProjectFileBridge(invoke: TauriInvokeFn): DesktopProj
       if (!opened) {
         return null;
       }
-      return parseDesktopProjectArchive(opened.content, opened.path);
+      return parseDesktopProjectArchiveDetailed(opened.content, opened.path);
     },
-    async pickSaveProjectArchive(suggestedName: string, project: Project): Promise<string | null> {
-      const validated = ProjectSchema.parse(project);
-      const content = JSON.stringify(validated, null, 2);
+    async pickSaveProjectArchive(
+      suggestedName: string,
+      project: Project,
+      preservedUnknown?: Readonly<Record<string, unknown>> | undefined,
+    ): Promise<string | null> {
+      const content = serializeDesktopProjectArchive(project, preservedUnknown);
       return invoke<string | null>("desktop_pick_save_project_archive", {
         suggestedName,
         content,
@@ -177,11 +321,14 @@ export function createTauriProjectFileBridge(invoke: TauriInvokeFn): DesktopProj
       const rawJson = await invoke<string>("desktop_read_project_archive", {
         path: authorizedFilePath,
       });
-      return parseDesktopProjectArchive(rawJson, authorizedFilePath);
+      return parseDesktopProjectArchiveDetailed(rawJson, authorizedFilePath);
     },
-    async writeProjectArchive(authorizedFilePath: string, project: Project): Promise<void> {
-      const validated = ProjectSchema.parse(project);
-      const content = JSON.stringify(validated, null, 2);
+    async writeProjectArchive(
+      authorizedFilePath: string,
+      project: Project,
+      preservedUnknown?: Readonly<Record<string, unknown>> | undefined,
+    ): Promise<void> {
+      const content = serializeDesktopProjectArchive(project, preservedUnknown);
       await invoke("desktop_write_project_archive", { path: authorizedFilePath, content });
     },
   };

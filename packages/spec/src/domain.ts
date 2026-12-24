@@ -14,7 +14,7 @@ import {
   type RecipeId,
   type SpecId,
 } from "./primitives.js";
-import { SpecMetadataSchema } from "./spec-metadata.js";
+import { InputModeSchema, SpecMetadataSchema } from "./spec-metadata.js";
 
 export { ElementIdSchema, RecipeIdSchema, SpecIdSchema };
 export type { ElementId, RecipeId, SpecId };
@@ -29,6 +29,16 @@ export const ReferenceAssetSchema = z.object({
   angle: z.enum(["front", "side", "back", "three_quarter"]).optional(),
   license_verified: z.boolean().optional(),
   notes: z.string().optional(),
+  source: z.enum(["local", "url", "embedded", "desktop", "imported", "unknown"]).optional(),
+  purpose: z.string().trim().min(1).optional(),
+  version: z.string().trim().min(1).optional(),
+  sha256: z.string().trim().min(1).optional(),
+  license_status: z.enum(["unknown", "verified", "unverified", "restricted"]).optional(),
+  missing_reason: z.string().trim().min(1).optional(),
+  original_uri: SafeAssetUriSchema.optional(),
+  relinked_at: z.string().trim().min(1).optional(),
+  size_bytes: z.number().int().nonnegative().optional(),
+  mime_type: z.string().trim().min(1).optional(),
 });
 export type ReferenceAsset = z.infer<typeof ReferenceAssetSchema>;
 
@@ -165,6 +175,8 @@ export const ShotSubjectGroupSchema = z.object({
   id: z.string().trim().min(1),
   actorId: z.string().trim().min(1).optional(),
   characterPackId: z.string().trim().min(1).optional(),
+  /** Explicit expression inheritance/override/clear/neutral semantics for this shot. */
+  expressionMode: z.enum(["inherit", "override", "clear", "neutral"]).optional(),
   anchorId: ElementIdSchema.nullable().optional(),
   traitIds: z.array(ElementIdSchema).optional(),
   lookIds: z.array(ElementIdSchema).optional(),
@@ -189,6 +201,11 @@ export const ShotRetakeSnapshotSchema = z.object({
   targetModel: TargetModelIdSchema.optional(),
   specs: SpecMetadataSchema,
   compiledPromptPreview: z.string().optional(),
+  /** R12: media slots captured by a retake snapshot participate in audit/relink. */
+  keyframes: z.array(ShotKeyframeSchema).optional(),
+  controlPack: ShotControlPackRefSchema.optional(),
+  refs: z.array(ReferenceAssetSchema).optional(),
+  stageBlocking: z.array(StageBlockingActorSchema).optional(),
 });
 export type ShotRetakeSnapshot = z.infer<typeof ShotRetakeSnapshotSchema>;
 
@@ -211,8 +228,272 @@ export const ShotSchema = z.object({
   stageBlocking: z.array(StageBlockingActorSchema).optional(),
   controlPack: ShotControlPackRefSchema.optional(),
   retakes: z.array(ShotRetakeSnapshotSchema).optional(),
+  derivedFromGeneration: z
+    .object({
+      recordId: z.string().trim().min(1),
+      batchId: z.string().trim().min(1),
+      candidateId: z.string().trim().min(1),
+      /** R06: confirmed media semantics for derived shots; video/audio originals keep their kind. */
+      mediaKind: z.enum(["image", "video", "audio", "other"]).optional(),
+      mediaUri: z.string().optional(),
+      frameImageUri: z.string().optional(),
+      /** R08: adopted refinement version actually used when the shot was captured. */
+      refineAdoptionId: z.string().trim().min(1).optional(),
+    })
+    .optional(),
 });
 export type Shot = z.infer<typeof ShotSchema>;
+
+export const ProjectLexiconRefSchema = z.object({
+  source: z.enum(["starter", "local", "imported", "custom"]),
+  version: z.string().trim().min(1),
+  digest: z.string().trim().min(1),
+  elementsCount: z.number().int().nonnegative(),
+  specsCount: z.number().int().nonnegative(),
+  recipesCount: z.number().int().nonnegative(),
+  modelsCount: z.number().int().nonnegative(),
+  modelProfileVersions: z.record(z.string().min(1), z.string().trim().min(1)).optional(),
+  missingElementIds: z.array(z.string().trim().min(1)).optional(),
+  missingRecipeIds: z.array(z.string().trim().min(1)).optional(),
+  missingModelIds: z.array(z.string().trim().min(1)).optional(),
+  note: z.string().optional(),
+});
+export type ProjectLexiconRef = z.infer<typeof ProjectLexiconRefSchema>;
+
+export const ProjectMediaManifestEntrySchema = z.object({
+  id: z.string().trim().min(1),
+  ownerKind: z.string().trim().min(1),
+  ownerId: z.string().trim().min(1),
+  field: z.string().trim().min(1).optional(),
+  mediaKind: z.enum(["image", "video", "audio", "vrm"]),
+  uri: z.string().optional(),
+  source: z.enum(["local", "url", "embedded", "desktop", "imported", "unknown"]).optional(),
+  purpose: z.string().optional(),
+  version: z.string().optional(),
+  sha256: z.string().optional(),
+  sizeBytes: z.number().int().nonnegative().optional(),
+  mimeType: z.string().optional(),
+  licenseStatus: z.enum(["unknown", "verified", "unverified", "restricted"]).optional(),
+  missingReason: z.string().optional(),
+  relinkStatus: z.enum(["portable", "needs_relink", "missing", "relinked"]).optional(),
+});
+export type ProjectMediaManifestEntry = z.infer<typeof ProjectMediaManifestEntrySchema>;
+
+export const RefineRecompileResultSchema = z.object({
+  prompt: z.string(),
+  valid: z.boolean(),
+  blocked: z.array(z.object({ ruleId: z.string().trim().min(1), message: z.string() })).default([]),
+  warnings: z.array(z.object({ code: z.string().trim().min(1), message: z.string() })).default([]),
+  compiledAt: z.string().trim().min(1).optional(),
+});
+export type RefineRecompileResult = z.infer<typeof RefineRecompileResultSchema>;
+
+export const RefineAdoptionSchema = z.object({
+  id: z.string().trim().min(1),
+  shotId: z.string().trim().min(1).optional(),
+  createdAt: z.string().trim().min(1),
+  adoptedAt: z.string().trim().min(1),
+  source: z.enum(["llm", "manual", "external"]),
+  targetModel: TargetModelIdSchema.optional(),
+  language: z.enum(["zh", "en"]).optional(),
+  baselinePrompt: z.string(),
+  refinedPrompt: z.string(),
+  diff: z.string(),
+  recompileResult: RefineRecompileResultSchema,
+  /** R08: baseline binding for the shot conditions and model used when the proposal was created. */
+  baselineFingerprint: z.string().trim().min(1).optional(),
+  baselineShotRevision: z.string().trim().min(1).optional(),
+  targetModelVersion: z.string().trim().min(1).optional(),
+  /** R08: version actually used by copy/capture/export/reopen after validation. */
+  usedVersion: z.string().trim().min(1).optional(),
+  /** R08: set when the baseline changed after proposal creation; adoption requires explicit rebind. */
+  needsReconfirm: z.boolean().optional(),
+  rebindConfirmedAt: z.string().trim().min(1).optional(),
+});
+export type RefineAdoption = z.infer<typeof RefineAdoptionSchema>;
+
+export const GenerationCostSchema = z
+  .object({
+    known: z.boolean(),
+    amount: z.number().nonnegative().optional(),
+    currency: z.string().trim().min(1).optional(),
+    note: z.string().optional(),
+    /** R05: per-currency known totals preserved even when the aggregate also has unknown items. */
+    amountsByCurrency: z.record(z.string().trim().min(1), z.number().nonnegative()).optional(),
+    /** R05: number of items whose cost was not reported in a mixed aggregate. */
+    unreportedCount: z.number().int().nonnegative().optional(),
+    /** R05: marks estimated (not yet paid) amounts. */
+    estimated: z.boolean().optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.known) {
+      if (val.amount === undefined) {
+        ctx.addIssue({ code: "custom", path: ["amount"], message: "Known cost requires amount" });
+      }
+      if (!val.currency) {
+        ctx.addIssue({ code: "custom", path: ["currency"], message: "Known cost requires currency" });
+      }
+    }
+  });
+export type GenerationCost = z.infer<typeof GenerationCostSchema>;
+
+export const GenerationRequestSchema = z.object({
+  projectId: z.string().trim().min(1),
+  shotId: z.string().trim().min(1),
+  shotRevision: z.string().trim().min(1),
+  createdAt: z.string().trim().min(1),
+  characters: z.array(
+    z.object({
+      id: z.string().trim().min(1),
+      name: z.union([z.string(), BilingualTextSchema]).optional(),
+      version: z.string().optional(),
+      elements: z.array(ElementIdSchema),
+      refs: z.array(ReferenceAssetSchema).optional(),
+    }),
+  ).default([]),
+  scenes: z.array(
+    z.object({
+      id: z.string().trim().min(1),
+      name: z.union([z.string(), BilingualTextSchema]).optional(),
+      elements: z.array(ElementIdSchema),
+      refs: z.array(ReferenceAssetSchema).optional(),
+    }),
+  ).default([]),
+  props: z.array(z.string().trim().min(1)).default([]),
+  costumes: z.array(z.string().trim().min(1)).default([]),
+  styleBibleIds: z.array(ElementIdSchema).default([]),
+  lexiconRef: ProjectLexiconRefSchema.optional(),
+  targetModel: TargetModelIdSchema,
+  routedModel: TargetModelIdSchema,
+  modelVersion: z.string().trim().min(1).optional(),
+  inputMode: InputModeSchema,
+  language: z.enum(["zh", "en", "bilingual"]).default("zh"),
+  prompt: z.string(),
+  negative: z.string().optional(),
+  params: z.record(z.string(), z.unknown()).default({}),
+  references: z.array(
+    z.object({
+      id: z.string().trim().min(1).optional(),
+      kind: z.enum(["image", "video", "audio", "vrm"]).optional(),
+      role: z.string().trim().min(1).optional(),
+      uri: z.string().optional(),
+      purpose: z.string().optional(),
+      version: z.string().optional(),
+      sha256: z.string().optional(),
+      licenseStatus: z.enum(["unknown", "verified", "unverified", "restricted"]).optional(),
+    }),
+  ).default([]),
+  camera: z.object({
+    stageBlocking: z.array(StageBlockingActorSchema).optional(),
+    cameraPath: CameraPathSchema.optional(),
+    keyframes: z.array(ShotKeyframeSchema).optional(),
+    controlDigest: z.string().optional(),
+  }).default({}),
+  externalModifications: z.object({
+    prompt: z.string().optional(),
+    negative: z.string().optional(),
+    params: z.record(z.string(), z.unknown()).optional(),
+    note: z.string().optional(),
+  }).optional(),
+  /** R06: structural shot snapshot at capture time; derive-next reads this, never the live draft. */
+  shotSnapshot: ShotSchema.optional(),
+  /** R08: refinement adoption version actually used for this captured request. */
+  refineAdoptionId: z.string().trim().min(1).optional(),
+  parentVersion: z.string().optional(),
+  derivedFrom: z.object({
+    recordId: z.string().trim().min(1),
+    batchId: z.string().trim().min(1),
+    candidateId: z.string().trim().min(1),
+  }).optional(),
+});
+export type GenerationRequest = z.infer<typeof GenerationRequestSchema>;
+export type GenerationExternalModifications = NonNullable<GenerationRequest["externalModifications"]>;
+
+export const GenerationCandidateSchema = z.object({
+  id: z.string().trim().min(1),
+  batchId: z.string().trim().min(1),
+  index: z.number().int().nonnegative(),
+  status: z.enum(["pending", "generated", "adopted", "abandoned", "failed"]),
+  mediaUri: z.string().optional(),
+  mediaKind: z.enum(["image", "video", "audio", "other"]).optional(),
+  mediaSha256: z.string().optional(),
+  mediaVersion: z.string().optional(),
+  reason: z.string().optional(),
+  failureReason: z.string().optional(),
+  retryOf: z.string().trim().min(1).optional(),
+  parentCandidateId: z.string().trim().min(1).optional(),
+  cost: GenerationCostSchema.optional(),
+  /** R05: what the external platform actually changed for this candidate. */
+  externalModifications: z.object({
+    prompt: z.string().optional(),
+    negative: z.string().optional(),
+    params: z.record(z.string(), z.unknown()).optional(),
+    note: z.string().optional(),
+  }).optional(),
+  estimatedCost: GenerationCostSchema.optional(),
+  paidCost: GenerationCostSchema.optional(),
+  source: z.enum(["manual", "external", "provider", "import"]).optional(),
+  createdAt: z.string().trim().min(1),
+  updatedAt: z.string().trim().min(1),
+  adoptedAt: z.string().trim().min(1).optional(),
+  revokedAt: z.string().trim().min(1).optional(),
+});
+export type GenerationCandidate = z.infer<typeof GenerationCandidateSchema>;
+
+export const GenerationBatchSchema = z.object({
+  id: z.string().trim().min(1),
+  taskStatus: z.enum(["draft", "queued", "running", "succeeded", "partial", "failed", "abandoned"]),
+  retryOf: z.string().trim().min(1).optional(),
+  parentBatchId: z.string().trim().min(1).optional(),
+  createdAt: z.string().trim().min(1),
+  updatedAt: z.string().trim().min(1),
+  cost: GenerationCostSchema,
+  note: z.string().optional(),
+  /** R05: batches sharing a billId are billed once; costBasis=explicit keeps manual known costs. */
+  billId: z.string().trim().min(1).optional(),
+  costBasis: z.enum(["explicit", "candidates"]).optional(),
+  estimatedCost: GenerationCostSchema.optional(),
+  paidCost: GenerationCostSchema.optional(),
+  source: z.enum(["manual", "external", "provider", "import"]).optional(),
+  candidates: z.array(GenerationCandidateSchema).default([]),
+});
+export type GenerationBatch = z.infer<typeof GenerationBatchSchema>;
+
+export const GenerationAdoptionSchema = z.object({
+  batchId: z.string().trim().min(1),
+  candidateId: z.string().trim().min(1),
+  adoptedAt: z.string().trim().min(1),
+  reason: z.string().optional(),
+  cost: GenerationCostSchema.optional(),
+  revokedAt: z.string().trim().min(1).optional(),
+  revokeReason: z.string().optional(),
+});
+export type GenerationAdoption = z.infer<typeof GenerationAdoptionSchema>;
+
+export const GenerationRecordSchema = z.object({
+  id: z.string().trim().min(1),
+  fingerprint: z.string().trim().min(1),
+  createdAt: z.string().trim().min(1),
+  projectId: z.string().trim().min(1),
+  shotId: z.string().trim().min(1),
+  request: GenerationRequestSchema,
+  batches: z.array(GenerationBatchSchema).default([]),
+  adoptionHistory: z.array(GenerationAdoptionSchema).default([]),
+  status: z.enum(["active", "all_abandoned", "failed", "retrying", "completed"]).optional(),
+  notes: z.string().optional(),
+  /** R06: traceable adopt/switch/revoke/restore/retry/abandon/backfill/cost events. */
+  events: z.array(
+    z.object({
+      type: z.string().trim().min(1),
+      at: z.string().trim().min(1),
+      batchId: z.string().trim().min(1).optional(),
+      candidateId: z.string().trim().min(1).optional(),
+      reason: z.string().optional(),
+      note: z.string().optional(),
+    }),
+  ).optional(),
+});
+export type GenerationRecord = z.infer<typeof GenerationRecordSchema>;
 
 export const NarrativeSceneGroupSchema = z.object({
   id: z.string().trim().min(1),
@@ -304,6 +585,18 @@ export const ProjectSchema = z.object({
   defaultSpecs: SpecMetadataSchema.optional(),
   styleBibleIds: z.array(ElementIdSchema).optional(),
   canvasBindings: CanvasBindingsSchema.optional(),
+  /** Original requirement lexicon provenance (never overwritten by loading/switching lexicons). */
+  lexiconRef: ProjectLexiconRefSchema.optional(),
+  /** R11: snapshot of the currently available lexicon in this environment. */
+  availableLexiconRef: ProjectLexiconRefSchema.optional(),
+  /** R11: snapshot of the lexicon actually used by the latest compilation. */
+  compiledLexiconRef: ProjectLexiconRefSchema.optional(),
+  /** Portable media inventory for cross-device handoff; blob/file paths are never portable. */
+  mediaManifest: z.array(ProjectMediaManifestEntrySchema).optional(),
+  /** Immutable external-generation condition and candidate/adoption records. */
+  generationRecords: z.array(GenerationRecordSchema).optional(),
+  /** Persisted LLM refinement adoptions with baseline, diff and deterministic recompile. */
+  refineAdoptions: z.array(RefineAdoptionSchema).optional(),
 });
 export type Project = z.infer<typeof ProjectSchema>;
 

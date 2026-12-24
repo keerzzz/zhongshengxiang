@@ -18,6 +18,7 @@ export function toMutableShotSubjectGroup(group: SubjectGroupInput): ShotSubject
     id: group.id,
     ...(group.actorId !== undefined ? { actorId: group.actorId } : {}),
     ...(group.characterPackId !== undefined ? { characterPackId: group.characterPackId } : {}),
+    ...(group.expressionMode !== undefined ? { expressionMode: group.expressionMode } : {}),
     ...(group.anchorId !== undefined ? { anchorId: group.anchorId } : {}),
     ...(group.traitIds !== undefined ? { traitIds: [...group.traitIds] } : {}),
     ...(group.lookIds !== undefined ? { lookIds: [...group.lookIds] } : {}),
@@ -43,6 +44,40 @@ export function resolveExistingSubjectGroupsForAppend(
   }
   const built = buildShotCompileInput(project, shot, registry);
   return built.effectiveSubjectGroups.map((g) => toMutableShotSubjectGroup(g));
+}
+
+/** A3: non-human subjects (animals/objects/robots/fantasy/creatures) must not inherit humanoid defaults. */
+export function isHumanSubjectPack(
+  pack: Pick<CharacterPack, "elements"> | undefined,
+): boolean {
+  if (!pack) return true;
+  const roleIds = pack.elements.filter((id) => id.startsWith("D1.ROLE."));
+  if (roleIds.length === 0) return true;
+  if (roleIds.some((id) => id.startsWith("D1.ROLE.HUMAN."))) return true;
+  if (roleIds.some((id) => id.startsWith("D1.ROLE.GROUP.RELATION.") || id.startsWith("D1.ROLE.GROUP.FORMATION."))) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Resolves preview body defaults: human packs keep caller-supplied adult/human defaults;
+ * non-human packs get an explicit non-humanoid preview flag instead of adult human age/skin defaults.
+ */
+export function resolveActorPreviewDefaults(
+  pack: Pick<CharacterPack, "elements" | "vrmParams"> | undefined,
+  humanDefault: {
+    readonly ageStage: "child" | "teen" | "adult" | "elder";
+    readonly heightMeters: number;
+    readonly shoulderRatio?: number | undefined;
+    readonly bodyMassRatio?: number | undefined;
+    readonly vrmUrl?: string | undefined;
+  },
+): { readonly bodyParams: typeof humanDefault; readonly nonHuman: boolean } {
+  if (isHumanSubjectPack(pack) || pack?.vrmParams === undefined) {
+    return { bodyParams: humanDefault, nonHuman: false };
+  }
+  return { bodyParams: pack.vrmParams, nonHuman: true };
 }
 
 export interface DerivedGroupExpressionRow {
@@ -168,8 +203,9 @@ export function deriveActorExpressionsForShot(params: {
       binding,
     });
 
+    // A3: clear/neutral modes must never drive the 3D avatar expression preset.
     const matchedActor = resolution.actorByGroupIndex.get(i);
-    if (matchedActor && exprIds.length > 0) {
+    if (matchedActor && exprIds.length > 0 && group.expressionMode !== "clear" && group.expressionMode !== "neutral") {
       const existing = Object.prototype.hasOwnProperty.call(actorExpressions, matchedActor.actorId)
         ? actorExpressions[matchedActor.actorId]
         : undefined;
@@ -189,10 +225,41 @@ export function deriveActorExpressionsForShot(params: {
   }
 
   const linkedPackExprIds = new Set<string>();
+  const packIdByActorId = new Map<string, string>();
+  for (const actor of stageActors) {
+    if (actor.id && actor.characterPackId && characters.some((c) => c.id === actor.characterPackId)) {
+      packIdByActorId.set(actor.id, actor.characterPackId);
+    }
+  }
+  const resolveGroupPackId = (g: SubjectGroupInput): string | undefined =>
+    g.characterPackId ??
+    (g.actorId !== undefined ? packIdByActorId.get(g.actorId) : undefined) ??
+    (g.actorId !== undefined && characters.some((c) => c.id === g.actorId) ? g.actorId : undefined) ??
+    (characters.some((c) => c.id === g.id) ? g.id : undefined);
+  // When any group on a pack inherits, keep linked pack expressions visible for that pack.
+  const inheritingPackIds = new Set<string>();
+  for (const g of effectiveSubjectGroups) {
+    if (g.expressionMode === "clear" || g.expressionMode === "neutral" || g.expressionMode === "override") continue;
+    const packId = resolveGroupPackId(g);
+    if (packId) inheritingPackIds.add(packId);
+  }
+  // A3: when a pack is referenced only by clear/neutral/override groups, its default
+  // expressions are suppressed from effective flat input and must not be flagged as leaked.
+  const suppressedPackExpressionIds = new Set<string>();
+  for (const g of effectiveSubjectGroups) {
+    if (g.expressionMode !== "clear" && g.expressionMode !== "neutral" && g.expressionMode !== "override") continue;
+    const packId = resolveGroupPackId(g);
+    const pack = packId ? characters.find((c) => c.id === packId) : undefined;
+    if (!pack) continue;
+    if (inheritingPackIds.has(pack.id)) continue;
+    for (const id of collectRegisteredExpressionIdsFromIds(pack.elements, registry)) {
+      suppressedPackExpressionIds.add(id);
+    }
+  }
   const linkedPackIds = new Set<string>([
     ...(shot.characterPackIds ?? []),
     ...effectiveSubjectGroups
-      .map((g) => g.characterPackId)
+      .map((g) => resolveGroupPackId(g))
       .filter((id): id is string => typeof id === "string" && id.length > 0),
   ]);
   for (const packId of linkedPackIds) {
@@ -208,6 +275,9 @@ export function deriveActorExpressionsForShot(params: {
   const packInheritedInFlatIds: string[] = [];
   for (const id of flatExprIds) {
     if (ownedExprIds.has(id)) {
+      continue;
+    }
+    if (suppressedPackExpressionIds.has(id)) {
       continue;
     }
     if (hasExplicitGroups && linkedPackExprIds.has(id)) {

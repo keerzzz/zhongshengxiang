@@ -24,6 +24,7 @@ import { useTranslation } from "react-i18next";
 import type { Locale } from "../i18n.js";
 import type { PersistProjectResult } from "../store/local-project-store.js";
 import type { CustomCategory } from "../utils/custom-categories.js";
+import { isHumanSubjectPack } from "../utils/actor-expressions.js";
 import {
   getPrimaryRefImageUri,
   inspectAssetUsages,
@@ -238,9 +239,12 @@ export function ProjectAssetsView({
                           {charName}
                         </h3>
                         <div className="flex flex-wrap items-center gap-1">
-                          <Badge variant="muted" className="text-[10px]">
-                            {ageStageLabel(char.vrmParams?.ageStage)}
-                          </Badge>
+                          {/* R10: non-human packs carry no human age/body defaults and must not show one. */}
+                          {char.vrmParams?.ageStage !== undefined && isHumanSubjectPack(char) && (
+                            <Badge variant="muted" className="text-[10px]">
+                              {ageStageLabel(char.vrmParams.ageStage)}
+                            </Badge>
+                          )}
                           <Badge variant="muted" className="zsx-mono text-[10px] tabular-nums">
                             {t("projectAssetsElementCount", { count: char.elements.length })}
                           </Badge>

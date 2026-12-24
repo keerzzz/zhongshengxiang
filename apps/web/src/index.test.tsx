@@ -2474,7 +2474,9 @@ describe("@zsx/web Phase 2: creator taxonomy, custom categories CRUD, project as
     fireEvent.click(screen.getByTestId("l0-tab-PROJECT"));
     const assetsView = screen.getByTestId("project-assets-view");
     expect(assetsView.textContent).toContain("雪夜灵猫");
-    expect(assetsView.textContent).toContain("青少年");
+    // R10: non-human subjects (animals) do not persist human age/body defaults.
+    expect(assetsView.textContent).not.toContain("青少年");
+    expect(assetsView.textContent).not.toContain("成人 (adult)");
 
     // Switching to S4 Export reflects the updated character count (default 1 + 1 = 2)
     fireEvent.click(screen.getByTestId("view-tab-export"));

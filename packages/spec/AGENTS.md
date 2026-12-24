@@ -1,6 +1,6 @@
 # `@zsx/spec` 智能体协作协议
 
-> 目的：定义 `zsx-spec` 标准包的职责边界、Zod Schema 契约、JSON Schema 导出规则与单测要求。 ｜ 最后更新日期：2026-11-29
+> 目的：定义 `zsx-spec` 标准包的职责边界、Zod Schema 契约、JSON Schema 导出规则与单测要求。 ｜ 最后更新日期：2026-12-24
 
 > **核心定位与最高原则**：众生相 = AI 短剧的「人物 + 镜头」编译层（开放资产标准 + 跨模型编译器 + 镜头几何编译器 + 全年龄多体型 3D 替身），是可被集成的层而非又一个全流程应用。**最高原则：语义与结构解耦——规格层（D4）严禁进入提示词正文**。完整约束参见根协议 [AGENTS.md](../../AGENTS.md)。
 
@@ -62,5 +62,6 @@ export interface ModelProfile { /* id, versions, language, maxLength, negativePo
 
 ## 6. 完成状态
 - [x] 使用 Zod 完整实现 [docs/STANDARD.md](../../docs/STANDARD.md) §3 与 §3.1 定义的全部 Schema（含 RFC-0001 与 RFC-0002 向后兼容扩展）。
-- [x] 编写构建脚本自动导出无损层前缀正则 JSON Schema 到 `packages/spec/schema/*.schema.json`。
+- [x] 编写构建脚本自动导出无损层前缀正则 JSON Schema 到 `packages/spec/schema/*.schema.json`，并与 `integrations/python` 校验 Schema 字节级同步。
 - [x] 补充完整的语义点分 ID 原生正则校验、规格层零 `overrides` 严格约束与版本区间校验。
+- [x] 完成 Phase A（A1–A5）向后兼容扩展：工程原始版本与未知字段审计、词库版本摘要（`lexiconRef`）与便携媒体清单（`mediaManifest`）、镜头表情显式清除（`expressionMode`）、生成批次/候选/定版记录（`generationRecords`）及润色采纳追踪（`refineAdoptions`）。

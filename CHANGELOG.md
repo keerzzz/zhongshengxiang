@@ -1,12 +1,19 @@
 # 变更日志（CHANGELOG）
 
-> 目的：按照 Keep a Changelog 格式记录众生相各版本的标准、词库、模型适配与工程变更。 ｜ 最后更新日期：2026-12-23
+> 目的：按照 Keep a Changelog 格式记录众生相各版本的标准、词库、模型适配与工程变更。 ｜ 最后更新日期：2026-12-24
 
 本文件格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
 ## [Unreleased]
 
 ### Added
+- **A1–A6 桌面/Web 闭环升级（工程可靠保存、词库与媒体边界、主体表情一致性、五模式预检、生成记录与双端往返）**：
+  - **A1 工程可靠保存与双端往返**：`@zsx/spec` 新增 `project-compat.ts` 与 `hash.ts`（25 MiB UTF-8 字节边界、当前/旧版/未来版本与未知字段保留、信封字段不误判）；`apps/web` 本地工程库改为串行写入、revision 递增、IndexedDB→localStorage→memory 回退并上报 `too_large`/`stale_revision`/`quota_exceeded`；桌面端 `project_io.rs` 与 `platform-bridge.ts` 统一原生授权路径、原子写入、取消不落盘、未知字段/旧版/未来版本无损往返。
+  - **A2 生产词库与媒体边界**：生产构建将 `data/generated` 全量词库（4353 元素 / 105 specs / 118 recipes / 16 模型）打包为同源静态资源 `__zsx_local_lexicon.json`，缺失时回退 37 条 starter 并显式告警；`Project.lexiconRef` 记录来源/版本/摘要/计数/模型档案版本/缺失项；`Project.mediaManifest` 记录图片/视频/音频/VRM/URL 的来源、用途、版本、sha256、授权与缺失原因，签名/过期 URL、blob URL、绝对/相对路径、旧占位均判为不可携带；错误重连文件不覆盖已确认引用。
+  - **A3 主体表情与风格一致性**：`ShotSubjectGroup.expressionMode`（`inherit`/`override`/`clear`/`neutral`）统一预演、单镜复制、序列导出与生产导出的有效输入；角色卡默认表情在本镜显式清除/中性时不再进入正文或驱动替身；自由文本表情冲突告警且保留原文；非人主体剥离人形皮肤纹理，3D 预演使用中性轮廓且不落盘成人年龄/人形骨架默认值；`D1.ACT.EXPR.*` 不参与身体姿态识别。
+  - **A4 五模式预检**：`apps/web/src/utils/mode-preflight.ts` 覆盖 `t2i/i2i/t2v/i2v/v2v` 与 8 个协议子模式，复用编译器输出与模型档案，逐项列出编译状态、可导出类型、当前端执行状态、实测状态（未实测标 `unverified`）与要求去向；`v2v` 保留用户意图且不静默转为抽帧 i2v；`blocked` 任务禁止复制/采纳/导出生产请求/派发，草稿仍可编辑；`StudioView` 展示预检面板。
+  - **A5 生成记录与定版**：`Project.generationRecords` 固化不可变生成条件快照（含请求指纹、角色/场景/参考图/相机/参数/词库版本），支持候选回填、定版、撤销定版、重试、全放弃、从定版候选派生下一镜与费用未知标注；`Project.refineAdoptions` 持久化 AI 润色采纳的基线、差异与确定性重编译结果；`StudioView` 提供生成记录面板。
+  - **A6 双端往返与真实安装包**：新增 `scripts/a6-roundtrip.mjs`（14 场景）、`apps/web/e2e-prod/a6-web-desktop-roundtrip.spec.ts` 与 `scripts/a6-real-deb-smoke.mjs`，覆盖 Web/桌面归档往返、未知字段/旧版/未来版本、取消保存/导入、25 MiB 边界与真实 `.deb` 安装包启动验证。
 - **3D 替身静态表情通道与主体身份归属闭环（`@zsx/compiler` + `@zsx/stage3d` + `apps/web`）**：
   - **`@zsx/compiler`**：从 `resolveSpatialDirectiveBindings` 提取并公开最小身份匹配函数 `resolveSubjectGroupActorBindings`（零猜测、`actorId` 精确优先、缺失/冲突/重复不降级猜测、仅唯一 `characterPackId` 回退），既有空间诊断与 16 模型适配器输出保持不变。
   - **`@zsx/stage3d`**：新增无 Three.js 依赖的 `headless` 静态表情映射（`expressions.ts`：`D1.ACT.EXPR.BASIC.JOY.smile_soft → happy`，权重 `0.75`，明确标注待真实合规 VRM 资产标定）与局部复位控制器（`vrm-expressions.ts`：只还原实际修改槽位，严禁调用全局 `resetValues()`，兼容 `isBinary` 预设、缺失管理器/预设/空绑定检测与覆盖提示）；`Stage3DViewport` 展示演员表情预演状态与来源，不修改 `StageActor`/`Project`/`Spec` 或提示词正文。
@@ -14,6 +21,14 @@
   - **已验证边界与待验证项**：已在真实 WebGL 主视口使用两份 CC0 MakeHuman / VRM Public License 1.0 写实成人角色资产完成 `smile_soft → happy (0.75)` 中性/微笑/局部复位、双演员隔离、共享角色包双实例互换、重拍恢复及异步延迟加载实测；因尚未覆盖动漫风、全年龄体型与 `isBinary: true` 合规真实 VRM 资产，且柔和微笑强度需人工观感确认，当前仍保留 `weight: 0.75` 与 `calibrated: false`；GNM / MHR / MPFB2 仍处于调研与离线实验评估阶段。
 
 ### Fixed
+- **A1–A6 退回整改（R01–R14，2026-12-24）**：
+  - **R01 隔离原生验收**：`scripts/a6-real-deb-smoke.mjs` 改为每次运行独立临时 HOME/XDG/显示/会话，只回收本次自建目录与 PID，绝不删除用户数据目录或按进程名结束程序；新增哨兵与读回工程断言，任一断言失败使脚本非零退出。
+  - **R02–R04 保存、兼容与重连**：持久修订随稿件写入，按读入修订在写入边界判冲突（`stale_revision` 保留双方版本）；降级重启选最新持久稿；事务中止返回明确结果且队列继续；开放参数（`params`）不再误报未知字段；未来信封与未知字段按稳定 ID 回填，重排不串位、删除字段不复活；兼容/未来稿重连保持只读与兼容上下文，不覆盖同 ID 本地稿；换图建立新引用版本并重置指纹与授权。
+  - **R11/R12/R14 词库与媒体**：工程原始要求词库（`lexiconRef`）与当前可用词库（`availableLexiconRef`）、实际编译来源（`compiledLexiconRef`）分离，按工程真实依赖计算缺失；统一媒体审计范围与内容指纹（可解码按字节 SHA-256，未知保持未知）；清单对嵌入内容不再重复内嵌完整 data URI；可分享副本净化本机路径与敏感签名 URL，保留 25 MiB 限制。
+  - **R09/R10 主体**：扁平/分组/角色卡/画布/舞台与 MCP 统一 `expressionMode`；非人主体建卡、材质、预演与控制包不套用成人年龄/人形骨架/人类皮肤纹理；跨物种动作告警；无适用骨架明确降级并保留有意拟人化。
+  - **R07/R08 预检与润色**：五模式预检复用实际编译与最终路由，展示原意/最终模式、最终模型版本、真实去向与当前端能力；blocked 对应动作无副作用；润色采纳绑定基线，基线变化需重新确认，复制/固化/导出/重开使用同一活动版本。
+  - **R05/R06 回填、费用与定版**：生产入口移除示例写入，支持从零手工录入候选、外部修改、原因、币种与实付；费用聚合保留已知部分并标注未知；重复固化复用快照、跨批次仅保留一个有效定版、改选/撤销/恢复/重试/全弃可追溯；派生下一镜读取已确认版本与快照，视频不写首帧图片槽。
+  - **R13 文档与双语**：更新 `docs/models/*.md`（16 个模型）、`docs/STANDARD.md`、`docs/glossary.md`、`docs/rfcs/0001-closed-loop-project-schema.md`、`docs/rfcs/0002-shot-subject-groups-and-freetext.md` 与动态中英文文案。
 - **`@zsx/stage3d`（真实 VRM 1.0 骨盆高度、四姿态手臂坐标系与蒙皮足底动态接地修复）**：`applyPoseToVrm` 改为通过 `WeakMap<VRM, number>` 记录每个 VRM 实例的初始规范化 `hips` 静息高度，并在采样前按先祖先（`updateWorldMatrix(true, false)`）后场景子树（`updateMatrixWorld(true)`）的顺序同步 `SkinnedMesh.bindMatrixInverse`，仅基于经 `index`、`drawRange`、材质组与 `material.visible` 筛选且按 `skinIndex`/`skinWeight` 实际受 `hips` 子树非零权重驱动的可绘制顶点（通过 `inv(vrm.scene.matrixWorld) * mesh.matrixWorld` 剥离父级缩放与位移）按 `(vrm, pose)` 缓存动态接地偏移，在 `idle`/`walk`/`sit`/`reach` 四姿态、跨镜头身高/位姿同时切换及共享骨架固定根顶点场景下消除鞋底穿地与悬空污染（无网格场景保留 `sit` 相对 `-0.36` 兜底）；同时按 VRM 1.0 规范化骨骼坐标系修正四姿态上臂 Z 轴方向、前臂 Y 轴屈肘及 `reach` 右臂前伸朝向，并补齐局部屈肘、姿态往返复位、冷缓存跨镜头缩放、非连续索引与共享骨架逐顶点权重回归测试。
 - **`@zsx/stage3d`（缺陷 A）**：`mapD1ActionToStagePose` 在身体姿态识别前隔离全部 `D1.ACT.EXPR.*`，消除 `eyebrow_raise` 误判为 `reach` 及干扰 `walk_casual` 顺序的问题。
 - **`@zsx/lexicon`（缺陷 B）**：`inheritDefaultConflictRules` 的口型保护规则改用语义路径与完整英文单词边界匹配，消除 `sing` 子串对 17 条非演唱动作（15 条扩展告警、2 条核心阻断）的误判，同时完整保留 7 条真实演唱与对白正例。

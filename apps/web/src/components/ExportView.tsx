@@ -4,7 +4,7 @@ import {
   type CompiledSequenceShot,
 } from "@zsx/compiler";
 import type { LexiconRegistry } from "@zsx/lexicon";
-import { ProjectSchema, type Project } from "@zsx/spec";
+import type { Project, ProjectCompatibilityReport } from "@zsx/spec";
 import { Badge, Button } from "@zsx/ui";
 import {
   AlertTriangle,
@@ -31,11 +31,23 @@ import type { Locale } from "../i18n.js";
 import {
   auditProjectPortableMedia,
   getDesktopPlatformBridge,
-  openProjectArchive,
+  openProjectArchiveDetailed,
   relinkProjectImage,
+  serializeProjectArchive,
+  ProjectArchiveError,
   type PortableMediaAuditIssue,
 } from "../utils/platform-bridge.js";
 import { compileProjectSequenceWithSpatial } from "../utils/shot-spatial-compile.js";
+import {
+  auditProjectMediaForHandoff,
+  buildProjectMediaManifest,
+  prepareProjectArchive,
+  replaceProjectMediaWithFile,
+  sanitizeProjectForProductionDelivery,
+  type ProjectArchiveExportMode,
+} from "../utils/media-manifest.js";
+import { resolveActiveRefineAdoption } from "../utils/refine-adoption.js";
+import { MODEL_VERSIONS_BY_MODEL } from "../utils/user-settings.js";
 import { RefImageUploader } from "./RefImageUploader.js";
 
 export interface ExportViewProps {
@@ -45,7 +57,23 @@ export interface ExportViewProps {
   readonly modelVersions?: Record<string, string> | undefined;
   readonly onBackToStudio: () => void;
   readonly onJumpToShot: (shotId: string, stageMode: "canvas2d" | "stage3d") => void;
-  readonly onImportProject: (project: Project) => void | Promise<void>;
+  readonly onImportProject: (
+    project: Project,
+    meta?: {
+      readonly preservedUnknown?: Readonly<Record<string, unknown>> | undefined;
+      readonly report?: ProjectCompatibilityReport | undefined;
+      readonly readonlyOnly?: boolean | undefined;
+      /** R04: relink/update of an already-open compatibility draft keeps its compat context. */
+      readonly preserveCompatibility?: boolean | undefined;
+      readonly relink?: boolean | undefined;
+    },
+  ) => void | Promise<void>;
+  readonly preservedUnknown?: Readonly<Record<string, unknown>> | undefined;
+  /** R04: current compatibility context so relinking never drops the read-only/unknown-field guard. */
+  readonly compatibility?: {
+    readonly report: ProjectCompatibilityReport;
+    readonly readOnly: boolean;
+  } | null | undefined;
 }
 
 interface ComfyUiControlPackBundle {
@@ -183,6 +211,8 @@ export function ExportView({
   onBackToStudio,
   onJumpToShot,
   onImportProject,
+  preservedUnknown,
+  compatibility,
 }: ExportViewProps) {
   const { t } = useTranslation();
   const archiveInputRef = useRef<HTMLInputElement | null>(null);
@@ -199,18 +229,74 @@ export function ExportView({
         : project.name.zh;
   const fileSlug = sanitizeFilenameSlug(project.id || projectTitle);
 
-  const sequence = useMemo(
+  const mediaHandoffAudit = useMemo(() => auditProjectMediaForHandoff(project), [project]);
+  const productionProject = useMemo(
     () =>
-      compileProjectSequenceWithSpatial(project, registry, {
-        ...(modelVersions ? { modelVersions } : {}),
-        language: locale === "en-US" ? "en" : "zh",
-      }),
-    [locale, modelVersions, project, registry],
+      mediaHandoffAudit.hasSensitiveSignatures
+        ? sanitizeProjectForProductionDelivery(project)
+        : project,
+    [mediaHandoffAudit.hasSensitiveSignatures, project],
   );
 
+  const effectiveModelVersions = useMemo<Record<string, string>>(() => {
+    const merged: Record<string, string> = {};
+    for (const [modelId, versions] of Object.entries(MODEL_VERSIONS_BY_MODEL)) {
+      const first = versions[0];
+      if (first) {
+        merged[modelId] = first;
+      }
+    }
+    if (modelVersions) {
+      for (const [modelId, ver] of Object.entries(modelVersions)) {
+        if (ver) {
+          merged[modelId] = ver;
+        }
+      }
+    }
+    return merged;
+  }, [modelVersions]);
+
+  const sequence = useMemo(() => {
+    const lang = locale === "en-US" ? "en" : "zh";
+    const compiled = compileProjectSequenceWithSpatial(productionProject, registry, {
+      modelVersions: effectiveModelVersions,
+      language: lang,
+    });
+    const shotsWithRefine = compiled.shots.map((shot) => {
+      if (shot.compileResult.blocked.length > 0) {
+        return shot;
+      }
+      const rawShot = project.shots.find((s) => s.id === shot.shotId);
+      const requestedModel = rawShot?.targetModel ?? shot.targetModel;
+      const effectiveVersion = shot.modelVersion ?? effectiveModelVersions[requestedModel];
+      const active = resolveActiveRefineAdoption({
+        project,
+        shotId: shot.shotId,
+        registry,
+        targetModel: requestedModel,
+        language: lang,
+        ...(effectiveVersion !== undefined ? { modelVersion: effectiveVersion } : {}),
+      }).adoption;
+      if (!active || !active.recompileResult.valid) {
+        return shot;
+      }
+      return {
+        ...shot,
+        compileResult: {
+          ...shot.compileResult,
+          prompt: active.refinedPrompt,
+        },
+      };
+    });
+    return {
+      ...compiled,
+      shots: shotsWithRefine,
+    };
+  }, [effectiveModelVersions, locale, productionProject, project, registry]);
+
   const exportsBundle = useMemo(
-    () => formatSequenceExports(sequence, project),
-    [project, sequence],
+    () => formatSequenceExports(sequence, productionProject),
+    [productionProject, sequence],
   );
 
   const blockedShots = useMemo(
@@ -218,7 +304,7 @@ export function ExportView({
     [sequence.shots],
   );
 
-  const canExport = sequence.diagnostics.canExport;
+  const canExport = sequence.diagnostics.canExport && !mediaHandoffAudit.hasSensitiveSignatures;
 
   const showToast = (kind: "success" | "error", text: string) => {
     setStatusNotice({ kind, text });
@@ -303,7 +389,42 @@ export function ExportView({
   const applyReplacement = async () => {
     if (!selectedIssue || !replacement.startsWith("data:image/")) return;
     try {
-      await onImportProject(relinkProjectImage(project, selectedIssue, replacement));
+      // R04: replacement must create a NEW reference version (recomputed sha256/size/mime,
+      // license reset to unknown, original_uri/relinked_at recorded) and must not inherit the
+      // previous verified fingerprint. Use the manifest-aware replace when the slot is known.
+      let nextProject: Project;
+      const existingEntry = (project.mediaManifest ?? []).find((item) => item.id === selectedIssue.id);
+      const entry =
+        existingEntry ??
+        (await buildProjectMediaManifest(project)).find((item) => item.id === selectedIssue.id);
+      if (entry) {
+        const bytes = (() => {
+          const comma = replacement.indexOf(",");
+          const bin = atob(comma >= 0 ? replacement.slice(comma + 1) : replacement);
+          return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+        })();
+        const result = await replaceProjectMediaWithFile(project, entry, {
+          name: `relink.${replacement.startsWith("data:image/png") ? "png" : "jpg"}`,
+          mimeType: replacement.slice(5, replacement.indexOf(";")) || "image/png",
+          bytes,
+        });
+        if (!result.ok) {
+          showToast("error", t("exportRelinkFailed"));
+          return;
+        }
+        nextProject = result.project;
+      } else {
+        nextProject = relinkProjectImage(project, selectedIssue, replacement);
+      }
+      // R04: relinking a compatibility draft must keep its compatibility context (unknown fields,
+      // future/legacy guard) and never silently overwrite the same-id local draft.
+      await onImportProject(nextProject, {
+        ...(preservedUnknown !== undefined ? { preservedUnknown } : {}),
+        ...(compatibility?.report !== undefined ? { report: compatibility.report } : {}),
+        readonlyOnly: Boolean(compatibility?.readOnly),
+        preserveCompatibility: true,
+        relink: true,
+      });
       setRelinking(null);
       setReplacement("");
       showToast("success", t("exportRelinked"));
@@ -312,18 +433,34 @@ export function ExportView({
     }
   };
 
-  const handleDownloadArchive = async () => {
-    const filename = `${fileSlug}.zsx.json`;
-    const validated = ProjectSchema.parse(project);
-    const serialized = JSON.stringify(validated, null, 2);
+  const handleDownloadArchive = async (mode: ProjectArchiveExportMode = "backup") => {
+    const filename = mode === "share" ? `${fileSlug}.share.zsx.json` : `${fileSlug}.zsx.json`;
+    let serialized: string;
+    try {
+      // R12/R14: backup strips sensitive signatures only (keeps local paths for relink);
+      // share strips all non-portable/sensitive URIs and never embeds duplicate media in the manifest.
+      const prepared = await prepareProjectArchive(project, { mode });
+      serialized = serializeProjectArchive(prepared.project, preservedUnknown);
+      if (mode === "share" && prepared.sanitized) {
+        showToast("success", t("exportShareSanitizedToast", {
+          defaultValue: locale === "en-US" ? "Exported a sanitized share copy." : "已净化本机路径与敏感签名后导出。",
+        }));
+      }
+    } catch (err) {
+      showToast(
+        "error",
+        t("exportSaveFailed", { reason: err instanceof Error ? err.message : String(err) }),
+      );
+      return;
+    }
 
     if (desktopBridge) {
       try {
         const savedPath = await desktopBridge.projectArchive.pickSaveArchive(filename, serialized);
         if (!savedPath) {
           showToast(
-            "success",
-            t("exportSaveCancelled"),
+            "error",
+            t("projectSaveCancelled"),
           );
           return;
         }
@@ -342,25 +479,48 @@ export function ExportView({
   };
 
   const handleArchiveImport = async (file?: File) => {
-    if (file && file.size > 25 * 1024 * 1024) {
-      showToast("error", t("fileTooLargeError", { maxMb: 25 }));
-      return;
-    }
     try {
-      const parsed = await openProjectArchive(file);
-      if (!parsed) return;
-      await onImportProject(parsed);
+      const detailed = await openProjectArchiveDetailed(file);
+      if (!detailed) {
+        showToast("error", t("projectOpenCancelled"));
+        return;
+      }
+      const parsed = detailed.project;
+      await onImportProject(parsed, {
+        ...(detailed.preservedUnknown !== undefined
+          ? { preservedUnknown: detailed.preservedUnknown }
+          : {}),
+        report: detailed.report,
+        readonlyOnly: false,
+      });
       const importedTitle =
         typeof parsed.name === "string"
           ? parsed.name
           : locale === "en-US"
             ? parsed.name.en
             : parsed.name.zh;
-      showToast(
-        "success",
-        t("exportImportSuccess", { title: importedTitle, shots: parsed.shots.length }),
-      );
+      if (detailed.report.unknownPaths.length > 0) {
+        showToast(
+          "error",
+          t("projectUnknownFieldsNotice", { count: detailed.report.unknownPaths.length }),
+        );
+      } else if (detailed.report.kind === "legacy") {
+        showToast("success", t("projectLegacyMigratedNotice", { version: detailed.report.version }));
+      } else {
+        showToast(
+          "success",
+          t("exportImportSuccess", { title: importedTitle, shots: parsed.shots.length }),
+        );
+      }
     } catch (err) {
+      if (err instanceof ProjectArchiveError && err.code === "too_large") {
+        showToast("error", t("fileTooLargeError", { maxMb: 25 }));
+        return;
+      }
+      if (err instanceof ProjectArchiveError && err.code === "future_version") {
+        showToast("error", t("projectFutureVersionDesc"));
+        return;
+      }
       showToast(
         "error",
         t("exportImportFailed", {
@@ -519,9 +679,13 @@ export function ExportView({
                 {t("exportFailClosedTitle")}
               </div>
               <p className="text-xs text-[var(--zsx-text-secondary)]">
-                {sequence.shots.length === 0
-                  ? t("exportFailClosedEmpty")
-                  : t("exportFailClosedDesc", { count: blockedShots.length })}
+                {mediaHandoffAudit.hasSensitiveSignatures
+                  ? locale === "en-US"
+                    ? "Signed or expiring URLs were detected. Remove or relink them before exporting production deliverables."
+                    : "检测到带过期或签名参数的 URL，请先移除或重新关联本地素材后再导出生产交付件。"
+                  : sequence.shots.length === 0
+                    ? t("exportFailClosedEmpty")
+                    : t("exportFailClosedDesc", { count: blockedShots.length })}
               </p>
             </div>
           </div>
@@ -732,7 +896,7 @@ export function ExportView({
             size="sm"
             variant="outline"
             data-testid="export-download-archive"
-            onClick={() => void handleDownloadArchive()}
+            onClick={() => void handleDownloadArchive("backup")}
             className="gap-1.5"
           >
             <Download className="h-3.5 w-3.5" aria-hidden="true" />
@@ -765,6 +929,25 @@ export function ExportView({
             }}
             className="hidden"
           />
+        </div>
+
+        {/* R12: separate row so the primary deliverables layout stays stable */}
+        <div className="flex flex-wrap items-center gap-2 border-t border-[var(--zsx-border-subtle)] pt-2">
+          <span className="text-[11px] text-[var(--zsx-text-secondary)]">
+            {locale === "en-US"
+              ? "Share copy strips local paths and signed URLs; backup keeps local paths for relink."
+              : "可分享副本会剥离本机路径与签名 URL；备份保留本机路径以便重连。"}
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            data-testid="export-download-share-archive"
+            onClick={() => void handleDownloadArchive("share")}
+            className="gap-1.5"
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{t("exportBtnShareCopy", { defaultValue: locale === "en-US" ? "Export share copy" : "导出可分享副本" })}</span>
+          </Button>
         </div>
       </div>
 

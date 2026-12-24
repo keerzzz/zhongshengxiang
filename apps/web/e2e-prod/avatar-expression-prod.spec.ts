@@ -8,7 +8,9 @@ test.describe("Production vite preview offline expression & actor identity E2E",
     page.on("pageerror", (err) => pageErrors.push(String(err)));
 
     await page.goto("/");
-    await expect(page.getByText(/公开基础词库\s*·\s*37/)).toBeVisible();
+    // Production builds bundle the full local lexicon when data/generated is present;
+    // clean clones without data/generated fall back to the 37-element starter lexicon.
+    await expect(page.getByText(/本地全量词库|公开基础词库/)).toBeVisible();
 
     const searchInput = page.locator("#zsx-element-search");
 

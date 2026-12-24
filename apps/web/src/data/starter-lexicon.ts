@@ -15,6 +15,14 @@ import {
   type SpecItem,
   type TargetModelId,
 } from "@zsx/spec";
+import {
+  buildLexiconMetadataWithReference,
+  createLexiconReference,
+  type BuildLexiconMetadataOptions,
+  type LexiconMetadata,
+  type LexiconReferenceIds,
+  type LexiconSourceKind as SharedLexiconSourceKind,
+} from "../utils/lexicon-info.js";
 
 export interface ModelCatalogEntry {
   readonly id: TargetModelId;
@@ -1021,9 +1029,22 @@ export const STARTER_LEXICON_BUNDLE: LexiconBundleInput = {
   models: STARTER_MODELS,
 };
 
+const STARTER_LEXICON_REFERENCE: LexiconReferenceIds = createLexiconReference(STARTER_LEXICON_BUNDLE);
+
+/** Builds provenance/digest/completeness metadata for a lexicon bundle. */
+export function buildLexiconMetadata(
+  bundle: LexiconBundleInput,
+  source: SharedLexiconSourceKind,
+  options: BuildLexiconMetadataOptions = {},
+): LexiconMetadata {
+  return buildLexiconMetadataWithReference(bundle, source, STARTER_LEXICON_REFERENCE, options);
+}
+
 export interface ParsedLexiconResult {
   readonly ok: true;
   readonly bundle: LexiconBundleInput;
+  readonly version?: string;
+  readonly digest?: string;
 }
 
 export interface ParsedLexiconError {
@@ -1120,7 +1141,12 @@ export function mergeLocalWithStarterBundle(local: LexiconBundleInput): LexiconB
 export function validateAndParseLexiconBundle(
   raw: unknown,
 ): ParsedLexiconResult | ParsedLexiconError {
-  if (!isRecord(raw) || !Array.isArray(raw["elements"])) {
+  const wrapped =
+    isRecord(raw) && !Array.isArray(raw["elements"]) && isRecord(raw["bundle"])
+      ? raw
+      : undefined;
+  const payload = wrapped ? (wrapped["bundle"] as Record<string, unknown>) : raw;
+  if (!isRecord(payload) || !Array.isArray(payload["elements"])) {
     return {
       ok: false,
       error: "JSON must be an object containing an `elements` array.",
@@ -1128,11 +1154,11 @@ export function validateAndParseLexiconBundle(
   }
 
   const candidate: LexiconBundleInput = {
-    elements: raw["elements"] as Element[],
-    specs: Array.isArray(raw["specs"]) ? (raw["specs"] as SpecItem[]) : STARTER_SPECS,
-    recipes: Array.isArray(raw["recipes"]) ? (raw["recipes"] as Recipe[]) : STARTER_RECIPES,
-    models: Array.isArray(raw["models"]) && raw["models"].length > 0
-      ? mergeMissingImageModels(raw["models"] as ModelProfile[])
+    elements: payload["elements"] as Element[],
+    specs: Array.isArray(payload["specs"]) ? (payload["specs"] as SpecItem[]) : STARTER_SPECS,
+    recipes: Array.isArray(payload["recipes"]) ? (payload["recipes"] as Recipe[]) : STARTER_RECIPES,
+    models: Array.isArray(payload["models"]) && payload["models"].length > 0
+      ? mergeMissingImageModels(payload["models"] as ModelProfile[])
       : STARTER_MODELS,
   };
 
@@ -1151,7 +1177,20 @@ export function validateAndParseLexiconBundle(
       recipes: candidate.recipes.map((rcp) => RecipeSchema.parse(rcp)),
       models: candidate.models.map((mod) => ModelProfileSchema.parse(mod)),
     };
-    return { ok: true, bundle: sanitizedBundle };
+    const version =
+      wrapped && typeof wrapped["version"] === "string" && wrapped["version"].trim()
+        ? wrapped["version"].trim()
+        : undefined;
+    const digest =
+      wrapped && typeof wrapped["digest"] === "string" && wrapped["digest"].trim()
+        ? wrapped["digest"].trim()
+        : undefined;
+    return {
+      ok: true,
+      bundle: sanitizedBundle,
+      ...(version !== undefined ? { version } : {}),
+      ...(digest !== undefined ? { digest } : {}),
+    };
   } catch (err) {
     return {
       ok: false,
@@ -1171,20 +1210,29 @@ function mergeMissingImageModels(models: readonly ModelProfile[]): ModelProfile[
   return merged;
 }
 
-export type LexiconSourceKind = "starter" | "local" | "imported";
+export type LexiconSourceKind = SharedLexiconSourceKind;
 
 export interface LoadedWebLexicon {
   readonly bundle: LexiconBundleInput;
   readonly source: LexiconSourceKind;
+  readonly metadata: LexiconMetadata;
+  readonly missingReason?: string;
 }
 
 /**
- * Attempts to fetch `/__zsx_local_lexicon.json` served by Vite dev middleware;
- * falls back cleanly to `STARTER_LEXICON_BUNDLE` in static production builds.
+ * Fetches `/__zsx_local_lexicon.json` (Vite dev middleware or the static artifact
+ * emitted into the production build). Falls back cleanly to `STARTER_LEXICON_BUNDLE`
+ * when the artifact is absent or invalid.
  */
 export async function loadWebLexicon(): Promise<LoadedWebLexicon> {
+  const starterResult = (missingReason?: string): LoadedWebLexicon => ({
+    bundle: STARTER_LEXICON_BUNDLE,
+    source: "starter",
+    metadata: buildLexiconMetadata(STARTER_LEXICON_BUNDLE, "starter"),
+    ...(missingReason !== undefined ? { missingReason } : {}),
+  });
   if (typeof fetch !== "function" || globalThis.location?.protocol === "file:") {
-    return { bundle: STARTER_LEXICON_BUNDLE, source: "starter" };
+    return starterResult("lexicon fetch unavailable in this environment");
   }
 
   try {
@@ -1192,20 +1240,28 @@ export async function loadWebLexicon(): Promise<LoadedWebLexicon> {
       headers: { Accept: "application/json" },
     });
     if (!response.ok) {
-      return { bundle: STARTER_LEXICON_BUNDLE, source: "starter" };
+      return starterResult(`lexicon artifact HTTP ${response.status}`);
     }
     const raw: unknown = await response.json();
     const parsed = validateAndParseLexiconBundle(raw);
     if (!parsed.ok) {
-      return { bundle: STARTER_LEXICON_BUNDLE, source: "starter" };
+      return starterResult(parsed.error);
     }
     const merged = mergeLocalWithStarterBundle(parsed.bundle);
     const recheck = validateLexiconIntegrity(merged);
+    const bundle = recheck.valid ? merged : parsed.bundle;
+    const starterFallbackAdded =
+      recheck.valid && merged.elements.length > parsed.bundle.elements.length;
+    const metadata = buildLexiconMetadata(bundle, "local", {
+      ...(parsed.version !== undefined ? { version: parsed.version } : {}),
+      ...(starterFallbackAdded ? { starterFallbackAdded: true } : {}),
+    });
     return {
-      bundle: recheck.valid ? merged : parsed.bundle,
+      bundle,
       source: "local",
+      metadata,
     };
   } catch {
-    return { bundle: STARTER_LEXICON_BUNDLE, source: "starter" };
+    return starterResult("lexicon artifact fetch failed");
   }
 }

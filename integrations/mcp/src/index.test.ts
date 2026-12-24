@@ -1214,4 +1214,41 @@ describe("@zsx/mcp Branch 1 (G2 & G3): attachmentIds action attribution, spatial
     expect(legacyCall.prompt).toMatch(/Subject 2:.*positioned on frame right.*off-axis/);
     expect(legacyCall.prompt).toContain("keep natural visual rhythm");
   });
+
+  it("R09: compile_prompt forwards expressionMode (clear/neutral) to the compiler and declares it in the tool schema", async () => {
+    const reg = createDefaultRegistry();
+    const handlers = createMcpToolHandlers(reg);
+    const common = {
+      elementIds: ["D1.ROLE.HUMAN.AGE.young_adult", "D1.ACT.EXPR.BASIC.JOY.smile_soft"],
+      specs: {
+        id: "SPC.R09.MCP",
+        layer: "spec",
+        dimension: "D4",
+        prompt_injection_allowed: false,
+        input_mode: "t2v",
+        aspect_ratio: "16:9",
+        duration_and_fps: { duration_sec: 5 },
+      },
+      targetModel: "kling",
+      language: "zh",
+    } as const;
+    const clear = await handlers.compile_prompt({
+      ...common,
+      subjectGroups: [
+        { id: "g1", actorId: "a", anchorId: "D1.ROLE.HUMAN.AGE.young_adult", expressionMode: "clear", actionIds: [] },
+      ],
+    });
+    expect(clear.prompt).not.toContain("微笑");
+    const neutral = await handlers.compile_prompt({
+      ...common,
+      subjectGroups: [
+        { id: "g1", actorId: "a", anchorId: "D1.ROLE.HUMAN.AGE.young_adult", expressionMode: "neutral", actionIds: [] },
+      ],
+    });
+    expect(neutral.prompt).not.toContain("微笑");
+    expect(neutral.prompt).toContain("中性");
+    const tool = MCP_TOOL_DEFINITIONS.find((t) => t.name === "compile_prompt");
+    const groupProps = (tool?.inputSchema as { properties?: { subjectGroups?: { items?: { properties?: Record<string, unknown> } } } })?.properties?.subjectGroups?.items?.properties;
+    expect(groupProps?.expressionMode).toBeDefined();
+  });
 });

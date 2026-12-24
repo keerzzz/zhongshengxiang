@@ -23,6 +23,7 @@ import {
   type AssetSelectionState,
 } from "./pipeline/cardinality.js";
 import { expandRecipes } from "./pipeline/expand-recipes.js";
+import { isExpressionElementId } from "./pipeline/subject-consistency.js";
 import type { CompileInput, CompileResult, CompileWarning, SubjectGroupInput } from "./types.js";
 
 /**
@@ -87,6 +88,8 @@ export interface BuiltShotCompileInput {
   readonly dialogue: DialogueLine[];
   readonly elementIds: string[];
   readonly effectiveSubjectGroups: SubjectGroupInput[];
+  readonly suppressedExpressionIds: string[];
+  readonly elementSources: Readonly<Record<string, "project" | "pack" | "shot" | "scene" | "canvas">>;
 }
 
 export interface ResolvedEffectiveShotAspectRatio {
@@ -646,15 +649,37 @@ export function buildShotCompileInput(
   const effectiveDurationSec =
     options?.alignedDurationSec ?? timelineClip?.durationSec ?? shot.durationSec;
 
-  const { specs, inputMode } = resolveEffectiveShotSpecs(project, shot, effectiveDurationSec);
+  const { specs, inputMode: baseInputMode } = resolveEffectiveShotSpecs(project, shot, effectiveDurationSec);
   const targetModel = (shot.targetModel ??
     options?.defaultTargetModel ??
     (specs.model_compatibility?.primary_routed_model as TargetModelId | undefined) ??
     "kling") as TargetModelId;
   const modelVersion = options?.modelVersions?.[targetModel];
+  const incomingEdges = allEdges.filter((edge) => edge.target === shot.id);
+  // R07: determine recipe-locked effective input_mode BEFORE filtering canvas ports so a
+  // recipe FORCE_LOCK (e.g. RCP.009 locking t2v -> i2v) preserves first_frame / ref_image edges.
+  const preRecipeIds: string[] = [];
+  if (shot.recipeId) {
+    pushUnique(preRecipeIds, [shot.recipeId]);
+  }
+  for (const edge of incomingEdges) {
+    const asset = assetsById.get(edge.source);
+    if (asset?.recipeId) {
+      pushUnique(preRecipeIds, [asset.recipeId]);
+    }
+  }
+  const inputMode: InputMode =
+    preRecipeIds.length > 0
+      ? (expandRecipes(
+          { elementIds: [], recipeIds: preRecipeIds, specs, targetModel },
+          registry,
+        ).specs.input_mode ?? baseInputMode)
+      : baseInputMode;
 
   const elementIds: string[] = [];
   const packDerivedSubjectGroups: SubjectGroupInput[] = [];
+  const packExpressionEntries: Array<{ rawId: string; canonicalId: string; packId: string }> = [];
+  const elementSources: Record<string, "project" | "pack" | "shot" | "scene" | "canvas"> = {};
   const recipeIds: string[] = [];
   const references: CanonicalReference[] = [];
   const freeTextPartsZh: string[] = [];
@@ -676,6 +701,15 @@ export function buildShotCompileInput(
       return;
     }
     appliedCharacterIds.add(charPack.id);
+    for (const packElementId of charPack.elements) {
+      const canonical = registry.getElement(packElementId)?.id ?? packElementId;
+      if (canonical.startsWith("D1.ACT.EXPR.")) {
+        packExpressionEntries.push({ rawId: packElementId, canonicalId: canonical, packId: charPack.id });
+      }
+      if (elementSources[packElementId] === undefined) {
+        elementSources[packElementId] = "pack";
+      }
+    }
     pushUnique(elementIds, charPack.elements);
     if (charPack.defaultVoiceId) {
       pushUnique(elementIds, [charPack.defaultVoiceId]);
@@ -706,6 +740,11 @@ export function buildShotCompileInput(
     pushUnique(elementIds, sceneSpec.elements);
   };
 
+  for (const styleId of project.styleBibleIds ?? []) {
+    if (elementSources[styleId] === undefined) {
+      elementSources[styleId] = "project";
+    }
+  }
   pushUnique(elementIds, project.styleBibleIds);
   for (const charId of shot.characterPackIds ?? []) {
     const charPack = charactersById.get(charId);
@@ -719,6 +758,9 @@ export function buildShotCompileInput(
       applySceneSpec(sceneSpec);
     }
   }
+  for (const shotElementId of shot.elements) {
+    elementSources[shotElementId] = "shot";
+  }
   pushUnique(elementIds, shot.elements);
   if (shot.recipeId) {
     pushUnique(recipeIds, [shot.recipeId]);
@@ -731,7 +773,6 @@ export function buildShotCompileInput(
   }
 
   // 2. Canvas bindings targeting this shot
-  const incomingEdges = allEdges.filter((edge) => edge.target === shot.id);
   for (const edge of incomingEdges) {
     const asset = assetsById.get(edge.source);
     if (asset) {
@@ -858,10 +899,106 @@ export function buildShotCompileInput(
       r.role === "element",
   );
 
-  const effectiveSubjectGroups: SubjectGroupInput[] =
+  let effectiveSubjectGroups: SubjectGroupInput[] =
     shot.subjectGroups && shot.subjectGroups.length > 0
       ? shot.subjectGroups
       : packDerivedSubjectGroups;
+  const suppressedExpressionIds: string[] = [];
+
+  // A3: Explicit per-shot expression semantics (inherit/override/clear/neutral).
+  // Inherit materializes pack default expressions onto that group; every pack default
+  // expression is then removed from the flat element list so clear/neutral/override
+  // groups never receive it and inherit groups render it exactly once.
+  const hasExplicitExpressionSemantics = Boolean(
+    shot.subjectGroups && shot.subjectGroups.some((g) => g.expressionMode !== undefined),
+  );
+  if (hasExplicitExpressionSemantics) {
+    const explicitShotElements = new Set(shot.elements);
+    const packIdByActorId = new Map<string, string>();
+    for (const sb of shot.stageBlocking ?? []) {
+      if (sb.actorId && sb.characterPackId && charactersById.has(sb.characterPackId)) {
+        packIdByActorId.set(sb.actorId, sb.characterPackId);
+      }
+    }
+    const resolveGroupPackId = (g: SubjectGroupInput): string | undefined =>
+      g.characterPackId ??
+      (g.actorId !== undefined ? packIdByActorId.get(g.actorId) : undefined) ??
+      (g.actorId !== undefined && charactersById.has(g.actorId) ? g.actorId : undefined) ??
+      (charactersById.has(g.id) ? g.id : undefined);
+    effectiveSubjectGroups = effectiveSubjectGroups.map((g) => {
+      const mode = g.expressionMode ?? "inherit";
+      if (mode !== "inherit") return g;
+      const packId = resolveGroupPackId(g);
+      const pack = packId ? charactersById.get(packId) : undefined;
+      if (!pack) return g;
+      const inherited = pack.elements.filter((elId) => isExpressionElementId(elId));
+      if (inherited.length === 0) return g;
+      const existing = new Set(g.actionIds ?? []);
+      const merged = [...(g.actionIds ?? []), ...inherited.filter((id) => !existing.has(id))];
+      return { ...g, actionIds: merged };
+    });
+    const referencedPackIds = new Set<string>();
+    for (const g of effectiveSubjectGroups) {
+      const packId = resolveGroupPackId(g);
+      if (packId && charactersById.has(packId)) referencedPackIds.add(packId);
+    }
+    // Also strip flat-selected expression elements (e.g. Workbench selected woman + smile_soft and
+    // then set the group to clear/neutral): they are owned by the group expression mode now.
+    const stripFlatExpression = (rawId: string): void => {
+      if (!isExpressionElementId(rawId)) return;
+      const canonical = registry.getElement(rawId)?.id ?? rawId;
+      const idx = elementIds.findIndex(
+        (candidate) => (registry.getElement(candidate)?.id ?? candidate) === canonical,
+      );
+      if (idx >= 0) {
+        elementIds.splice(idx, 1);
+        if (!suppressedExpressionIds.includes(canonical)) suppressedExpressionIds.push(canonical);
+      }
+    };
+    for (const rawId of [...shot.elements]) {
+      if (!isExpressionElementId(rawId)) continue;
+      const canonical = registry.getElement(rawId)?.id ?? rawId;
+      // 1) If a group already lists this expression explicitly, drop the flat duplicate.
+      const alreadyOwned = effectiveSubjectGroups.some((g) =>
+        (g.actionIds ?? []).some(
+          (aid) => (registry.getElement(aid)?.id ?? aid) === canonical,
+        ),
+      );
+      if (alreadyOwned) {
+        stripFlatExpression(rawId);
+        continue;
+      }
+      // 2) Flat expressions still apply to inherit groups (they keep the shot-wide smile);
+      //    when every group is clear/neutral/override they are suppressed entirely.
+      const inheritGroups = effectiveSubjectGroups.filter(
+        (g) => (g.expressionMode ?? "inherit") === "inherit",
+      );
+      if (inheritGroups.length > 0) {
+        effectiveSubjectGroups = effectiveSubjectGroups.map((g) =>
+          (g.expressionMode ?? "inherit") === "inherit" && !(g.actionIds ?? []).includes(rawId)
+            ? { ...g, actionIds: [...(g.actionIds ?? []), rawId] }
+            : g,
+        );
+      }
+      stripFlatExpression(rawId);
+    }
+    for (const packId of referencedPackIds) {
+      const pack = charactersById.get(packId);
+      if (!pack) continue;
+      for (const elId of pack.elements) {
+        if (!isExpressionElementId(elId)) continue;
+        if (explicitShotElements.has(elId)) continue;
+        const canonical = registry.getElement(elId)?.id ?? elId;
+        const idx = elementIds.findIndex(
+          (candidate) => (registry.getElement(candidate)?.id ?? candidate) === canonical,
+        );
+        if (idx >= 0) {
+          elementIds.splice(idx, 1);
+          if (!suppressedExpressionIds.includes(canonical)) suppressedExpressionIds.push(canonical);
+        }
+      }
+    }
+  }
 
   const compileInput: CompileInput = {
     elementIds,
@@ -891,6 +1028,8 @@ export function buildShotCompileInput(
     dialogue,
     elementIds,
     effectiveSubjectGroups,
+    suppressedExpressionIds,
+    elementSources,
   };
 }
 
@@ -1014,6 +1153,11 @@ export function compileProjectSequence(
     const completeness = evaluateShotCompleteness(elementIds, dialogue, specs, registry);
     const shotName = resolveBilingualLabel(shot.name, shot.id, preferEn);
 
+    const effectiveInputMode =
+      (typeof compileResult.lockedSlots?.["input_mode"] === "string"
+        ? (compileResult.lockedSlots["input_mode"] as InputMode)
+        : undefined) ?? inputMode;
+
     const compiledShot: CompiledSequenceShot = {
       shotId: shot.id,
       index,
@@ -1025,7 +1169,7 @@ export function compileProjectSequence(
       ...(transitionOut !== undefined ? { transitionOut } : {}),
       targetModel: compileResult.model,
       ...(modelVersion !== undefined ? { modelVersion } : {}),
-      inputMode,
+      inputMode: effectiveInputMode,
       ...(effectiveAspectRatio !== undefined ? { aspectRatio: effectiveAspectRatio } : {}),
       completeness,
       references,
