@@ -395,7 +395,9 @@ export function downloadAndArchiveTask(
     ...next,
     result: { mediaUri, mediaKind: "video", source: "mock_service" },
   };
-  next = withAttempt(next, "download", "ok", now, { ...(next.remoteTaskId !== undefined ? { remoteTaskId: next.remoteTaskId } : {}) });
+  const dlExtra: { remoteTaskId?: string } = {};
+  if (next.remoteTaskId !== undefined) dlExtra.remoteTaskId = next.remoteTaskId;
+  next = withAttempt(next, "download", "ok", now, dlExtra);
   next = withAttempt(next, "archive", "ok", now);
   return next;
 }

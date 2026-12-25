@@ -20,8 +20,6 @@ import {
   type MockServiceConfig,
   type MockServiceState,
 } from "./task-queue.js";
-import type { LexiconRegistry } from "@zsx/lexicon";
-import type { Project } from "@zsx/spec";
 
 export interface TaskQueueSnapshot {
   readonly tasks: readonly TaskRecord[];

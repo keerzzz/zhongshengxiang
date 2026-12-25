@@ -300,7 +300,7 @@ export function applyAssetVersionUpdate(
     updatedShots.push(shot.id);
     return {
       ...shot,
-      assetVersions: { ...(shot.assetVersions ?? {}), [assetId]: targetVersionId },
+      assetVersions: { ...shot.assetVersions, [assetId]: targetVersionId },
     };
   });
   return {
@@ -321,7 +321,7 @@ export function finalizeShot(project: Project, shotId: string, finalizedAt: stri
         ...shot,
         finalized: true,
         finalizedAt,
-        assetVersions: { ...resolveShotAssetVersionIds(project, shot), ...(shot.assetVersions ?? {}) },
+        assetVersions: { ...resolveShotAssetVersionIds(project, shot), ...shot.assetVersions },
       };
     }),
   };
@@ -345,7 +345,7 @@ export function setShotAssetStateOverride(
       };
       return {
         ...shot,
-        assetStateOverrides: { ...(shot.assetStateOverrides ?? {}), [assetId]: merged },
+        assetStateOverrides: { ...shot.assetStateOverrides, [assetId]: merged },
       };
     }),
   };

@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { compileProjectSequence } from "@zsx/compiler";
-import { createLexiconRegistry } from "@zsx/lexicon";
-import { STARTER_LEXICON_BUNDLE } from "./data/starter-lexicon.js";
 import {
   applyExternalBackfill,
   buildOfflineDeliveryManifest,

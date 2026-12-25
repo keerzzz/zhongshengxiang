@@ -21,10 +21,7 @@ const OUT_DIR = outIdx >= 0 ? path.resolve(args[outIdx + 1]) : path.join(ROOT, "
 mkdirSync(OUT_DIR, { recursive: true });
 
 const loadDist = (rel) => import(pathToFileURL(path.join(ROOT, rel)).href);
-const spec = await loadDist("packages/spec/dist/index.js");
-const lexicon = await loadDist("packages/lexicon/dist/index.js");
 const compiler = await loadDist("packages/compiler/dist/index.js");
-const starterMod = await loadDist("apps/web/dist/data/starter-lexicon.js");
 const tq = await loadDist("apps/web/dist/utils/task-queue.js");
 const epi = await loadDist("apps/web/dist/utils/episodic-assets.js");
 const vr = await loadDist("apps/web/dist/utils/video-reverse.js");
