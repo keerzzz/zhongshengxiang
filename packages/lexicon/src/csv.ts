@@ -122,6 +122,7 @@ export function parseCsvObjects(input: string): CsvObject[] {
 }
 
 function escapeCsvCell(value: unknown): string {
+  // oxlint-disable-next-line typescript/no-base-to-string -- CSV cells intentionally retain the public String(value) conversion, including arrays and objects.
   const raw = value === null || value === undefined ? "" : String(value);
   if (/[",\r\n]/.test(raw)) {
     return `"${raw.replace(/"/g, '""')}"`;
