@@ -47,7 +47,7 @@ export function TaskQueuePanel({
   // Backfill overrides are scoped per project id so switching projects never leaks previous backfills.
   const [backfillOverrides, setBackfillOverrides] = useState<Record<string, Record<string, string>>>({});
   const bump = () => setVersion((v) => v + 1);
-  const tasks = client.getTasks();
+  const tasks = client.getTasks().filter((task) => task.projectId === project.id);
   const summary = useMemo(() => summarizeTasks(tasks), [tasks, version]);
   const offlineManifest = useMemo(
     () => buildOfflineDeliveryManifest(project, registry, "2026-12-25T00:00:00.000Z", remoteConfigured),
@@ -156,7 +156,7 @@ export function TaskQueuePanel({
         <select
           data-testid="task-queue-shot-select"
           value={backfillShotId}
-          onChange={(e) => setBackfillShotId(e.target.value)}
+          onChange={(e) => { setBackfillShotId(e.target.value); setBackfillUri(""); setNotice(null); }}
           className="h-7 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-canvas)] px-1 text-[11px]"
         >
           {project.shots.map((shot) => (

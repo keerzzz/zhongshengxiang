@@ -401,14 +401,26 @@ fn canonicalize_dir_checked(dir: &Path) -> Result<PathBuf, DesktopTaskError> {
         .map_err(|e| DesktopTaskError::new("invalid_path", format!("Parent directory cannot be canonicalized: {e}")))
 }
 
-/// Resolves the controlled per-run preview sandbox directory. Only the backend constructs this
-/// directory (from OS temp dir + fixed sandbox name + app/runtime instance id or caller-provided
-/// sandbox root in tests). It is never derived from a user-supplied arbitrary directory.
-pub fn resolve_preview_sandbox_dir() -> Result<PathBuf, DesktopTaskError> {
-    let root = std::env::temp_dir().join(PREVIEW_SANDBOX_DIR_NAME);
-    fs::create_dir_all(&root)
-        .map_err(|e| DesktopTaskError::new("sandbox_unavailable", format!("Cannot create preview sandbox dir: {e}")))?;
-    canonicalize_dir_checked(&root)
+/// Each running instance owns a fresh directory. A WebView can request a leaf
+/// name, never choose the sandbox root or reuse another instance's previews.
+#[derive(Default)]
+pub struct PreviewSandbox(std::sync::OnceLock<Result<tempfile::TempDir, DesktopTaskError>>);
+
+impl PreviewSandbox {
+    pub fn path(&self) -> Result<PathBuf, DesktopTaskError> {
+        let dir = self.0.get_or_init(|| {
+            let mut builder = tempfile::Builder::new();
+            builder.prefix(PREVIEW_SANDBOX_DIR_NAME);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                builder.permissions(fs::Permissions::from_mode(0o700));
+            }
+            builder.tempdir()
+            .map_err(|_| DesktopTaskError::new("sandbox_unavailable", "Cannot create preview directory."))
+        }).as_ref().map_err(Clone::clone)?;
+        canonicalize_dir_checked(dir.path())
+    }
 }
 
 /// Authorizes a candidate output path for FFmpeg composition:
@@ -420,7 +432,13 @@ pub fn authorize_media_output_path(
     sandbox_dir: &Path,
     auth: Option<&AuthorizedPathsState>,
 ) -> Result<String, DesktopTaskError> {
-    let lexical = validate_local_media_path(raw_path)?;
+    let path = Path::new(raw_path);
+    let requested = if path.file_name() == Some(path.as_os_str()) {
+        sandbox_dir.join(path)
+    } else {
+        path.to_owned()
+    };
+    let lexical = validate_local_media_path(&requested.to_string_lossy())?;
     validate_media_extension(&lexical)?;
     let candidate = Path::new(&lexical);
     let file_name = candidate
@@ -453,8 +471,7 @@ pub fn authorize_media_output_path(
 }
 
 /// Authorizes a probe target: it must be a regular non-symlink media file either inside the
-/// preview sandbox, inside a directory that holds a picker-authorized file, or an exact
-/// picker-authorized file path.
+/// preview sandbox or at an exact picker-authorized path.
 pub fn authorize_media_probe_path(
     raw_path: &str,
     sandbox_dir: &Path,
@@ -473,22 +490,15 @@ pub fn authorize_media_probe_path(
     let canonical_parent = canonicalize_dir_checked(parent)?;
     reject_symlink_if_exists(path)?;
     let resolved = canonical_parent.join(file_name);
+    if canonical_parent != canonicalize_dir_checked(sandbox_dir)?
+        && !auth.is_some_and(|state| state.is_file_authorized(&resolved))
+    {
+        return Err(DesktopTaskError::new("unauthorized_media_path", "Select the specific media file first."));
+    }
     if !resolved.is_file() {
         return Err(DesktopTaskError::new("file_not_found", "Media file does not exist."));
     }
-    let canonical_sandbox = canonicalize_dir_checked(sandbox_dir)?;
-    if canonical_parent == canonical_sandbox {
-        return Ok(resolved.to_string_lossy().into_owned());
-    }
-    if let Some(auth) = auth {
-        if auth.is_file_authorized(&resolved) || auth.is_directory_authorized_for_media(&canonical_parent) {
-            return Ok(resolved.to_string_lossy().into_owned());
-        }
-    }
-    Err(DesktopTaskError::new(
-        "unauthorized_media_path",
-        "Probe path is outside the controlled preview sandbox and has not been authorized via the native picker.",
-    ))
+    Ok(resolved.to_string_lossy().into_owned())
 }
 
 /// Validates a color string for ffmpeg `color=` filter (hex 0xRRGGBB or named ascii).
@@ -517,7 +527,7 @@ impl MockServiceState {
     fn active_count(&self) -> usize {
         self.tasks
             .iter()
-            .filter(|t| matches!(t.status, TaskStatus::Accepted | TaskStatus::Running))
+            .filter(|t| matches!(t.status, TaskStatus::Accepted | TaskStatus::Running | TaskStatus::CancelPending))
             .count()
     }
 }
@@ -919,30 +929,21 @@ pub fn resolve_ffmpeg_tool() -> Option<String> {
     resolve_tool("ffmpeg")
 }
 
+fn configured_tool(name: &str, ffmpeg: Option<&str>, probe: Option<&str>) -> Option<String> {
+    let explicit = if name == "ffprobe" { probe } else { ffmpeg };
+    let valid = |path: &PathBuf| path.is_absolute() && path.is_file();
+    let path = explicit.map(str::trim).map(PathBuf::from).filter(valid).or_else(|| {
+        if name != "ffprobe" { return None; }
+        Some(Path::new(ffmpeg?.trim()).parent()?.join("ffprobe")).filter(valid)
+    })?;
+    Some(path.to_string_lossy().into_owned())
+}
+
 fn resolve_tool(name: &str) -> Option<String> {
-    let is_probe = name == "ffprobe";
-    let explicit_var = if is_probe { "ZSX_FFPROBE_PATH" } else { "ZSX_FFMPEG_PATH" };
-    if let Ok(explicit) = std::env::var(explicit_var) {
-        let trimmed = explicit.trim();
-        if !trimmed.is_empty() {
-            let candidate = PathBuf::from(trimmed);
-            if candidate.is_absolute() && candidate.is_file() {
-                return Some(candidate.to_string_lossy().into_owned());
-            }
-        }
-    }
-    if is_probe {
-        if let Ok(ffmpeg_explicit) = std::env::var("ZSX_FFMPEG_PATH") {
-            let trimmed = ffmpeg_explicit.trim();
-            if !trimmed.is_empty() {
-                if let Some(dir) = Path::new(trimmed).parent() {
-                    let sibling = dir.join("ffprobe");
-                    if sibling.is_file() {
-                        return Some(sibling.to_string_lossy().into_owned());
-                    }
-                }
-            }
-        }
+    let ffmpeg = std::env::var("ZSX_FFMPEG_PATH").ok();
+    let probe = std::env::var("ZSX_FFPROBE_PATH").ok();
+    if let Some(path) = configured_tool(name, ffmpeg.as_deref(), probe.as_deref()) {
+        return Some(path);
     }
     let path_var = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&path_var) {
@@ -1004,13 +1005,6 @@ pub fn parse_ffprobe_json(raw: &str) -> FfmpegProbeResult {
     }
 }
 
-/// Probes a local media file with ffprobe (argument vector, no shell). Gracefully reports
-/// `available: false` with an error when ffprobe is missing or fails.
-pub fn ffmpeg_probe(raw_path: &str) -> Result<FfmpegProbeResult, DesktopTaskError> {
-    let sandbox = resolve_preview_sandbox_dir()?;
-    ffmpeg_probe_with(raw_path, &sandbox, None)
-}
-
 pub fn ffmpeg_probe_with(
     raw_path: &str,
     sandbox_dir: &Path,
@@ -1020,16 +1014,22 @@ pub fn ffmpeg_probe_with(
     let Some(ffprobe) = resolve_tool("ffprobe") else {
         return Ok(FfmpegProbeResult { available: false, error: Some("ffprobe is not installed.".into()), ..Default::default() });
     };
+    run_probe(&path, &ffprobe)
+}
+
+fn run_probe(path: &str, ffprobe: &str) -> Result<FfmpegProbeResult, DesktopTaskError> {
     let output = Command::new(ffprobe)
         .args([
             "-v",
             "error",
+            "-protocol_whitelist", "file",
+            "-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mp3,wav,ogg,aac,flac",
             "-print_format",
             "json",
             "-show_format",
             "-show_streams",
         ])
-        .arg(&path)
+        .arg(path)
         .output();
     match output {
         Ok(out) if out.status.success() => {
@@ -1039,24 +1039,15 @@ pub fn ffmpeg_probe_with(
             let text = String::from_utf8_lossy(&out.stdout);
             Ok(parse_ffprobe_json(&text))
         }
-        Ok(out) => Ok(FfmpegProbeResult {
+        Ok(_) => Ok(FfmpegProbeResult {
             available: false,
-            error: Some(scrub_sensitive_text(String::from_utf8_lossy(&out.stderr).trim())),
+            error: Some("Unable to inspect the selected media.".into()),
             ..Default::default()
         }),
         Err(err) => Ok(FfmpegProbeResult { available: false, error: Some(format!("Failed to run ffprobe: {err}")), ..Default::default() }),
     }
 }
 
-/// Generates a local preview video with ffmpeg and verifies it with ffprobe.
-/// When ffmpeg is missing, returns `ok: false, degraded: true` and retains the requested
-/// original assets + delivery manifest references without crashing or losing data.
-pub fn ffmpeg_preview_compose(input: &FfmpegComposeInput) -> Result<FfmpegComposeResult, DesktopTaskError> {
-    let sandbox = resolve_preview_sandbox_dir()?;
-    ffmpeg_preview_compose_with(input, &sandbox, None, resolve_tool("ffmpeg"), None)
-}
-
-/// Internal implementation with injectable ffmpeg binary path for deterministic tests.
 pub fn ffmpeg_preview_compose_with(
     input: &FfmpegComposeInput,
     sandbox_dir: &Path,
@@ -1075,7 +1066,9 @@ pub fn ffmpeg_preview_compose_with(
         return Err(DesktopTaskError::new("invalid_fps", "Preview fps must be within (0, 120]."));
     }
     let color = validate_color(input.color.as_deref())?;
-    let Some(ffmpeg) = ffmpeg_bin else {
+    let probe_bin = probe_bin_override.map(str::to_owned).or_else(|| resolve_tool("ffprobe"));
+    let missing = if ffmpeg_bin.is_none() { "ffmpeg" } else { "ffprobe" };
+    let (Some(ffmpeg), Some(ffprobe)) = (ffmpeg_bin, probe_bin) else {
         return Ok(FfmpegComposeResult {
             ok: false,
             output_path: None,
@@ -1084,17 +1077,17 @@ pub fn ffmpeg_preview_compose_with(
             height: None,
             fps: None,
             has_audio: None,
-            probe: Some(FfmpegProbeResult { available: false, error: Some("ffmpeg is not installed.".into()), ..Default::default() }),
+            probe: Some(FfmpegProbeResult { available: false, error: Some(format!("{missing} is not installed.")), ..Default::default() }),
             degraded: true,
             retained_assets: vec![output_path],
-            message: Some("ffmpeg unavailable; original assets and delivery manifest retained.".into()),
+            message: Some(format!("{missing} unavailable; original assets and delivery manifest retained.")),
         });
     };
     let size = format!("{}x{}", input.width, input.height);
     let duration = format!("{}", input.duration_sec);
     let fps = format!("{}", input.fps);
     let mut cmd = Command::new(ffmpeg);
-    cmd.args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i"]);
+    cmd.args(["-n", "-nostdin", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i"]);
     cmd.arg(format!("color=c={color}:s={size}:r={fps}:d={duration}"));
     if input.with_audio {
         cmd.args(["-f", "lavfi", "-i"]);
@@ -1107,34 +1100,27 @@ pub fn ffmpeg_preview_compose_with(
     cmd.arg(&output_path);
     match cmd.output() {
         Ok(out) if out.status.success() => {
-            let probe = match probe_bin_override {
-                Some(custom) => {
-                    let raw = Command::new(custom)
-                        .args(["-v", "error", "-print_format", "json", "-show_format", "-show_streams"])
-                        .arg(&output_path)
-                        .output();
-                    match raw {
-                        Ok(o) if o.status.success() => parse_ffprobe_json(&String::from_utf8_lossy(&o.stdout)),
-                        _ => ffmpeg_probe_with(&output_path, sandbox_dir, auth)?,
-                    }
-                }
-                None => ffmpeg_probe_with(&output_path, sandbox_dir, auth)?,
-            };
+            let path = authorize_media_probe_path(&output_path, sandbox_dir, auth)?;
+            let probe = run_probe(&path, &ffprobe)?;
+            let verified = probe.available && probe.width == Some(input.width) && probe.height == Some(input.height)
+                && probe.has_audio == Some(input.with_audio)
+                && probe.fps.is_some_and(|fps| (fps - input.fps).abs() < 0.1)
+                && probe.duration_sec.is_some_and(|d| (d - input.duration_sec).abs() <= 1.0 / input.fps + 0.05);
             Ok(FfmpegComposeResult {
-                ok: probe.available,
-                output_path: Some(output_path),
+                ok: verified,
+                output_path: verified.then(|| output_path.clone()),
                 duration_sec: probe.duration_sec,
                 width: probe.width,
                 height: probe.height,
                 fps: probe.fps,
                 has_audio: probe.has_audio,
                 probe: Some(probe),
-                degraded: false,
-                retained_assets: Vec::new(),
-                message: None,
+                degraded: !verified,
+                retained_assets: if verified { Vec::new() } else { vec![output_path] },
+                message: (!verified).then(|| "Preview verification failed; original assets retained.".into()),
             })
         }
-        Ok(out) => Ok(FfmpegComposeResult {
+        Ok(_) => Ok(FfmpegComposeResult {
             ok: false,
             output_path: None,
             duration_sec: None,
@@ -1145,7 +1131,7 @@ pub fn ffmpeg_preview_compose_with(
             probe: None,
             degraded: true,
             retained_assets: vec![output_path],
-            message: Some(scrub_sensitive_text(String::from_utf8_lossy(&out.stderr).trim())),
+            message: Some("Preview creation failed. Check the output name and media settings.".into()),
         }),
         Err(err) => Ok(FfmpegComposeResult {
             ok: false,
@@ -1269,24 +1255,49 @@ mod tests {
     }
 
     #[test]
+    fn sandbox_is_private_per_instance_and_removed_on_drop() {
+        let first = PreviewSandbox::default();
+        let path = first.path().unwrap();
+        assert_eq!(first.path().unwrap(), path);
+        assert_ne!(PreviewSandbox::default().path().unwrap(), path);
+        drop(first);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn media_permission_is_exact_and_an_existing_output_is_preserved() {
+        let sandbox = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let auth = AuthorizedPathsState::default();
+        let media = outside.path().join("approved.mp4");
+        let sibling = outside.path().join("other.mp4");
+        fs::write(&media, b"original").unwrap();
+        fs::write(&sibling, b"another").unwrap();
+        auth.authorize_media_path_for_record(&media.canonicalize().unwrap()).unwrap();
+        assert!(authorize_media_probe_path(&media.to_string_lossy(), sandbox.path(), Some(&auth)).is_ok());
+        assert_eq!(authorize_media_probe_path(&sibling.to_string_lossy(), sandbox.path(), Some(&auth)).unwrap_err().code, "unauthorized_media_path");
+        let input = FfmpegComposeInput {
+            output_path: media.to_string_lossy().into_owned(), duration_sec: 0.25,
+            width: 32, height: 32, fps: 24.0, with_audio: false, color: None,
+        };
+        let res = ffmpeg_preview_compose_with(&input, sandbox.path(), Some(&auth), resolve_tool("ffmpeg"), None).unwrap();
+        assert!(!res.ok);
+        assert_eq!(fs::read(&media).unwrap(), b"original");
+        let preview = FfmpegComposeInput { output_path: "clip.mp4".into(), ..input };
+        let failed = ffmpeg_preview_compose_with(&preview, sandbox.path(), None, resolve_tool("ffmpeg"), Some("/nonexistent/ffprobe")).unwrap();
+        assert!(failed.degraded && !failed.ok && failed.output_path.is_none());
+    }
+
+    #[test]
     fn resolve_tool_ffprobe_uses_sibling_or_explicit_env_not_concat() {
         let dir = tempfile::tempdir().unwrap();
         let ffmpeg_bin = dir.path().join("ffmpeg");
         let ffprobe_bin = dir.path().join("ffprobe");
         fs::write(&ffmpeg_bin, b"#!/bin/sh").unwrap();
         fs::write(&ffprobe_bin, b"#!/bin/sh").unwrap();
-        unsafe {
-            std::env::remove_var("ZSX_FFPROBE_PATH");
-            std::env::set_var("ZSX_FFMPEG_PATH", &ffmpeg_bin);
-        }
-        let resolved_probe = resolve_tool("ffprobe");
-        let resolved_ffmpeg = resolve_tool("ffmpeg");
-        unsafe {
-            std::env::remove_var("ZSX_FFMPEG_PATH");
-            std::env::set_var("ZSX_FFPROBE_PATH", &ffprobe_bin);
-        }
-        let explicit_probe = resolve_tool("ffprobe");
-        unsafe { std::env::remove_var("ZSX_FFPROBE_PATH") };
+        let resolved_probe = configured_tool("ffprobe", ffmpeg_bin.to_str(), None);
+        let resolved_ffmpeg = configured_tool("ffmpeg", ffmpeg_bin.to_str(), None);
+        let explicit_probe = configured_tool("ffprobe", None, ffprobe_bin.to_str());
         assert_eq!(resolved_ffmpeg.as_deref(), Some(ffmpeg_bin.to_string_lossy().as_ref()));
         assert_eq!(resolved_probe.as_deref(), Some(ffprobe_bin.to_string_lossy().as_ref()));
         assert_eq!(explicit_probe.as_deref(), Some(ffprobe_bin.to_string_lossy().as_ref()));
@@ -1399,7 +1410,7 @@ mod tests {
         assert_eq!(parsed.duration_sec, Some(4.0));
         // A nonexistent file must report unavailable gracefully, never panic.
         let sandbox = tempfile::tempdir().unwrap();
-        let missing_err = ffmpeg_probe_with("/tmp/zsx-does-not-exist-preview.mp4", sandbox.path(), None).unwrap_err();
+        let missing_err = ffmpeg_probe_with(&sandbox.path().join("missing.mp4").to_string_lossy(), sandbox.path(), None).unwrap_err();
         assert_eq!(missing_err.code, "file_not_found");
     }
 

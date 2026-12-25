@@ -245,14 +245,13 @@ export function previewAssetUpdateImpact(
   const updatable: string[] = [];
   const scenes = new Set<string>();
   const episodes = new Set<string>();
-  const targetVersion = (project.assetVersions ?? []).find((v) => v.id === targetVersionId);
+  const targetVersion = (project.assetVersions ?? []).find((v) => v.id === targetVersionId && v.assetId === assetId);
   const directAssetIds = new Set([assetId, ...collectDependentAssetIds(project, assetId)]);
   for (const shot of project.shots) {
     const bindings = resolveShotAssetVersionIds(project, shot);
     const matchesDirect = Object.keys(bindings).some((id) => directAssetIds.has(id));
-    const matchesElements = targetVersion
-      ? targetVersion.elements.some((el) => shot.elements.includes(el))
-      : false;
+    if (!targetVersion) continue;
+    const matchesElements = targetVersion.elements.some((el) => shot.elements.includes(el));
     if (!matchesDirect && !matchesElements) continue;
     affected.push(shot.id);
     if (shot.finalized) {
@@ -389,7 +388,7 @@ export const C2_SUPPLEMENTAL_ELEMENTS = [
     field: "2.3_atmosphere",
     path: ["世界和时空", "时空与天气", "雨夜"],
     name: { zh: "雨夜", en: "Rainy night" },
-    prompt: { zh: "细雨绵绵的雨夜", en: "rainy night with gentle falling rain" },
+    prompt: { zh: "雨夜", en: "rainy night" },
     layer: "element" as const,
     dimension: "D2" as const,
     prompt_injection_allowed: true as const,
@@ -466,11 +465,10 @@ export const C2_SUPPLEMENTAL_ELEMENTS = [
 
 /** Builds a registry combining starter, optional local bundle and C2 supplemental elements (existing IDs win). */
 export function createC2LexiconRegistry(localBundle?: LexiconBundleInput): LexiconRegistry {
-  const baseElements = localBundle ? mergeLocalWithStarterBundle(localBundle).elements : STARTER_LEXICON_BUNDLE.elements;
-  const existingIds = new Set(baseElements.map((el) => el.id));
-  const extra = C2_SUPPLEMENTAL_ELEMENTS.filter((el) => !existingIds.has(el.id));
   const base = localBundle ? mergeLocalWithStarterBundle(localBundle) : STARTER_LEXICON_BUNDLE;
-  return createLexiconRegistry({ ...base, elements: [...baseElements, ...extra] });
+  const existingIds = new Set(base.elements.flatMap((el) => [el.id, ...(el.alias_ids ?? [])]));
+  const extra = C2_SUPPLEMENTAL_ELEMENTS.filter((el) => !existingIds.has(el.id));
+  return createLexiconRegistry({ ...base, elements: [...base.elements, ...extra] });
 }
 
 /* -------------------------------------------------------------------------- */

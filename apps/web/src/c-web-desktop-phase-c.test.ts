@@ -201,7 +201,12 @@ describe("C2/T17 umbrella handover, versioned assets & scoped updates", () => {
     const c2Reg = createC2LexiconRegistry();
     let project = buildUmbrellaHandoverProject();
     project = finalizeShot(project, "shot-1", FIXED_NOW);
+    const before = structuredClone(project);
+    const mismatched = applyAssetVersionUpdate(project, "asset-rain", "asset-umbrella@v1", ["shot-2"]);
+    expect(mismatched.updatedShots).toEqual([]);
+    expect(mismatched.project).toEqual(before);
     const applied = applyAssetVersionUpdate(project, "asset-rain", "asset-rain@v2", ["shot-2"]);
+    expect(project).toEqual(before);
     project = applied.project;
     expect(applied.updatedShots).toEqual(["shot-2"]);
     const seq = compileProjectSequence(project, c2Reg, { language: "zh" });

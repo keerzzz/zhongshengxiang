@@ -9,6 +9,7 @@ import {
 } from "../utils/platform-bridge.js";
 import type { ProjectCompatibilityReport } from "@zsx/spec";
 import { createCompiler } from "@zsx/compiler";
+import { createC2LexiconRegistry } from "../utils/episodic-assets.js";
 import { createLexiconRegistry, type LexiconBundleInput } from "@zsx/lexicon";
 import {
   ProjectSchema,
@@ -1047,7 +1048,11 @@ function WorkbenchInner({
     }
   };
 
-  const registry = useMemo(() => createLexiconRegistry(bundle), [bundle]);
+  const usesVersionedAssets = Boolean(studioProject.assetVersions?.length);
+  const registry = useMemo(
+    () => usesVersionedAssets ? createC2LexiconRegistry(bundle) : createLexiconRegistry(bundle),
+    [bundle, usesVersionedAssets],
+  );
   const compiler = useMemo(() => createCompiler(registry), [registry]);
 
   const activeElements = useMemo(() => registry.searchElements({}), [registry]);

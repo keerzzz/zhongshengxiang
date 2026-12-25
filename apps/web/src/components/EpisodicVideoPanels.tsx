@@ -59,6 +59,7 @@ function pickDefaultAssetAndVersion(project: Project): { assetId: string; versio
 
 export function EpisodicAssetPanel({ locale, project, registry, onProjectChange }: EpisodicAssetPanelProps) {
   const isEn = locale === "en-US";
+  const projectIdRef = useRef(project.id);
   const [initialAsset] = useState(() => pickDefaultAssetAndVersion(project));
   const [notice, setNotice] = useState<string | null>(null);
   const [selectedAssetId, setSelectedAssetId] = useState<string>(initialAsset.assetId);
@@ -85,7 +86,16 @@ export function EpisodicAssetPanel({ locale, project, registry, onProjectChange 
   // Sync selected asset/version with the current project's actual assetVersions on project switch or removal.
   useEffect(() => {
     const availableAssetIds = new Set(versions.map((v) => v.assetId));
-    if (!availableAssetIds.has(selectedAssetId)) {
+    const switched = project.id !== projectIdRef.current;
+    projectIdRef.current = project.id;
+    if (switched) {
+      setEpisodeName("");
+      setSceneName("");
+      setLocationName("");
+      setNotice(null);
+      setShowManifest(false);
+    }
+    if (switched || !availableAssetIds.has(selectedAssetId)) {
       const next = pickDefaultAssetAndVersion(project);
       setSelectedAssetId(next.assetId);
       setTargetVersionId(next.versionId);
@@ -152,7 +162,7 @@ export function EpisodicAssetPanel({ locale, project, registry, onProjectChange 
 
   const handleApplyUpdate = () => {
     const res = applyAssetVersionUpdate(project, selectedAssetId, targetVersionId, selectedUpdateShots);
-    apply(() => res.project);
+    apply((prev) => prev.id === project.id ? applyAssetVersionUpdate(prev, selectedAssetId, targetVersionId, selectedUpdateShots).project : prev);
     setNotice(
       isEn
         ? `Updated ${res.updatedShots.length} selected shot(s); skipped finalized ${res.skippedFinalized.length}.`
@@ -245,6 +255,7 @@ export function EpisodicAssetPanel({ locale, project, registry, onProjectChange 
             value={selectedAssetId}
             onChange={(e) => {
               setSelectedAssetId(e.target.value);
+              setSelectedUpdateShots([]);
               const first = versions.find((v) => v.assetId === e.target.value);
               setTargetVersionId(first?.id ?? "");
             }}
@@ -257,7 +268,7 @@ export function EpisodicAssetPanel({ locale, project, registry, onProjectChange 
           <select
             data-testid="asset-target-version-select"
             value={targetVersionId}
-            onChange={(e) => setTargetVersionId(e.target.value)}
+            onChange={(e) => { setTargetVersionId(e.target.value); setSelectedUpdateShots([]); }}
             className="h-6 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-1"
           >
             {versionsForAsset.map((v) => (
@@ -364,9 +375,10 @@ export function VideoReversePanel({ locale, project, shot, onProjectChange }: Vi
   const isEn = locale === "en-US";
   const [notice, setNotice] = useState<string | null>(null);
   const [manualTime, setManualTime] = useState("3.75");
+  const clip = project.timeline.clips.find((c) => c.shotId === shot.id);
   const [startSec, setStartSec] = useState(String(project.timeline.clips.find((c) => c.shotId === shot.id)?.startSec ?? 0));
-  const [inSec, setInSec] = useState(String(shot.videoAnalysis?.sourceInSec ?? 0));
-  const [outSec, setOutSec] = useState(String(shot.videoAnalysis?.sourceOutSec ?? 4));
+  const [inSec, setInSec] = useState(String(shot.videoAnalysis?.sourceInSec ?? clip?.inSec ?? 0));
+  const [outSec, setOutSec] = useState(String(shot.videoAnalysis?.sourceOutSec ?? clip?.outSec ?? 4));
   const [speed, setSpeed] = useState(String(project.timeline.clips.find((c) => c.shotId === shot.id)?.speed ?? 1));
   const [volume, setVolume] = useState(String(project.timeline.clips.find((c) => c.shotId === shot.id)?.volume ?? 1));
   const [interpolation, setInterpolation] = useState<"linear" | "smooth" | "ease_in" | "ease_out" | "step">(
@@ -376,7 +388,6 @@ export function VideoReversePanel({ locale, project, shot, onProjectChange }: Vi
   const [transitionIn, setTransitionIn] = useState(project.timeline.clips.find((c) => c.shotId === shot.id)?.transitionIn ?? "cut");
   const [intent, setIntent] = useState<DecoupledVideoIntent>(() => intentFromShot(shot));
   const [analysis, setAnalysis] = useState(() => analysisFromShot(shot));
-  const clip = project.timeline.clips.find((c) => c.shotId === shot.id);
   const externalKey = JSON.stringify({
     projectId: project.id,
     shotId: shot.id,
@@ -386,7 +397,7 @@ export function VideoReversePanel({ locale, project, shot, onProjectChange }: Vi
     interpolation: clip?.interpolation ?? "linear",
     colorGrade: clip?.colorGrade ?? "none",
     transitionIn: clip?.transitionIn ?? "cut",
-    sourceIn: shot.videoAnalysis?.sourceInSec ?? 0,
+    sourceIn: shot.videoAnalysis?.sourceInSec ?? clip?.inSec ?? 0,
     sourceOut: shot.videoAnalysis?.sourceOutSec ?? clip?.outSec ?? 4,
     intent: shot.videoIntent ?? null,
     analysis: shot.videoAnalysis ?? null,
@@ -404,7 +415,7 @@ export function VideoReversePanel({ locale, project, shot, onProjectChange }: Vi
     lastExternalKeyRef.current = externalKey;
     const targetClip = project.timeline.clips.find((c) => c.shotId === shot.id);
     setStartSec(String(targetClip?.startSec ?? 0));
-    setInSec(String(shot.videoAnalysis?.sourceInSec ?? 0));
+    setInSec(String(shot.videoAnalysis?.sourceInSec ?? clip?.inSec ?? 0));
     setOutSec(String(shot.videoAnalysis?.sourceOutSec ?? targetClip?.outSec ?? 4));
     setSpeed(String(targetClip?.speed ?? 1));
     setVolume(String(targetClip?.volume ?? 1));
@@ -413,7 +424,10 @@ export function VideoReversePanel({ locale, project, shot, onProjectChange }: Vi
     setTransitionIn(targetClip?.transitionIn ?? "cut");
     setIntent(intentFromShot(shot));
     setAnalysis(analysisFromShot(shot));
-    if (identityChanged) setNotice(null);
+    if (identityChanged) {
+      setManualTime("3.75");
+      setNotice(null);
+    }
   }, [project.id, shot.id, shot.videoAnalysis, shot.videoIntent, project.timeline.clips, externalKey]);
 
   const timing = useMemo(() => computeShotMultiTrackTiming(project, shot), [project, shot]);

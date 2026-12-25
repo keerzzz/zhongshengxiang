@@ -18,14 +18,13 @@ const registry = createLexiconRegistry(STARTER_LEXICON_BUNDLE);
 const FIXED_NOW = "2026-12-25T00:00:00.000Z";
 
 function TaskHarness({ client }: { readonly client?: ReturnType<typeof createMockTaskQueueClient> }) {
-  const [project, setProject] = useState<Project>(() => createDefaultStudioProject());
+  const [project] = useState<Project>(() => createDefaultStudioProject());
   return (
     <TaskQueuePanel
       locale="zh-CN"
       project={project}
       registry={registry}
       {...(client !== undefined ? { client } : {})}
-      onProjectChange={(updater) => setProject(updater)}
     />
   );
 }
@@ -185,7 +184,9 @@ describe("P1-4 cross-shot & cross-project isolation regression tests", () => {
     await waitFor(() => expect(screen.getByTestId("video-timing-summary").textContent).toContain("src: 18-"));
 
     // Switch to shot-2 (its persisted inSec=0, speed=1). Inputs must immediately reflect shot-2, NOT shot-1.
+    fireEvent.change(screen.getByTestId("video-manual-time-input"), { target: { value: "2.5" } });
     fireEvent.click(screen.getByTestId("pick-shot-2"));
+    expect((screen.getByTestId("video-manual-time-input") as HTMLInputElement).value).toBe("3.75");
     await waitFor(() => expect((screen.getByTestId("video-in-sec-input") as HTMLInputElement).value).toBe("0"));
     expect((screen.getByTestId("video-speed-input") as HTMLInputElement).value).toBe("1");
 
@@ -220,6 +221,8 @@ describe("P1-4 cross-shot & cross-project isolation regression tests", () => {
     fireEvent.click(screen.getByTestId("offline-backfill-btn"));
     expect(screen.getByTestId("offline-delivery-summary").textContent).toContain("backfilled: 1");
 
+    fireEvent.change(initialSelect, { target: { value: "shot-2" } });
+    expect((screen.getByTestId("offline-backfill-uri") as HTMLInputElement).value).toBe("");
     fireEvent.click(screen.getByTestId("switch-proj-btn"));
     const nextSelect = screen.getByTestId("task-queue-shot-select") as HTMLSelectElement;
     // New project is proj-b; selected shot resets to its own first shot (not shot-3 from old project) and old backfill is not counted.

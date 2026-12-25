@@ -29,15 +29,31 @@ test.describe("Phase C production build E2E (C1/T16, C2/T17, C3/T18)", () => {
 
     // Shot-1 is finalized in the fixture: previewing asset-rain@v2 skips shot-1.
     await page.getByTestId("asset-select").selectOption("asset-rain");
+    await expect(page.getByTestId("asset-select")).toHaveValue("asset-rain");
+    const version = page.getByTestId("asset-target-version-select");
+    await expect(version.locator('option[value="asset-rain@v2"]')).toHaveCount(1);
+    await version.selectOption("asset-rain@v2");
+    await expect(version).toHaveValue("asset-rain@v2");
     await page.getByTestId("asset-preview-impact-btn").click();
     await expect(page.getByTestId("asset-impact-summary")).toContainText("shot-1");
     await expect(page.getByTestId("asset-impact-summary")).toContainText(/finalized skipped: shot-1|已定版/);
 
+    await expect(page.getByTestId("asset-update-checkbox-shot-2")).toBeChecked();
+    await page.getByTestId("asset-update-checkbox-shot-3").uncheck();
+    await page.getByTestId("asset-apply-update-btn").click();
+    await expect(page.getByTestId("episodic-notice")).toContainText(/已更新选定 1 镜|Updated 1 selected/);
     // Export view exposes task queue & offline delivery manifest.
     await page.getByTestId("view-tab-export").click();
     await expect(page.getByTestId("export-view")).toBeVisible();
     await expect(page.getByTestId("export-task-queue-section")).toBeVisible();
     await expect(page.getByTestId("offline-delivery-summary")).toContainText("3");
+    const body = (id: number) => page.getByTestId('export-shot-row-shot-' + id).getByTestId("export-compiled-prompt");
+    await expect(body(2)).toContainText("倾盆大雨");
+    await expect(body(2)).not.toContainText("细雨");
+    for (const id of [1, 3]) {
+      await expect(body(id)).toContainText("蒙蒙细雨");
+      await expect(body(id)).not.toContainText("倾盆大雨");
+    }
     expect(pageErrors).toEqual([]);
   });
 

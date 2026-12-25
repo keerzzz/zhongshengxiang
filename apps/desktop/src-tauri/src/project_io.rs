@@ -155,17 +155,7 @@ impl AuthorizedPathsState {
             .unwrap_or(false)
     }
 
-    /// True when an already-canonical directory contains an authorized file's parent directory
-    /// (used by media tools to constrain probe outputs to picker-approved locations).
-    pub fn is_directory_authorized_for_media(&self, canonical_dir: &Path) -> bool {
-        let Ok(guard) = self.paths.lock() else {
-            return false;
-        };
-        guard.iter().any(|p| p.parent() == Some(canonical_dir))
-    }
-
-    /// Records an explicit path as authorized. Production callers must only pass a path
-    /// returned by the native file picker or a file produced inside the sandbox preview dir.
+    #[cfg(test)]
     pub fn authorize_media_path_for_record(&self, canonical_file: &Path) -> Result<(), String> {
         self.record_selection(canonical_file)
     }

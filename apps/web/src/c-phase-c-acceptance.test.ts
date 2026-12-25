@@ -87,10 +87,10 @@ describe("C2/T17 extended T17 acceptance proofs", () => {
     const s1 = seq.shots.find((s) => s.shotId === "shot-1")!;
     const s2 = seq.shots.find((s) => s.shotId === "shot-2")!;
     expect(s2.compileResult.prompt).toContain("倾盆大雨");
-    expect(s2.compileResult.prompt).not.toContain("蒙蒙细雨");
+    expect(s2.compileResult.prompt).not.toContain("细雨");
     expect(s1.compileResult.prompt).not.toContain("倾盆大雨");
     expect(s1.compileResult.prompt).toContain("蒙蒙细雨");
-    expect(s1.compileResult.prompt).toContain("蒙蒙细雨");
+    expect(s2.compileResult.prompt).toContain("雨夜");
     expect(s2.compileResult.prompt).not.toContain("16:9");
     expect(s2.compileResult.prompt).not.toContain("24fps");
   });

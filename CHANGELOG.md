@@ -34,7 +34,8 @@
 
 ### Fixed
 - **Phase C 复审 P1/P2 整改（2026-12-25）**：
-  - **P1-1 桌面 FFmpeg IPC 路径安全**：`ffmpeg_preview_compose` 输出默认限定在受控预览沙箱 `<os-temp>/zsx-preview-sandbox`（或原生选择器精确授权文件），`ffmpeg_probe` 限定沙箱内或选择器授权媒体；父目录 `canonicalize`、拒绝符号链接目标与符号链接父目录、强制媒体后缀白名单；修复 `resolve_tool` 将 `ZSX_FFMPEG_PATH` 拼接成 `ffmpegprobe` 的 bug（新增 `ZSX_FFPROBE_PATH` 与同目录 `ffprobe` 解析）。
+  - **复审** 收紧到当前实例预演目录和精确授权文件，拒绝覆盖，探测不符时降级。按实传词库补齐缺失的版本词条，雨夜与雨量分离，切镜清空回填草稿。
+  - **P1-1 桌面 FFmpeg IPC 路径安全**：`ffmpeg_preview_compose` 输出默认限定在受控预览沙箱 `<os-temp>/zsx-preview-sandbox<随机后缀>`（或原生选择器精确授权文件），`ffmpeg_probe` 限定沙箱内或选择器授权媒体；父目录 `canonicalize`、拒绝符号链接目标与符号链接父目录、强制媒体后缀白名单；修复 `resolve_tool` 将 `ZSX_FFMPEG_PATH` 拼接成 `ffmpegprobe` 的 bug（新增 `ZSX_FFPROBE_PATH` 与同目录 `ffprobe` 解析）。
   - **P1-2 队列计费与状态机**：修复 Web 将服务端全局 `acceptedSubmissionIndex` 写入单任务 `acceptedSubmissions` 导致重启累加膨胀（$N(N+1)/2$）的问题，单任务计数固定为 0/1、服务级按独立远端任务计数；Rust `submit` 查重覆盖 `persisted_tasks`（并发满时同幂等键不再产生重复持久化记录），`restore_persisted_tasks` 重建 `idempotency_index`；Rust 与 Web `cancel` 统一校验状态机转换，拒绝终态与 `result_ready`（`taskCanRequestCancel`）。
   - **重启与下载恢复**：下载失败后续查仍保留本地重试入口，远端已有结果不会覆盖本地失败或归档状态。桌面端仅对账既有受理记录时，新增计费为零。Web 禁用非法取消操作，编译结果缺失或正文为空时停止模拟派发。
   - **P1-3 资产版本替换语义**：`buildShotCompileInput` 对已绑定版本的 `assetId` 剔除其它旧版本遗留词条（包括来自 `sceneSpec.elements`/`shot.elements`/画布边的残留项），保证 `v1→v2` 升级是替换而非叠加（`shot-2` 只含倾盆大雨不含蒙蒙细雨），且不修改源 `project`/`shot` 数据；补充 compiler 与 Web 回归测试。

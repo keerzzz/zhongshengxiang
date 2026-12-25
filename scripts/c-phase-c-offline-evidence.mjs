@@ -154,7 +154,7 @@ const ffprobeBin = hasTool("ffprobe");
   const s2Prompt = seq.shots.find((s) => s.shotId === "shot-2").compileResult.prompt;
   const s3Prompt = seq.shots.find((s) => s.shotId === "shot-3").compileResult.prompt;
   const versionReplacementVerified =
-    s2Prompt.includes("倾盆大雨") && !s2Prompt.includes("蒙蒙细雨") &&
+    s2Prompt.includes("倾盆大雨") && !s2Prompt.includes("细雨") &&
     s1Prompt.includes("蒙蒙细雨") && !s1Prompt.includes("倾盆大雨") &&
     s3Prompt.includes("蒙蒙细雨") && !s3Prompt.includes("倾盆大雨");
   const payload = {

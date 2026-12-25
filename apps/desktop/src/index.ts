@@ -588,7 +588,8 @@ export function createTauriTaskQueueBridge(invoke: TauriInvokeFn): DesktopTaskQu
       }
     },
     async composePreview(input: DesktopFfmpegComposeInput): Promise<DesktopFfmpegComposeResult> {
-      const safePath = assertSafeLocalPath(input.outputPath);
+      const safePath = /^[A-Za-z0-9_-]+[.](mp4|mov|mkv|webm)$/i.test(input.outputPath)
+        ? input.outputPath : assertSafeLocalPath(input.outputPath);
       if (!Number.isFinite(input.durationSec) || input.durationSec <= 0 || input.durationSec > 600) {
         throw new DesktopTaskQueueError("invalid_duration", "Preview duration must be within (0, 600] seconds.");
       }
