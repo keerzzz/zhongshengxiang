@@ -9,7 +9,7 @@
   },
   "scripts": {
     "build": "turbo run build",
-    "typecheck": "turbo run typecheck",
+    "typecheck": "turbo run typecheck && tsc -p tsconfig.property-tests.json",
     "lint": "oxlint .",
     "test": "turbo run test",
     "validate:data": "node scripts/validate-data.mjs",

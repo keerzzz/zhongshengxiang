@@ -257,12 +257,20 @@ importers:
       '@zsx/spec':
         specifier: workspace:*
         version: link:../spec
+    devDependencies:
+      fast-check:
+        specifier: 4.11.0
+        version: 4.11.0
 
   packages/lexicon:
     dependencies:
       '@zsx/spec':
         specifier: workspace:*
         version: link:../spec
+    devDependencies:
+      fast-check:
+        specifier: 4.11.0
+        version: 4.11.0
 
   packages/spec:
     dependencies:

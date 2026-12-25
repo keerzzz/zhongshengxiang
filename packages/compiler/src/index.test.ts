@@ -390,7 +390,7 @@ describe("@zsx/compiler adapter registry", () => {
   it("registers all 16 model adapters (10 video + 6 image)", () => {
     const adapters = listModelAdapters();
     expect(adapters).toHaveLength(16);
-    expect(adapters.map((a) => a.id).sort()).toEqual([...ALL_16_MODELS].sort());
+    expect(new Set(adapters.map((a) => a.id))).toEqual(new Set(ALL_16_MODELS));
   });
 });
 
