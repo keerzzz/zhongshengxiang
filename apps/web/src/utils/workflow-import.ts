@@ -63,7 +63,7 @@ export const FIXED_NODE_VERSIONS: Readonly<Record<string, string>> = {
 };
 
 /** Detects what an imported artifact actually is by structure, never by filename alone. */
-export function detectArtifactKind(rawText: string, options: { readonly fileName?: string | undefined } = {}): ArtifactKind {
+export function detectArtifactKind(rawText: string, _options: { readonly fileName?: string | undefined } = {}): ArtifactKind {
   const trimmed = rawText.trim();
   if (!trimmed) return "unknown";
   if (/^data:(?:image|video|audio)\//i.test(trimmed)) return "media";
@@ -71,13 +71,13 @@ export function detectArtifactKind(rawText: string, options: { readonly fileName
   try {
     parsed = JSON.parse(trimmed) as unknown;
   } catch {
-    if (/^\s*[\[{]/.test(trimmed)) return "unknown";
+    if (trimmed.startsWith("[") || trimmed.startsWith("{")) return "unknown";
     return "plain_text";
   }
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return "unknown";
   const obj = parsed as Record<string, unknown>;
   const version = obj["version"];
-  if (typeof obj["schemaVersion"] === "string" && typeof obj["kind"] === "string" && /^zsx-portable-media-pack/.test(obj["kind"] as string)) {
+  if (typeof obj["schemaVersion"] === "string" && typeof obj["kind"] === "string" && obj["kind"].startsWith("zsx-portable-media-pack")) {
     return "media";
   }
   if (obj["kind"] === "zsx-portable-media-pack") return "media";
@@ -169,7 +169,6 @@ export interface WorkflowDiagnostics {
   readonly artifactKind: ArtifactKind;
 }
 
-const SUPPORTED_NODE_SET = new Set(Object.keys(FIXED_NODE_VERSIONS));
 const UNSAFE_NODE_TYPES = new Set(["ExecutionBlocker", "ScriptExecutor", "CustomScript", "PythonScript", "ShellCommand", "HTTPRequest"]);
 
 /**

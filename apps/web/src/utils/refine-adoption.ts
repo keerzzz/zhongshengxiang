@@ -100,10 +100,6 @@ export interface RecordRefineAdoptionInput extends CreateRefineAdoptionProposalI
 /* Helpers                                                                     */
 /* -------------------------------------------------------------------------- */
 
-function cloneJson<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value)) as T;
-}
-
 function deepFreeze<T>(value: T): T {
   if (value === null || typeof value !== "object") {
     return value;
@@ -192,9 +188,10 @@ export function computeRefineBaselineFingerprint(input: {
       ? { modelVersions: { [input.targetModel]: input.modelVersion } }
       : {}),
   });
+  const compareIds = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
   const canonical = {
-    elements: [...built.compileInput.elementIds].sort(),
-    recipes: [...(built.compileInput.recipeIds ?? [])].sort(),
+    elements: [...built.compileInput.elementIds].sort(compareIds),
+    recipes: [...(built.compileInput.recipeIds ?? [])].sort(compareIds),
     groups: built.effectiveSubjectGroups,
     freeText: built.compileInput.canonicalOverrides?.freeText ?? shot.freeText ?? null,
     specs: built.specs,
@@ -530,6 +527,6 @@ export function recordRefineAdoption(
 /** Deep-clones persisted refine adoptions for archive/save round-trips. */
 export function cloneRefineAdoptions(project: Project): RefineAdoption[] {
   return (project.refineAdoptions ?? []).map((adoption) =>
-    RefineAdoptionSchema.parse(cloneJson(adoption)),
+    RefineAdoptionSchema.parse(structuredClone(adoption)),
   );
 }

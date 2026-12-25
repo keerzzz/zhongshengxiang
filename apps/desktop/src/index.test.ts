@@ -221,7 +221,12 @@ describe("B2 desktop controlled AI refine bridge", () => {
       if (command === "desktop_ai_refine_available") return true;
       if (command === "desktop_ai_refine_request") {
         const payload = args?.["payload"] as Record<string, unknown>;
-        expect(Object.keys(payload).sort()).toEqual(["baseUrl", "model", "systemPrompt", "userPrompt"]);
+        expect(Object.keys(payload).sort()).toEqual([
+          "baseUrl",
+          "model",
+          "systemPrompt",
+          "userPrompt",
+        ]);
         return { content: "refined prompt", model: payload["model"], status: 200 };
       }
       throw new Error(`unexpected command ${command}`);

@@ -392,13 +392,20 @@ export async function requestDesktopPromptRefine(
   ctx: DirectorRefineContext,
   settings: AiRefineSettings,
   adapter: DesktopAiRefineAdapter,
-  callbacks: { readonly onDelta?: ((delta: string, fullText: string) => void) | undefined; readonly locale?: Locale | undefined } = {},
+  callbacks: {
+    readonly onDelta?: ((delta: string, fullText: string) => void) | undefined;
+    readonly locale?: Locale | undefined;
+  } = {},
 ): Promise<string> {
   const isEn = (callbacks.locale ?? "zh-CN") === "en-US";
   const messages = buildDirectorRefineMessages(ctx);
   const baseUrl = settings.directBaseUrl.trim();
   if (!baseUrl) {
-    throw new Error(isEn ? "Desktop controlled AI request requires a direct base URL." : "桌面端受控 AI 请求需要配置直连 Base URL。");
+    throw new Error(
+      isEn
+        ? "Desktop controlled AI request requires a direct base URL."
+        : "桌面端受控 AI 请求需要配置直连 Base URL。",
+    );
   }
   const result = await adapter.request({
     baseUrl,
@@ -466,8 +473,8 @@ export function buildRefinePlanMessages(req: RefinePlanRequest): RefinePlanMessa
   };
   const base = buildDirectorRefineMessages(baseCtx);
   const extra = isEn
-    ? "Return ONLY a JSON object {\"changes\":[{\"id\",\"field\",\"before\",\"after\",\"kind\":\"add|remove|replace\",\"evidence\",\"inference\",\"goal\"}]} describing field-level edits to the baseline prompt. NEVER output D4 specs."
-    : "只输出一个 JSON 对象 {\"changes\":[{\"id\",\"field\",\"before\",\"after\",\"kind\":\"add|remove|replace\",\"evidence\",\"inference\",\"goal\"}]}，描述对底稿的字段级修改。严禁输出任何 D4 规格参数。";
+    ? 'Return ONLY a JSON object {"changes":[{"id","field","before","after","kind":"add|remove|replace","evidence","inference","goal"}]} describing field-level edits to the baseline prompt. NEVER output D4 specs.'
+    : '只输出一个 JSON 对象 {"changes":[{"id","field","before","after","kind":"add|remove|replace","evidence","inference","goal"}]}，描述对底稿的字段级修改。严禁输出任何 D4 规格参数。';
   return {
     systemPrompt: `${base.systemPrompt}\n${extra}`,
     userPrompt: base.userPrompt,

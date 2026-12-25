@@ -513,9 +513,7 @@ function WorkbenchInner({
           options?.skipConflictGuard === true
             ? undefined
             : (options?.baseRevision ?? loadedRevisionRef.current);
-        const res = await projectStore.saveProjectWithStatus(enriched, {
-          ...(baseRevision !== undefined ? { baseRevision } : {}),
-        });
+        const res = await projectStore.saveProjectWithStatus(enriched, baseRevision !== undefined ? { baseRevision } : {});
         if (res.reason === "stale_revision") {
           // R02: never overwrite the newer draft; keep this tab draft in memory and let the user
           // save a copy or reload the latest stored version.

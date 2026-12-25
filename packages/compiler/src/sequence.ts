@@ -1188,7 +1188,7 @@ export function buildShotCompileInput(
         if (!suppressedExpressionIds.includes(canonical)) suppressedExpressionIds.push(canonical);
       }
     };
-    for (const rawId of [...shot.elements]) {
+    for (const rawId of shot.elements) {
       if (!isExpressionElementId(rawId)) continue;
       const canonical = registry.getElement(rawId)?.id ?? rawId;
       // 1) If a group already lists this expression explicitly, drop the flat duplicate.

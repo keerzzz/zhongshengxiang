@@ -940,7 +940,9 @@ export function resolveProjectMediaPath(
 export function setProjectMediaSlotUri(project: Project, slotIdValue: string, uri: string | undefined): Project | undefined {
   const slot = findProjectMediaSlot(project, slotIdValue);
   if (!slot) return undefined;
-  const copy = JSON.parse(JSON.stringify(project)) as Record<string, unknown>;
+  // A schema parse alone shares nested open-ended params and drops archive extensions.
+  const copy: unknown = JSON.parse(JSON.stringify(project));
+  if (!copy || typeof copy !== "object" || !("id" in copy) || copy.id !== project.id) return undefined;
   const target = resolveProjectMediaPath(copy, slot.path);
   if (!target) return undefined;
   if (uri === undefined) {
@@ -954,7 +956,7 @@ export function setProjectMediaSlotUri(project: Project, slotIdValue: string, ur
   } else {
     target.parent[String(target.key)] = uri;
   }
-  return copy as unknown as Project;
+  return copy as Project;
 }
 
 /** Finds signed/expiring URL signatures anywhere in structured project data (outside manifest). */

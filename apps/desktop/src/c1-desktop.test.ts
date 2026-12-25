@@ -1,5 +1,4 @@
 import type { CompileResult } from "@zsx/compiler";
-import type { TaskRecord } from "@zsx/spec";
 import { describe, expect, it, vi } from "vitest";
 import {
   createTauriTaskQueueBridge,
@@ -14,7 +13,7 @@ describe("C1/T16 desktop task queue bridge (Rust IPC contract)", () => {
   });
 
   it("routes submit/query/cancel/resume/ffmpeg preview through Tauri commands without secrets", async () => {
-    const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
+    const invoke = vi.fn(async (cmd: string, _args?: Record<string, unknown>) => {
       if (cmd === "desktop_task_queue_submit") {
         return {
           task: {

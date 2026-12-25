@@ -154,7 +154,7 @@ export function sanitizeElementPhraseText(
         message: pickMsg(
           msgLang,
           `元素正文中的 D4 规格词「${rule.label}」已剥离；结构化参数仍保留 fps/分辨率。`,
-          `D4 spec token \"${rule.label}\" was stripped from element text; structured params keep fps/resolution.`,
+          `D4 spec token "${rule.label}" was stripped from element text; structured params keep fps/resolution.`,
         ),
         ...(field !== undefined ? { field } : {}),
       });

@@ -7,7 +7,18 @@
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -42,12 +53,15 @@ const ROOT = path.resolve(path.dirname(__filename), "..");
 const SMOKE_SOURCE = readFileSync(path.join(ROOT, "scripts/a6-real-deb-smoke.mjs"), "utf8");
 const ROUNDTRIP_SOURCE = readFileSync(path.join(ROOT, "scripts/a6-roundtrip.mjs"), "utf8");
 const FIXTURES_SOURCE = readFileSync(path.join(ROOT, "scripts/a6-fixtures.mjs"), "utf8");
-const REAL_USER_DATA_DIR = path.join(os.homedir(), ".local", "share", "org.zhongshengxiang.desktop");
+const REAL_USER_DATA_DIR = path.join(
+  os.homedir(),
+  ".local",
+  "share",
+  "org.zhongshengxiang.desktop",
+);
 
 function stripComments(source) {
-  return source
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/(^|[^:])\/\/.*$/gm, "$1");
+  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
 }
 
 test("R01 static: smoke script never deletes user data or kills by process name", () => {
@@ -64,10 +78,18 @@ test("R01 static: smoke script never deletes user data or kills by process name"
   assert.ok(killCalls.length > 0, "expected explicit PID termination calls");
   for (const args of killCalls) {
     // Only numeric recorded PIDs may be signalled; signal 0 is the liveness probe.
-    assert.match(args, /^\s*[\w.]+\s*,\s*(?:"(?:SIGTERM|SIGKILL|SIGINT|SIGKILL)"|0)\s*$/, `process.kill must target a recorded PID variable, got: ${args}`);
+    assert.match(
+      args,
+      /^\s*[\w.]+\s*,\s*(?:"(?:SIGTERM|SIGKILL|SIGINT|SIGKILL)"|0)\s*$/,
+      `process.kill must target a recorded PID variable, got: ${args}`,
+    );
   }
   assert.match(code, /startTime/, "must verify /proc start time before killing a recorded PID");
-  assert.match(code, /cmdlineMarker/, "must verify /proc cmdline marker before killing a recorded PID");
+  assert.match(
+    code,
+    /cmdlineMarker/,
+    "must verify /proc cmdline marker before killing a recorded PID",
+  );
 });
 
 test("R01 static: smoke script isolates HOME/XDG/display/session and records owned PIDs", () => {
@@ -99,14 +121,30 @@ test("R01 static: smoke script isolates HOME/XDG/display/session and records own
   }
   // Old unsafe options must be rejected, not silently accepted (rejection branch only).
   assert.match(code, /"--keep-profile"[\s\S]{0,120}was removed/, "must reject --keep-profile");
-  assert.match(code, /"--display"[\s\S]{0,120}was removed/, "must reject caller-provided --display");
+  assert.match(
+    code,
+    /"--display"[\s\S]{0,120}was removed/,
+    "must reject caller-provided --display",
+  );
   // --keep-profile must never appear as an accepted option (no keep-profile handling or profile reuse).
   assert.doesNotMatch(code, /args\.includes\(["']--keep-profile/, "must not accept --keep-profile");
   assert.doesNotMatch(code, /keepProfile|keep_profile/, "must not implement profile preservation");
-  assert.match(code, /MINIMAL_PATH = "\/usr\/local\/bin:\/usr\/bin:\/bin"/, "must use fixed minimal PATH");
-  assert.match(code, /"HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "TMPDIR"/, "isolation check must cover all HOME/XDG variables");
+  assert.match(
+    code,
+    /MINIMAL_PATH = "\/usr\/local\/bin:\/usr\/bin:\/bin"/,
+    "must use fixed minimal PATH",
+  );
+  assert.match(
+    code,
+    /"HOME",\s*"XDG_CONFIG_HOME",\s*"XDG_DATA_HOME",\s*"XDG_CACHE_HOME",\s*"XDG_RUNTIME_DIR",\s*"TMPDIR"/,
+    "isolation check must cover all HOME/XDG variables",
+  );
   // No direct kill/delete of real home or real app data path.
-  assert.doesNotMatch(code, /rmSync\(\s*REAL_USER_DATA_DIR/, "must never remove real user data dir");
+  assert.doesNotMatch(
+    code,
+    /rmSync\(\s*REAL_USER_DATA_DIR/,
+    "must never remove real user data dir",
+  );
   assert.doesNotMatch(code, /rmSync\(\s*os\.homedir\(\)/, "must never remove real home");
 });
 
@@ -128,16 +166,32 @@ test("R01 static: readback assertions and non-zero exit are present", () => {
   ]) {
     assert.ok(code.includes(name), `missing readback assertion: ${name}`);
   }
-  assert.match(code, /return failed > 0 \? 1 : 0/, "failed assertions must produce a non-zero exit");
-  assert.match(code, /return isIsolation \? 2 : 1/, "isolation failures must exit non-zero immediately");
+  assert.match(
+    code,
+    /return failed > 0 \? 1 : 0/,
+    "failed assertions must produce a non-zero exit",
+  );
+  assert.match(
+    code,
+    /return isIsolation \? 2 : 1/,
+    "isolation failures must exit non-zero immediately",
+  );
   assert.match(code, /readJsonFile\(/, "must parse exported archives from disk");
   assert.match(code, /isDeepStrictEqual\(/, "must deep-compare exported project fields");
 });
 
 test("R01 static: other A6 scripts do not reference real user data deletion or pkill", () => {
-  for (const [label, source] of [["a6-roundtrip.mjs", ROUNDTRIP_SOURCE], ["a6-fixtures.mjs", FIXTURES_SOURCE]]) {
+  for (const [label, source] of [
+    ["a6-roundtrip.mjs", ROUNDTRIP_SOURCE],
+    ["a6-fixtures.mjs", FIXTURES_SOURCE],
+  ]) {
     const code = stripComments(source);
-    for (const forbidden of [/\bpkill\b/, /\bkillall\b/, /~\/\.local\/share/, /org\.zhongshengxiang\.desktop/]) {
+    for (const forbidden of [
+      /\bpkill\b/,
+      /\bkillall\b/,
+      /~\/\.local\/share/,
+      /org\.zhongshengxiang\.desktop/,
+    ]) {
       assert.doesNotMatch(code, forbidden, `${label} contains forbidden pattern ${forbidden}`);
     }
   }
@@ -148,28 +202,60 @@ test("isolation layout creates private dirs and rejects escaping environment", (
   try {
     const dirs = createIsolatedLayout(tmpParent);
     const outside = createOutsideSentinelDir(tmpParent);
-    for (const key of ["home", "data", "config", "cache", "run", "work", "tmp", "logs", "bin", "extracted", "decoys"]) {
+    for (const key of [
+      "home",
+      "data",
+      "config",
+      "cache",
+      "run",
+      "work",
+      "tmp",
+      "logs",
+      "bin",
+      "extracted",
+      "decoys",
+    ]) {
       assert.ok(existsSync(dirs[key]), `missing isolated dir ${key}`);
     }
     const runMode = statSync(dirs.run).mode & 0o777;
     assert.equal(runMode, 0o700, "XDG_RUNTIME_DIR must be private 0700");
-    const env = buildIsolatedEnv({ dirs, display: ":42", dbusAddress: "unix:path=/tmp/private-bus" });
+    const env = buildIsolatedEnv({
+      dirs,
+      display: ":42",
+      dbusAddress: "unix:path=/tmp/private-bus",
+    });
     assert.equal(assertIsolationEnvironment(env, { dirs, realHome: os.homedir() }), true);
     // Caller HOME or real user data dir must be rejected.
     assert.throws(
-      () => assertIsolationEnvironment({ ...env, HOME: os.homedir() }, { dirs, realHome: os.homedir() }),
+      () =>
+        assertIsolationEnvironment(
+          { ...env, HOME: os.homedir() },
+          { dirs, realHome: os.homedir() },
+        ),
       IsolationError,
     );
     assert.throws(
-      () => assertIsolationEnvironment({ ...env, XDG_DATA_HOME: path.join(os.homedir(), ".local", "share") }, { dirs, realHome: os.homedir() }),
+      () =>
+        assertIsolationEnvironment(
+          { ...env, XDG_DATA_HOME: path.join(os.homedir(), ".local", "share") },
+          { dirs, realHome: os.homedir() },
+        ),
       IsolationError,
     );
     assert.throws(
-      () => assertIsolationEnvironment({ ...env, DISPLAY: "localhost:10.0" }, { dirs, realHome: os.homedir() }),
+      () =>
+        assertIsolationEnvironment(
+          { ...env, DISPLAY: "localhost:10.0" },
+          { dirs, realHome: os.homedir() },
+        ),
       IsolationError,
     );
     assert.throws(
-      () => assertIsolationEnvironment({ ...env, DBUS_SESSION_BUS_ADDRESS: "" }, { dirs, realHome: os.homedir() }),
+      () =>
+        assertIsolationEnvironment(
+          { ...env, DBUS_SESSION_BUS_ADDRESS: "" },
+          { dirs, realHome: os.homedir() },
+        ),
       IsolationError,
     );
     // Sentinels: intact by default, detected when modified, preserved across temp cleanup.
@@ -189,8 +275,18 @@ test("isolation layout creates private dirs and rejects escaping environment", (
 
 test("assertSafeToRemove refuses real home, real app data, root and unprefixed temp dirs", () => {
   const realHome = os.homedir();
-  const forbidden = [realHome, REAL_USER_DATA_DIR, path.join(realHome, ".local"), path.join(realHome, ".config")];
-  for (const target of [realHome, REAL_USER_DATA_DIR, "/", path.join(realHome, ".local", "share")]) {
+  const forbidden = [
+    realHome,
+    REAL_USER_DATA_DIR,
+    path.join(realHome, ".local"),
+    path.join(realHome, ".config"),
+  ];
+  for (const target of [
+    realHome,
+    REAL_USER_DATA_DIR,
+    "/",
+    path.join(realHome, ".local", "share"),
+  ]) {
     assert.throws(
       () => assertSafeToRemove(target, { allowedRoots: [os.tmpdir()], forbiddenPaths: forbidden }),
       /refusing to remove/,
@@ -201,7 +297,11 @@ test("assertSafeToRemove refuses real home, real app data, root and unprefixed t
   const outside = mkdtempSync(path.join(os.tmpdir(), "zsx-safety-other-"));
   try {
     assert.throws(
-      () => assertSafeToRemove(outside, { allowedRoots: [path.join(os.tmpdir(), "does-not-exist")], forbiddenPaths: forbidden }),
+      () =>
+        assertSafeToRemove(outside, {
+          allowedRoots: [path.join(os.tmpdir(), "does-not-exist")],
+          forbiddenPaths: forbidden,
+        }),
       /outside allowed roots/,
     );
     const dirs = { base: outside };
@@ -255,7 +355,12 @@ test("owned PID registry terminates only matching recorded processes, never same
     assert.equal(skipped.reason, "start_time_mismatch");
     assert.equal(isProcessAlive(decoy.pid), true, "decoy must survive mismatched start time");
     // A record whose cmdline marker does not match must be skipped.
-    const wrongMarker = { ...entry, pid: decoy.pid, startTime: readProcStartTime(decoy.pid), cmdlineMarker: "not-this-process" };
+    const wrongMarker = {
+      ...entry,
+      pid: decoy.pid,
+      startTime: readProcStartTime(decoy.pid),
+      cmdlineMarker: "not-this-process",
+    };
     const skippedMarker = await terminateRecordedEntry(wrongMarker);
     assert.equal(skippedMarker.action, "skipped");
     assert.equal(skippedMarker.reason, "cmdline_mismatch");
@@ -267,7 +372,11 @@ test("owned PID registry terminates only matching recorded processes, never same
   } finally {
     for (const child of [owned, decoy]) {
       if (child && child.exitCode === null) {
-        try { child.kill("SIGKILL"); } catch { /* already gone */ }
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          /* already gone */
+        }
       }
     }
     await delay(100);
@@ -282,7 +391,13 @@ test("smoke args reject removed unsafe flags and default to remediation evidence
   const defaults = parseSmokeArgs([]);
   assert.match(defaults.evidence, /_handoff\/2026-12-24-a1-a6-remediation\/evidence$/);
   assert.match(defaults.deb, /ZhongShengXiang_0\.2\.0-beta\.2_amd64\.deb$/);
-  const custom = parseSmokeArgs(["--deb", "/tmp/x.deb", "--evidence", "/tmp/ev", "--allow-stale-deb"]);
+  const custom = parseSmokeArgs([
+    "--deb",
+    "/tmp/x.deb",
+    "--evidence",
+    "/tmp/ev",
+    "--allow-stale-deb",
+  ]);
   assert.equal(custom.deb, "/tmp/x.deb");
   assert.equal(custom.evidence, "/tmp/ev");
   assert.equal(custom.allowStaleDeb, true);
@@ -293,11 +408,26 @@ test("xdo window list parsing and click scaling stay inside the app window", () 
     "0x200002 1x1+0+0 zenity\n0x200004 815x418+0+0 保存众生相工程 (.zsx.json)\n0x300001 1440x900+80+60 众生相 ZhongShengXiang\n",
   );
   const app = findWindowByTitle(windows, "众生相 ZhongShengXiang");
-  assert.deepEqual(app, { id: "0x300001", width: 1440, height: 900, x: 80, y: 60, title: "众生相 ZhongShengXiang" });
+  assert.deepEqual(app, {
+    id: "0x300001",
+    width: 1440,
+    height: 900,
+    x: 80,
+    y: 60,
+    title: "众生相 ZhongShengXiang",
+  });
   assert.equal(findWindowByTitle(windows, "打开众生相工程"), undefined);
   const point = scaleDesignPoint({ x: 815, y: 572 }, app);
-  assert.deepEqual(point, { x: 895, y: 632 }, "design point is offset by app window origin without scaling");
-  assert.throws(() => scaleDesignPoint({ x: 1500, y: 10 }, app), /outside app window/, "points outside the window must be refused");
+  assert.deepEqual(
+    point,
+    { x: 895, y: 632 },
+    "design point is offset by app window origin without scaling",
+  );
+  assert.throws(
+    () => scaleDesignPoint({ x: 1500, y: 10 }, app),
+    /outside app window/,
+    "points outside the window must be refused",
+  );
   assert.throws(() => scaleDesignPoint({ x: 1, y: 1 }, null), IsolationError);
 });
 
@@ -306,11 +436,21 @@ test("smoke script CLI refuses missing deb and stale deb before touching isolati
   try {
     const missing = spawnSync(
       process.execPath,
-      [path.join(ROOT, "scripts/a6-real-deb-smoke.mjs"), "--deb", "/nonexistent/definitely-missing.deb", "--evidence", tmp],
+      [
+        path.join(ROOT, "scripts/a6-real-deb-smoke.mjs"),
+        "--deb",
+        "/nonexistent/definitely-missing.deb",
+        "--evidence",
+        tmp,
+      ],
       { encoding: "utf8" },
     );
     assert.notEqual(missing.status, 0, "missing deb must exit non-zero");
-    assert.match(missing.stderr + missing.stdout, /deb not found/, "missing deb should be reported");
+    assert.match(
+      missing.stderr + missing.stdout,
+      /deb not found/,
+      "missing deb should be reported",
+    );
     // A stale deb (older than current app sources) is refused unless explicitly allowed for harness validation.
     const staleDeb = path.join(tmp, "stale.deb");
     writeFileSync(staleDeb, "not a real deb", "utf8");
@@ -322,8 +462,16 @@ test("smoke script CLI refuses missing deb and stale deb before touching isolati
       { encoding: "utf8" },
     );
     assert.notEqual(stale.status, 0, "stale deb must exit non-zero");
-    assert.match(stale.stderr + stale.stdout, /older than current app sources/, "stale deb should be reported");
-    assert.equal(existsSync(path.join(tmp, "a6-isolated-smoke-result.json")), true, "result json should be written to the explicit evidence dir");
+    assert.match(
+      stale.stderr + stale.stdout,
+      /older than current app sources/,
+      "stale deb should be reported",
+    );
+    assert.equal(
+      existsSync(path.join(tmp, "a6-isolated-smoke-result.json")),
+      true,
+      "result json should be written to the explicit evidence dir",
+    );
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

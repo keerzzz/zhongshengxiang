@@ -5761,14 +5761,14 @@ export function StudioView({
                 />
               )}
               <EpisodicAssetPanel
-                key={project.id}
+                key={`episodes:${project.id}`}
                 locale={locale}
                 project={project}
                 registry={registry}
                 onProjectChange={(updater) => updateProject(updater)}
               />
               <TaskQueuePanel
-                key={project.id}
+                key={`tasks:${project.id}`}
                 locale={locale}
                 project={project}
                 registry={registry}

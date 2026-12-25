@@ -46,7 +46,7 @@ export function canonicalJson(value: unknown): string {
 }
 
 function cloneJson<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value)) as T;
+  return structuredClone(value);
 }
 
 function deepFreeze<T>(value: T): T {
@@ -1613,7 +1613,7 @@ export function parseManualCandidateInput(
   if (rawIndex !== undefined && rawIndex !== null && rawIndex !== "") {
     const parsedIndex = typeof rawIndex === "string" ? Number(rawIndex) : rawIndex;
     if (typeof parsedIndex !== "number" || !Number.isInteger(parsedIndex) || parsedIndex < 0) {
-      throw new Error(`Candidate index must be a non-negative integer, received ${String(rawIndex)}.`);
+      throw new Error(`Candidate index must be a non-negative integer, received ${typeof rawIndex === "string" || typeof rawIndex === "number" ? rawIndex : typeof rawIndex}.`);
     }
     index = parsedIndex;
   }
@@ -1690,22 +1690,6 @@ function candidateMediaKey(candidate: {
   if (uri) return `uri:${uri}`;
   const sha = candidate.mediaSha256?.trim();
   return sha ? `sha:${sha}` : undefined;
-}
-
-function manualCandidateSignature(candidate: ManualGenerationCandidateInput): string {
-  return canonicalJson({
-    status: candidate.status,
-    mediaUri: candidate.mediaUri ?? null,
-    mediaKind: candidate.mediaKind ?? null,
-    mediaSha256: candidate.mediaSha256 ?? null,
-    mediaVersion: candidate.mediaVersion ?? null,
-    reason: candidate.reason ?? null,
-    failureReason: candidate.failureReason ?? null,
-    externalModifications: candidate.externalModifications ?? null,
-    cost: candidate.cost ?? null,
-    estimatedCost: candidate.estimatedCost ?? null,
-    paidCost: candidate.paidCost ?? null,
-  });
 }
 
 function hasPlaceholderBatchCost(batch: GenerationBatch): boolean {
@@ -2367,7 +2351,7 @@ export function computeProjectGenerationMetrics(project: Project): ProjectGenera
     }
   }
   const notes: string[] = [];
-  if (records.length === 0 || records.every((record) => record.batches.length === 0)) {
+  if (records.every((record) => record.batches.length === 0)) {
     notes.push(
       "No generation batches: capture/export-only work adds no cost, candidate or adoption metrics.",
     );

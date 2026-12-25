@@ -25,11 +25,22 @@
  */
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 
 import {
@@ -55,7 +66,16 @@ const OPEN_DIALOG_TITLE = "打开众生相工程 (.zsx.json)";
 const SAVE_DIALOG_TITLE = "保存众生相工程 (.zsx.json)";
 const APP_WINDOW_TITLE = "众生相 ZhongShengXiang";
 const MINIMAL_PATH = "/usr/local/bin:/usr/bin:/bin";
-const REQUIRED_TOOLS = ["Xvfb", "xdpyinfo", "dpkg-deb", "gcc", "zenity", "xclip", "import", "dbus-daemon"];
+const REQUIRED_TOOLS = [
+  "Xvfb",
+  "xdpyinfo",
+  "dpkg-deb",
+  "gcc",
+  "zenity",
+  "xclip",
+  "import",
+  "dbus-daemon",
+];
 
 export class IsolationError extends Error {
   constructor(message) {
@@ -110,7 +130,19 @@ export function createIsolatedLayout(tmpParent = os.tmpdir()) {
   const base = mkdtempSync(path.join(tmpParent, ISOLATED_PREFIX));
   chmodSync(base, 0o700);
   const dirs = { base };
-  for (const name of ["home", "data", "config", "cache", "run", "work", "tmp", "logs", "bin", "extracted", "decoys"]) {
+  for (const name of [
+    "home",
+    "data",
+    "config",
+    "cache",
+    "run",
+    "work",
+    "tmp",
+    "logs",
+    "bin",
+    "extracted",
+    "decoys",
+  ]) {
     const dir = path.join(base, name);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     chmodSync(dir, 0o700);
@@ -145,16 +177,40 @@ export function buildIsolatedEnv({ dirs, display, dbusAddress }) {
 }
 
 export function assertIsolationEnvironment(env, options = {}) {
-  const { dirs, realHome = os.homedir(), realUserDataDir = REAL_USER_DATA_DIR, realUserConfigDir = REAL_USER_CONFIG_DIR } = options;
-  if (!dirs || !dirs.base) throw new IsolationError("isolation check requires isolated layout dirs");
-  const required = ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "TMPDIR", "DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "PATH"];
+  const {
+    dirs,
+    realHome = os.homedir(),
+    realUserDataDir = REAL_USER_DATA_DIR,
+    realUserConfigDir = REAL_USER_CONFIG_DIR,
+  } = options;
+  if (!dirs || !dirs.base)
+    throw new IsolationError("isolation check requires isolated layout dirs");
+  const required = [
+    "HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_RUNTIME_DIR",
+    "TMPDIR",
+    "DISPLAY",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "PATH",
+  ];
   for (const key of required) {
     if (typeof env[key] !== "string" || env[key].length === 0) {
       throw new IsolationError("isolated environment missing " + key);
     }
   }
-  if (env.PATH !== MINIMAL_PATH) throw new IsolationError("isolated PATH is not the fixed minimal PATH");
-  const pathKeys = ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "TMPDIR"];
+  if (env.PATH !== MINIMAL_PATH)
+    throw new IsolationError("isolated PATH is not the fixed minimal PATH");
+  const pathKeys = [
+    "HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_RUNTIME_DIR",
+    "TMPDIR",
+  ];
   for (const key of pathKeys) {
     if (!isPathInside(dirs.base, env[key])) {
       throw new IsolationError(key + " escapes isolated root: " + env[key]);
@@ -170,12 +226,19 @@ export function assertIsolationEnvironment(env, options = {}) {
     }
   }
   const runMode = statSync(dirs.run).mode & 0o777;
-  if (runMode !== 0o700) throw new IsolationError("XDG_RUNTIME_DIR must be mode 0700, got " + runMode.toString(8));
-  if (!env.DISPLAY.startsWith(":")) throw new IsolationError("DISPLAY must be a local display, got " + env.DISPLAY);
+  if (runMode !== 0o700)
+    throw new IsolationError("XDG_RUNTIME_DIR must be mode 0700, got " + runMode.toString(8));
+  if (!env.DISPLAY.startsWith(":"))
+    throw new IsolationError("DISPLAY must be a local display, got " + env.DISPLAY);
   if (!env.DBUS_SESSION_BUS_ADDRESS.startsWith("unix:path=")) {
-    throw new IsolationError("private session bus address missing: " + env.DBUS_SESSION_BUS_ADDRESS);
+    throw new IsolationError(
+      "private session bus address missing: " + env.DBUS_SESSION_BUS_ADDRESS,
+    );
   }
-  if (process.env.DBUS_SESSION_BUS_ADDRESS && env.DBUS_SESSION_BUS_ADDRESS === process.env.DBUS_SESSION_BUS_ADDRESS) {
+  if (
+    process.env.DBUS_SESSION_BUS_ADDRESS &&
+    env.DBUS_SESSION_BUS_ADDRESS === process.env.DBUS_SESSION_BUS_ADDRESS
+  ) {
     throw new IsolationError("private session bus address equals caller session bus");
   }
   return true;
@@ -186,7 +249,10 @@ export function readProcStat(pid) {
     const raw = readFileSync("/proc/" + pid + "/stat", "utf8");
     const end = raw.lastIndexOf(")");
     if (end < 0) return null;
-    const fields = raw.slice(end + 2).trim().split(" ");
+    const fields = raw
+      .slice(end + 2)
+      .trim()
+      .split(" ");
     return { state: fields[0] ?? "", ppid: Number(fields[1]), startTime: fields[19] ?? null };
   } catch {
     return null;
@@ -203,7 +269,10 @@ export function readProcPpid(pid) {
 
 export function readProcCmdline(pid) {
   try {
-    return readFileSync("/proc/" + pid + "/cmdline", "utf8").split("\0").filter(Boolean).join(" ");
+    return readFileSync("/proc/" + pid + "/cmdline", "utf8")
+      .split("\0")
+      .filter(Boolean)
+      .join(" ");
   } catch {
     return null;
   }
@@ -250,7 +319,11 @@ export function recordOwnedProcess(registry, entry) {
 export function persistPidFile(registry, filePath) {
   if (!filePath) return;
   try {
-    writeFileSync(filePath, JSON.stringify({ generatedAt: new Date().toISOString(), entries: registry.entries }, null, 2), "utf8");
+    writeFileSync(
+      filePath,
+      JSON.stringify({ generatedAt: new Date().toISOString(), entries: registry.entries }, null, 2),
+      "utf8",
+    );
   } catch {
     // PID file is diagnostic; cleanup still uses the in-memory registry.
   }
@@ -325,7 +398,11 @@ export async function terminateRecordedEntry(entry, options = {}) {
     if (err?.code !== "ESRCH") return { ...entry, action: "error", reason: String(err) };
   }
   await delay(250);
-  return { ...entry, action: isProcessAlive(entry.pid) ? "still_alive" : "terminated", signal: "SIGKILL" };
+  return {
+    ...entry,
+    action: isProcessAlive(entry.pid) ? "still_alive" : "terminated",
+    signal: "SIGKILL",
+  };
 }
 
 export async function cleanupOwnedProcesses(registry, options = {}) {
@@ -379,7 +456,13 @@ export function snapshotPathState(target) {
 }
 
 export function cleanupIsolatedDirs(options = {}) {
-  const { dirs, outsideDir, realHome = os.homedir(), realUserDataDir = REAL_USER_DATA_DIR, realUserConfigDir = REAL_USER_CONFIG_DIR } = options;
+  const {
+    dirs,
+    outsideDir,
+    realHome = os.homedir(),
+    realUserDataDir = REAL_USER_DATA_DIR,
+    realUserConfigDir = REAL_USER_CONFIG_DIR,
+  } = options;
   const forbidden = [
     realHome,
     realUserDataDir,
@@ -390,7 +473,10 @@ export function cleanupIsolatedDirs(options = {}) {
   ];
   const removed = [];
   for (const target of [outsideDir, dirs?.base].filter(Boolean)) {
-    const resolved = assertSafeToRemove(target, { allowedRoots: [os.tmpdir()], forbiddenPaths: forbidden });
+    const resolved = assertSafeToRemove(target, {
+      allowedRoots: [os.tmpdir()],
+      forbiddenPaths: forbidden,
+    });
     const baseName = path.basename(resolved);
     if (!baseName.startsWith(ISOLATED_PREFIX) && !baseName.startsWith(SENTINEL_PREFIX)) {
       throw new Error("refusing to remove temp path without owned prefix: " + resolved);
@@ -491,7 +577,14 @@ export function scaleDesignPoint(point, appWindow) {
   }
   if (point.x < 0 || point.y < 0 || point.x >= appWindow.width || point.y >= appWindow.height) {
     throw new IsolationError(
-      "design point " + point.x + "," + point.y + " falls outside app window " + appWindow.width + "x" + appWindow.height,
+      "design point " +
+        point.x +
+        "," +
+        point.y +
+        " falls outside app window " +
+        appWindow.width +
+        "x" +
+        appWindow.height,
     );
   }
   return {
@@ -575,7 +668,10 @@ export function parseSmokeArgs(argv) {
     } else if (arg === "--allow-stale-deb") {
       parsed.allowStaleDeb = true;
     } else if (arg === "--display" || arg === "--keep-profile") {
-      throw new IsolationError(arg + " was removed: every run allocates its own display/profile and never reuses or deletes user state");
+      throw new IsolationError(
+        arg +
+          " was removed: every run allocates its own display/profile and never reuses or deletes user state",
+      );
     } else {
       throw new IsolationError("unknown argument: " + arg);
     }
@@ -588,7 +684,7 @@ export function parseSmokeArgs(argv) {
 export function requiredToolsMissing(tools = REQUIRED_TOOLS) {
   const missing = [];
   for (const tool of tools) {
-    const probe = spawnSync("sh", ["-c", "command -v \"$1\"", "_", tool], { encoding: "utf8" });
+    const probe = spawnSync("sh", ["-c", 'command -v "$1"', "_", tool], { encoding: "utf8" });
     if (probe.status !== 0) missing.push(tool);
   }
   return missing;
@@ -609,14 +705,6 @@ export async function main(argv = process.argv.slice(2)) {
     results.push({ name, status: passed ? "pass" : "fail", details, ...(extra ? { extra } : {}) });
     log("[" + (passed ? "PASS" : "FAIL") + "] " + name + " — " + details);
   };
-  const fail = (name, details, extra = {}) => {
-    record(name, false, details, extra);
-    throw new Error(name + ": " + details);
-  };
-  const assert = (condition, message) => {
-    if (!condition) throw new Error(message);
-  };
-
   const state = {
     dirs: null,
     outsideDir: null,
@@ -636,7 +724,8 @@ export async function main(argv = process.argv.slice(2)) {
     cleanup: null,
   };
   let mainError = null;
-  const pidFile = () => (state.dirs ? path.join(state.dirs.logs, "a6-isolated-smoke-pids.json") : null);
+  const pidFile = () =>
+    state.dirs ? path.join(state.dirs.logs, "a6-isolated-smoke-pids.json") : null;
 
   try {
     // 0. Preconditions: tools, deb, freshness, evidence dir.
@@ -650,7 +739,13 @@ export async function main(argv = process.argv.slice(2)) {
     const debFreshness = evaluateDebFreshness(options.deb);
     if (debFreshness.stale && !options.allowStaleDeb) {
       throw new IsolationError(
-        "deb is older than current app sources (deb " + debFreshness.debMtime + ", newest source " + debFreshness.latestSourceMtime + " at " + debFreshness.latestSourcePath + "); rebuild the deb or pass --allow-stale-deb for harness-only validation",
+        "deb is older than current app sources (deb " +
+          debFreshness.debMtime +
+          ", newest source " +
+          debFreshness.latestSourceMtime +
+          " at " +
+          debFreshness.latestSourcePath +
+          "); rebuild the deb or pass --allow-stale-deb for harness-only validation",
       );
     }
     mkdirSync(options.evidence, { recursive: true });
@@ -658,7 +753,9 @@ export async function main(argv = process.argv.slice(2)) {
     // 1. Isolation: self-created directories, display, session bus, env.
     const tmpParent = os.tmpdir();
     if (isPathInside(os.homedir(), tmpParent)) {
-      throw new IsolationError("TMPDIR is inside the real user home; refusing to create isolated root there: " + tmpParent);
+      throw new IsolationError(
+        "TMPDIR is inside the real user home; refusing to create isolated root there: " + tmpParent,
+      );
     }
     state.dirs = createIsolatedLayout(tmpParent);
     state.outsideDir = createOutsideSentinelDir(tmpParent);
@@ -668,16 +765,25 @@ export async function main(argv = process.argv.slice(2)) {
     }
 
     // Xvfb with -displayfd allocates a free display number; never reuse :99 or caller DISPLAY.
-    const xvfb = spawn("Xvfb", ["-displayfd", "3", "-screen", "0", "1600x1000x24", "-nolisten", "tcp", "-noreset"], {
-      stdio: ["ignore", "ignore", "ignore", "pipe"],
-      detached: false,
-    });
+    const xvfb = spawn(
+      "Xvfb",
+      ["-displayfd", "3", "-screen", "0", "1600x1000x24", "-nolisten", "tcp", "-noreset"],
+      {
+        stdio: ["ignore", "ignore", "ignore", "pipe"],
+        detached: false,
+      },
+    );
     state.xvfb = xvfb;
     let displayBuf = "";
-    xvfb.stdio[3].on("data", (chunk) => { displayBuf += chunk.toString(); });
+    xvfb.stdio[3].on("data", (chunk) => {
+      displayBuf += chunk.toString();
+    });
     const displayDeadline = Date.now() + 10000;
     while (!displayBuf.trim() && Date.now() < displayDeadline) {
-      if (xvfb.exitCode !== null) throw new IsolationError("Xvfb exited before reporting a display (code " + xvfb.exitCode + ")");
+      if (xvfb.exitCode !== null)
+        throw new IsolationError(
+          "Xvfb exited before reporting a display (code " + xvfb.exitCode + ")",
+        );
       await delay(100);
     }
     const displayNum = displayBuf.trim().split(/\s+/)[0];
@@ -698,14 +804,26 @@ export async function main(argv = process.argv.slice(2)) {
     // Private session bus; no external DBUS_SESSION_BUS_ADDRESS is inherited.
     const dbus = spawn("dbus-daemon", ["--session", "--nofork", "--print-address=1"], {
       stdio: ["ignore", "pipe", "pipe"],
-      env: { PATH: MINIMAL_PATH, HOME: dirs.home, XDG_RUNTIME_DIR: dirs.run, TMPDIR: dirs.tmp, LANG: "C.UTF-8", LC_ALL: "C.UTF-8" },
+      env: {
+        PATH: MINIMAL_PATH,
+        HOME: dirs.home,
+        XDG_RUNTIME_DIR: dirs.run,
+        TMPDIR: dirs.tmp,
+        LANG: "C.UTF-8",
+        LC_ALL: "C.UTF-8",
+      },
     });
     state.dbus = dbus;
     let dbusBuf = "";
-    dbus.stdout.on("data", (chunk) => { dbusBuf += chunk.toString(); });
+    dbus.stdout.on("data", (chunk) => {
+      dbusBuf += chunk.toString();
+    });
     const dbusDeadline = Date.now() + 8000;
     while (!dbusBuf.trim() && Date.now() < dbusDeadline) {
-      if (dbus.exitCode !== null) throw new IsolationError("dbus-daemon exited before printing an address (code " + dbus.exitCode + ")");
+      if (dbus.exitCode !== null)
+        throw new IsolationError(
+          "dbus-daemon exited before printing an address (code " + dbus.exitCode + ")",
+        );
       await delay(100);
     }
     state.dbusAddress = dbusBuf.trim().split(/\s+/)[0];
@@ -723,9 +841,20 @@ export async function main(argv = process.argv.slice(2)) {
     assertIsolationEnvironment(state.env, { dirs, realHome: os.homedir() });
     const xdpyinfo = spawnSync("xdpyinfo", [], { env: state.env, encoding: "utf8" });
     if (xdpyinfo.status !== 0 || !xdpyinfo.stdout.includes("dimensions:    1600x1000")) {
-      throw new IsolationError("isolated display " + state.display + " is not the expected 1600x1000 Xvfb");
+      throw new IsolationError(
+        "isolated display " + state.display + " is not the expected 1600x1000 Xvfb",
+      );
     }
-    log("isolation ready: base=" + dirs.base + " display=" + state.display + " bus=" + state.dbusAddress + " mode=" + (statSync(dirs.run).mode & 0o777).toString(8));
+    log(
+      "isolation ready: base=" +
+        dirs.base +
+        " display=" +
+        state.display +
+        " bus=" +
+        state.dbusAddress +
+        " mode=" +
+        (statSync(dirs.run).mode & 0o777).toString(8),
+    );
 
     // 2. Plant sentinels and unrelated decoy processes before launching the app.
     state.sentinels = createSentinels({ dirs, outsideDir: state.outsideDir });
@@ -737,9 +866,17 @@ export async function main(argv = process.argv.slice(2)) {
       await delay(150);
       const comm = readProcComm(child.pid);
       if (comm !== decoyName) {
-        throw new IsolationError("decoy process comm mismatch: expected " + decoyName + ", got " + comm);
+        throw new IsolationError(
+          "decoy process comm mismatch: expected " + decoyName + ", got " + comm,
+        );
       }
-      state.decoys.push({ name: "decoy:" + decoyName, pid: child.pid, startTime: readProcStartTime(child.pid), cmdlineMarker: decoyPath, comm });
+      state.decoys.push({
+        name: "decoy:" + decoyName,
+        pid: child.pid,
+        startTime: readProcStartTime(child.pid),
+        cmdlineMarker: decoyPath,
+        comm,
+      });
     }
     log("decoys ready: " + state.decoys.map((d) => d.name + "=" + d.pid).join(", "));
 
@@ -748,7 +885,9 @@ export async function main(argv = process.argv.slice(2)) {
     state.realConfigBefore = snapshotPathState(REAL_USER_CONFIG_DIR);
 
     // 3. Extract deb and compile xdo helper inside isolated dirs.
-    execFileSync("dpkg-deb", ["-x", options.deb, dirs.extracted], { stdio: ["ignore", "pipe", "pipe"] });
+    execFileSync("dpkg-deb", ["-x", options.deb, dirs.extracted], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
     const debInfo = execFileSync("dpkg-deb", ["-I", options.deb], { encoding: "utf8" });
     const debContents = execFileSync("dpkg-deb", ["-c", options.deb], { encoding: "utf8" });
     writeFileSync(path.join(options.evidence, "a6-deb-info.txt"), debInfo, "utf8");
@@ -758,7 +897,9 @@ export async function main(argv = process.argv.slice(2)) {
     const xdoSrc = path.join(dirs.bin, "xdo.c");
     state.xdoBin = path.join(dirs.bin, "xdo-driver");
     writeFileSync(xdoSrc, XDO_C_SOURCE, "utf8");
-    const gcc = spawnSync("gcc", ["-O2", "-o", state.xdoBin, xdoSrc, "-lxdo"], { encoding: "utf8" });
+    const gcc = spawnSync("gcc", ["-O2", "-o", state.xdoBin, xdoSrc, "-lxdo"], {
+      encoding: "utf8",
+    });
     if (gcc.status !== 0) throw new IsolationError("failed to compile xdo helper: " + gcc.stderr);
 
     // Fixtures.
@@ -775,8 +916,16 @@ export async function main(argv = process.argv.slice(2)) {
 
     // Helpers bound to the isolated environment.
     const xdo = (...cmdArgs) => {
-      const out = spawnSync(state.xdoBin, cmdArgs.map(String), { env: state.env, encoding: "utf8", timeout: 10000 });
-      return { status: out.status, stdout: (out.stdout ?? "").trim(), stderr: (out.stderr ?? "").trim() };
+      const out = spawnSync(state.xdoBin, cmdArgs.map(String), {
+        env: state.env,
+        encoding: "utf8",
+        timeout: 10000,
+      });
+      return {
+        status: out.status,
+        stdout: (out.stdout ?? "").trim(),
+        stderr: (out.stderr ?? "").trim(),
+      };
     };
     const listWindows = () => parseXdoListOutput(xdo("list").stdout);
     const waitForWindowTitle = async (needle, timeoutMs = 10000) => {
@@ -798,14 +947,18 @@ export async function main(argv = process.argv.slice(2)) {
     };
     const screenshot = (fileName) => {
       const target = path.join(options.evidence, fileName);
-      const out = spawnSync("import", ["-window", "root", target], { env: state.env, encoding: "utf8" });
+      const out = spawnSync("import", ["-window", "root", target], {
+        env: state.env,
+        encoding: "utf8",
+      });
       if (out.status !== 0) log("screenshot failed: " + fileName + " " + out.stderr);
       return target;
     };
     const appClick = (x, y) => {
       const point = scaleDesignPoint({ x, y }, state.appWindow);
       const res = xdo("click", point.x, point.y);
-      if (res.status !== 0) log("click warning: " + JSON.stringify({ x, y, point, stderr: res.stderr }));
+      if (res.status !== 0)
+        log("click warning: " + JSON.stringify({ x, y, point, stderr: res.stderr }));
     };
     const pressKey = async (...keys) => {
       xdo("key", ...keys);
@@ -851,7 +1004,11 @@ export async function main(argv = process.argv.slice(2)) {
     };
     const readJsonFile = (filePath) => JSON.parse(readFileSync(filePath, "utf8"));
     const launchApp = async () => {
-      const child = spawn(binPath, [], { cwd: dirs.work, env: state.env, stdio: ["ignore", "ignore", "ignore"] });
+      const child = spawn(binPath, [], {
+        cwd: dirs.work,
+        env: state.env,
+        stdio: ["ignore", "ignore", "ignore"],
+      });
       state.appPid = child.pid;
       recordOwnedProcess(state.registry, {
         name: "zsx-desktop",
@@ -864,13 +1021,17 @@ export async function main(argv = process.argv.slice(2)) {
       if (!win) throw new Error("app window did not appear");
       state.appWindow = win;
       if (win.width < 1200 || win.height < 800) {
-        throw new IsolationError("app window geometry too small for fixed-layout smoke: " + win.width + "x" + win.height);
+        throw new IsolationError(
+          "app window geometry too small for fixed-layout smoke: " + win.width + "x" + win.height,
+        );
       }
       await delay(7000);
       return win;
     };
     const stopApp = async () => {
-      const entries = state.registry.entries.filter((entry) => entry.name === "zsx-desktop" && entry.pid === state.appPid);
+      const entries = state.registry.entries.filter(
+        (entry) => entry.name === "zsx-desktop" && entry.pid === state.appPid,
+      );
       for (const entry of entries) {
         const outcome = await terminateRecordedEntry(entry, { log });
         log("stopApp pid " + entry.pid + ": " + outcome.action);
@@ -930,7 +1091,14 @@ export async function main(argv = process.argv.slice(2)) {
           parseError = err instanceof Error ? err.message : String(err);
         }
       }
-      return { dialogShown: true, dialogClosed: closed, saved, path: outPath, exported, parseError };
+      return {
+        dialogShown: true,
+        dialogClosed: closed,
+        saved,
+        path: outPath,
+        exported,
+        parseError,
+      };
     };
     const cancelSaveDialog = async (label, options = {}) => {
       const y = options.y ?? 575;
@@ -948,7 +1116,12 @@ export async function main(argv = process.argv.slice(2)) {
       const closed = await waitForWindowGone(SAVE_DIALOG_TITLE, 10000);
       await delay(1500);
       screenshot(label + "-cancelled.png");
-      return { dialogShown: true, dialogClosed: closed, target: cancelTarget, fileExists: existsSync(cancelTarget) };
+      return {
+        dialogShown: true,
+        dialogClosed: closed,
+        target: cancelTarget,
+        fileExists: existsSync(cancelTarget),
+      };
     };
     const cancelOpenDialog = async (label) => {
       await goToStudio();
@@ -1023,7 +1196,12 @@ export async function main(argv = process.argv.slice(2)) {
       canonicalExport.dialogShown && canonicalExport.saved && canonicalExport.exported !== null,
       canonicalExport.dialogShown && canonicalExport.saved && canonicalExport.exported
         ? "zenity save dialog saved and re-read " + canonicalExport.path
-        : "canonical export failed: " + JSON.stringify({ dialogShown: canonicalExport.dialogShown, saved: canonicalExport.saved, parseError: canonicalExport.parseError }),
+        : "canonical export failed: " +
+            JSON.stringify({
+              dialogShown: canonicalExport.dialogShown,
+              saved: canonicalExport.saved,
+              parseError: canonicalExport.parseError,
+            }),
     );
     if (canonicalExport.exported) {
       const exported = canonicalExport.exported;
@@ -1035,7 +1213,12 @@ export async function main(argv = process.argv.slice(2)) {
         knownEqual && manifestOk,
         knownEqual && manifestOk
           ? "exported JSON deep-equals canonical fixture for all known fields; mediaManifest has the 4 expected needs_relink slots"
-          : "canonical export mismatch: knownEqual=" + knownEqual + ", manifestOk=" + manifestOk + " manifestNeedsRelink=" + JSON.stringify(manifestSet),
+          : "canonical export mismatch: knownEqual=" +
+              knownEqual +
+              ", manifestOk=" +
+              manifestOk +
+              " manifestNeedsRelink=" +
+              JSON.stringify(manifestSet),
         { knownEqual, manifestSet },
       );
       const records = exported.generationRecords ?? [];
@@ -1049,7 +1232,9 @@ export async function main(argv = process.argv.slice(2)) {
           candidates.filter((c) => c.status === "adopted").length === 1 &&
           candidates.find((c) => c.id === "cand-2")?.status === "adopted" &&
           records[0]?.adoptionHistory?.[0]?.candidateId === "cand-2" &&
-          cost?.known === true && cost?.amount === 8 && cost?.currency === "CNY" &&
+          cost?.known === true &&
+          cost?.amount === 8 &&
+          cost?.currency === "CNY" &&
           exported.shots?.[0]?.subjectGroups?.[0]?.expressionMode === "clear" &&
           exported.shots?.[0]?.subjectGroups?.[1]?.expressionMode === "inherit" &&
           exported.shots?.[0]?.retakes?.length === 1 &&
@@ -1063,11 +1248,16 @@ export async function main(argv = process.argv.slice(2)) {
     record(
       "native_open_cancel_dialog",
       openCancel.dialogShown && openCancel.dialogClosed,
-      openCancel.dialogShown && openCancel.dialogClosed ? "zenity open dialog appeared and cancelled via Escape" : "open cancel dialog flow failed",
+      openCancel.dialogShown && openCancel.dialogClosed
+        ? "zenity open dialog appeared and cancelled via Escape"
+        : "open cancel dialog flow failed",
     );
     const afterOpenCancel = await exportArchive("a6-isolated-05-after-open-cancel", { y: 572 });
     if (afterOpenCancel.exported && canonicalExport.exported) {
-      const unchanged = isDeepStrictEqual(withoutDerived(afterOpenCancel.exported), withoutDerived(canonicalExport.exported));
+      const unchanged = isDeepStrictEqual(
+        withoutDerived(afterOpenCancel.exported),
+        withoutDerived(canonicalExport.exported),
+      );
       record(
         "open_cancel_readback_project_unchanged",
         unchanged,
@@ -1076,7 +1266,11 @@ export async function main(argv = process.argv.slice(2)) {
           : "project changed after cancel-open",
       );
     } else {
-      record("open_cancel_readback_project_unchanged", false, "re-export after cancel-open missing");
+      record(
+        "open_cancel_readback_project_unchanged",
+        false,
+        "re-export after cancel-open missing",
+      );
     }
 
     // 7. Cancel save: no target file, prior export unchanged, project unchanged on readback.
@@ -1092,7 +1286,10 @@ export async function main(argv = process.argv.slice(2)) {
     );
     const afterSaveCancel = await exportArchive("a6-isolated-07-after-save-cancel", { y: 572 });
     if (afterSaveCancel.exported && canonicalExport.exported) {
-      const unchanged = isDeepStrictEqual(withoutDerived(afterSaveCancel.exported), withoutDerived(canonicalExport.exported));
+      const unchanged = isDeepStrictEqual(
+        withoutDerived(afterSaveCancel.exported),
+        withoutDerived(canonicalExport.exported),
+      );
       record(
         "save_cancel_readback_project_unchanged",
         unchanged,
@@ -1101,7 +1298,11 @@ export async function main(argv = process.argv.slice(2)) {
           : "project changed after cancel-save",
       );
     } else {
-      record("save_cancel_readback_project_unchanged", false, "re-export after cancel-save missing");
+      record(
+        "save_cancel_readback_project_unchanged",
+        false,
+        "re-export after cancel-save missing",
+      );
     }
 
     // 8. Unknown fields project: import, export, read back unknown + known fields.
@@ -1109,7 +1310,9 @@ export async function main(argv = process.argv.slice(2)) {
     record(
       "native_open_dialog_unknown_fields_import",
       unknownImport.dialogShown && unknownImport.fileSelected,
-      unknownImport.dialogShown && unknownImport.fileSelected ? "unknown-fields fixture imported" : "unknown-fields import dialog failed",
+      unknownImport.dialogShown && unknownImport.fileSelected
+        ? "unknown-fields fixture imported"
+        : "unknown-fields import dialog failed",
     );
     const unknownExport = await exportArchive("a6-isolated-09-unknown-export", { y: 572 });
     if (unknownExport.exported) {
@@ -1117,7 +1320,10 @@ export async function main(argv = process.argv.slice(2)) {
       const unknownOk =
         exported.version === "0.1.0" &&
         isDeepStrictEqual(exported.futureProjectData, unknownFixture.futureProjectData) &&
-        isDeepStrictEqual(exported.shots?.[0]?.futureShotData, unknownFixture.shots[0].futureShotData) &&
+        isDeepStrictEqual(
+          exported.shots?.[0]?.futureShotData,
+          unknownFixture.shots[0].futureShotData,
+        ) &&
         isDeepStrictEqual(withoutDerived(exported), withoutDerived(unknownFixture));
       record(
         "unknown_fields_export_readback_lossless",
@@ -1127,7 +1333,11 @@ export async function main(argv = process.argv.slice(2)) {
           : "unknown-fields export changed data",
       );
     } else {
-      record("unknown_fields_export_readback_lossless", false, "unknown-fields export file missing");
+      record(
+        "unknown_fields_export_readback_lossless",
+        false,
+        "unknown-fields export file missing",
+      );
     }
 
     // 9. Legacy 0.0.9 project: import, export (no media banner => y=365), read back.
@@ -1135,7 +1345,9 @@ export async function main(argv = process.argv.slice(2)) {
     record(
       "native_open_dialog_legacy_import",
       legacyImport.dialogShown && legacyImport.fileSelected,
-      legacyImport.dialogShown && legacyImport.fileSelected ? "legacy fixture imported" : "legacy import dialog failed",
+      legacyImport.dialogShown && legacyImport.fileSelected
+        ? "legacy fixture imported"
+        : "legacy import dialog failed",
     );
     const legacyExport = await exportArchive("a6-isolated-11-legacy-export", { y: 365 });
     if (legacyExport.exported) {
@@ -1153,7 +1365,11 @@ export async function main(argv = process.argv.slice(2)) {
           : "legacy archive changed during export",
       );
     } else {
-      record("legacy_export_readback_preserves_version_and_unknown_fields", false, "legacy export file missing");
+      record(
+        "legacy_export_readback_preserves_version_and_unknown_fields",
+        false,
+        "legacy export file missing",
+      );
     }
 
     // 10. Future 0.2.0 project: import read-only, export compatibility copy, read back.
@@ -1161,7 +1377,9 @@ export async function main(argv = process.argv.slice(2)) {
     record(
       "native_open_dialog_future_import",
       futureImport.dialogShown && futureImport.fileSelected,
-      futureImport.dialogShown && futureImport.fileSelected ? "future 0.2.0 fixture imported read-only" : "future import dialog failed",
+      futureImport.dialogShown && futureImport.fileSelected
+        ? "future 0.2.0 fixture imported read-only"
+        : "future import dialog failed",
     );
     const futureExport = await exportArchive("a6-isolated-13-future-export", { y: 572 });
     if (futureExport.exported) {
@@ -1170,7 +1388,10 @@ export async function main(argv = process.argv.slice(2)) {
         exported.version === "0.2.0" &&
         exported.id === futureFixture.id &&
         isDeepStrictEqual(exported.futureRootData, futureFixture.futureRootData) &&
-        isDeepStrictEqual(exported.shots?.[0]?.futureShotData, futureFixture.shots[0].futureShotData) &&
+        isDeepStrictEqual(
+          exported.shots?.[0]?.futureShotData,
+          futureFixture.shots[0].futureShotData,
+        ) &&
         isDeepStrictEqual(withoutDerived(exported), withoutDerived(futureFixture));
       record(
         "future_export_readback_preserves_version_and_unknown_fields",
@@ -1180,7 +1401,11 @@ export async function main(argv = process.argv.slice(2)) {
           : "future archive lost version or unknown fields",
       );
     } else {
-      record("future_export_readback_preserves_version_and_unknown_fields", false, "future export file missing");
+      record(
+        "future_export_readback_preserves_version_and_unknown_fields",
+        false,
+        "future export file missing",
+      );
     }
 
     // 11. Import cancel after future project: readback unchanged.
@@ -1188,11 +1413,16 @@ export async function main(argv = process.argv.slice(2)) {
     record(
       "native_import_cancel_dialog",
       importCancel.dialogShown && importCancel.dialogClosed,
-      importCancel.dialogShown && importCancel.dialogClosed ? "open dialog appeared and cancelled via Escape" : "import cancel flow failed",
+      importCancel.dialogShown && importCancel.dialogClosed
+        ? "open dialog appeared and cancelled via Escape"
+        : "import cancel flow failed",
     );
     const afterImportCancel = await exportArchive("a6-isolated-15-after-import-cancel", { y: 572 });
     if (afterImportCancel.exported && futureExport.exported) {
-      const unchanged = isDeepStrictEqual(withoutDerived(afterImportCancel.exported), withoutDerived(futureExport.exported));
+      const unchanged = isDeepStrictEqual(
+        withoutDerived(afterImportCancel.exported),
+        withoutDerived(futureExport.exported),
+      );
       record(
         "import_cancel_readback_project_unchanged",
         unchanged,
@@ -1201,7 +1431,11 @@ export async function main(argv = process.argv.slice(2)) {
           : "project changed after cancel-import",
       );
     } else {
-      record("import_cancel_readback_project_unchanged", false, "re-export after cancel-import missing");
+      record(
+        "import_cancel_readback_project_unchanged",
+        false,
+        "re-export after cancel-import missing",
+      );
     }
 
     // 12. Close and reopen the real binary: read back the persisted project.
@@ -1210,27 +1444,39 @@ export async function main(argv = process.argv.slice(2)) {
     record(
       "relaunch_window_appeared",
       Boolean(relaunchWin),
-      relaunchWin ? "relaunched binary; window appeared at " + relaunchWin.width + "x" + relaunchWin.height : "relaunch window missing",
+      relaunchWin
+        ? "relaunched binary; window appeared at " + relaunchWin.width + "x" + relaunchWin.height
+        : "relaunch window missing",
     );
     screenshot("a6-isolated-16-reopen.png");
     const reopenExport = await exportArchive("a6-isolated-17-reopen-export", { y: 572 });
     if (reopenExport.exported) {
       const exported = reopenExport.exported;
-      const knownEqual = isDeepStrictEqual(withoutDerivedAndLexicon(exported), withoutDerivedAndLexicon(canonical));
+      const knownEqual = isDeepStrictEqual(
+        withoutDerivedAndLexicon(exported),
+        withoutDerivedAndLexicon(canonical),
+      );
       record(
         "reopen_readback_persisted_project_fields",
         exported.id === canonical.id && knownEqual,
         exported.id === canonical.id && knownEqual
           ? "re-exported archive after close/reopen matches canonical project fields (id, shots, subjectGroups, retakes, generationRecords 4 candidates/cand-2/8 CNY, refineAdoptions)"
-          : "reopened project differs from canonical: id=" + exported.id + ", knownEqual=" + knownEqual,
+          : "reopened project differs from canonical: id=" +
+              exported.id +
+              ", knownEqual=" +
+              knownEqual,
       );
       const lexiconPreserved = isDeepStrictEqual(exported.lexiconRef, canonical.lexiconRef);
       record(
         "reopen_readback_preserves_original_lexicon_ref",
         lexiconPreserved,
         lexiconPreserved
-          ? "original project lexiconRef preserved verbatim after restart: " + JSON.stringify(exported.lexiconRef)
-          : "original lexiconRef changed after restart: got " + JSON.stringify(exported.lexiconRef) + ", expected " + JSON.stringify(canonical.lexiconRef),
+          ? "original project lexiconRef preserved verbatim after restart: " +
+              JSON.stringify(exported.lexiconRef)
+          : "original lexiconRef changed after restart: got " +
+              JSON.stringify(exported.lexiconRef) +
+              ", expected " +
+              JSON.stringify(canonical.lexiconRef),
       );
     } else {
       record("reopen_readback_persisted_project_fields", false, "reopen export file missing");
@@ -1245,8 +1491,11 @@ export async function main(argv = process.argv.slice(2)) {
       "isolation_sentinels_preserved",
       sentinelState.ok,
       sentinelState.ok
-        ? "all " + sentinelState.items.length + " sentinel files intact (isolated HOME, isolated work, outside temp)"
-        : "sentinel files changed: " + JSON.stringify(sentinelState.items.filter((item) => !item.ok)),
+        ? "all " +
+            sentinelState.items.length +
+            " sentinel files intact (isolated HOME, isolated work, outside temp)"
+        : "sentinel files changed: " +
+            JSON.stringify(sentinelState.items.filter((item) => !item.ok)),
     );
     const decoyState = state.decoys.map((decoy) => ({
       ...decoy,
@@ -1254,12 +1503,15 @@ export async function main(argv = process.argv.slice(2)) {
       sameStart: readProcStartTime(decoy.pid) === decoy.startTime,
       comm: readProcComm(decoy.pid),
     }));
-    const decoysOk = decoyState.every((d) => d.alive && d.sameStart && d.comm === d.name.replace("decoy:", ""));
+    const decoysOk = decoyState.every(
+      (d) => d.alive && d.sameStart && d.comm === d.name.replace("decoy:", ""),
+    );
     record(
       "unrelated_same_name_processes_survive",
       decoysOk,
       decoysOk
-        ? "unrelated decoy processes named zsx-desktop/zenity/xclip all survived: " + decoyState.map((d) => d.name + "=" + d.pid).join(", ")
+        ? "unrelated decoy processes named zsx-desktop/zenity/xclip all survived: " +
+            decoyState.map((d) => d.name + "=" + d.pid).join(", ")
         : "decoy processes were affected: " + JSON.stringify(decoyState),
     );
     const realDataAfter = snapshotPathState(REAL_USER_DATA_DIR);
@@ -1270,8 +1522,14 @@ export async function main(argv = process.argv.slice(2)) {
       "real_user_app_data_untouched",
       realDataUnchanged && realConfigUnchanged,
       realDataUnchanged && realConfigUnchanged
-        ? "real user app data/config directories unchanged: " + REAL_USER_DATA_DIR + ", " + REAL_USER_CONFIG_DIR
-        : "real user app data/config changed! dataUnchanged=" + realDataUnchanged + ", configUnchanged=" + realConfigUnchanged,
+        ? "real user app data/config directories unchanged: " +
+            REAL_USER_DATA_DIR +
+            ", " +
+            REAL_USER_CONFIG_DIR
+        : "real user app data/config changed! dataUnchanged=" +
+            realDataUnchanged +
+            ", configUnchanged=" +
+            realConfigUnchanged,
     );
   } catch (err) {
     mainError = err;
@@ -1283,7 +1541,9 @@ export async function main(argv = process.argv.slice(2)) {
       // Stop app first (if still running) and any recorded child processes (xclip etc.).
       teardown.processCleanup = await cleanupOwnedProcesses(state.registry, { log });
     } catch (err) {
-      teardown.errors.push("process cleanup: " + (err instanceof Error ? err.message : String(err)));
+      teardown.errors.push(
+        "process cleanup: " + (err instanceof Error ? err.message : String(err)),
+      );
     }
     try {
       teardown.decoyCleanup = await cleanupOwnedProcesses({ entries: state.decoys }, { log });
@@ -1320,7 +1580,13 @@ export async function main(argv = process.argv.slice(2)) {
           base: state.dirs.base,
           display: state.display,
           dbusAddress: state.dbusAddress,
-          runtimeMode: (() => { try { return (statSync(state.dirs.run).mode & 0o777).toString(8); } catch { return null; } })(),
+          runtimeMode: (() => {
+            try {
+              return (statSync(state.dirs.run).mode & 0o777).toString(8);
+            } catch {
+              return null;
+            }
+          })(),
           isolatedProfileDir: path.join(state.dirs.data, APP_IDENTIFIER),
           realUserDataDir: REAL_USER_DATA_DIR,
           realUserDataBefore: state.realDataBefore,
@@ -1335,14 +1601,26 @@ export async function main(argv = process.argv.slice(2)) {
   };
   try {
     mkdirSync(options.evidence, { recursive: true });
-    writeFileSync(path.join(options.evidence, "a6-isolated-smoke-result.json"), JSON.stringify(summary, null, 2), "utf8");
-    writeFileSync(path.join(options.evidence, "a6-isolated-smoke.log"), logLines.join("\n") + "\n", "utf8");
+    writeFileSync(
+      path.join(options.evidence, "a6-isolated-smoke-result.json"),
+      JSON.stringify(summary, null, 2),
+      "utf8",
+    );
+    writeFileSync(
+      path.join(options.evidence, "a6-isolated-smoke.log"),
+      logLines.join("\n") + "\n",
+      "utf8",
+    );
   } catch (err) {
-    console.error("failed to write evidence: " + (err instanceof Error ? err.message : String(err)));
+    console.error(
+      "failed to write evidence: " + (err instanceof Error ? err.message : String(err)),
+    );
   }
   if (mainError) {
     const isIsolation = mainError instanceof IsolationError;
-    console.error("A6 isolated smoke aborted: " + (isIsolation ? "isolation error: " : "") + mainError.message);
+    console.error(
+      "A6 isolated smoke aborted: " + (isIsolation ? "isolation error: " : "") + mainError.message,
+    );
     return isIsolation ? 2 : 1;
   }
   log("\nA6 isolated smoke: " + passed + "/" + results.length + " passed, " + failed + " failed");
@@ -1352,9 +1630,14 @@ export async function main(argv = process.argv.slice(2)) {
 const isDirectRun = process.argv[1] && path.resolve(process.argv[1]) === __filename;
 if (isDirectRun) {
   main().then(
-    (code) => { process.exitCode = code; },
+    (code) => {
+      process.exitCode = code;
+    },
     (err) => {
-      console.error("A6 isolated smoke failed before main: " + (err instanceof Error ? err.stack ?? err.message : String(err)));
+      console.error(
+        "A6 isolated smoke failed before main: " +
+          (err instanceof Error ? (err.stack ?? err.message) : String(err)),
+      );
       process.exitCode = 2;
     },
   );

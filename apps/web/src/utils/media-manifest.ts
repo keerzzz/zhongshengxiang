@@ -35,7 +35,6 @@ import {
   type ProjectMediaPath,
   type ProjectMediaReasonCode,
   type ProjectMediaSlot,
-  type ReferenceAsset,
   type ResolvedMediaFingerprint,
 } from "@zsx/spec";
 
@@ -450,13 +449,6 @@ export function collectMediaSlots(project: Project): MediaSlot[] {
   return collectProjectMediaSlots(project).map(toMediaSlot);
 }
 
-function licenseStatusFromRef(ref: ReferenceAsset | undefined): MediaLicenseStatus {
-  if (ref?.license_status) return ref.license_status;
-  if (ref?.license_verified === true) return "verified";
-  if (ref?.license_verified === false) return "unverified";
-  return "unknown";
-}
-
 async function buildEntry(slot: MediaSlot, options: MediaManifestOptions): Promise<ProjectMediaManifestEntry> {
   const classification = classifyUri(slot.uri);
   const provided = slot.uri !== undefined ? options.media?.find((item) => item.uri === slot.uri) : undefined;
@@ -648,7 +640,7 @@ export async function validateRelinkMediaFile(
 }
 
 function deepCloneProject(project: Project): Project {
-  return JSON.parse(JSON.stringify(project)) as Project;
+  return structuredClone(project);
 }
 
 type MutableRecord = Record<string, unknown>;

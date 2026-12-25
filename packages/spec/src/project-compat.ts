@@ -126,8 +126,8 @@ function projectJsonSchema(): JsonSchemaNode {
   return cachedSchema;
 }
 
-function cloneJson<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value)) as T;
+function cloneJson(value: unknown): unknown {
+  return JSON.parse(JSON.stringify(value));
 }
 
 function resolveNode(node: JsonSchemaNode, root: JsonSchemaNode): JsonSchemaNode {
@@ -601,7 +601,7 @@ export function reattachPreservedUnknown(project: Project, preserved: Record<str
     }
     return project;
   }
-  const base = cloneJson(project) as Record<string, unknown>;
+  const base = z.looseObject({}).parse(cloneJson(project));
   if (hasEnvelope) {
     const env = envelope as Record<string, unknown>;
     for (const key of ENVELOPE_ROOT_KEYS) {

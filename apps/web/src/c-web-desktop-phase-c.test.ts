@@ -1,8 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { compileProjectSequence } from "@zsx/compiler";
-import { createLexiconRegistry } from "@zsx/lexicon";
-import { STARTER_LEXICON_BUNDLE } from "./data/starter-lexicon.js";
 import { createDefaultStudioProject } from "./store/local-project-store.js";
 import {
   TASK_CONCURRENCY_LIMIT,
@@ -136,6 +134,12 @@ describe("C1/T16 task queue, state machine & mock service", () => {
     expect(resumed.tasks[0]!.remoteProgress).toBe(60);
     expect(resumed.tasks[1]!.status).toBe("result_ready");
     expect(resumed.tasks.reduce((s, t) => s + t.billing.chargedCount, 0)).toBe(2);
+  });
+
+  it("handles absent queue envelopes and validates each persisted task", () => {
+    expect(parseTaskQueue("null")).toEqual([]);
+    expect(parseTaskQueue('{"tasks":{}}')).toEqual([]);
+    expect(() => parseTaskQueue('{"tasks":[{"status":"running"}]}')).toThrow();
   });
 
   it("handles download failure recovery, probe metadata and queue summary", () => {

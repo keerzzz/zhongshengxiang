@@ -128,7 +128,7 @@ export function TaskQueuePanel({
     setBackfillOverrides((prev) => ({
       ...prev,
       [project.id]: {
-        ...(prev[project.id] ?? {}),
+        ...prev[project.id],
         [backfillShotId]: backfillUri.trim(),
       },
     }));

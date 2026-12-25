@@ -405,7 +405,7 @@ export function attachProbeMetadata(task: TaskRecord, probe: TaskProbeMetadata, 
   return {
     ...task,
     updatedAt: now,
-    result: { ...(task.result ?? {}), probe, ...(probe.durationSec !== undefined ? { durationSec: probe.durationSec } : {}), ...(probe.width !== undefined ? { width: probe.width } : {}), ...(probe.height !== undefined ? { height: probe.height } : {}), ...(probe.fps !== undefined ? { fps: probe.fps } : {}), ...(probe.hasAudio !== undefined ? { hasAudio: probe.hasAudio } : {}) },
+    result: { ...task.result, probe, ...(probe.durationSec !== undefined ? { durationSec: probe.durationSec } : {}), ...(probe.width !== undefined ? { width: probe.width } : {}), ...(probe.height !== undefined ? { height: probe.height } : {}), ...(probe.fps !== undefined ? { fps: probe.fps } : {}), ...(probe.hasAudio !== undefined ? { hasAudio: probe.hasAudio } : {}) },
   };
 }
 
@@ -600,7 +600,7 @@ export function serializeTaskQueue(tasks: readonly TaskRecord[]): string {
 }
 
 export function parseTaskQueue(raw: string): readonly TaskRecord[] {
-  const parsed = JSON.parse(raw) as { tasks?: unknown[] };
-  if (!Array.isArray(parsed.tasks)) return [];
-  return parsed.tasks.map((t) => TaskRecordSchema.parse(t));
+  const parsed: unknown = JSON.parse(raw);
+  if (!parsed || typeof parsed !== "object" || !("tasks" in parsed) || !Array.isArray(parsed.tasks)) return [];
+  return TaskRecordSchema.array().parse(parsed.tasks);
 }

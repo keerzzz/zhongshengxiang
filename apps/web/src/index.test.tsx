@@ -3215,8 +3215,8 @@ describe("@zsx/web Phase 5: S4 /export director overview, fail-closed gate & arc
 
     await waitFor(() => {
       expect(screen.getByTestId("studio-view")).toBeTruthy();
+      expect(screen.getByTestId("studio-project-title").textContent).toContain("顶栏导入测试工程");
+      expect(screen.getByTestId("studio-save-toast").textContent).toContain("顶栏导入测试工程");
     });
-    expect(screen.getByTestId("studio-project-title").textContent).toContain("顶栏导入测试工程");
-    expect(screen.getByTestId("studio-save-toast").textContent).toContain("顶栏导入测试工程");
   });
 });

@@ -599,13 +599,11 @@ export function createLocalProjectStore(
         const meta = readStoreMeta(namespace);
         const metaRevision = Math.max(meta.revisions[id] ?? 0, durableRevisions.get(id) ?? 0);
         let idbEntry: DurableCandidate | undefined;
-        let idbFailed = true;
         if (canUseIndexedDb()) {
           try {
             idbEntry = await readIdbEntry(id, metaRevision);
-            idbFailed = false;
           } catch {
-            idbFailed = true;
+            // Fall back to the latest durable local revision when IndexedDB is unavailable.
           }
         }
         const fallbackEntry = fallbackCandidate(id, metaRevision);

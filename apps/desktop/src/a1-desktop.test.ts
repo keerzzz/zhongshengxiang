@@ -140,13 +140,17 @@ describe("A1 desktop archive compatibility and round-trip", () => {
 
   it("wires Tauri project file bridge to preserve unknown fields across pick-save and read, and rejects future versions", async () => {
     const authorized = new Set<string>();
+    const textArg = (value: unknown): string => {
+      if (typeof value !== "string") throw new TypeError("Expected a string IPC argument");
+      return value;
+    };
     const files = new Map<string, string>();
     const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
       if (cmd === "desktop_pick_save_project_archive") {
-        const suggested = String(args?.["suggestedName"] ?? "demo.zsx.json");
+        const suggested = textArg(args?.["suggestedName"] ?? "demo.zsx.json");
         const p = `/authorized/${suggested}`;
         authorized.add(p);
-        files.set(p, String(args?.["content"] ?? ""));
+        files.set(p, textArg(args?.["content"] ?? ""));
         return p;
       }
       if (cmd === "desktop_pick_open_project_archive") {
@@ -154,12 +158,12 @@ describe("A1 desktop archive compatibility and round-trip", () => {
         if (!first) return null;
         return { path: first, content: files.get(first)! };
       }
-      const filePath = String(args?.["path"] ?? "");
+      const filePath = textArg(args?.["path"] ?? "");
       if (!authorized.has(filePath)) {
         throw new Error("Unauthorized project path");
       }
       if (cmd === "desktop_write_project_archive") {
-        files.set(filePath, String(args?.["content"] ?? ""));
+        files.set(filePath, textArg(args?.["content"] ?? ""));
         return undefined;
       }
       if (cmd === "desktop_read_project_archive") {
@@ -176,7 +180,7 @@ describe("A1 desktop archive compatibility and round-trip", () => {
     const savedPath = await bridge.pickSaveProjectArchive("roundtrip.zsx.json", edited, opened.preservedUnknown);
     expect(savedPath).toBe("/authorized/roundtrip.zsx.json");
     const saveCall = invoke.mock.calls.find(([cmd]) => cmd === "desktop_pick_save_project_archive");
-    const savedContent = String((saveCall?.[1] as Record<string, unknown> | undefined)?.["content"] ?? "");
+    const savedContent = textArg(saveCall?.[1]?.["content"]);
     expect(savedContent).toContain("futureRootField");
     expect(savedContent).toContain("futureShotField");
 
@@ -192,7 +196,7 @@ describe("A1 desktop archive compatibility and round-trip", () => {
     const edited2: Project = { ...read.project, name: { zh: "再次往返", en: "Roundtrip 2" } };
     await bridge.writeProjectArchive("/authorized/roundtrip.zsx.json", edited2, read.preservedUnknown);
     const writeCall = invoke.mock.calls.find(([cmd]) => cmd === "desktop_write_project_archive");
-    const writtenContent = String((writeCall?.[1] as Record<string, unknown> | undefined)?.["content"] ?? "");
+    const writtenContent = textArg(writeCall?.[1]?.["content"]);
     expect(writtenContent).toContain("futureRootField");
     expect(writtenContent).toContain("futureShotField");
 

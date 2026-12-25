@@ -122,8 +122,18 @@ export function buildCanonicalProject() {
           interpolation: "linear",
         },
         stageBlocking: [
-          { actorId: "actor-jia", characterPackId: "char-jia", position: [1.2, 0, 0], rotationYDeg: 0 },
-          { actorId: "actor-yi", characterPackId: "char-yi", position: [-1.2, 0, 0], rotationYDeg: 0 },
+          {
+            actorId: "actor-jia",
+            characterPackId: "char-jia",
+            position: [1.2, 0, 0],
+            rotationYDeg: 0,
+          },
+          {
+            actorId: "actor-yi",
+            characterPackId: "char-yi",
+            position: [-1.2, 0, 0],
+            rotationYDeg: 0,
+          },
         ],
         controlPack: {
           firstFrameUri: "zsx://canvas-asset/legacy",
@@ -150,7 +160,14 @@ export function buildCanonicalProject() {
     },
     defaultSpecs: { input_mode: "t2v", aspect_ratio: "16:9" },
     canvasBindings: {
-      assets: [{ id: "canvas-img-legacy", kind: "image", label: "旧画布占位图", imageUri: "zsx://canvas-asset/old" }],
+      assets: [
+        {
+          id: "canvas-img-legacy",
+          kind: "image",
+          label: "旧画布占位图",
+          imageUri: "zsx://canvas-asset/old",
+        },
+      ],
       edges: [],
     },
     lexiconRef: {
@@ -310,7 +327,11 @@ export function buildMinimalProject(overrides = {}) {
         keyframes: [],
       },
     ],
-    timeline: { fps: 24, aspectRatio: "16:9", clips: [{ shotId: "shot-1", startSec: 0, durationSec: 5, trackIndex: 0 }] },
+    timeline: {
+      fps: 24,
+      aspectRatio: "16:9",
+      clips: [{ shotId: "shot-1", startSec: 0, durationSec: 5, trackIndex: 0 }],
+    },
     ...overrides,
   };
 }
@@ -376,7 +397,11 @@ export function buildMissingLexiconProject() {
       {
         id: "shot-full-only",
         name: { zh: "仅完整词库存在的词条", en: "Full-lexicon-only elements" },
-        elements: ["D1.ROLE.HUMAN.JOB_BIZ.engineer", "D1.ROLE.HUMAN.GENDER.woman", "D3.SHOT.STD.medium"],
+        elements: [
+          "D1.ROLE.HUMAN.JOB_BIZ.engineer",
+          "D1.ROLE.HUMAN.GENDER.woman",
+          "D3.SHOT.STD.medium",
+        ],
         recipeId: "RCP.002",
         specs: { input_mode: "t2v", aspect_ratio: "16:9" },
         durationSec: 5,
@@ -384,7 +409,11 @@ export function buildMissingLexiconProject() {
         keyframes: [],
       },
     ],
-    timeline: { fps: 24, aspectRatio: "16:9", clips: [{ shotId: "shot-full-only", startSec: 0, durationSec: 5, trackIndex: 0 }] },
+    timeline: {
+      fps: 24,
+      aspectRatio: "16:9",
+      clips: [{ shotId: "shot-full-only", startSec: 0, durationSec: 5, trackIndex: 0 }],
+    },
     lexiconRef: {
       source: "local",
       version: "0.1.0",

@@ -247,6 +247,17 @@ describe("R12 unified media audit and content fingerprint", () => {
     expect(project.generationRecords?.[0]?.batches[0]?.candidates[0]?.mediaUri).toBe("file:///candidate-selected.png");
   });
 
+  it("relinks nested request media without mutating the original or losing archive extensions", () => {
+    const project = { ...makeProject(), futureExtension: { enabled: true } };
+    const slot = collectProjectMediaSlots(project).find((item) => item.uri === "blob:request-kf");
+    expect(slot).toBeDefined();
+    if (!slot) return;
+    const updated = setProjectMediaSlotUri(project, slot.id, SAMPLE_PNG_DATA_URL);
+    expect(collectProjectMediaSlots(project).find((item) => item.id === slot.id)?.uri).toBe("blob:request-kf");
+    expect(updated).toMatchObject({ futureExtension: { enabled: true } });
+    if (updated) expect(findProjectMediaSlot(updated, slot.id)?.uri).toBe(SAMPLE_PNG_DATA_URL);
+  });
+
   it("finds and redacts signed URL signatures without touching ordinary URLs", () => {
     const project = makeProject();
     const paths = findSensitiveSignaturePaths(project);

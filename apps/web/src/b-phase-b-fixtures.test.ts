@@ -1,21 +1,7 @@
 import { ProjectSchema } from "@zsx/spec";
-import { describe, expect, it } from "vitest";
-import {
-  applyPortableMediaPack,
-  buildPortableMediaPack,
-  detectImageMetadataFromUri,
-  evaluateExternalMediaLink,
-  evaluateLocalMediaIntake,
-  extractWebpageImageCandidates,
-  parsePortableMediaPack,
-} from "./utils/media-intake.js";
-import {
-  applyStructuredChangesToBaseline,
-  buildFixtureRegionAnalysis,
-  buildFixtureStructuredChanges,
-  parseStructuredChangesJson,
-  updateStructuredChangeStatus,
-} from "./utils/region-analysis.js";
+import { describe, expect, it, vi } from "vitest";
+import { runReverseInference } from "./utils/reverse-inference.js";
+import { DEFAULT_AI_REFINE_SETTINGS } from "./utils/user-settings.js";
 import {
   backfillWorkflowResult,
   approveWorkflowReplay,
@@ -28,6 +14,28 @@ import { createDefaultStudioProject } from "./store/local-project-store.js";
 const TINY_PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 const TINY_PNG_URI = `data:image/png;base64,${TINY_PNG_BASE64}`;
+
+describe("B2/T14 reverse inference response formats", () => {
+  it("accepts a wrapped analysis and raw structured changes, preserving the baseline on malformed content", async () => {
+    const input = { baselinePrompt: "rain", language: "en" as const, aiSettings: DEFAULT_AI_REFINE_SETTINGS };
+    const responses = vi.fn()
+      .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: JSON.stringify({ regions: [] }) } }] }))
+      .mockResolvedValueOnce(Response.json({ changes: [{ field: "weather", before: "rain", after: "drizzle" }] }))
+      .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: 42 } }] }));
+    vi.stubGlobal("fetch", responses);
+    try {
+      const result = await runReverseInference(input);
+      expect(result.ok, result.error).toBe(true);
+      expect(result.changes?.[0]?.after).toBe("drizzle");
+      const invalid = await runReverseInference(input);
+      expect(invalid.ok).toBe(false);
+      expect(invalid.preservedBaseline).toBe(input.baselinePrompt);
+      expect(responses).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
 
 describe("B3/T15 workflow fixtures and schema compatibility", () => {
   it("detects and diagnoses fixed-version fixture workflows with missing-node and incompatible cases", () => {

@@ -16,6 +16,23 @@ import {
 import type { DesktopAiRefineAdapter } from "./platform-bridge.js";
 import type { AiRefineSettings } from "./user-settings.js";
 
+// Accept either a chat completion or the raw analysis JSON handled by the caller.
+function readCompletionText(text: string): string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return text;
+  }
+  if (!parsed || typeof parsed !== "object" || !("choices" in parsed) || !Array.isArray(parsed.choices)) return text;
+  const choice: unknown = parsed.choices[0];
+  if (!choice || typeof choice !== "object" || !("message" in choice)) return text;
+  const { message } = choice;
+  return message && typeof message === "object" && "content" in message && typeof message.content === "string"
+    ? message.content
+    : text;
+}
+
 export interface ReverseInferenceSource {
   readonly uri?: string | undefined;
   readonly timecodeSec?: number | undefined;
@@ -133,7 +150,6 @@ export async function runReverseInference(input: {
   readonly signal?: AbortSignal | undefined;
   readonly locale?: "zh-CN" | "en-US" | undefined;
 }): Promise<ReverseInferenceRunResult> {
-  const isEn = (input.locale ?? (input.language === "en" ? "en-US" : "zh-CN")) === "en-US";
   const hasChannel =
     Boolean(input.desktopAdapter) ||
     input.aiSettings.mode === "proxy" ||
@@ -197,15 +213,7 @@ export async function runReverseInference(input: {
           ...(input.signal ? { signal: input.signal } : {}),
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const text = await res.text();
-        try {
-          const parsed = JSON.parse(text) as { choices?: Array<{ message?: { content?: string } }> };
-          const content = parsed.choices?.[0]?.message?.content;
-          if (typeof content === "string") return content;
-        } catch {
-          // fall through
-        }
-        return text;
+        return readCompletionText(await res.text());
       }
       const res = await fetch(`${input.aiSettings.directBaseUrl.trim().replace(/\/+$/, "")}/chat/completions`, {
         method: "POST",
@@ -224,15 +232,7 @@ export async function runReverseInference(input: {
         ...(input.signal ? { signal: input.signal } : {}),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const text = await res.text();
-      try {
-        const parsed = JSON.parse(text) as { choices?: Array<{ message?: { content?: string } }> };
-        const content = parsed.choices?.[0]?.message?.content;
-        if (typeof content === "string") return content;
-      } catch {
-        // fall through
-      }
-      return text;
+      return readCompletionText(await res.text());
     };
     const analysisRaw = await call(regionMessages.systemPrompt, regionMessages.userPrompt);
     const parsedAnalysis = parseReverseInferenceResponse({
