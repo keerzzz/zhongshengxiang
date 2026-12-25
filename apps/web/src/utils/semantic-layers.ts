@@ -124,11 +124,24 @@ export function bindSemanticLayerReference(
   layerId: string,
   ref: { readonly referenceAssetId?: string | undefined; readonly referenceUri?: string | undefined; readonly referenceSlot?: SemanticLayer["referenceSlot"] | undefined },
 ): Shot {
-  return updateSemanticLayer(shot, layerId, {
-    ...(ref.referenceAssetId !== undefined ? { referenceAssetId: ref.referenceAssetId } : {}),
-    ...(ref.referenceUri !== undefined ? { referenceUri: ref.referenceUri } : {}),
-    ...(ref.referenceSlot !== undefined ? { referenceSlot: ref.referenceSlot } : {}),
-  });
+  const layers = shot.semanticLayers ?? [];
+  if (!layers.some((layer) => layer.id === layerId)) return shot;
+  return {
+    ...shot,
+    semanticLayers: layers.map((layer) => {
+      if (layer.id !== layerId) return layer;
+      const { referenceAssetId: prevAssetId, referenceUri: prevUri, referenceSlot: prevSlot, ...rest } = layer;
+      const nextAssetId = "referenceAssetId" in ref ? ref.referenceAssetId : prevAssetId;
+      const nextUri = "referenceUri" in ref ? ref.referenceUri : prevUri;
+      const nextSlot = "referenceSlot" in ref ? ref.referenceSlot : prevSlot;
+      return {
+        ...rest,
+        ...(nextAssetId !== undefined ? { referenceAssetId: nextAssetId } : {}),
+        ...(nextUri !== undefined ? { referenceUri: nextUri } : {}),
+        ...(nextSlot !== undefined ? { referenceSlot: nextSlot } : {}),
+      };
+    }),
+  };
 }
 
 export function nextSemanticLayerId(shot: Shot): string {
@@ -144,7 +157,9 @@ export function visibleSemanticLayerPrompts(shot: Shot, language: "zh" | "en"): 
     .filter((layer) => layer.hidden !== true)
     .map((layer) => layer.prompt?.[language]?.trim())
     .filter((text): text is string => Boolean(text));
-}export interface SemanticLayerAssetOption {
+}
+
+export interface SemanticLayerAssetOption {
   readonly id: string;
   readonly uri: string;
   readonly label?: string | undefined;

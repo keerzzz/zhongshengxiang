@@ -174,6 +174,19 @@ describe("B3/T15 semantic layers and workflow import UI", () => {
     expect(bound?.referenceSlot).toBe("subject");
     expect(screen.getByTestId("semantic-layer-refsummary-layer-a").textContent).toContain("media-subject-1");
 
+    // Unbind project media asset by selecting "不绑定资产" (__none__).
+    fireEvent.click(screen.getByTestId("semantic-layer-refasset-layer-a"));
+    fireEvent.click(screen.getByRole("option", { name: "不绑定资产" }));
+    const layersAfterUnbind = JSON.parse(screen.getByTestId("binding-shot-json").textContent ?? "[]") as Array<{
+      id: string;
+      referenceAssetId?: string;
+      referenceUri?: string;
+    }>;
+    const unbound = layersAfterUnbind.find((l) => l.id === "layer-a");
+    expect(unbound?.referenceAssetId).toBeUndefined();
+    expect(unbound?.referenceUri).toBeUndefined();
+    expect(screen.queryByTestId("semantic-layer-refsummary-layer-a")).toBeNull();
+
     // layer-b is the only layer in G2 and is neither globally first nor globally last,
     // so both move buttons must stay enabled (cross-group boundary).
     expect((screen.getByTestId("semantic-layer-up-layer-b") as HTMLButtonElement).disabled).toBe(false);
