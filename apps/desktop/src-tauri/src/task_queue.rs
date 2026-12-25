@@ -349,6 +349,11 @@ pub fn validate_local_media_path(raw: &str) -> Result<String, DesktopTaskError> 
             Component::ParentDir => {
                 return Err(DesktopTaskError::new("invalid_path", "Path traversal ('..') is forbidden."));
             }
+            // canonicalize() emits verbatim drive prefixes on Windows. Network
+            // shares and devices are outside the local preview contract.
+            #[cfg(windows)]
+            Component::Prefix(prefix) if matches!(prefix.kind(),
+                std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)) => {}
             Component::RootDir | Component::Normal(_) => {}
             _ => return Err(DesktopTaskError::new("invalid_path", "Path must be normalized.")),
         }
@@ -1173,8 +1178,13 @@ mod tests {
 
     #[test]
     fn validates_paths_and_rejects_traversal_and_shell_metacharacters() {
-        assert!(validate_local_media_path("/tmp/preview.mp4").is_ok());
-        for bad in ["", "relative.mp4", "/tmp/../etc/passwd", "/tmp/a;rm -rf /", "/tmp/a b.mp4", "/tmp/a\0.mp4"] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        assert!(validate_local_media_path(&root.join("preview.mp4").to_string_lossy()).is_ok());
+        for name in ["../other.mp4", "a;rm.mp4", "a b.mp4", "a\0.mp4"] {
+            assert!(validate_local_media_path(&root.join(name).to_string_lossy()).is_err());
+        }
+        for bad in ["", "relative.mp4", r"\\server\share\preview.mp4", r"\\.\PIPE\preview.mp4"] {
             assert!(validate_local_media_path(bad).is_err(), "expected reject: {bad}");
         }
     }
@@ -1499,7 +1509,8 @@ mod tests {
         assert!(!res.ok);
         assert!(res.degraded);
         assert!(!out.exists(), "must not fabricate a composed file when ffmpeg is missing");
-        assert_eq!(res.retained_assets, vec![out.to_string_lossy().into_owned()]);
+        let canonical = dir.path().canonicalize().unwrap().join("retained_preview.mp4");
+        assert_eq!(res.retained_assets, vec![canonical.to_string_lossy().into_owned()]);
         assert!(res.message.as_deref().unwrap_or("").contains("retained"));
         let probe_err = ffmpeg_probe_with(out.to_string_lossy().as_ref(), dir.path(), None).unwrap_err();
         assert_eq!(probe_err.code, "file_not_found");

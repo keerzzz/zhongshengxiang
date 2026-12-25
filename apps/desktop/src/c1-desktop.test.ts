@@ -115,6 +115,19 @@ describe("C1/T16 desktop task queue bridge (Rust IPC contract)", () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
+  it("allows canonical local drive paths but rejects shares, devices and traversal before IPC", async () => {
+    const invoke = vi.fn().mockResolvedValue({ available: false });
+    const bridge = createTauriTaskQueueBridge(invoke);
+    for (const path of ["C:\\Temp\\clip.mp4", "\\\\?\\C:\\Temp\\clip.mp4"]) {
+      await bridge.ffmpegProbe(path);
+      expect(invoke).toHaveBeenLastCalledWith("desktop_ffmpeg_probe", { path });
+    }
+    for (const path of ["C:\\Temp\\..\\clip.mp4", "\\\\server\\share\\clip.mp4", "\\\\.\\PIPE\\clip.mp4"]) {
+      await expect(bridge.ffmpegProbe(path)).rejects.toMatchObject({ code: "invalid_path" });
+    }
+    expect(invoke).toHaveBeenCalledTimes(2);
+  });
+
   it("normalizes structured Rust errors and never leaks secrets", async () => {
     const invoke = vi.fn(async () => {
       throw { code: "ffmpeg_missing", message: "ffmpeg not installed; retained original assets" };

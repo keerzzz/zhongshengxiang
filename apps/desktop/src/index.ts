@@ -511,7 +511,10 @@ const SAFE_IDEMPOTENCY_KEY = /^[A-Za-z0-9_.:-]{1,128}$/;
 const SAFE_LOCAL_PATH = /^\/(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+$/;
 
 function assertSafeLocalPath(path: string): string {
-  if (!SAFE_LOCAL_PATH.test(path) || path.includes("..")) {
+  // Rust canonicalization can return a verbatim drive path. Never accept UNC or devices.
+  const local = path.replace(/^(?:\\\\\?\\)?[a-z]:[\\/]/i, "/");
+  const normalized = local === path ? path : local.replaceAll("\\", "/");
+  if (!SAFE_LOCAL_PATH.test(normalized) || path.includes("..")) {
     throw new DesktopTaskQueueError("invalid_path", "Local media path must be an absolute normalized path without traversal.");
   }
   return path;
