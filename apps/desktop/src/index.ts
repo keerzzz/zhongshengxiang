@@ -16,6 +16,7 @@ import {
   type Project,
   type ProjectCompatibilityReport,
   type Spec,
+  type TaskRecord,
 } from "@zsx/spec";
 
 export const DESKTOP_SHELL_STATUS = "v0.2-beta" as const;
@@ -396,6 +397,221 @@ export function createTauriAiRefineBridge(invoke: TauriInvokeFn): DesktopAiRefin
           "desktop_ai_error",
           err instanceof Error ? err.message : String(err),
         );
+      }
+    },
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* C1/T16: task queue bridge + local ffmpeg preview compose & ffprobe probe   */
+/* -------------------------------------------------------------------------- */
+
+export interface DesktopTaskSubmitInput {
+  readonly compiled: CompileResult;
+  readonly projectId: string;
+  readonly shotId: string;
+  readonly idempotencyKey: string;
+  readonly targetModel: string;
+  readonly negative?: string | undefined;
+  readonly generationRecordId?: string | undefined;
+  readonly batchId?: string | undefined;
+  readonly budgetAmount?: number | undefined;
+  readonly currency?: string | undefined;
+  readonly allowPaid?: boolean | undefined;
+}
+
+export interface DesktopTaskSubmitResult {
+  readonly task: TaskRecord;
+  readonly acceptedSubmissions: number;
+  readonly concurrency: number;
+}
+
+export interface DesktopTaskCancelResult {
+  readonly status: "cancel_pending" | "canceled" | "not_found";
+  readonly remoteTaskId?: string | undefined;
+}
+
+export interface DesktopTaskResumeResult {
+  readonly resumed: readonly string[];
+  readonly chargedDuringResume: number;
+}
+
+export interface DesktopFfmpegProbeResult {
+  readonly available: boolean;
+  readonly durationSec?: number | undefined;
+  readonly width?: number | undefined;
+  readonly height?: number | undefined;
+  readonly fps?: number | undefined;
+  readonly hasAudio?: boolean | undefined;
+  readonly audioChannels?: number | undefined;
+  readonly videoCodec?: string | undefined;
+  readonly audioCodec?: string | undefined;
+  readonly container?: string | undefined;
+  readonly error?: string | undefined;
+}
+
+export interface DesktopFfmpegComposeInput {
+  readonly outputPath: string;
+  readonly durationSec: number;
+  readonly width: number;
+  readonly height: number;
+  readonly fps: number;
+  readonly withAudio?: boolean | undefined;
+  readonly color?: string | undefined;
+}
+
+export interface DesktopFfmpegComposeResult {
+  readonly ok: boolean;
+  readonly outputPath?: string | undefined;
+  readonly durationSec?: number | undefined;
+  readonly width?: number | undefined;
+  readonly height?: number | undefined;
+  readonly fps?: number | undefined;
+  readonly hasAudio?: boolean | undefined;
+  readonly probe?: DesktopFfmpegProbeResult | undefined;
+  readonly degraded?: boolean | undefined;
+  readonly retainedAssets?: readonly string[] | undefined;
+  readonly message?: string | undefined;
+}
+
+export class DesktopTaskQueueError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = "DesktopTaskQueueError";
+    this.code = code;
+  }
+}
+
+export interface DesktopTaskQueueBridge {
+  submit(input: DesktopTaskSubmitInput): Promise<DesktopTaskSubmitResult>;
+  cancel(taskId: string): Promise<DesktopTaskCancelResult>;
+  query(taskId: string): Promise<{ readonly task: TaskRecord; readonly acceptedSubmissions: number }>;
+  resume(): Promise<DesktopTaskResumeResult>;
+  ffmpegProbe(path: string): Promise<DesktopFfmpegProbeResult>;
+  composePreview(input: DesktopFfmpegComposeInput): Promise<DesktopFfmpegComposeResult>;
+}
+
+function normalizeTaskQueueError(err: unknown): DesktopTaskQueueError {
+  if (err instanceof DesktopTaskQueueError) return err;
+  if (err !== null && typeof err === "object" && "code" in err && "message" in err) {
+    const record = err as { code?: unknown; message?: unknown };
+    return new DesktopTaskQueueError(
+      typeof record.code === "string" ? record.code : "desktop_task_error",
+      typeof record.message === "string" ? record.message : "Desktop task operation failed.",
+    );
+  }
+  return new DesktopTaskQueueError(
+    "desktop_task_error",
+    err instanceof Error ? err.message : String(err),
+  );
+}
+
+const SAFE_IDEMPOTENCY_KEY = /^[A-Za-z0-9_.:-]{1,128}$/;
+const SAFE_LOCAL_PATH = /^\/(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+$/;
+
+function assertSafeLocalPath(path: string): string {
+  if (!SAFE_LOCAL_PATH.test(path) || path.includes("..")) {
+    throw new DesktopTaskQueueError("invalid_path", "Local media path must be an absolute normalized path without traversal.");
+  }
+  return path;
+}
+
+/**
+ * C1/T16: Tauri-backed task queue bridge. Enforces dispatch guards in TS before IPC:
+ * blocked compilations, paid dispatch, empty prompts and malformed idempotency keys are refused.
+ * Concurrency <= 2 is enforced on both sides.
+ */
+export function createTauriTaskQueueBridge(invoke: TauriInvokeFn): DesktopTaskQueueBridge {
+  return {
+    async submit(input: DesktopTaskSubmitInput): Promise<DesktopTaskSubmitResult> {
+      const gate = canDispatchCompiledJob(input.compiled);
+      if (!gate.allowed) {
+        throw new DesktopTaskQueueError("dispatch_blocked", gate.reason ?? "Compiled job cannot be dispatched.");
+      }
+      if (input.allowPaid === true) {
+        throw new DesktopTaskQueueError("paid_dispatch_disabled", "Paid dispatch is disabled in this phase.");
+      }
+      if (!SAFE_IDEMPOTENCY_KEY.test(input.idempotencyKey)) {
+        throw new DesktopTaskQueueError("invalid_idempotency_key", "Idempotency key is missing or malformed.");
+      }
+      try {
+        const result = await invoke<DesktopTaskSubmitResult>("desktop_task_queue_submit", {
+          payload: {
+            projectId: input.projectId,
+            shotId: input.shotId,
+            idempotencyKey: input.idempotencyKey,
+            targetModel: input.targetModel,
+            prompt: input.compiled.prompt,
+            negative: input.negative,
+            params: input.compiled.params,
+            generationRecordId: input.generationRecordId,
+            batchId: input.batchId,
+            budgetAmount: input.budgetAmount,
+            currency: input.currency,
+            allowPaid: false,
+            allowNetwork: false,
+          },
+        });
+        return result;
+      } catch (err) {
+        throw normalizeTaskQueueError(err);
+      }
+    },
+    async cancel(taskId: string): Promise<DesktopTaskCancelResult> {
+      try {
+        return await invoke<DesktopTaskCancelResult>("desktop_task_queue_cancel", { taskId });
+      } catch (err) {
+        throw normalizeTaskQueueError(err);
+      }
+    },
+    async query(taskId: string): Promise<{ readonly task: TaskRecord; readonly acceptedSubmissions: number }> {
+      try {
+        return await invoke("desktop_task_queue_query", { taskId });
+      } catch (err) {
+        throw normalizeTaskQueueError(err);
+      }
+    },
+    async resume(): Promise<DesktopTaskResumeResult> {
+      try {
+        return await invoke<DesktopTaskResumeResult>("desktop_task_queue_resume", {});
+      } catch (err) {
+        throw normalizeTaskQueueError(err);
+      }
+    },
+    async ffmpegProbe(path: string): Promise<DesktopFfmpegProbeResult> {
+      const safePath = assertSafeLocalPath(path);
+      try {
+        return await invoke<DesktopFfmpegProbeResult>("desktop_ffmpeg_probe", { path: safePath });
+      } catch (err) {
+        throw normalizeTaskQueueError(err);
+      }
+    },
+    async composePreview(input: DesktopFfmpegComposeInput): Promise<DesktopFfmpegComposeResult> {
+      const safePath = assertSafeLocalPath(input.outputPath);
+      if (!Number.isFinite(input.durationSec) || input.durationSec <= 0 || input.durationSec > 600) {
+        throw new DesktopTaskQueueError("invalid_duration", "Preview duration must be within (0, 600] seconds.");
+      }
+      if (!Number.isInteger(input.width) || input.width < 16 || input.width > 4096 || !Number.isInteger(input.height) || input.height < 16 || input.height > 4096) {
+        throw new DesktopTaskQueueError("invalid_dimensions", "Preview dimensions must be integers within [16, 4096].");
+      }
+      if (!Number.isFinite(input.fps) || input.fps <= 0 || input.fps > 120) {
+        throw new DesktopTaskQueueError("invalid_fps", "Preview fps must be within (0, 120].");
+      }
+      try {
+        return await invoke<DesktopFfmpegComposeResult>("desktop_ffmpeg_preview_compose", {
+          payload: {
+            outputPath: safePath,
+            durationSec: input.durationSec,
+            width: input.width,
+            height: input.height,
+            fps: input.fps,
+            withAudio: input.withAudio ?? true,
+            color: input.color ?? "0x1e293b",
+          },
+        });
+      } catch (err) {
+        throw normalizeTaskQueueError(err);
       }
     },
   };

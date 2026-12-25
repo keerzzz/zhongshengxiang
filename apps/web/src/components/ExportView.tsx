@@ -54,6 +54,7 @@ import {
 } from "../utils/media-intake.js";
 import { MODEL_VERSIONS_BY_MODEL } from "../utils/user-settings.js";
 import { RefImageUploader } from "./RefImageUploader.js";
+import { TaskQueuePanel } from "./TaskQueuePanel.js";
 
 export interface ExportViewProps {
   readonly locale: Locale;
@@ -1054,6 +1055,16 @@ export function ExportView({
             <span>{t("exportBtnShareCopy", { defaultValue: locale === "en-US" ? "Export share copy" : "导出可分享副本" })}</span>
           </Button>
         </div>
+      </div>
+
+      {/* C1/T16: offline delivery manifest, external backfill and task queue */}
+      <div data-testid="export-task-queue-section" className="rounded-xl border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-2">
+        <TaskQueuePanel
+          locale={locale}
+          project={project}
+          registry={registry}
+          remoteConfigured={false}
+        />
       </div>
 
       {/* Director Shot Matrix */}

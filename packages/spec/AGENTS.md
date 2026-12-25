@@ -1,6 +1,6 @@
 # `@zsx/spec` 智能体协作协议
 
-> 目的：定义 `zsx-spec` 标准包的职责边界、Zod Schema 契约、JSON Schema 导出规则与单测要求。 ｜ 最后更新日期：2026-12-24
+> 目的：定义 `zsx-spec` 标准包的职责边界、Zod Schema 契约、JSON Schema 导出规则与单测要求。 ｜ 最后更新日期：2026-12-25
 
 > **核心定位与最高原则**：众生相 = AI 短剧的「人物 + 镜头」编译层（开放资产标准 + 跨模型编译器 + 镜头几何编译器 + 全年龄多体型 3D 替身），是可被集成的层而非又一个全流程应用。**最高原则：语义与结构解耦——规格层（D4）严禁进入提示词正文**。完整约束参见根协议 [AGENTS.md](../../AGENTS.md)。
 
@@ -66,3 +66,4 @@ export interface ModelProfile { /* id, versions, language, maxLength, negativePo
 - [x] 补充完整的语义点分 ID 原生正则校验、规格层零 `overrides` 严格约束与版本区间校验。
 - [x] 完成 Phase A（A1–A5）向后兼容扩展：工程原始版本与未知字段审计、词库版本摘要（`lexiconRef`）与便携媒体清单（`mediaManifest`）、镜头表情显式清除（`expressionMode`）、生成批次/候选/定版记录（`generationRecords`）及润色采纳追踪（`refineAdoptions`）。
 - [x] 完成 Phase B（B1–B3）向后兼容扩展：媒体资产槽位/入库来源/检测元数据与 `Project.mediaAssets`、语义图层 `Shot.semanticLayers`、润色采纳的结构化差异与区域分析、工作流导入诊断记录 `Project.workflowImports`（固定工具/节点版本、缺失节点、兼容性、`artifactKind`、`executionPolicy` 与结果回填关联）；全部为可选字段，未改变既有元素 ID 与 9 个 schema 文件集合。
+- [x] 完成 Phase C（C1–C3）向后兼容扩展：新增 `timebase.ts`（`MediaTimebaseSchema`、`resolveTimebase` 固定 `ticksPerSecond = fps*1000`、帧/秒/时间码换算）、`task.ts`（`TaskStatusSchema` 11 态与 `TASK_TRANSITIONS`、`TaskDispatchBindingSchema` 幂等键/预算/授权范围、`validateDispatchBinding`、`OfflineDeliveryManifestSchema`）；`domain.ts` 增加 `episodes`/`locations`/`assetVersions`/`assetDependencies`、`Shot.episodeId`/`finalized`/`assetVersions`/`assetStateOverrides`/`videoAnalysis`/`videoIntent` 及多轨道 `Timeline` 扩展。全部为可选新增字段，既有 9 个导出 schema 文件集合与已发布 ID 不变；修改后必须执行 `export:schema` 与 Python `sync_assets.py` 并校验字节一致。

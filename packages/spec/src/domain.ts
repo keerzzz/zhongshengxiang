@@ -15,6 +15,7 @@ import {
   type SpecId,
 } from "./primitives.js";
 import { InputModeSchema, SpecMetadataSchema } from "./spec-metadata.js";
+import { MediaTimebaseSchema } from "./timebase.js";
 
 export { ElementIdSchema, RecipeIdSchema, SpecIdSchema };
 export type { ElementId, RecipeId, SpecId };
@@ -267,10 +268,183 @@ export const ShotRetakeSnapshotSchema = z.object({
 });
 export type ShotRetakeSnapshot = z.infer<typeof ShotRetakeSnapshotSchema>;
 
+/* -------------------------------------------------------------------------- */
+/* C2/T17: episodic structure, physical locations, versioned assets & states   */
+/* -------------------------------------------------------------------------- */
+
+export const StoryOrderModeSchema = z.enum(["linear", "flashback", "parallel"]);
+export type StoryOrderMode = z.infer<typeof StoryOrderModeSchema>;
+
+export const EpisodeSchema = z.object({
+  id: z.string().trim().min(1),
+  name: z.union([z.string().trim().min(1), BilingualTextSchema]),
+  order: z.number().int().nonnegative().optional(),
+  summary: z.string().optional(),
+  narrativeSceneIds: z.array(z.string().trim().min(1)).optional(),
+  shotIds: z.array(z.string().trim().min(1)).optional(),
+});
+export type Episode = z.infer<typeof EpisodeSchema>;
+
+export const PhysicalLocationSchema = z.object({
+  id: z.string().trim().min(1),
+  name: z.union([z.string().trim().min(1), BilingualTextSchema]),
+  elements: z.array(ElementIdSchema).default([]),
+  layout: z.record(z.string(), z.unknown()).optional(),
+  notes: z.string().optional(),
+});
+export type PhysicalLocation = z.infer<typeof PhysicalLocationSchema>;
+
+export const AssetStateValueSchema = z.union([z.string(), z.number(), z.boolean(), z.null()]);
+export type AssetStateValue = z.infer<typeof AssetStateValueSchema>;
+
+/** Story start/end state of an asset (hand holding prop, prop ownership, gaze direction, rain level...). */
+export const AssetStateSchema = z.object({
+  holdingHand: z.enum(["left", "right", "both", "none"]).optional(),
+  holdingPropId: z.string().trim().min(1).optional(),
+  propOwnerId: z.string().trim().min(1).optional(),
+  gazeDirection: z.enum(["to_camera", "off_camera", "partner", "ahead", "down", "up"]).optional(),
+  rainIntensity: z.enum(["none", "drizzle", "steady", "heavy", "storm"]).optional(),
+  posture: z.string().trim().min(1).optional(),
+  custom: z.record(z.string(), AssetStateValueSchema).optional(),
+});
+export type AssetState = z.infer<typeof AssetStateSchema>;
+
+export const AssetVersionKindSchema = z.enum([
+  "character",
+  "non_human",
+  "location",
+  "scene",
+  "wardrobe",
+  "prop",
+  "voice",
+  "style",
+  "environment",
+  "other",
+]);
+export type AssetVersionKind = z.infer<typeof AssetVersionKindSchema>;
+
+export const AssetVersionEnvironmentSchema = z.object({
+  rainIntensity: z.enum(["none", "drizzle", "steady", "heavy", "storm"]).optional(),
+  timeOfDay: z.string().trim().min(1).optional(),
+  weatherElements: z.array(ElementIdSchema).optional(),
+  note: z.string().optional(),
+});
+export type AssetVersionEnvironment = z.infer<typeof AssetVersionEnvironmentSchema>;
+
+export const AssetVersionSchema = z.object({
+  id: z.string().trim().min(1),
+  assetId: z.string().trim().min(1),
+  assetKind: AssetVersionKindSchema,
+  version: z.string().trim().min(1),
+  createdAt: z.string().trim().min(1),
+  parentVersionId: z.string().trim().min(1).optional(),
+  elements: z.array(ElementIdSchema).default([]),
+  layout: z.record(z.string(), z.unknown()).optional(),
+  environment: AssetVersionEnvironmentSchema.optional(),
+  startState: AssetStateSchema.optional(),
+  endState: AssetStateSchema.optional(),
+  summary: z.string().optional(),
+});
+export type AssetVersion = z.infer<typeof AssetVersionSchema>;
+
+export const AssetDependencyKindSchema = z.enum([
+  "inherits",
+  "wears",
+  "holds",
+  "located_at",
+  "derived_from",
+  "voices",
+]);
+export type AssetDependencyKind = z.infer<typeof AssetDependencyKindSchema>;
+
+export const AssetDependencyEdgeSchema = z.object({
+  fromAssetId: z.string().trim().min(1),
+  toAssetId: z.string().trim().min(1),
+  kind: AssetDependencyKindSchema,
+  note: z.string().optional(),
+});
+export type AssetDependencyEdge = z.infer<typeof AssetDependencyEdgeSchema>;
+
+/** C2: logical component + dependency manifest exported as a standalone file on exchange. */
+export const AssetDependencyManifestSchema = z.object({
+  schemaVersion: z.literal("1.0.0"),
+  projectId: z.string().trim().min(1),
+  generatedAt: z.string().trim().min(1),
+  assets: z
+    .array(
+      z.object({
+        assetId: z.string().trim().min(1),
+        assetKind: AssetVersionKindSchema,
+        currentVersionId: z.string().trim().min(1).optional(),
+        versionIds: z.array(z.string().trim().min(1)).default([]),
+      }),
+    )
+    .default([]),
+  dependencies: z.array(AssetDependencyEdgeSchema).default([]),
+  shotBindings: z
+    .array(
+      z.object({
+        shotId: z.string().trim().min(1),
+        finalized: z.boolean().default(false),
+        assetVersions: z.record(z.string(), z.string().trim().min(1)).default({}),
+      }),
+    )
+    .default([]),
+});
+export type AssetDependencyManifest = z.infer<typeof AssetDependencyManifestSchema>;
+
+/* -------------------------------------------------------------------------- */
+/* C3/T18: video reverse-inference & decoupled edit intents                   */
+/* -------------------------------------------------------------------------- */
+
+export const VideoEditIntentSchema = z.object({
+  /** Keep the original clip content (do not regenerate it). */
+  keepOriginalClip: z.boolean().default(false),
+  /** Borrow motion/action from the source clip. */
+  borrowMotion: z.boolean().default(false),
+  /** Borrow camera movement from the source clip. */
+  borrowCamera: z.boolean().default(false),
+  /** Replace visual style (e.g. rain-night scene). */
+  changeStyle: z.boolean().default(false),
+  targetStyleNote: z.string().optional(),
+  motionNote: z.string().optional(),
+  cameraNote: z.string().optional(),
+});
+export type VideoEditIntent = z.infer<typeof VideoEditIntentSchema>;
+
+export const VideoKeyframeSampleSchema = z.object({
+  timeSec: z.number().nonnegative(),
+  source: z.enum(["auto", "manual"]).default("auto"),
+  imageUri: SafeAssetUriSchema.optional(),
+  note: z.string().optional(),
+});
+export type VideoKeyframeSample = z.infer<typeof VideoKeyframeSampleSchema>;
+
+export const VideoAnalysisSchema = z.object({
+  cutPoints: z.array(z.number().nonnegative()).default([]),
+  keyframes: z.array(VideoKeyframeSampleSchema).default([]),
+  sourceDurationSec: z.number().nonnegative().optional(),
+  sourceInSec: z.number().nonnegative().optional(),
+  sourceOutSec: z.number().nonnegative().optional(),
+  manualSupplements: z.array(z.number().nonnegative()).default([]),
+  decodeFailed: z.boolean().default(false),
+  decodeError: z.string().optional(),
+  /** Source file is always kept so the user can review it after a decode failure. */
+  originalFileRetained: z.boolean().default(true),
+  /** Original video editing path is explicitly aborted after decode failure. */
+  originalEditAborted: z.boolean().default(false),
+  fallbackMode: z.enum(["none", "manual_frame_pick", "original_file_review"]).default("none"),
+  fps: z.number().positive().optional(),
+  timebase: MediaTimebaseSchema.optional(),
+});
+export type VideoAnalysis = z.infer<typeof VideoAnalysisSchema>;
+
 export const ShotSchema = z.object({
   id: z.string().trim().min(1),
   name: z.union([z.string().trim().min(1), BilingualTextSchema]).optional(),
   narrativeSceneId: z.string().trim().min(1).optional(),
+  /** C2: episode membership for script -> episode -> scene -> shot organization. */
+  episodeId: z.string().trim().min(1).optional(),
   elements: z.array(ElementIdSchema),
   subjectGroups: z.array(ShotSubjectGroupSchema).optional(),
   freeText: ShotFreeTextSchema.optional(),
@@ -287,6 +461,17 @@ export const ShotSchema = z.object({
   controlPack: ShotControlPackRefSchema.optional(),
   /** B3: ordered image semantic layers (grouping, hide, lock, reference binding and layered prompts). */
   semanticLayers: z.array(SemanticLayerSchema).optional(),
+  /** C2: finalized shots keep their historical bindings; asset updates never silently rewrite them. */
+  finalized: z.boolean().optional(),
+  finalizedAt: z.string().trim().min(1).optional(),
+  /** C2: pinned assetId -> versionId bindings captured for this shot. */
+  assetVersions: z.record(z.string(), z.string().trim().min(1)).optional(),
+  /** C2: per-shot state overrides (start/end state) without mutating shared asset versions. */
+  assetStateOverrides: z.record(z.string(), AssetStateSchema).optional(),
+  /** C3: video cut points, keyframes, source in/out points and decode fallback state. */
+  videoAnalysis: VideoAnalysisSchema.optional(),
+  /** C3: decoupled keep-original / borrow-motion / borrow-camera / change-style intents. */
+  videoIntent: VideoEditIntentSchema.optional(),
   retakes: z.array(ShotRetakeSnapshotSchema).optional(),
   derivedFromGeneration: z
     .object({
@@ -658,6 +843,12 @@ export const NarrativeSceneGroupSchema = z.object({
   id: z.string().trim().min(1),
   name: z.union([z.string().trim().min(1), BilingualTextSchema]),
   order: z.number().int().nonnegative().optional(),
+  /** C2: narrative scene (story scene) is distinct from the physical location it plays in. */
+  locationId: z.string().trim().min(1).optional(),
+  /** C2: explicit story-causality anchor; flashback/parallel scenes may point to a different scene. */
+  continuityFromSceneId: z.string().trim().min(1).optional(),
+  storyOrder: z.enum(["linear", "flashback", "parallel"]).optional(),
+  episodeId: z.string().trim().min(1).optional(),
 });
 export type NarrativeSceneGroup = z.infer<typeof NarrativeSceneGroupSchema>;
 
@@ -677,20 +868,49 @@ export const TimelineClipSchema = z.object({
   trackIndex: z.number().int().nonnegative().optional(),
   transitionIn: z.string().trim().min(1).optional(),
   transitionOut: z.string().trim().min(1).optional(),
+  /** C3: source clip in/out points in seconds (must satisfy 0 <= in < out). */
+  inSec: z.number().nonnegative().optional(),
+  outSec: z.number().nonnegative().optional(),
+  /** C3: playback speed multiplier and interpolation for motion/camera tracks. */
+  speed: z.number().positive().optional(),
+  interpolation: z.enum(["linear", "smooth", "ease_in", "ease_out", "step"]).optional(),
+  /** C3: track-level audio volume and color grade stored outside prompt text. */
+  volume: z.number().min(0).max(2).optional(),
+  colorGrade: z.string().trim().min(1).optional(),
+  /** C3: explicit multi-track placement (clip/action/camera/audio/subtitle). */
+  clipTrackIndex: z.number().int().nonnegative().optional(),
+  actionTrackIndex: z.number().int().nonnegative().optional(),
+  cameraTrackIndex: z.number().int().nonnegative().optional(),
+  audioTrackIndex: z.number().int().nonnegative().optional(),
+  subtitleTrackIndex: z.number().int().nonnegative().optional(),
 });
 export type TimelineClip = z.infer<typeof TimelineClipSchema>;
 
 export const TimelineTrackSchema = z.object({
   index: z.number().int().nonnegative(),
-  kind: z.enum(["video", "audio", "control", "subtitle"]),
+  kind: z.enum(["video", "clip", "action", "camera", "audio", "control", "subtitle"]),
   label: z.string().trim().min(1).optional(),
   muted: z.boolean().optional(),
+  locked: z.boolean().optional(),
+  volume: z.number().min(0).max(2).optional(),
+  speed: z.number().positive().optional(),
+  interpolation: z.enum(["linear", "smooth", "ease_in", "ease_out", "step"]).optional(),
 });
 export type TimelineTrack = z.infer<typeof TimelineTrackSchema>;
 
 export const TimelineSchema = z.object({
   fps: z.number().int().positive().optional(),
   aspectRatio: AspectRatioSchema.optional(),
+  /** C3: explicit shared media timebase (frame-accurate / fixed ms basis). */
+  timebase: MediaTimebaseSchema.optional(),
+  /** C3: output resolution metadata (D4; never injected into prompt text). */
+  resolution: z
+    .object({
+      width: z.number().int().positive(),
+      height: z.number().int().positive(),
+      label: z.enum(["480p", "540p", "720p", "1080p", "2k", "4k"]).optional(),
+    })
+    .optional(),
   tracks: z.array(TimelineTrackSchema).optional(),
   clips: z.array(TimelineClipSchema),
 });
@@ -774,6 +994,14 @@ export const ProjectSchema = z.object({
   workflowImports: z.array(WorkflowImportRecordSchema).optional(),
   /** B1: project-level media asset library mapped to asset slots (subject/action/scene/prop/wardrobe/style/voice). */
   mediaAssets: z.array(ReferenceAssetSchema).optional(),
+  /** C2: episodes (script -> episode -> scene -> shot). */
+  episodes: z.array(EpisodeSchema).optional(),
+  /** C2: physical locations, distinct from narrative scenes. */
+  locations: z.array(PhysicalLocationSchema).optional(),
+  /** C2: versioned characters, non-human subjects, layouts/environments, wardrobe, props, voices, styles. */
+  assetVersions: z.array(AssetVersionSchema).optional(),
+  /** C2: logical asset dependency edges (component manifest). */
+  assetDependencies: z.array(AssetDependencyEdgeSchema).optional(),
 });
 export type Project = z.infer<typeof ProjectSchema>;
 

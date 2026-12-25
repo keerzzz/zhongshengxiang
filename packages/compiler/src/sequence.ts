@@ -15,6 +15,15 @@ import type {
   Spec,
   TargetModelId,
 } from "@zsx/spec";
+import {
+  DEFAULT_MEDIA_FPS,
+  formatTimecodeFrames,
+  resolveTimebase,
+  secondsToFrames,
+  secondsToTicks,
+  type ResolvedTimebase,
+  type TimelineClip,
+} from "@zsx/spec";
 import { createCompiler } from "./compile.js";
 import {
   EMPTY_ASSET_SELECTION_STATE,
@@ -137,6 +146,8 @@ export interface CompiledSequenceShot {
   readonly controlPack?: ShotControlPackRef;
   readonly dialogue: DialogueLine[];
   readonly compileResult: CompileResult;
+  /** C3/T18: timeline/source media alignment shared by Web and Desktop. */
+  readonly mediaTiming?: ShotMediaTiming | undefined;
 }
 
 export interface ProjectSequenceDiagnostics {
@@ -157,6 +168,8 @@ export interface ProjectSequenceCompileResult {
   readonly projectName: string;
   readonly shots: CompiledSequenceShot[];
   readonly diagnostics: ProjectSequenceDiagnostics;
+  /** C3/T18: resolved shared timebase used for all timeline math in this compile. */
+  readonly timebase?: ResolvedTimebase | undefined;
 }
 
 export interface ProductionManifestShot {
@@ -211,6 +224,142 @@ interface AlignedShotClip {
   readonly durationSec: number;
   readonly transitionIn?: string;
   readonly transitionOut?: string;
+  readonly inSec?: number | undefined;
+  readonly outSec?: number | undefined;
+  readonly speed?: number | undefined;
+  readonly interpolation?: TimelineClip["interpolation"] | undefined;
+  readonly volume?: number | undefined;
+  readonly colorGrade?: string | undefined;
+  readonly trackIndex?: number | undefined;
+  readonly clipTrackIndex?: number | undefined;
+  readonly actionTrackIndex?: number | undefined;
+  readonly cameraTrackIndex?: number | undefined;
+  readonly audioTrackIndex?: number | undefined;
+  readonly subtitleTrackIndex?: number | undefined;
+}
+
+/** C3: resolved media timing for one compiled shot. */
+export interface ShotMediaTiming {
+  readonly fps: number;
+  readonly timebase: ResolvedTimebase;
+  readonly timelineStartSec: number;
+  readonly timelineEndSec: number;
+  readonly timelineDurationSec: number;
+  readonly timelineStartFrame: number;
+  readonly timelineEndFrame: number;
+  readonly timelineStartTicks: number;
+  readonly timelineEndTicks: number;
+  readonly startTimecode: string;
+  readonly endTimecode: string;
+  readonly sourceInSec: number;
+  readonly sourceOutSec: number;
+  readonly sourceInFrame: number;
+  readonly sourceOutFrame: number;
+  readonly speed: number;
+  readonly interpolation?: string | undefined;
+  readonly volume?: number | undefined;
+  readonly colorGrade?: string | undefined;
+  readonly trackIndex?: number | undefined;
+  readonly clipTrackIndex?: number | undefined;
+  readonly actionTrackIndex?: number | undefined;
+  readonly cameraTrackIndex?: number | undefined;
+  readonly audioTrackIndex?: number | undefined;
+  readonly subtitleTrackIndex?: number | undefined;
+  readonly transitionIn?: string | undefined;
+  readonly transitionOut?: string | undefined;
+  readonly cutPoints: readonly number[];
+  readonly keyframes: readonly { readonly timeSec: number; readonly frame: number; readonly source: "auto" | "manual" }[];
+  readonly manualSupplements: readonly number[];
+  readonly keepOriginalClip?: boolean | undefined;
+  readonly borrowMotion?: boolean | undefined;
+  readonly borrowCamera?: boolean | undefined;
+  readonly changeStyle?: boolean | undefined;
+}
+
+const DEFAULT_TRACK_INDICES: Readonly<Record<"clip" | "action" | "camera" | "audio" | "subtitle", number>> = {
+  clip: 0,
+  action: 1,
+  camera: 2,
+  audio: 3,
+  subtitle: 4,
+};
+
+/** Resolves the effective project media timebase (explicit timebase, fps, default 24fps). */
+export function resolveProjectTimebase(project: Pick<Project, "timeline">): ResolvedTimebase {
+  return resolveTimebase({
+    fps: project.timeline.timebase?.fps ?? project.timeline.fps ?? DEFAULT_MEDIA_FPS,
+    ...(project.timeline.timebase !== undefined ? { timebase: project.timeline.timebase } : {}),
+  });
+}
+
+/** Builds deterministic timing metadata for one shot from its aligned clip. */
+export function buildShotMediaTiming(
+  clip: AlignedShotClip,
+  timebase: ResolvedTimebase,
+): ShotMediaTiming {
+  const speed = clip.speed !== undefined && clip.speed > 0 ? clip.speed : 1;
+  const sourceInSec = clip.inSec ?? 0;
+  const rawOut = clip.outSec ?? sourceInSec + clip.durationSec * speed;
+  const sourceOutSec = Math.max(sourceInSec, rawOut);
+  const timelineStartFrame = secondsToFrames(clip.startSec, timebase);
+  const timelineEndFrame = secondsToFrames(clip.endSec, timebase);
+  const timelineStartTicks = secondsToTicks(clip.startSec, timebase);
+  const timelineEndTicks = secondsToTicks(clip.endSec, timebase);
+  const cutPoints = [...(clip.shot.videoAnalysis?.cutPoints ?? [])];
+  const keyframes = [
+    ...(clip.shot.videoAnalysis?.keyframes ?? []).map((kf) => ({
+      timeSec: kf.timeSec,
+      frame: secondsToFrames(kf.timeSec, timebase),
+      source: kf.source,
+    })),
+    ...(clip.shot.keyframes ?? [])
+      .filter((kf) => !(clip.shot.videoAnalysis?.keyframes ?? []).some((v) => v.timeSec === kf.timeSec))
+      .map((kf) => ({
+        timeSec: kf.timeSec,
+        frame: secondsToFrames(kf.timeSec, timebase),
+        source: "auto" as const,
+      })),
+  ];
+  return {
+    fps: timebase.fps,
+    timebase,
+    timelineStartSec: clip.startSec,
+    timelineEndSec: clip.endSec,
+    timelineDurationSec: clip.durationSec,
+    timelineStartFrame,
+    timelineEndFrame,
+    timelineStartTicks,
+    timelineEndTicks,
+    startTimecode: formatTimecodeFrames(timelineStartFrame, timebase),
+    endTimecode: formatTimecodeFrames(timelineEndFrame, timebase),
+    sourceInSec,
+    sourceOutSec,
+    sourceInFrame: secondsToFrames(sourceInSec, timebase),
+    sourceOutFrame: secondsToFrames(sourceOutSec, timebase),
+    speed,
+    ...(clip.interpolation !== undefined ? { interpolation: clip.interpolation } : {}),
+    ...(clip.volume !== undefined ? { volume: clip.volume } : {}),
+    ...(clip.colorGrade !== undefined ? { colorGrade: clip.colorGrade } : {}),
+    ...(clip.trackIndex !== undefined ? { trackIndex: clip.trackIndex } : {}),
+    ...(clip.clipTrackIndex !== undefined ? { clipTrackIndex: clip.clipTrackIndex } : {}),
+    ...(clip.actionTrackIndex !== undefined ? { actionTrackIndex: clip.actionTrackIndex } : {}),
+    ...(clip.cameraTrackIndex !== undefined ? { cameraTrackIndex: clip.cameraTrackIndex } : {}),
+    ...(clip.audioTrackIndex !== undefined ? { audioTrackIndex: clip.audioTrackIndex } : {}),
+    ...(clip.subtitleTrackIndex !== undefined ? { subtitleTrackIndex: clip.subtitleTrackIndex } : {}),
+    ...(clip.transitionIn !== undefined ? { transitionIn: clip.transitionIn } : {}),
+    ...(clip.transitionOut !== undefined ? { transitionOut: clip.transitionOut } : {}),
+    cutPoints,
+    keyframes,
+    manualSupplements: [...(clip.shot.videoAnalysis?.manualSupplements ?? [])],
+    ...(clip.shot.videoIntent
+      ? {
+          keepOriginalClip: clip.shot.videoIntent.keepOriginalClip,
+          borrowMotion: clip.shot.videoIntent.borrowMotion,
+          borrowCamera: clip.shot.videoIntent.borrowCamera,
+          changeStyle: clip.shot.videoIntent.changeStyle,
+        }
+      : {}),
+  };
 }
 
 function roundSec(value: number): number {
@@ -263,6 +412,18 @@ function alignTimelineShots(project: Project): AlignedShotClip[] {
         endSec: roundSec(clip.startSec + durationSec),
         ...(clip.transitionIn !== undefined ? { transitionIn: clip.transitionIn } : {}),
         ...(clip.transitionOut !== undefined ? { transitionOut: clip.transitionOut } : {}),
+        ...(clip.inSec !== undefined ? { inSec: clip.inSec } : {}),
+        ...(clip.outSec !== undefined ? { outSec: clip.outSec } : {}),
+        ...(clip.speed !== undefined ? { speed: clip.speed } : {}),
+        ...(clip.interpolation !== undefined ? { interpolation: clip.interpolation } : {}),
+        ...(clip.volume !== undefined ? { volume: clip.volume } : {}),
+        ...(clip.colorGrade !== undefined ? { colorGrade: clip.colorGrade } : {}),
+        ...(clip.trackIndex !== undefined ? { trackIndex: clip.trackIndex } : {}),
+        ...(clip.clipTrackIndex !== undefined ? { clipTrackIndex: clip.clipTrackIndex } : {}),
+        ...(clip.actionTrackIndex !== undefined ? { actionTrackIndex: clip.actionTrackIndex } : {}),
+        ...(clip.cameraTrackIndex !== undefined ? { cameraTrackIndex: clip.cameraTrackIndex } : {}),
+        ...(clip.audioTrackIndex !== undefined ? { audioTrackIndex: clip.audioTrackIndex } : {}),
+        ...(clip.subtitleTrackIndex !== undefined ? { subtitleTrackIndex: clip.subtitleTrackIndex } : {}),
       });
     }
     return aligned;
@@ -761,6 +922,18 @@ export function buildShotCompileInput(
       applySceneSpec(sceneSpec);
     }
   }
+  // C2/T17: pinned asset version elements participate in compilation. Finalized shots use
+  // their pinned version bindings (never the latest shared version), so history is not rewritten.
+  const versionsById = new Map((project.assetVersions ?? []).map((v) => [v.id, v]));
+  for (const [assetId, versionId] of Object.entries(shot.assetVersions ?? {})) {
+    const version = versionsById.get(versionId);
+    if (version && version.assetId === assetId) {
+      for (const el of version.elements) {
+        if (elementSources[el] === undefined) elementSources[el] = "shot";
+      }
+      pushUnique(elementIds, version.elements);
+    }
+  }
   for (const shotElementId of shot.elements) {
     elementSources[shotElementId] = "shot";
   }
@@ -773,6 +946,23 @@ export function buildShotCompileInput(
   }
   if (shot.freeText?.en?.trim()) {
     freeTextPartsEn.push(shot.freeText.en.trim());
+  }
+  // C3/T18: decoupled video edit intent. Only semantic intent text enters the prompt;
+  // keep-original / source in-out / speed / ratio / fps stay in structured params below.
+  if (shot.videoIntent) {
+    const vi = shot.videoIntent;
+    if (vi.borrowMotion && vi.motionNote?.trim()) {
+      freeTextPartsZh.push(vi.motionNote.trim());
+      freeTextPartsEn.push(vi.motionNote.trim());
+    }
+    if (vi.borrowCamera && vi.cameraNote?.trim()) {
+      freeTextPartsZh.push(vi.cameraNote.trim());
+      freeTextPartsEn.push(vi.cameraNote.trim());
+    }
+    if (vi.changeStyle && vi.targetStyleNote?.trim()) {
+      freeTextPartsZh.push(vi.targetStyleNote.trim());
+      freeTextPartsEn.push(vi.targetStyleNote.trim());
+    }
   }
   // B3: layered semantic prompts. Hidden layers are excluded; locked layers remain
   // included (lock protects from edits, not from compilation). Order is deterministic.
@@ -1033,6 +1223,9 @@ export function buildShotCompileInput(
     targetModel,
     ...(modelVersion !== undefined ? { modelVersion } : {}),
     ...(Object.keys(canonicalOverrides).length > 0 ? { canonicalOverrides } : {}),
+    ...(hasExplicitMediaTimingMetadata(project, shot)
+      ? { mediaTiming: resolveShotMediaTimingParams(project, shot, { alignedDurationSec: effectiveDurationSec }) }
+      : {}),
     ...(firstFrameShotHint !== undefined ? { firstFrameShotHint } : {}),
     ...(hasReferenceAssets ? { hasReferenceAssets: true } : {}),
     ...(options?.language !== undefined ? { language: options.language } : {}),
@@ -1054,6 +1247,128 @@ export function buildShotCompileInput(
     elementSources,
     ...(semanticLayerWarnings.length > 0 ? { semanticLayerWarnings } : {}),
   };
+}
+
+/**
+ * C3/T18: enriches a compiled shot's D4 params with aligned timeline/source timing,
+ * multi-track placement and the shared timebase. These values are structured D4 params
+ * and are NEVER written into prompt or negative text.
+ */
+export function applyMediaTimingToCompileResult(
+  compileResult: CompileResult,
+  timing: ShotMediaTiming,
+): CompileResult {
+  if (compileResult.blocked.length > 0) {
+    return compileResult;
+  }
+  return { ...compileResult, params: mediaTimingToParams(timing, compileResult.params) };
+}
+
+/**
+ * True when the project/shot carries explicit C3 media timing or timebase metadata.
+ * Legacy projects without C3 metadata keep their historical `params` shape unchanged
+ * so pre-existing single-shot vs sequence parity and adapter bindings stay untouched.
+ */
+export function hasExplicitMediaTimingMetadata(project: Pick<Project, "timeline">, shot: Shot): boolean {
+  if (project.timeline.timebase !== undefined || project.timeline.resolution !== undefined) {
+    return true;
+  }
+  if (shot.videoAnalysis !== undefined || shot.videoIntent !== undefined) {
+    return true;
+  }
+  const tracks = project.timeline.tracks ?? [];
+  if (tracks.some((t) => t.kind === "clip" || t.kind === "action" || t.kind === "camera")) {
+    return true;
+  }
+  return project.timeline.clips.some(
+    (c) =>
+      c.shotId === shot.id &&
+      (c.inSec !== undefined ||
+        c.outSec !== undefined ||
+        c.speed !== undefined ||
+        c.interpolation !== undefined ||
+        c.volume !== undefined ||
+        c.colorGrade !== undefined ||
+        c.clipTrackIndex !== undefined ||
+        c.actionTrackIndex !== undefined ||
+        c.cameraTrackIndex !== undefined ||
+        c.audioTrackIndex !== undefined ||
+        c.subtitleTrackIndex !== undefined),
+  );
+}
+
+/** Maps ShotMediaTiming into D4 structured params (never prompt text). */
+export function mediaTimingToParams(
+  timing: ShotMediaTiming,
+  baseParams: Record<string, unknown> = {},
+): Record<string, unknown> {
+  const params: Record<string, unknown> = {
+    ...baseParams,
+    ...(timing.keepOriginalClip !== undefined ? { keep_original_clip: timing.keepOriginalClip } : {}),
+    ...(timing.borrowMotion !== undefined ? { borrow_motion: timing.borrowMotion } : {}),
+    ...(timing.borrowCamera !== undefined ? { borrow_camera: timing.borrowCamera } : {}),
+    ...(timing.changeStyle !== undefined ? { change_style: timing.changeStyle } : {}),
+    timebase: timing.timebase,
+    timeline_start_sec: timing.timelineStartSec,
+    timeline_end_sec: timing.timelineEndSec,
+    timeline_start_frame: timing.timelineStartFrame,
+    timeline_end_frame: timing.timelineEndFrame,
+    timeline_start_ticks: timing.timelineStartTicks,
+    timeline_end_ticks: timing.timelineEndTicks,
+    source_in_sec: timing.sourceInSec,
+    source_out_sec: timing.sourceOutSec,
+    source_in_frame: timing.sourceInFrame,
+    source_out_frame: timing.sourceOutFrame,
+    speed: timing.speed,
+    interpolation: timing.interpolation ?? "linear",
+    volume: timing.volume ?? 1,
+    transition_in: timing.transitionIn ?? null,
+    transition_out: timing.transitionOut ?? null,
+    color_grade: timing.colorGrade ?? "none",
+    clip_track_index: timing.clipTrackIndex ?? timing.trackIndex ?? DEFAULT_TRACK_INDICES.clip,
+    action_track_index: timing.actionTrackIndex ?? DEFAULT_TRACK_INDICES.action,
+    camera_track_index: timing.cameraTrackIndex ?? DEFAULT_TRACK_INDICES.camera,
+    audio_track_index: timing.audioTrackIndex ?? DEFAULT_TRACK_INDICES.audio,
+    subtitle_track_index: timing.subtitleTrackIndex ?? DEFAULT_TRACK_INDICES.subtitle,
+  };
+  return params;
+}
+
+/**
+ * Resolves media timing params for a single shot from `project.timeline` (and `shot` itself),
+ * using the exact same logic as `compileProjectSequence` so S2 single-shot compile, S4 sequence
+ * compile and MCP `CompileInput` produce identical structured D4 params.
+ */
+export function resolveShotMediaTimingParams(
+  project: Pick<Project, "timeline">,
+  shot: Shot,
+  options?: { readonly alignedDurationSec?: number | undefined },
+): Record<string, unknown> {
+  const timebase = resolveProjectTimebase(project);
+  const clip = project.timeline.clips.find((c) => c.shotId === shot.id);
+  const durationSec = options?.alignedDurationSec ?? clip?.durationSec ?? shot.durationSec;
+  const startSec = clip?.startSec ?? 0;
+  const aligned: AlignedShotClip = {
+    shot,
+    startSec,
+    durationSec,
+    endSec: roundSec(startSec + durationSec),
+    ...(clip?.transitionIn !== undefined ? { transitionIn: clip.transitionIn } : {}),
+    ...(clip?.transitionOut !== undefined ? { transitionOut: clip.transitionOut } : {}),
+    ...(clip?.inSec !== undefined ? { inSec: clip.inSec } : {}),
+    ...(clip?.outSec !== undefined ? { outSec: clip.outSec } : {}),
+    ...(clip?.speed !== undefined ? { speed: clip.speed } : {}),
+    ...(clip?.interpolation !== undefined ? { interpolation: clip.interpolation } : {}),
+    ...(clip?.volume !== undefined ? { volume: clip.volume } : {}),
+    ...(clip?.colorGrade !== undefined ? { colorGrade: clip.colorGrade } : {}),
+    ...(clip?.trackIndex !== undefined ? { trackIndex: clip.trackIndex } : {}),
+    ...(clip?.clipTrackIndex !== undefined ? { clipTrackIndex: clip.clipTrackIndex } : {}),
+    ...(clip?.actionTrackIndex !== undefined ? { actionTrackIndex: clip.actionTrackIndex } : {}),
+    ...(clip?.cameraTrackIndex !== undefined ? { cameraTrackIndex: clip.cameraTrackIndex } : {}),
+    ...(clip?.audioTrackIndex !== undefined ? { audioTrackIndex: clip.audioTrackIndex } : {}),
+    ...(clip?.subtitleTrackIndex !== undefined ? { subtitleTrackIndex: clip.subtitleTrackIndex } : {}),
+  };
+  return mediaTimingToParams(buildShotMediaTiming(aligned, timebase));
 }
 
 /**
@@ -1098,6 +1413,7 @@ export function compileProjectSequence(
   const projectName = resolveBilingualLabel(project.name, project.id, preferEn);
 
   const alignedClips = alignTimelineShots(project);
+  const timebase = resolveProjectTimebase(project);
   const compiledShots: CompiledSequenceShot[] = [];
   const compiledShotsById = new Map<string, CompiledSequenceShot>();
   const unresolvedReferenceUris: string[] = [];
@@ -1133,6 +1449,7 @@ export function compileProjectSequence(
     pushUnique(unresolvedReferenceUris, shotUnresolvedUris);
 
     const rawCompileResult = compiler.compile(built.compileInput);
+    const timing = buildShotMediaTiming(clip, timebase);
 
     const extraWarnings: CompileWarning[] = [
       ...(options?.spatialWarningsByShotId?.[shot.id] ?? []),
@@ -1211,6 +1528,7 @@ export function compileProjectSequence(
       ...(shot.controlPack !== undefined ? { controlPack: shot.controlPack } : {}),
       dialogue,
       compileResult,
+      mediaTiming: timing,
     };
     compiledShots.push(compiledShot);
     compiledShotsById.set(shot.id, compiledShot);
@@ -1232,6 +1550,7 @@ export function compileProjectSequence(
     projectId: project.id,
     projectName,
     shots: compiledShots,
+    timebase,
     diagnostics: {
       totalDurationSec,
       shotCount,

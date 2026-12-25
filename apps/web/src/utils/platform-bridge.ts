@@ -11,6 +11,7 @@ import {
   type ParsedProjectArchive,
   type Project,
   type ProjectCompatibilityReport,
+  type TaskRecord,
 } from "@zsx/spec";
 export { findNonPortableMedia as auditProjectPortableMedia } from "@zsx/spec";
 
@@ -58,6 +59,60 @@ export interface DesktopPlatformBridge {
   readonly projectArchive: DesktopProjectArchiveAdapter;
   /** B2: optional Rust-side controlled AI request; key stays inside the OS keychain. */
   readonly aiRefine?: DesktopAiRefineAdapter | undefined;
+  /** C1/T16: optional Rust-side task queue & local ffmpeg preview pipeline. */
+  readonly taskQueue?: DesktopTaskQueueAdapter | undefined;
+}
+
+export interface DesktopTaskQueueSubmitPayload {
+  readonly projectId: string;
+  readonly shotId: string;
+  readonly idempotencyKey: string;
+  readonly targetModel: string;
+  readonly prompt: string;
+  readonly negative?: string | undefined;
+  readonly params: Record<string, unknown>;
+  readonly budgetAmount?: number | undefined;
+  readonly currency?: string | undefined;
+  readonly allowPaid?: boolean | undefined;
+  readonly allowNetwork?: boolean | undefined;
+}
+
+export interface DesktopFfmpegProbePayload {
+  readonly available: boolean;
+  readonly durationSec?: number | undefined;
+  readonly width?: number | undefined;
+  readonly height?: number | undefined;
+  readonly fps?: number | undefined;
+  readonly hasAudio?: boolean | undefined;
+  readonly audioChannels?: number | undefined;
+  readonly error?: string | undefined;
+}
+
+export interface DesktopTaskQueueAdapter {
+  submit(payload: DesktopTaskQueueSubmitPayload): Promise<{ readonly task: TaskRecord; readonly acceptedSubmissions: number; readonly concurrency: number }>;
+  cancel(taskId: string): Promise<{ readonly status: string; readonly remoteTaskId?: string | undefined }>;
+  query(taskId: string): Promise<{ readonly task: TaskRecord; readonly acceptedSubmissions: number }>;
+  resume(): Promise<{ readonly resumed: readonly string[]; readonly chargedDuringResume: number }>;
+  ffmpegProbe(path: string): Promise<DesktopFfmpegProbePayload>;
+  composePreview(payload: {
+    readonly outputPath: string;
+    readonly durationSec: number;
+    readonly width: number;
+    readonly height: number;
+    readonly fps: number;
+    readonly withAudio?: boolean | undefined;
+    readonly color?: string | undefined;
+  }): Promise<{
+    readonly ok: boolean;
+    readonly outputPath?: string | undefined;
+    readonly durationSec?: number | undefined;
+    readonly width?: number | undefined;
+    readonly height?: number | undefined;
+    readonly fps?: number | undefined;
+    readonly hasAudio?: boolean | undefined;
+    readonly degraded?: boolean | undefined;
+    readonly probe?: DesktopFfmpegProbePayload | undefined;
+  }>;
 }
 
 export type PortableMediaAuditIssue = NonPortableMediaReference;

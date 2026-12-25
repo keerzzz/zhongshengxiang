@@ -1,7 +1,7 @@
 # `apps/desktop` 智能体协作协议
 
 > **状态：v0.2 Beta · Windows、macOS、Linux 安装包，平台验收见对应版本的发布记录。**
-> 目的：定义桌面端壳应用 `apps/desktop` 的职责、接口契约与安全禁区。 ｜ 最后更新日期：2026-12-24
+> 目的：定义桌面端壳应用 `apps/desktop` 的职责、接口契约与安全禁区。 ｜ 最后更新日期：2026-12-25
 
 > **核心定位与最高原则**：众生相 = AI 短剧的「人物 + 镜头」编译层，是可被集成的层而非又一个全流程应用。**最高原则：语义与结构解耦——规格层（D4）严禁进入提示词正文**。完整约束参见根协议 [AGENTS.md](../../AGENTS.md)。
 
@@ -54,5 +54,6 @@ export interface DesktopRunnerBridge {
 - [x] Linux `.deb` 安装包（`ZhongShengXiang_0.2.0-beta.2_amd64.deb`）隔离环境真实桌面端烟雾与 A1–A6 工程往返验收（23/23 通过）。
 - [x] Phase B 受控 AI 润色通道：`ai_refine.rs` 仅在 Rust 侧通过系统钥匙串内部读取 `ai_refine` Key（Linux `secret-tool`、macOS `security`、Windows Credential Manager，密钥永不返回 WebView），校验端点仅允许 HTTPS 或字面 localhost 并拒绝内网/链路本地/元数据地址；`desktop_ai_refine_available` / `desktop_ai_refine_request` 命令与 `createTauriAiRefineBridge` 已接通，错误与内容脱敏。
 - [ ] 验收 Windows、macOS 目标平台桌面安装包。
-- [ ] 实现本地 FFmpeg 首尾帧与预演视频合成队列。
+- [x] 实现本地 FFmpeg 首尾帧与预演视频合成队列（Phase C 本地预演合成与 ffprobe 核查已接通，本地模拟队列驱动）。
 - [ ] 实现自带 Key 直连各大模型 API 的异步轮询与本地归档。
+- [x] Phase C（C1）任务队列与本地预演合成：Rust `task_queue.rs` 实现并发上限 2 的本地模拟队列（`submit_unknown` 先按幂等键/远端 ID 续查、不盲目重发、重启续查不重扣、`cancel_pending` 可见）与 `desktop_task_queue_submit/cancel/query/resume` 命令；`desktop_ffmpeg_preview_compose` 使用本地 `ffmpeg` 合成预演视频并以 `ffprobe` 核查时长、宽高、帧率与音轨，缺失 `ffmpeg` 时返回 `degraded` 保留原素材不崩溃；全部外部命令使用参数数组（无 shell），严格校验路径、尺寸、时长、帧率与色彩格式；TS 桥 `createTauriTaskQueueBridge` 在 IPC 前执行 `canDispatchCompiledJob` 与付费/幂等键门禁，`DESKTOP_BRIDGE_INIT_SCRIPT` 注入 `taskQueue`。

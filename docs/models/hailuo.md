@@ -1,6 +1,6 @@
 # 模型档案：海螺 Hailuo / MiniMax H3
 
-> 目的：记录 MiniMax H3 与 Hailuo 2.3 / 02 的多模态分段结构、方括号运镜指令、全槽位映射、双版本参数差异与防呆规则。 ｜ 最后更新日期：2026-12-24
+> 目的：记录 MiniMax H3 与 Hailuo 2.3 / 02 的多模态分段结构、方括号运镜指令、全槽位映射、双版本参数差异与防呆规则。 ｜ 最后更新日期：2026-12-25
 
 - **模型键名**：`hailuo`
 - **默认版本代号**：`H3`（MiniMax H3 `-Max` / `-Lite` / `-Highspeed`；兼容保留 `Hailuo-2.3` / `Hailuo-02` / `Director`）
@@ -67,3 +67,10 @@
 - **D4 与开放参数**：规格层仅进入 `params` / 路由 / 校验，绝不进入 `prompt` 正文；`params` 为开放记录，嵌套键不视为未知字段。
 - **时长与版本**：时长钳制、版本回退与生命周期路由按实际路由后的最终模型/版本校验，预检显示最终模型与版本；警告可继续，`blocked` 不产生复制/采纳/导出/派发副作用。
 - **实测状态**：未经运营商侧真实调用实测的能力保持 `unverified`，不得声称已通过或已减少抽卡；变更须同步本档案、回归样例与 `CHANGELOG.md`。
+
+
+## Phase C（C2–C3）资产版本与时间基准兼容性注记（2026-12-25）
+
+- **资产版本继承（C2/T17）**：`buildShotCompileInput` 合并镜头显式绑定的 `Shot.assetVersions` 所指向的不可变资产版本元素（仅合并词条 ID，经既有 `expandRecipes → route → validate → render` 管线编译）；`Shot.finalized` 镜头按已绑定的历史版本编译，不受后续共享资产新版本静默覆盖。
+- **意图与规格解耦（C3/T18）**：`Shot.videoIntent` 中 `borrowMotion`/`borrowCamera`/`changeStyle` 对应的语义说明（`motionNote`/`cameraNote`/`targetStyleNote`）作为自由文本参与编译；`keepOriginalClip`、源入出点（`inSec`/`outSec`）、时间线位置、速度、插值、音量、转场、调色、帧率、画幅与时间基准（`timeline.timebase`，默认 24fps、固定 `fps*1000` ticks/秒）仅进入结构化 `params`（`keep_original_clip`/`borrow_motion`/`borrow_camera`/`change_style`/`timeline_*_frame`/`source_*_sec`/`speed`/`interpolation`/`volume`/`transition_*`/`color_grade`/`*_track_index`/`timebase`），**严禁写入 prompt 正文**。当项目未启用 C3 时间基准/多轨道元数据时，保持既有 `params` 形态不变。
+- **Golden 回归**：16 个模型适配器模板与既有 Golden 快照未改动；C3 时间基准与 D4 隔离单测见 `packages/compiler/src/c3-media-timing.test.ts` 与 `apps/web/src/c-phase-c-acceptance.test.ts`。

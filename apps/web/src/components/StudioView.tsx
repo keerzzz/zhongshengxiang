@@ -171,6 +171,8 @@ import { CompilerPanel } from "./CompilerPanel.js";
 import { validateRefImageFile, verifyDecodableImageFile } from "./RefImageUploader.js";
 import { getDesktopPlatformBridge } from "../utils/platform-bridge.js";
 import { SemanticLayerEditor, WorkflowImportDialog } from "./SemanticWorkflowPanels.js";
+import { EpisodicAssetPanel, VideoReversePanel } from "./EpisodicVideoPanels.js";
+import { TaskQueuePanel } from "./TaskQueuePanel.js";
 import { ShotDirectorControls, type ShotSpecsPatch } from "./ShotDirectorControls.js";
 import { ShotFocusDialog } from "./ShotFocusDialog.js";
 
@@ -5748,6 +5750,27 @@ export function StudioView({
                   )}
                 </section>
               )}
+
+              {selectedShot && (
+                <VideoReversePanel
+                  locale={locale}
+                  project={project}
+                  shot={selectedShot}
+                  onProjectChange={(updater) => updateProject(updater)}
+                />
+              )}
+              <EpisodicAssetPanel
+                locale={locale}
+                project={project}
+                registry={registry}
+                onProjectChange={(updater) => updateProject(updater)}
+              />
+              <TaskQueuePanel
+                locale={locale}
+                project={project}
+                registry={registry}
+                onProjectChange={(updater) => updateProject(updater)}
+              />
 
               {/* Reuse CompilerPanel directly for live compilation of selected shot */}
               {selectedShot && (
