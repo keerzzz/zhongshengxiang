@@ -1,6 +1,6 @@
 # 众生相（ZhongShengXiang）智能体协作根协议
 
-> 目的：定义所有 AI 智能体与人类协作者在众生相仓库中必须遵守的第一性原理工程行为准则、项目最高定位、四层架构边界、已定基线与工作流程。 ｜ 最后更新日期：2026-11-30
+> 目的：定义所有 AI 智能体与人类协作者在众生相仓库中必须遵守的第一性原理工程行为准则、项目最高定位、四层架构边界、已定基线与工作流程。 ｜ 最后更新日期：2026-12-25
 
 ---
 
@@ -43,7 +43,7 @@
 > 说明：LLM 在架构上是「可靠的生成器，但不可靠的验证器」。以下四条把约束下沉为可判定、可执行的结构。
 
 1. **① 验证反馈（对应耻 5）**
-   - 「已验证」状态只能由确定性工件授予：本仓库中即 `pnpm lint`、`pnpm typecheck`、`pnpm build`、`pnpm test`、`pnpm validate:data` 与 10 模型 Golden 回归样例。
+   - 「已验证」状态只能由确定性工件授予：本仓库中即 `pnpm format:check`、`pnpm lint`、`pnpm lint:changed`、`pnpm lint:ast`、`pnpm test:lint-rules`、`pnpm test:scripts`、`pnpm typecheck`、`pnpm build`、`pnpm test`、`pnpm validate:data`、`pytest`（Python/ComfyUI）与 10 模型 Golden 回归样例。
    - 模型自评一律标记为**「未验证-推演级」**，不得放行有后果的动作；无法获得确定性工件时须显式声明**「不可自动验证」**并给出人工确认点或降级路径。
    - 确定性工具（编译器、LSP、Vitest、Oxlint）可用时，禁止用长链推理模拟工具裁决，直接调用工具。
 2. **② 根因收敛（对应耻 9）**
@@ -99,7 +99,7 @@
 | **公开设计** | [DESIGN.md](./DESIGN.md) | 公开 | 简化版 UI 代码选型、「墨韵片场」令牌、三端布局与防呆红线 |
 | **标准核心** | [docs/STANDARD.md](./docs/STANDARD.md) | 公开 | `zsx-spec` 四层架构、数据字典、D4 元数据、防呆规则与合并策略 |
 | **术语与模型** | [docs/glossary.md](./docs/glossary.md) · [docs/models/](./docs/models/) | 公开 | 核心术语统一定义；10 个目标视频模型档案 |
-| **变更与技能** | [docs/rfcs/0000-template.md](./docs/rfcs/0000-template.md) · [skills/](./skills/) | 公开 | 标准破坏性变更 RFC 模板；6 个标准作业技能 |
+| **变更与技能** | [docs/rfcs/0000-template.md](./docs/rfcs/0000-template.md) · [skills/](./skills/) | 公开 | 标准破坏性变更 RFC 模板；7 个标准作业技能 |
 | **本地上下文** | `docs/CONTEXT_SUMMARY.md` · `docs/PRD.md` · `docs/ARCHITECTURE.md` | 本地归档 | 演进历史、F1–F15 功能范围、技术架构细节与待办 |
 | **本地详稿** | `docs/design/`（含 `prototype.html`）· `docs/decisions/`（5 ADR） | 本地归档 | 详细 UI/交互/线框规范、交互原型、架构决策记录 |
 | **本地源数据** | `data/raw/`（说明见 [data/README.md](./data/README.md)） | 本地归档 | Phase 2 原始只读 CSV（11 张表） |
@@ -189,4 +189,4 @@
 - [integrations/skills-pack/AGENTS.md](./integrations/skills-pack/AGENTS.md) — 面向外部 AI Agent 的技能分发包
 
 ### 智能体技能（`skills/`）
-- [add-element](./skills/add-element/SKILL.md) · [add-model-adapter](./skills/add-model-adapter/SKILL.md) · [add-recipe](./skills/add-recipe/SKILL.md) · [compile-prompt](./skills/compile-prompt/SKILL.md) · [data-pipeline](./skills/data-pipeline/SKILL.md) · [release](./skills/release/SKILL.md)
+- [add-element](./skills/add-element/SKILL.md) · [add-guardrail](./skills/add-guardrail/SKILL.md) · [add-model-adapter](./skills/add-model-adapter/SKILL.md) · [add-recipe](./skills/add-recipe/SKILL.md) · [compile-prompt](./skills/compile-prompt/SKILL.md) · [data-pipeline](./skills/data-pipeline/SKILL.md) · [release](./skills/release/SKILL.md)
