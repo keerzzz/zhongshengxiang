@@ -1,0 +1,56 @@
+id: no-unawaited-expect-rejects
+snapshots:
+  "await run(() => { expect(promise).resolves.toEqual(1); });":
+    labels:
+    - source: expect(promise).resolves
+      style: primary
+      start: 18
+      end: 42
+  const assertion = expect(fetchData()).rejects.toThrow();:
+    labels:
+    - source: expect(fetchData()).rejects
+      style: primary
+      start: 18
+      end: 45
+  const check = expect(promise).resolves.toBe(42); await other;:
+    labels:
+    - source: expect(promise).resolves
+      style: primary
+      start: 14
+      end: 38
+  expect(fetchData()).rejects.toThrow();:
+    labels:
+    - source: expect(fetchData()).rejects
+      style: primary
+      start: 0
+      end: 27
+  expect(fetchData()).rejects.toThrow(/boom/);:
+    labels:
+    - source: expect(fetchData()).rejects
+      style: primary
+      start: 0
+      end: 27
+  "expect(fetchData()).resolves.toEqual({ ok: true });":
+    labels:
+    - source: expect(fetchData()).resolves
+      style: primary
+      start: 0
+      end: 28
+  expect(promise).resolves.toBeDefined();:
+    labels:
+    - source: expect(promise).resolves
+      style: primary
+      start: 0
+      end: 24
+  "expect(promise, 'diagnostic').resolves.toBeDefined();":
+    labels:
+    - source: expect(promise, 'diagnostic').resolves
+      style: primary
+      start: 0
+      end: 38
+  void expect(fetchData()).rejects.toThrow();:
+    labels:
+    - source: expect(fetchData()).rejects
+      style: primary
+      start: 5
+      end: 32

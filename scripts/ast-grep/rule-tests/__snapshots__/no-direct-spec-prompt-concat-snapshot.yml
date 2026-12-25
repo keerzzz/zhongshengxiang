@@ -1,0 +1,236 @@
+id: no-direct-spec-prompt-concat
+snapshots:
+  const negative = ctx.specs.seed + ' text';:
+    labels:
+    - source: ctx.specs.seed
+      style: primary
+      start: 17
+      end: 31
+    - source: ctx.specs
+      style: secondary
+      start: 17
+      end: 26
+    - source: negative
+      style: secondary
+      start: 6
+      end: 14
+    - source: negative = ctx.specs.seed + ' text'
+      style: secondary
+      start: 6
+      end: 41
+  const prompt = 'portrait ' + ctx.specs.aspect_ratio;:
+    labels:
+    - source: ctx.specs.aspect_ratio
+      style: primary
+      start: 29
+      end: 51
+    - source: ctx.specs
+      style: secondary
+      start: 29
+      end: 38
+    - source: prompt
+      style: secondary
+      start: 6
+      end: 12
+    - source: prompt = 'portrait ' + ctx.specs.aspect_ratio
+      style: secondary
+      start: 6
+      end: 51
+  "const prompt = `--seed ${ctx.specs.seed}`;":
+    labels:
+    - source: ctx.specs.seed
+      style: primary
+      start: 25
+      end: 39
+    - source: ctx.specs
+      style: secondary
+      start: 25
+      end: 34
+    - source: prompt
+      style: secondary
+      start: 6
+      end: 12
+    - source: prompt = `--seed ${ctx.specs.seed}`
+      style: secondary
+      start: 6
+      end: 41
+  "const prompt = `分辨率 ${ctx.specs.resolution_and_quality?.resolution}`;":
+    labels:
+    - source: ctx.specs.resolution_and_quality
+      style: primary
+      start: 28
+      end: 60
+    - source: ctx.specs
+      style: secondary
+      start: 28
+      end: 37
+    - source: prompt
+      style: secondary
+      start: 6
+      end: 12
+    - source: prompt = `分辨率 ${ctx.specs.resolution_and_quality?.resolution}`
+      style: secondary
+      start: 6
+      end: 74
+  "const prompt = `水印 ${ctx.specs.rights_and_compliance.watermark_provenance}`;":
+    labels:
+    - source: ctx.specs.rights_and_compliance
+      style: primary
+      start: 25
+      end: 56
+    - source: ctx.specs
+      style: secondary
+      start: 25
+      end: 34
+    - source: prompt
+      style: secondary
+      start: 6
+      end: 12
+    - source: prompt = `水印 ${ctx.specs.rights_and_compliance.watermark_provenance}`
+      style: secondary
+      start: 6
+      end: 79
+  "const prompt = `种子 ${ctx.specs?.seed}`;":
+    labels:
+    - source: ctx.specs?.seed
+      style: primary
+      start: 25
+      end: 40
+    - source: ctx.specs
+      style: secondary
+      start: 25
+      end: 34
+    - source: prompt
+      style: secondary
+      start: 6
+      end: 12
+    - source: prompt = `种子 ${ctx.specs?.seed}`
+      style: secondary
+      start: 6
+      end: 42
+  "const prompt = `输入方式 ${ctx.specs.input_mode}`;":
+    labels:
+    - source: ctx.specs.input_mode
+      style: primary
+      start: 31
+      end: 51
+    - source: ctx.specs
+      style: secondary
+      start: 31
+      end: 40
+    - source: prompt
+      style: secondary
+      start: 6
+      end: 12
+    - source: prompt = `输入方式 ${ctx.specs.input_mode}`
+      style: secondary
+      start: 6
+      end: 53
+  "const prompt = `镜头画幅 ${ctx.specs.aspect_ratio}`;":
+    labels:
+    - source: ctx.specs.aspect_ratio
+      style: primary
+      start: 31
+      end: 53
+    - source: ctx.specs
+      style: secondary
+      start: 31
+      end: 40
+    - source: prompt
+      style: secondary
+      start: 6
+      end: 12
+    - source: prompt = `镜头画幅 ${ctx.specs.aspect_ratio}`
+      style: secondary
+      start: 6
+      end: 55
+  "const prompt = ok ? ctx.specs.input_mode : slots.text;":
+    labels:
+    - source: ctx.specs.input_mode
+      style: primary
+      start: 20
+      end: 40
+    - source: ctx.specs
+      style: secondary
+      start: 20
+      end: 29
+    - source: prompt
+      style: secondary
+      start: 6
+      end: 12
+    - source: "prompt = ok ? ctx.specs.input_mode : slots.text"
+      style: secondary
+      start: 6
+      end: 53
+  let prompt = ''; prompt += ctx.specs.seed;:
+    labels:
+    - source: ctx.specs.seed
+      style: primary
+      start: 27
+      end: 41
+    - source: ctx.specs
+      style: secondary
+      start: 27
+      end: 36
+    - source: prompt
+      style: secondary
+      start: 17
+      end: 23
+    - source: prompt += ctx.specs.seed
+      style: secondary
+      start: 17
+      end: 41
+  output.negative += ctx.specs.resolution_and_quality?.resolution;:
+    labels:
+    - source: ctx.specs.resolution_and_quality
+      style: primary
+      start: 19
+      end: 51
+    - source: ctx.specs
+      style: secondary
+      start: 19
+      end: 28
+    - source: output.negative
+      style: secondary
+      start: 0
+      end: 15
+    - source: output.negative += ctx.specs.resolution_and_quality?.resolution
+      style: secondary
+      start: 0
+      end: 63
+  prompt = prompt + ctx.specs.aspect_ratio;:
+    labels:
+    - source: ctx.specs.aspect_ratio
+      style: primary
+      start: 18
+      end: 40
+    - source: ctx.specs
+      style: secondary
+      start: 18
+      end: 27
+    - source: prompt
+      style: secondary
+      start: 0
+      end: 6
+    - source: prompt = prompt + ctx.specs.aspect_ratio
+      style: secondary
+      start: 0
+      end: 40
+  "return { prompt: 'ratio ' + ctx.specs['aspect_ratio'] };":
+    labels:
+    - source: ctx.specs['aspect_ratio']
+      style: primary
+      start: 28
+      end: 53
+    - source: ctx.specs
+      style: secondary
+      start: 28
+      end: 37
+    - source: prompt
+      style: secondary
+      start: 9
+      end: 15
+    - source: "prompt: 'ratio ' + ctx.specs['aspect_ratio']"
+      style: secondary
+      start: 9
+      end: 53

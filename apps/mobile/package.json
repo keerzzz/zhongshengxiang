@@ -18,7 +18,7 @@
     "preview": "vite preview",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run src",
-    "lint": "oxlint src"
+    "lint": "oxlint src --ignore-pattern 'dist/**' --ignore-pattern 'target/**' --ignore-pattern '_handoff/**'"
   },
   "dependencies": {
     "@zsx/compiler": "workspace:*",

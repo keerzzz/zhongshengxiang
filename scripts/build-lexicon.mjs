@@ -90,18 +90,9 @@ atomicWriteFile(
   path.join(OUT_DIR, "elements.json"),
   `${JSON.stringify(bundle.elements, null, 2)}\n`,
 );
-atomicWriteFile(
-  path.join(OUT_DIR, "specs.json"),
-  `${JSON.stringify(bundle.specs, null, 2)}\n`,
-);
-atomicWriteFile(
-  path.join(OUT_DIR, "recipes.json"),
-  `${JSON.stringify(bundle.recipes, null, 2)}\n`,
-);
-atomicWriteFile(
-  path.join(OUT_DIR, "models.json"),
-  `${JSON.stringify(bundle.models, null, 2)}\n`,
-);
+atomicWriteFile(path.join(OUT_DIR, "specs.json"), `${JSON.stringify(bundle.specs, null, 2)}\n`);
+atomicWriteFile(path.join(OUT_DIR, "recipes.json"), `${JSON.stringify(bundle.recipes, null, 2)}\n`);
+atomicWriteFile(path.join(OUT_DIR, "models.json"), `${JSON.stringify(bundle.models, null, 2)}\n`);
 atomicWriteFile(
   path.join(OUT_DIR, "merge_report.json"),
   `${JSON.stringify(bundle.report, null, 2)}\n`,

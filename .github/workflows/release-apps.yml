@@ -4,20 +4,20 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - '.github/workflows/release-apps.yml'
-      - 'scripts/release-apps*'
-      - 'examples/snow-lanterns.zsx.json'
-      - 'docs/try-release.md'
-      - 'apps/web/e2e-release/**'
-      - 'apps/web/vite.config.ts'
-      - 'apps/mobile/vite.config.ts'
-      - 'apps/mobile/android/**'
-      - 'apps/*/package.json'
-      - 'apps/desktop/src-tauri/**'
-      - 'package.json'
+      - ".github/workflows/release-apps.yml"
+      - "scripts/release-apps*"
+      - "examples/snow-lanterns.zsx.json"
+      - "docs/try-release.md"
+      - "apps/web/e2e-release/**"
+      - "apps/web/vite.config.ts"
+      - "apps/mobile/vite.config.ts"
+      - "apps/mobile/android/**"
+      - "apps/*/package.json"
+      - "apps/desktop/src-tauri/**"
+      - "package.json"
   workflow_dispatch:
   push:
-    tags: ['v[0-9]*']
+    tags: ["v[0-9]*"]
 
 permissions:
   contents: read

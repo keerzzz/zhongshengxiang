@@ -10,15 +10,23 @@
   "scripts": {
     "build": "turbo run build",
     "typecheck": "turbo run typecheck && tsc -p tsconfig.property-tests.json",
-    "lint": "oxlint .",
+    "lint": "oxlint . --type-aware",
     "test": "turbo run test",
     "validate:data": "node scripts/validate-data.mjs",
     "build:lexicon": "node scripts/build-lexicon.mjs",
     "check:tier": "node scripts/classify-change.mjs --staged",
-    "check:policy": "node scripts/classify-change.mjs --staged --check-policy"
+    "check:policy": "node scripts/classify-change.mjs --check-policy",
+    "lint:ast": "ast-grep scan --report-style short -c scripts/ast-grep/sgconfig.yml .",
+    "test:lint-rules": "ast-grep test -c scripts/ast-grep/sgconfig.yml",
+    "test:scripts": "node --test scripts/*.test.mjs",
+    "format": "oxfmt --write --no-error-on-unmatched-pattern scripts .github/workflows .oxlintrc.json .oxfmtrc.json package.json pnpm-workspace.yaml tsconfig.property-tests.json packages/*/package.json apps/*/package.json integrations/mcp/package.json packages/*/src/*.property.test.ts integrations/skills-pack/scripts/validate-pack.mjs packages/spec/src/assets.ts packages/lexicon/src/csv.ts packages/camera/src/analyzer.ts packages/camera/src/math.ts packages/camera/src/spatial.ts apps/web/src/utils/ai-refine-client.ts apps/desktop/src/index.test.ts",
+    "format:check": "oxfmt --check --no-error-on-unmatched-pattern scripts .github/workflows .oxlintrc.json .oxfmtrc.json package.json pnpm-workspace.yaml tsconfig.property-tests.json packages/*/package.json apps/*/package.json integrations/mcp/package.json packages/*/src/*.property.test.ts integrations/skills-pack/scripts/validate-pack.mjs packages/spec/src/assets.ts packages/lexicon/src/csv.ts packages/camera/src/analyzer.ts packages/camera/src/math.ts packages/camera/src/spatial.ts apps/web/src/utils/ai-refine-client.ts apps/desktop/src/index.test.ts"
   },
   "devDependencies": {
-    "oxlint": "^1.0.0",
+    "@ast-grep/cli": "0.51.3",
+    "oxfmt": "0.80.0",
+    "oxlint": "1.95.0",
+    "oxlint-tsgolint": "7.0.2008",
     "turbo": "^2.5.0",
     "typescript": "^5.8.2",
     "vitest": "^3.1.0"

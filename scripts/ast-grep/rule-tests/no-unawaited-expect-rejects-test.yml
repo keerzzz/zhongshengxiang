@@ -1,0 +1,19 @@
+id: no-unawaited-expect-rejects
+valid:
+  - "await expect(fetchData()).rejects.toThrow();"
+  - "return expect(fetchData()).rejects.toThrow(/bad/);"
+  - "await expect(promise).resolves.toEqual({ ok: true });"
+  - "it('async', () => expect(fetchData()).rejects.toThrow());"
+  - "const settled = await expect(fetchData()).resolves.toBeUndefined();"
+  - "const check = expect(promise).resolves.toBe(42); start(); await check;"
+  - "function testFn() { const check = expect(promise).rejects.toThrow(); return check; }"
+invalid:
+  - "const check = expect(promise).resolves.toBe(42); await other;"
+  - "void expect(fetchData()).rejects.toThrow();"
+  - "expect(promise, 'diagnostic').resolves.toBeDefined();"
+  - "await run(() => { expect(promise).resolves.toEqual(1); });"
+  - "expect(fetchData()).rejects.toThrow();"
+  - "expect(fetchData()).rejects.toThrow(/boom/);"
+  - "expect(fetchData()).resolves.toEqual({ ok: true });"
+  - "expect(promise).resolves.toBeDefined();"
+  - "const assertion = expect(fetchData()).rejects.toThrow();"

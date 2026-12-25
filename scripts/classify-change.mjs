@@ -35,12 +35,17 @@ const TIER2_PREFIXES = [
   "docs/rfcs/",
   "scripts/",
   ".github/",
+  ".githooks/",
+  ".oxlintrc.json",
+  ".oxfmtrc.json",
+  "pnpm-lock.yaml",
   "AGENTS.md",
   "package.json",
   "LICENSE",
   "LICENSE-AGPL",
   "LICENSE-DATA",
   "tsconfig.base.json",
+  "tsconfig.property-tests.json",
   "pnpm-workspace.yaml",
   "turbo.json",
 ];
@@ -106,11 +111,7 @@ const FORBIDDEN_CORE_EXACT_DEPS = new Set([
   "@pixiv/three-vrm",
 ]);
 
-const FORBIDDEN_CORE_DEP_PREFIXES = [
-  "@react-three/",
-  "@xyflow/",
-  "@tauri-apps/",
-];
+const FORBIDDEN_CORE_DEP_PREFIXES = ["@react-three/", "@xyflow/", "@tauri-apps/"];
 
 function git(args) {
   return execFileSync("git", ["-c", "core.quotepath=false", ...args], {
@@ -169,7 +170,7 @@ function countFileLinesSafe(relPath) {
     const abs = path.join(ROOT, relPath);
     if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) return 0;
     const content = fs.readFileSync(abs, "utf8");
-    return content.length === 0 ? 0 : content.split("\n").length;
+    return content.split("\n").length - Number(content.endsWith("\n") || !content);
   } catch {
     return 0;
   }
@@ -180,8 +181,7 @@ function resolveDiffForBaseAndHead(baseRef, headRef) {
 
   // 处理空零 SHA 或单提交仓库 HEAD~1 不存在时回退空树 SHA
   if (baseRef === ZERO_SHA || baseRef === EMPTY_TREE_SHA || !commitExists(baseRef)) {
-    const fallbackBase =
-      baseRef === ZERO_SHA && commitExists("HEAD~1") ? "HEAD~1" : EMPTY_TREE_SHA;
+    const fallbackBase = baseRef === ZERO_SHA && commitExists("HEAD~1") ? "HEAD~1" : EMPTY_TREE_SHA;
     if (fallbackBase === EMPTY_TREE_SHA) {
       return git(["diff", "--no-renames", "--numstat", EMPTY_TREE_SHA, effectiveHead]);
     }
@@ -329,9 +329,7 @@ function classify(stats) {
 function matchesPrivateForbiddenPath(relPath) {
   const normalized = relPath.replace(/\\/g, "/").replace(/^\.\//, "");
   return PRIVATE_FORBIDDEN_PATHS.some((p) =>
-    p.endsWith("/")
-      ? normalized.startsWith(p) || `${normalized}/` === p
-      : normalized === p,
+    p.endsWith("/") ? normalized.startsWith(p) || `${normalized}/` === p : normalized === p,
   );
 }
 
@@ -372,14 +370,18 @@ function runGovernancePolicyChecks(filesToCheck) {
     const pkgPath = path.join(ROOT, rel, "package.json");
     const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
     if (pkg.license !== "Apache-2.0") {
-      errors.push(`[License Violation] ${rel}/package.json 必须为 Apache-2.0，当前为 ${pkg.license}`);
+      errors.push(
+        `[License Violation] ${rel}/package.json 必须为 Apache-2.0，当前为 ${pkg.license}`,
+      );
     }
   }
   for (const rel of AGPL_PACKAGES) {
     const pkgPath = path.join(ROOT, rel, "package.json");
     const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
     if (pkg.license !== "AGPL-3.0-only") {
-      errors.push(`[License Violation] ${rel}/package.json 必须为 AGPL-3.0-only，当前为 ${pkg.license}`);
+      errors.push(
+        `[License Violation] ${rel}/package.json 必须为 AGPL-3.0-only，当前为 ${pkg.license}`,
+      );
     }
   }
 
@@ -443,7 +445,9 @@ function runGovernancePolicyChecks(filesToCheck) {
     for (const m of strippedTxt.matchAll(mdLinkRe)) {
       const target = m[1];
       if (/^(https?:|mailto:|tel:|conversation:|sidecar:)/.test(target)) continue;
-      const resolved = path.relative(ROOT, path.resolve(path.dirname(abs), target)).replace(/\\/g, "/");
+      const resolved = path
+        .relative(ROOT, path.resolve(path.dirname(abs), target))
+        .replace(/\\/g, "/");
 
       if (matchesPrivateForbiddenPath(resolved)) {
         errors.push(
@@ -457,7 +461,9 @@ function runGovernancePolicyChecks(filesToCheck) {
         existingPublicSet.has(resolved) ||
         existingPublicFiles.some((s) => s.startsWith(normalizedDirPrefix));
       if (!existsInRepo) {
-        errors.push(`[Broken Public Link] ${f} 引用了不存在或未公开的目标: ${target} -> ${resolved}`);
+        errors.push(
+          `[Broken Public Link] ${f} 引用了不存在或未公开的目标: ${target} -> ${resolved}`,
+        );
       }
     }
 

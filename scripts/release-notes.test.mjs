@@ -34,7 +34,10 @@ test("tag selects the exact entry, anchors links and encodes the pre-release for
   assert.equal(url.searchParams.get("title"), `众生相 ${tag}`);
   assert.equal(url.searchParams.get("tag"), tag);
   assert.equal(url.searchParams.get("prerelease"), "1");
-  assert.equal(url.searchParams.get("body"), `画布与分镜 + 中文 & English\n\n[完整变更日志](${context.repository}/blob/abc123/CHANGELOG.md)`);
+  assert.equal(
+    url.searchParams.get("body"),
+    `画布与分镜 + 中文 & English\n\n[完整变更日志](${context.repository}/blob/abc123/CHANGELOG.md)`,
+  );
 });
 
 test("stable tag never enables the prerelease flag", () => {

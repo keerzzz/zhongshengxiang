@@ -1,0 +1,13 @@
+id: no-json-parse-cast
+valid:
+  - "const v: unknown = JSON.parse(raw);"
+  - "const v = JSON.parse(raw) as unknown;"
+  - "const v = JSON.parse(raw, reviver) as unknown;"
+  - "const r = Schema.safeParse(JSON.parse(raw));"
+  - "const v = JSON.parse(raw);"
+invalid:
+  - "const v = JSON.parse(raw, reviver) as Foo;"
+  - "const v = (JSON.parse(raw)) as Foo;"
+  - "const v = JSON.parse(raw) as Foo;"
+  - "const v = JSON.parse(payloadStr) as { readonly error?: string };"
+  - "const v = JSON.parse(text) as Record<string, unknown>;"

@@ -1,0 +1,30 @@
+id: no-unawaited-expect-rejects
+language: Tsx
+severity: error
+message: "expect(...).rejects / expect(...).resolves 必须被 await 或 return 处理。"
+note: |
+  未等待的异步断言可能在测试结束后才失败，void 也不会等待它完成。
+files:
+  - "**/*.{test,spec}.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"
+rule:
+  any:
+    - pattern: expect($$$ARGS).rejects
+    - pattern: expect($$$ARGS).resolves
+  not:
+    inside:
+      any:
+        - kind: await_expression
+        - kind: return_statement
+        - kind: arrow_function
+          has:
+            field: body
+            kind: call_expression
+        # A saved assertion is also valid when awaited or returned by the same block.
+        - pattern: const $CHECK = $VALUE
+          precedes:
+            any:
+              - pattern: await $CHECK;
+              - pattern: return $CHECK;
+            stopBy: end
+      stopBy:
+        kind: statement_block

@@ -20,7 +20,7 @@
     "test": "vitest run src --testTimeout=30000 --hookTimeout=30000 --maxWorkers=2",
     "test:e2e": "playwright test",
     "test:e2e:prod": "playwright test -c playwright.prod.config.ts",
-    "lint": "oxlint src"
+    "lint": "oxlint src --ignore-pattern 'dist/**' --ignore-pattern 'target/**' --ignore-pattern '_handoff/**'"
   },
   "dependencies": {
     "@tanstack/react-virtual": "^3.14.30",

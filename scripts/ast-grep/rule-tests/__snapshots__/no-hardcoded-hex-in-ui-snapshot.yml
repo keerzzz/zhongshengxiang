@@ -1,0 +1,26 @@
+id: no-hardcoded-hex-in-ui
+snapshots:
+  const badge = `#4F46E5`;:
+    labels:
+    - source: "`#4F46E5`"
+      style: primary
+      start: 14
+      end: 23
+  const bg = "#0B0D11";:
+    labels:
+    - source: "\"#0B0D11\""
+      style: primary
+      start: 11
+      end: 20
+  const rgbaHex = "#FFFFFF80";:
+    labels:
+    - source: "\"#FFFFFF80\""
+      style: primary
+      start: 16
+      end: 27
+  "const style = { color: \"#ff0000\" };":
+    labels:
+    - source: "\"#ff0000\""
+      style: primary
+      start: 23
+      end: 32

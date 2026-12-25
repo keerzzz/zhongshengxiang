@@ -1,0 +1,32 @@
+id: no-json-parse-cast
+snapshots:
+  const v = (JSON.parse(raw)) as Foo;:
+    labels:
+    - source: (JSON.parse(raw)) as Foo
+      style: primary
+      start: 10
+      end: 34
+  "const v = JSON.parse(payloadStr) as { readonly error?: string };":
+    labels:
+    - source: "JSON.parse(payloadStr) as { readonly error?: string }"
+      style: primary
+      start: 10
+      end: 63
+  const v = JSON.parse(raw) as Foo;:
+    labels:
+    - source: JSON.parse(raw) as Foo
+      style: primary
+      start: 10
+      end: 32
+  "const v = JSON.parse(raw, reviver) as Foo;":
+    labels:
+    - source: JSON.parse(raw, reviver) as Foo
+      style: primary
+      start: 10
+      end: 41
+  "const v = JSON.parse(text) as Record<string, unknown>;":
+    labels:
+    - source: JSON.parse(text) as Record<string, unknown>
+      style: primary
+      start: 10
+      end: 53

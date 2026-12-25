@@ -1,0 +1,23 @@
+id: no-json-parse-cast
+language: Tsx
+severity: error
+message: "禁止对 JSON.parse 结果直接做 as 类型断言；请使用 Zod .parse()/.safeParse() 或显式类型守卫（unknown 收窄）校验输入结构。"
+note: |
+  风险：外部 JSON 反序列化返回 any，直接 as T 会把不可信数据伪装成受信任类型，绕过运行时校验。
+  修复：const parsed: unknown = JSON.parse(text); Schema.safeParse(parsed) 或类型守卫函数收窄。
+files:
+  - "**/packages/*/src/**"
+  - "**/apps/*/src/**"
+  - "**/integrations/*/src/**"
+ignores:
+  - "**/*.test.*"
+  - "**/*.spec.*"
+rule:
+  all:
+    - any:
+        - pattern: "JSON.parse($$$ARGS) as $T"
+        - pattern: "(JSON.parse($$$ARGS)) as $T"
+    - not:
+        any:
+          - pattern: "JSON.parse($$$ARGS) as unknown"
+          - pattern: "(JSON.parse($$$ARGS)) as unknown"

@@ -3,7 +3,8 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 // A tag selects exactly one dated Keep a Changelog entry. Never fall back to Unreleased.
-const tagPattern = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+const tagPattern =
+  /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
 export function releaseNotes(markdown, { tag, repository, commit }) {
   const match = tag?.match(tagPattern);
@@ -13,7 +14,10 @@ export function releaseNotes(markdown, { tag, repository, commit }) {
     throw new Error(`Invalid version tag: ${tag}`);
   }
   const version = tag ? tag.slice(1) : "Unreleased";
-  const sections = markdown.replaceAll("\r\n", "\n").split(/^##[ \t]+/m).slice(1);
+  const sections = markdown
+    .replaceAll("\r\n", "\n")
+    .split(/^##[ \t]+/m)
+    .slice(1);
   const entries = sections.filter((text) => text.startsWith(`[${version}]`));
   if (entries.length !== 1) throw new Error(`Expected one CHANGELOG entry for [${version}]`);
   const [heading, ...lines] = entries[0].split("\n");
@@ -22,7 +26,10 @@ export function releaseNotes(markdown, { tag, repository, commit }) {
     throw new Error(`Expected ## [${version}] - YYYY-MM-DD`);
   }
   const source = `${repository}/blob/${commit}`;
-  const body = lines.join("\n").trim().replace(/\]\(\.\//g, `](${source}/`);
+  const body = lines
+    .join("\n")
+    .trim()
+    .replace(/\]\(\.\//g, `](${source}/`);
   if (!tag) {
     return { title: "众生相 · 未发布预览", body: body || "当前没有待发布条目。" };
   }

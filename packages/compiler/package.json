@@ -19,7 +19,7 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "lint": "oxlint src"
+    "lint": "oxlint src --ignore-pattern 'dist/**' --ignore-pattern 'target/**' --ignore-pattern '_handoff/**'"
   },
   "dependencies": {
     "@zsx/spec": "workspace:*",

@@ -25,7 +25,7 @@
     "build": "tsc -p tsconfig.json && node -e \"import('node:fs').then(fs => { fs.chmodSync('dist/index.js', 0o755); fs.chmodSync('dist/cli.js', 0o755); })\"",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run --testTimeout=15000",
-    "lint": "oxlint src",
+    "lint": "oxlint src --ignore-pattern 'dist/**' --ignore-pattern 'target/**' --ignore-pattern '_handoff/**'",
     "start": "node ./dist/index.js"
   },
   "dependencies": {
