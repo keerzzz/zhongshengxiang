@@ -25,5 +25,8 @@
     "@zsx/lexicon": "workspace:*",
     "@zsx/spec": "workspace:*"
   },
-  "license": "Apache-2.0"
+  "license": "Apache-2.0",
+  "devDependencies": {
+    "fast-check": "4.11.0"
+  }
 }

@@ -86,12 +86,7 @@ const EPSILON = 1e-6;
  * - For camera `forward` vectors: `+Y` CCW turns gaze toward the left (`pan_left`),
  *   and `-Y` CW turns gaze toward the right (`pan_right`).
  */
-function signedYawDegXZ(
-  fromX: number,
-  fromZ: number,
-  toX: number,
-  toZ: number,
-): number {
+function signedYawDegXZ(fromX: number, fromZ: number, toX: number, toZ: number): number {
   const crossY = fromZ * toX - fromX * toZ;
   const dot = fromX * toX + fromZ * toZ;
   if (Math.hypot(fromX, fromZ) <= EPSILON || Math.hypot(toX, toZ) <= EPSILON) {
@@ -205,10 +200,7 @@ function classifySpeedTier(
   angularSpeedDegPerSec: number,
   fovSpeedDegPerSec: number,
 ): CameraSpeedTier {
-  if (
-    moveElementIds.includes("D3.MOVE.STATIC.locked") &&
-    moveElementIds.length === 1
-  ) {
+  if (moveElementIds.includes("D3.MOVE.STATIC.locked") && moveElementIds.length === 1) {
     return "slow";
   }
   if (
@@ -328,7 +320,11 @@ export function analyzeCameraPath(
       displacementCm: 0,
       fovDeltaDeg: 0,
       rotationDeg: 0,
-      notes: [sorted.length === 1 ? "single keyframe static locked camera" : "zero duration static locked camera"],
+      notes: [
+        sorted.length === 1
+          ? "single keyframe static locked camera"
+          : "zero duration static locked camera",
+      ],
     };
   }
 
@@ -421,21 +417,15 @@ export function analyzeCameraPath(
   }
 
   const avgRadius = radiusSum / sorted.length;
-  const radiusSpreadRatio =
-    avgRadius > EPSILON ? (maxRadius - minRadius) / avgRadius : Infinity;
+  const radiusSpreadRatio = avgRadius > EPSILON ? (maxRadius - minRadius) / avgRadius : Infinity;
 
-  const rollDeltaDeg =
-    sanitizeFinite(kLast.rollDeg ?? 0, 0) - sanitizeFinite(k0.rollDeg ?? 0, 0);
+  const rollDeltaDeg = sanitizeFinite(kLast.rollDeg ?? 0, 0) - sanitizeFinite(k0.rollDeg ?? 0, 0);
   const fovDeltaDeg = kLast.fovDeg - k0.fovDeg;
 
   const moveElementIds: string[] = [];
 
   // 1. Dolly Zoom (Vertigo effect): opposing axial movement & FOV compensation
-  if (
-    Math.abs(axialDelta) >= 0.4 &&
-    Math.abs(fovDeltaDeg) >= 10 &&
-    axialDelta * fovDeltaDeg > 0
-  ) {
+  if (Math.abs(axialDelta) >= 0.4 && Math.abs(fovDeltaDeg) >= 10 && axialDelta * fovDeltaDeg > 0) {
     moveElementIds.push(
       axialDelta > 0 ? "D3.MOVE.ZOOM.dolly_zoom_in" : "D3.MOVE.ZOOM.dolly_zoom_out",
     );
@@ -455,9 +445,7 @@ export function analyzeCameraPath(
     } else if (absOrbit >= 150) {
       moveElementIds.push("D3.MOVE.ORBIT.orbit_180");
     } else {
-      moveElementIds.push(
-        orbitYawDeg > 0 ? "D3.MOVE.ORBIT.arc_right" : "D3.MOVE.ORBIT.arc_left",
-      );
+      moveElementIds.push(orbitYawDeg > 0 ? "D3.MOVE.ORBIT.arc_right" : "D3.MOVE.ORBIT.arc_left");
     }
   }
   // 3. Linear Translations: Dolly / Truck / Pedestal / Crane
@@ -514,15 +502,11 @@ export function analyzeCameraPath(
       if (Math.abs(effPanDeg) >= 45 && panSpeed >= 90) {
         moveElementIds.push("D3.MOVE.ROTATE.whip_pan");
       } else {
-        moveElementIds.push(
-          effPanDeg > 0 ? "D3.MOVE.ROTATE.pan_left" : "D3.MOVE.ROTATE.pan_right",
-        );
+        moveElementIds.push(effPanDeg > 0 ? "D3.MOVE.ROTATE.pan_left" : "D3.MOVE.ROTATE.pan_right");
       }
     }
     if (Math.abs(effTiltDeg) >= 5) {
-      moveElementIds.push(
-        effTiltDeg > 0 ? "D3.MOVE.ROTATE.tilt_up" : "D3.MOVE.ROTATE.tilt_down",
-      );
+      moveElementIds.push(effTiltDeg > 0 ? "D3.MOVE.ROTATE.tilt_up" : "D3.MOVE.ROTATE.tilt_down");
     }
     if (Math.abs(rollDeltaDeg) >= 5) {
       moveElementIds.push(
@@ -532,13 +516,9 @@ export function analyzeCameraPath(
     if (Math.abs(fovDeltaDeg) >= 5) {
       const fovSpeed = Math.abs(fovDeltaDeg) / durationSec;
       if (Math.abs(fovDeltaDeg) >= 20 && fovSpeed >= 40) {
-        moveElementIds.push(
-          fovDeltaDeg < 0 ? "D3.MOVE.ZOOM.crash_in" : "D3.MOVE.ZOOM.crash_out",
-        );
+        moveElementIds.push(fovDeltaDeg < 0 ? "D3.MOVE.ZOOM.crash_in" : "D3.MOVE.ZOOM.crash_out");
       } else {
-        moveElementIds.push(
-          fovDeltaDeg < 0 ? "D3.MOVE.ZOOM.zoom_in" : "D3.MOVE.ZOOM.zoom_out",
-        );
+        moveElementIds.push(fovDeltaDeg < 0 ? "D3.MOVE.ZOOM.zoom_in" : "D3.MOVE.ZOOM.zoom_out");
       }
     }
   }
@@ -548,14 +528,14 @@ export function analyzeCameraPath(
     moveElementIds.push("D3.MOVE.STATIC.locked");
   }
 
-  const rotationDeg = Math.max(
+  const rawRotationDeg = Math.max(
     Math.abs(panDeltaDeg),
     Math.abs(tiltDeltaDeg),
     Math.abs(rollDeltaDeg),
     Math.abs(orbitYawDeg),
   );
   const pathSpeedMps = totalPathMeters / durationSec;
-  const angularSpeedDegPerSec = rotationDeg / durationSec;
+  const angularSpeedDegPerSec = rawRotationDeg / durationSec;
   const fovSpeedDegPerSec = Math.abs(fovDeltaDeg) / durationSec;
 
   const speed = classifySpeedTier(
@@ -565,13 +545,15 @@ export function analyzeCameraPath(
     fovSpeedDegPerSec,
   );
   const displacementCm = Math.round(sanitizeFinite(totalPathMeters * 100, 0));
+  const finiteFovDeltaDeg = Number(sanitizeFinite(fovDeltaDeg, 0).toFixed(3));
+  const finiteRotationDeg = Number(sanitizeFinite(rawRotationDeg, 0).toFixed(3));
   const note = buildMotionNote(
     moveElementIds,
     speed,
     displacementCm,
-    orbitYawDeg,
-    fovDeltaDeg,
-    rotationDeg,
+    sanitizeFinite(orbitYawDeg, 0),
+    finiteFovDeltaDeg,
+    finiteRotationDeg,
   );
 
   return {
@@ -582,8 +564,8 @@ export function analyzeCameraPath(
     speed,
     distanceMeters,
     displacementCm,
-    fovDeltaDeg: Number(sanitizeFinite(fovDeltaDeg, 0).toFixed(3)),
-    rotationDeg: Number(sanitizeFinite(rotationDeg, 0).toFixed(3)),
+    fovDeltaDeg: finiteFovDeltaDeg,
+    rotationDeg: finiteRotationDeg,
     notes: [note],
   };
 }
@@ -613,9 +595,7 @@ export function buildControlPackManifest(
 
   const sorted = sortKeyframes(keyframes);
   const durationSec =
-    sorted.length >= 2
-      ? Math.max(0, sorted[sorted.length - 1]!.timeSec - sorted[0]!.timeSec)
-      : 0;
+    sorted.length >= 2 ? Math.max(0, sorted[sorted.length - 1]!.timeSec - sorted[0]!.timeSec) : 0;
   const sampleRateFps =
     durationSec > EPSILON && sorted.length >= 2
       ? Number(((sorted.length - 1) / durationSec).toFixed(4))
@@ -672,16 +652,23 @@ export function createCameraGeometryCompiler(
     ): CameraAnalysisResult {
       const raw = analyzeCameraPath(keyframes, subject);
       const filteredMoves = raw.moveElementIds.filter(
-        (id) => REGISTERED_CAMERA_D3_IDS.has(id) && (!boundRegistry || Boolean(boundRegistry.getElement(id))),
+        (id) =>
+          REGISTERED_CAMERA_D3_IDS.has(id) &&
+          (!boundRegistry || Boolean(boundRegistry.getElement(id))),
       );
 
-      if (filteredMoves.length === 0 && (!boundRegistry || boundRegistry.getElement("D3.MOVE.STATIC.locked"))) {
+      if (
+        filteredMoves.length === 0 &&
+        (!boundRegistry || boundRegistry.getElement("D3.MOVE.STATIC.locked"))
+      ) {
         filteredMoves.push("D3.MOVE.STATIC.locked");
       }
 
       const shotSizeElementId = filterRegisteredId(raw.shotSizeElementId, boundRegistry);
       const filteredAngles = (raw.angleElementIds ?? []).filter(
-        (id) => REGISTERED_CAMERA_D3_IDS.has(id) && (!boundRegistry || Boolean(boundRegistry.getElement(id))),
+        (id) =>
+          REGISTERED_CAMERA_D3_IDS.has(id) &&
+          (!boundRegistry || Boolean(boundRegistry.getElement(id))),
       );
       const angleElementId =
         filterRegisteredId(raw.angleElementId, boundRegistry) ?? filteredAngles[0];
@@ -702,10 +689,7 @@ export function createCameraGeometryCompiler(
       return result;
     },
 
-    mapToElements(
-      analysis: CameraAnalysisResult,
-      overrideRegistry?: LexiconRegistry,
-    ): Element[] {
+    mapToElements(analysis: CameraAnalysisResult, overrideRegistry?: LexiconRegistry): Element[] {
       const registry = overrideRegistry ?? boundRegistry;
       if (!registry) {
         return [];
