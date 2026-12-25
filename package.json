@@ -16,11 +16,13 @@
     "build:lexicon": "node scripts/build-lexicon.mjs",
     "check:tier": "node scripts/classify-change.mjs --staged",
     "check:policy": "node scripts/classify-change.mjs --check-policy",
+    "lint:changed": "node scripts/lint-changed.mjs",
     "lint:ast": "ast-grep scan --report-style short -c scripts/ast-grep/sgconfig.yml .",
     "test:lint-rules": "ast-grep test -c scripts/ast-grep/sgconfig.yml",
     "test:scripts": "node --test scripts/*.test.mjs",
     "format": "oxfmt --write --no-error-on-unmatched-pattern scripts .github/workflows .oxlintrc.json .oxfmtrc.json package.json pnpm-workspace.yaml tsconfig.property-tests.json packages/*/package.json apps/*/package.json integrations/mcp/package.json packages/*/src/*.property.test.ts integrations/skills-pack/scripts/validate-pack.mjs packages/spec/src/assets.ts packages/lexicon/src/csv.ts packages/camera/src/analyzer.ts packages/camera/src/math.ts packages/camera/src/spatial.ts apps/web/src/utils/ai-refine-client.ts apps/desktop/src/index.test.ts",
-    "format:check": "oxfmt --check --no-error-on-unmatched-pattern scripts .github/workflows .oxlintrc.json .oxfmtrc.json package.json pnpm-workspace.yaml tsconfig.property-tests.json packages/*/package.json apps/*/package.json integrations/mcp/package.json packages/*/src/*.property.test.ts integrations/skills-pack/scripts/validate-pack.mjs packages/spec/src/assets.ts packages/lexicon/src/csv.ts packages/camera/src/analyzer.ts packages/camera/src/math.ts packages/camera/src/spatial.ts apps/web/src/utils/ai-refine-client.ts apps/desktop/src/index.test.ts"
+    "format:check": "oxfmt --check --no-error-on-unmatched-pattern scripts .github/workflows .oxlintrc.json .oxfmtrc.json package.json pnpm-workspace.yaml tsconfig.property-tests.json packages/*/package.json apps/*/package.json integrations/mcp/package.json packages/*/src/*.property.test.ts integrations/skills-pack/scripts/validate-pack.mjs packages/spec/src/assets.ts packages/lexicon/src/csv.ts packages/camera/src/analyzer.ts packages/camera/src/math.ts packages/camera/src/spatial.ts apps/web/src/utils/ai-refine-client.ts apps/desktop/src/index.test.ts",
+    "prepare": "node scripts/install-git-hooks.mjs"
   },
   "devDependencies": {
     "@ast-grep/cli": "0.51.3",
