@@ -494,12 +494,18 @@ if (opts.json) {
   console.log(JSON.stringify({ ...result, policyErrors }, null, 2));
 } else {
   console.log(`=== 众生相 Git 变更分级报告 ===`);
-  console.log(`分级结果 : ${result.label}`);
-  console.log(`必须走PR : ${result.requiresPr ? "是 (Required)" : "否 (可走快速通道 / 直推)"}`);
-  console.log(
-    `变动统计 : ${result.files.length} 个文件, +${result.additions}/-${result.deletions} (共 ${result.totalLines} 行)`,
-  );
-  console.log(`判定依据 : ${result.reasons.join("; ")}`);
+  if (result.files.length === 0) {
+    console.log(
+      "当前检查范围无变更。查看整条分支的 PR 要求请运行 node scripts/classify-change.mjs --base main --head HEAD。",
+    );
+  } else {
+    console.log(`分级结果 : ${result.label}`);
+    console.log(`必须走PR : ${result.requiresPr ? "是 (Required)" : "否 (可走快速通道 / 直推)"}`);
+    console.log(
+      `变动统计 : ${result.files.length} 个文件, +${result.additions}/-${result.deletions} (共 ${result.totalLines} 行)`,
+    );
+    console.log(`判定依据 : ${result.reasons.join("; ")}`);
+  }
   if (opts.checkPolicy) {
     if (policyErrors.length > 0) {
       console.error("\n治理门禁检查失败:");

@@ -86,3 +86,25 @@ test("real extension and path filters enforce layer and AST rules", (t) => {
   }
   assert.deepEqual(actual, expected);
 });
+
+test("an empty index does not authorize direct push and a hook alone requires Tier 2", (t) => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "zsx-tier-"));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const classify = (...args) => {
+    const result = spawnSync(
+      process.execPath,
+      [path.join(root, "scripts/classify-change.mjs"), "--staged", ...args],
+      { cwd, encoding: "utf8" },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  assert.equal(spawnSync("git", ["init", "-q"], { cwd }).status, 0);
+  assert.doesNotMatch(classify(), /直推/);
+  fs.mkdirSync(path.join(cwd, ".githooks"));
+  fs.writeFileSync(path.join(cwd, ".githooks/pre-push"), "#!/bin/sh\n");
+  assert.equal(spawnSync("git", ["add", ".githooks/pre-push"], { cwd }).status, 0);
+  const result = JSON.parse(classify("--json"));
+  assert.equal(result.tier, "tier2");
+  assert.equal(result.requiresPr, true);
+});
