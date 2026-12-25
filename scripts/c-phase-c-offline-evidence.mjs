@@ -150,8 +150,17 @@ const ffprobeBin = hasTool("ffprobe");
   const depsManifest = epi.buildAssetDependencyManifest(project, FIXED_NOW);
   writeFileSync(path.join(OUT_DIR, "t17-dependency-manifest.json"), JSON.stringify(depsManifest, null, 2));
   const compiledSummary = seq.shots.map((s) => ({ shotId: s.shotId, prompt: s.compileResult.prompt, params: s.compileResult.params }));
+  const s1Prompt = seq.shots.find((s) => s.shotId === "shot-1").compileResult.prompt;
+  const s2Prompt = seq.shots.find((s) => s.shotId === "shot-2").compileResult.prompt;
+  const s3Prompt = seq.shots.find((s) => s.shotId === "shot-3").compileResult.prompt;
+  const versionReplacementVerified =
+    s2Prompt.includes("倾盆大雨") && !s2Prompt.includes("蒙蒙细雨") &&
+    s1Prompt.includes("蒙蒙细雨") && !s1Prompt.includes("倾盆大雨") &&
+    s3Prompt.includes("蒙蒙细雨") && !s3Prompt.includes("倾盆大雨");
   const payload = {
     continuityBefore,
+    versionReplacementVerified,
+    s1Prompt, s2Prompt, s3Prompt,
     impact,
     updatedShots: updated.updatedShots,
     skippedFinalized: updated.skippedFinalized,
@@ -168,6 +177,7 @@ const ffprobeBin = hasTool("ffprobe");
     updated.updatedShots.join(",") === "shot-2" &&
     s1Ver === "asset-rain@v1" &&
     s2Ver === "asset-rain@v2" &&
+    versionReplacementVerified &&
     d4Isolated;
   record("T17_umbrella_handover_and_version_scope", ok, { consistency: continuityBefore.consistent, bindings: payload.bindings, d4Isolated });
 }

@@ -116,23 +116,27 @@ export function restoreMockTaskQueueClient(
   const client = createMockTaskQueueClient({ tasks, service: createMockServiceState() }, options);
   // Rebuild remote-side records from persisted remote ids so resume can query them.
   const service = client.getServiceState();
+  let nextIndex = 0;
   for (const task of tasks) {
     if (task.remoteTaskId !== undefined && !service.tasks.some((r) => r.remoteTaskId === task.remoteTaskId)) {
+      nextIndex += 1;
       service.tasks.push({
         remoteTaskId: task.remoteTaskId,
         idempotencyKey: task.binding.idempotencyKey,
         prompt: task.binding.prompt,
         acceptedAt: task.createdAt,
-        acceptedSubmissionIndex: task.billing.acceptedSubmissions,
+        acceptedSubmissionIndex: nextIndex,
         status: task.status === "result_ready" || task.status === "archived" || task.status === "download_failed" ? "result_ready" : task.status === "running" ? "running" : task.status === "cancel_pending" ? "accepted" : task.status === "canceled" ? "canceled" : "accepted",
         progress: task.remoteProgress,
         charged: task.billing.chargedCount > 0,
         mediaUri: task.result?.mediaUri ?? `mock://result/${task.remoteTaskId}`,
         cancelRequested: task.status === "cancel_pending",
       });
-      service.acceptedSubmissions += task.billing.acceptedSubmissions;
     }
   }
+  // Service-level acceptedSubmissions is the count of distinct accepted remote tasks, never the sum
+  // of global submission indices. Recompute deterministically from the rebuilt remote table.
+  service.acceptedSubmissions = service.tasks.filter((t) => t.charged).length;
   return client;
 }
 

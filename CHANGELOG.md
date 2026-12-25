@@ -33,6 +33,12 @@
   - **已验证边界与待验证项**：已在真实 WebGL 主视口使用两份 CC0 MakeHuman / VRM Public License 1.0 写实成人角色资产完成 `smile_soft → happy (0.75)` 中性/微笑/局部复位、双演员隔离、共享角色包双实例互换、重拍恢复及异步延迟加载实测；因尚未覆盖动漫风、全年龄体型与 `isBinary: true` 合规真实 VRM 资产，且柔和微笑强度需人工观感确认，当前仍保留 `weight: 0.75` 与 `calibrated: false`；GNM / MHR / MPFB2 仍处于调研与离线实验评估阶段。
 
 ### Fixed
+- **Phase C 复审 P1/P2 整改（2026-12-25）**：
+  - **P1-1 桌面 FFmpeg IPC 路径安全**：`ffmpeg_preview_compose` 输出默认限定在受控预览沙箱 `<os-temp>/zsx-preview-sandbox`（或原生选择器精确授权文件），`ffmpeg_probe` 限定沙箱内或选择器授权媒体；父目录 `canonicalize`、拒绝符号链接目标与符号链接父目录、强制媒体后缀白名单；修复 `resolve_tool` 将 `ZSX_FFMPEG_PATH` 拼接成 `ffmpegprobe` 的 bug（新增 `ZSX_FFPROBE_PATH` 与同目录 `ffprobe` 解析）。
+  - **P1-2 队列计费与状态机**：修复 Web 将服务端全局 `acceptedSubmissionIndex` 写入单任务 `acceptedSubmissions` 导致重启累加膨胀（$N(N+1)/2$）的问题，单任务计数固定为 0/1、服务级按独立远端任务计数；Rust `submit` 查重覆盖 `persisted_tasks`（并发满时同幂等键不再产生重复持久化记录），`restore_persisted_tasks` 重建 `idempotency_index`；Rust 与 Web `cancel` 统一校验状态机转换，拒绝终态与 `result_ready`（`taskCanRequestCancel`）。
+  - **重启与下载恢复**：下载失败后续查仍保留本地重试入口，远端已有结果不会覆盖本地失败或归档状态。桌面端仅对账既有受理记录时，新增计费为零。Web 禁用非法取消操作，编译结果缺失或正文为空时停止模拟派发。
+  - **P1-3 资产版本替换语义**：`buildShotCompileInput` 对已绑定版本的 `assetId` 剔除其它旧版本遗留词条（包括来自 `sceneSpec.elements`/`shot.elements`/画布边的残留项），保证 `v1→v2` 升级是替换而非叠加（`shot-2` 只含倾盆大雨不含蒙蒙细雨），且不修改源 `project`/`shot` 数据；补充 compiler 与 Web 回归测试。
+  - **P1-4 & P2 面板状态隔离与清理**：`VideoReversePanel`/`EpisodicAssetPanel`/`TaskQueuePanel` 绑定 `${project.id}:${shotId}` key 并在 `project.id`/`shot.id`/外部持久化字段变化时同步本地表单状态；`TaskQueuePanel` 的 `backfillShotId` 与手动回填覆盖映射按 `project.id` 隔离；`EpisodicAssetPanel` 从当前 `project.assetVersions` 动态派生默认资产与版本、编译校验改用传入的 `registry` prop；移除 `TaskQueuePanel` 未使用的 `onProjectChange` prop；修复 E2E 缺失 `await` 与空语句并补齐导出持久化与跨镜头不串写断言。
 - **A1–A6 退回整改（R01–R14，2026-12-24）**：
   - **R01 隔离原生验收**：`scripts/a6-real-deb-smoke.mjs` 改为每次运行独立临时 HOME/XDG/显示/会话，只回收本次自建目录与 PID，绝不删除用户数据目录或按进程名结束程序；新增哨兵与读回工程断言，任一断言失败使脚本非零退出。
   - **R02–R04 保存、兼容与重连**：持久修订随稿件写入，按读入修订在写入边界判冲突（`stale_revision` 保留双方版本）；降级重启选最新持久稿；事务中止返回明确结果且队列继续；开放参数（`params`）不再误报未知字段；未来信封与未知字段按稳定 ID 回填，重排不串位、删除字段不复活；兼容/未来稿重连保持只读与兼容上下文，不覆盖同 ID 本地稿；换图建立新引用版本并重置指纹与授权。

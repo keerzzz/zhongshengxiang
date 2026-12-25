@@ -1,6 +1,7 @@
 import {
   TaskRecordSchema,
   applyTaskTransition,
+  taskCanRequestCancel,
   sha256Hex,
   validateDispatchBinding,
   type OfflineDeliveryManifest,
@@ -325,26 +326,20 @@ export function queryTask(
     remoteProgress: remote.progress,
     billing: {
       ...task.billing,
-      acceptedSubmissions: Math.max(task.billing.acceptedSubmissions, remote.acceptedSubmissionIndex),
+      // Per-task acceptance count: a task was accepted at most once by the remote service.
+      // NEVER copy remote.acceptedSubmissionIndex (a service-wide global counter) into per-task billing.
+      acceptedSubmissions: remote.charged ? 1 : task.billing.acceptedSubmissions,
       chargedCount: Math.max(task.billing.chargedCount, remote.charged ? 1 : 0),
     },
   };
-  if (task.status === "submit_unknown") {
-    next = transitionOrThrow(next, "accepted");
-  }
-  if (next.status === "cancel_pending") {
-    if (remote.status === "canceled") {
-      next = transitionOrThrow(next, "canceled");
+  // The service reports generation progress. A ready result must not roll back a
+  // local download failure or an archive when the client reconnects.
+  const transition = applyTaskTransition(next, remote.status);
+  if (transition.ok) {
+    next = transition.task;
+    if (task.status === "cancel_pending" && next.status === "canceled") {
       next = { ...next, cancelConfirmedAt: now };
-    } else if (remote.status === "result_ready") {
-      next = transitionOrThrow(next, "result_ready");
     }
-  } else if (remote.status === "result_ready" && next.status !== "result_ready" && next.status !== "archived" && next.status !== "canceled") {
-    next = transitionOrThrow(next, "result_ready");
-  } else if (remote.status === "running" && (next.status === "accepted" || next.status === "queued")) {
-    next = transitionOrThrow(next, "running");
-  } else if (remote.status === "canceled" && next.status !== "canceled") {
-    next = transitionOrThrow(next, "canceled");
   }
   next = withAttempt(next, "query", "ok", now, { remoteTaskId: remote.remoteTaskId });
   return { task: next, found: true };
@@ -358,6 +353,9 @@ export function cancelTask(
   options: TaskQueueOptions = {},
 ): TaskRecord {
   const now = options.now?.() ?? new Date().toISOString();
+  if (!taskCanRequestCancel(task.status)) {
+    throw new Error(`Illegal task transition: ${task.status} -> cancel_pending`);
+  }
   let next = transitionOrThrow(task, "cancel_pending");
   next = { ...next, cancelRequestedAt: now };
   if (next.remoteTaskId !== undefined) {

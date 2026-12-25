@@ -1,6 +1,6 @@
 import { Badge, Button } from "@zsx/ui";
 import { Film, GitBranch, Layers, Scissors, Sparkles } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Locale } from "../i18n.js";
 import type { Project, Shot } from "@zsx/spec";
 import {
@@ -29,7 +29,6 @@ import {
   type DecoupledVideoIntent,
 } from "../utils/video-reverse.js";
 import type { LexiconRegistry } from "@zsx/lexicon";
-import { createC2LexiconRegistry } from "../utils/episodic-assets.js";
 
 export interface EpisodicAssetPanelProps {
   readonly locale: Locale;
@@ -40,11 +39,30 @@ export interface EpisodicAssetPanelProps {
 
 /** C2/T17: script -> episode -> scene -> shot hierarchy, physical locations, story continuity
  * anchors, versioned assets, update-impact preview and finalized-shot protection. */
+function pickDefaultAssetAndVersion(project: Project): { assetId: string; versionId: string } {
+  const versions = project.assetVersions ?? [];
+  if (versions.length === 0) return { assetId: "", versionId: "" };
+  const byAsset = new Map<string, typeof versions>();
+  for (const v of versions) {
+    const list = byAsset.get(v.assetId) ?? [];
+    list.push(v);
+    byAsset.set(v.assetId, list);
+  }
+  // Prefer an asset that has multiple versions so update preview is meaningful; fallback to first asset.
+  const multi = [...byAsset.entries()].find(([, list]) => list.length >= 2);
+  if (multi) {
+    const list = multi[1];
+    return { assetId: multi[0], versionId: list[list.length - 1]!.id };
+  }
+  return { assetId: versions[0]!.assetId, versionId: versions[0]!.id };
+}
+
 export function EpisodicAssetPanel({ locale, project, registry, onProjectChange }: EpisodicAssetPanelProps) {
   const isEn = locale === "en-US";
+  const [initialAsset] = useState(() => pickDefaultAssetAndVersion(project));
   const [notice, setNotice] = useState<string | null>(null);
-  const [selectedAssetId, setSelectedAssetId] = useState<string>("asset-rain");
-  const [targetVersionId, setTargetVersionId] = useState<string>("asset-rain@v2");
+  const [selectedAssetId, setSelectedAssetId] = useState<string>(initialAsset.assetId);
+  const [targetVersionId, setTargetVersionId] = useState<string>(initialAsset.versionId);
   const [selectedUpdateShots, setSelectedUpdateShots] = useState<readonly string[]>([]);
   const [episodeName, setEpisodeName] = useState("");
   const [sceneName, setSceneName] = useState("");
@@ -53,8 +71,9 @@ export function EpisodicAssetPanel({ locale, project, registry, onProjectChange 
 
   const structure = useMemo(() => listEpisodeStructure(project), [project]);
   const continuity = useMemo(() => verifyUmbrellaHandoverContinuity(project), [project]);
-  const compileCheck = useMemo(() => verifyUmbrellaCompileD4Isolation(project, createC2LexiconRegistry()), [project]);
-  const versions = project.assetVersions ?? [];
+  // P2-1: use the registry passed via props for compile verification.
+  const compileCheck = useMemo(() => verifyUmbrellaCompileD4Isolation(project, registry), [project, registry]);
+  const versions = useMemo(() => project.assetVersions ?? [], [project.assetVersions]);
   const assetIds = [...new Set(versions.map((v) => v.assetId))];
   const versionsForAsset = versions.filter((v) => v.assetId === selectedAssetId);
   const impact = useMemo(
@@ -62,6 +81,22 @@ export function EpisodicAssetPanel({ locale, project, registry, onProjectChange 
     [project, selectedAssetId, targetVersionId],
   );
   const manifest = useMemo(() => buildAssetDependencyManifest(project, "2026-12-25T00:00:00.000Z"), [project]);
+
+  // Sync selected asset/version with the current project's actual assetVersions on project switch or removal.
+  useEffect(() => {
+    const availableAssetIds = new Set(versions.map((v) => v.assetId));
+    if (!availableAssetIds.has(selectedAssetId)) {
+      const next = pickDefaultAssetAndVersion(project);
+      setSelectedAssetId(next.assetId);
+      setTargetVersionId(next.versionId);
+      setSelectedUpdateShots((prev) => (prev.length === 0 ? prev : []));
+      return;
+    }
+    const candidates = versions.filter((v) => v.assetId === selectedAssetId);
+    if (!candidates.some((v) => v.id === targetVersionId)) {
+      setTargetVersionId(candidates[candidates.length - 1]?.id ?? "");
+    }
+  }, [project.id, versions, selectedAssetId, targetVersionId]);
 
   const apply = (updater: (prev: Project) => Project) => {
     if (onProjectChange) {
@@ -284,6 +319,47 @@ export interface VideoReversePanelProps {
 /** C3/T18: video cut/keyframe reverse inference, decoupled edit intents, multi-track timing.
  * Persists source in/out, timeline position, speed, interpolation, volume, transitions,
  * color grade and tracks on the project timeline (D4 params, never prompt text). */
+function intentFromShot(shot: Shot): DecoupledVideoIntent {
+  return {
+    keepOriginalClip: shot.videoIntent?.keepOriginalClip ?? false,
+    borrowMotion: shot.videoIntent?.borrowMotion ?? false,
+    borrowCamera: shot.videoIntent?.borrowCamera ?? false,
+    changeStyle: shot.videoIntent?.changeStyle ?? false,
+    ...(shot.videoIntent?.targetStyleNote !== undefined ? { targetStyleNote: shot.videoIntent.targetStyleNote } : {}),
+    ...(shot.videoIntent?.cameraNote !== undefined ? { cameraNote: shot.videoIntent.cameraNote } : {}),
+  };
+}
+
+function analysisFromShot(shot: Shot) {
+  return shot.videoAnalysis
+    ? (() => {
+        const base = analyzeVideoCutsAndKeyframes({
+          durationSec: shot.videoAnalysis.sourceDurationSec ?? VIDEO_REVERSE_FIXTURE.durationSec,
+          fps: shot.videoAnalysis.fps ?? VIDEO_REVERSE_FIXTURE.fps,
+          cutPoints: shot.videoAnalysis.cutPoints,
+          keyframes: shot.videoAnalysis.keyframes.map((k) => k.timeSec),
+          manualSupplements: shot.videoAnalysis.manualSupplements,
+          decodeFailed: shot.videoAnalysis.decodeFailed,
+          ...(shot.videoAnalysis.decodeError !== undefined ? { decodeError: shot.videoAnalysis.decodeError } : {}),
+        });
+        // Preserve original per-keyframe provenance (auto vs manual); never flatten manual points into auto.
+        return {
+          ...base,
+          keyframes: shot.videoAnalysis.keyframes
+            .map((k) => ({ timeSec: k.timeSec, source: k.source }))
+            .slice()
+            .sort((a, b) => a.timeSec - b.timeSec),
+          manualSupplements: [...shot.videoAnalysis.manualSupplements],
+        };
+      })()
+    : analyzeVideoCutsAndKeyframes({
+        durationSec: VIDEO_REVERSE_FIXTURE.durationSec,
+        fps: VIDEO_REVERSE_FIXTURE.fps,
+        cutPoints: VIDEO_REVERSE_FIXTURE.cutPoints,
+        keyframes: VIDEO_REVERSE_FIXTURE.keyframes,
+      });
+}
+
 export function VideoReversePanel({ locale, project, shot, onProjectChange }: VideoReversePanelProps) {
   const isEn = locale === "en-US";
   const [notice, setNotice] = useState<string | null>(null);
@@ -298,32 +374,48 @@ export function VideoReversePanel({ locale, project, shot, onProjectChange }: Vi
   );
   const [colorGrade, setColorGrade] = useState(project.timeline.clips.find((c) => c.shotId === shot.id)?.colorGrade ?? "none");
   const [transitionIn, setTransitionIn] = useState(project.timeline.clips.find((c) => c.shotId === shot.id)?.transitionIn ?? "cut");
-  const [intent, setIntent] = useState<DecoupledVideoIntent>(() => ({
-    keepOriginalClip: shot.videoIntent?.keepOriginalClip ?? false,
-    borrowMotion: shot.videoIntent?.borrowMotion ?? false,
-    borrowCamera: shot.videoIntent?.borrowCamera ?? false,
-    changeStyle: shot.videoIntent?.changeStyle ?? false,
-    ...(shot.videoIntent?.targetStyleNote !== undefined ? { targetStyleNote: shot.videoIntent.targetStyleNote } : {}),
-    ...(shot.videoIntent?.cameraNote !== undefined ? { cameraNote: shot.videoIntent.cameraNote } : {}),
-  }));
-  const [analysis, setAnalysis] = useState(() =>
-    shot.videoAnalysis
-      ? analyzeVideoCutsAndKeyframes({
-          durationSec: shot.videoAnalysis.sourceDurationSec ?? VIDEO_REVERSE_FIXTURE.durationSec,
-          fps: shot.videoAnalysis.fps ?? VIDEO_REVERSE_FIXTURE.fps,
-          cutPoints: shot.videoAnalysis.cutPoints,
-          keyframes: shot.videoAnalysis.keyframes.map((k) => k.timeSec),
-          manualSupplements: shot.videoAnalysis.manualSupplements,
-          decodeFailed: shot.videoAnalysis.decodeFailed,
-          ...(shot.videoAnalysis.decodeError !== undefined ? { decodeError: shot.videoAnalysis.decodeError } : {}),
-        })
-      : analyzeVideoCutsAndKeyframes({
-          durationSec: VIDEO_REVERSE_FIXTURE.durationSec,
-          fps: VIDEO_REVERSE_FIXTURE.fps,
-          cutPoints: VIDEO_REVERSE_FIXTURE.cutPoints,
-          keyframes: VIDEO_REVERSE_FIXTURE.keyframes,
-        }),
-  );
+  const [intent, setIntent] = useState<DecoupledVideoIntent>(() => intentFromShot(shot));
+  const [analysis, setAnalysis] = useState(() => analysisFromShot(shot));
+  const clip = project.timeline.clips.find((c) => c.shotId === shot.id);
+  const externalKey = JSON.stringify({
+    projectId: project.id,
+    shotId: shot.id,
+    startSec: clip?.startSec ?? 0,
+    speed: clip?.speed ?? 1,
+    volume: clip?.volume ?? 1,
+    interpolation: clip?.interpolation ?? "linear",
+    colorGrade: clip?.colorGrade ?? "none",
+    transitionIn: clip?.transitionIn ?? "cut",
+    sourceIn: shot.videoAnalysis?.sourceInSec ?? 0,
+    sourceOut: shot.videoAnalysis?.sourceOutSec ?? clip?.outSec ?? 4,
+    intent: shot.videoIntent ?? null,
+    analysis: shot.videoAnalysis ?? null,
+  });
+  const lastExternalKeyRef = useRef<string>(externalKey);
+  const lastIdentityRef = useRef<string>(`${project.id}:${shot.id}`);
+
+  // Sync when switching project/shot, or when external project state for this shot changes.
+  useEffect(() => {
+    const identity = `${project.id}:${shot.id}`;
+    const identityChanged = lastIdentityRef.current !== identity;
+    const externalChanged = lastExternalKeyRef.current !== externalKey;
+    if (!identityChanged && !externalChanged) return;
+    lastIdentityRef.current = identity;
+    lastExternalKeyRef.current = externalKey;
+    const targetClip = project.timeline.clips.find((c) => c.shotId === shot.id);
+    setStartSec(String(targetClip?.startSec ?? 0));
+    setInSec(String(shot.videoAnalysis?.sourceInSec ?? 0));
+    setOutSec(String(shot.videoAnalysis?.sourceOutSec ?? targetClip?.outSec ?? 4));
+    setSpeed(String(targetClip?.speed ?? 1));
+    setVolume(String(targetClip?.volume ?? 1));
+    setInterpolation(targetClip?.interpolation ?? "linear");
+    setColorGrade(targetClip?.colorGrade ?? "none");
+    setTransitionIn(targetClip?.transitionIn ?? "cut");
+    setIntent(intentFromShot(shot));
+    setAnalysis(analysisFromShot(shot));
+    if (identityChanged) setNotice(null);
+  }, [project.id, shot.id, shot.videoAnalysis, shot.videoIntent, project.timeline.clips, externalKey]);
+
   const timing = useMemo(() => computeShotMultiTrackTiming(project, shot), [project, shot]);
   const apply = (updater: (prev: Project) => Project) => {
     if (onProjectChange) void onProjectChange(updater);
@@ -338,7 +430,18 @@ export function VideoReversePanel({ locale, project, shot, onProjectChange }: Vi
     if (!Number.isFinite(t)) return;
     const next = addManualSupplement(analysis, t);
     setAnalysis(next);
-    persist(next, intent);
+    // Persist manualSupplements explicitly (addManualSupplement tracks manualSupplements separately from auto/manual merge).
+    apply((prev) => {
+      const updated = applyVideoReverseToShot(prev, shot.id, { analysis: next, intent });
+      return {
+        ...updated,
+        shots: updated.shots.map((s) =>
+          s.id === shot.id && s.videoAnalysis
+            ? { ...s, videoAnalysis: { ...s.videoAnalysis, manualSupplements: [...next.manualSupplements] } }
+            : s,
+        ),
+      };
+    });
     setNotice(isEn ? `Added manual supplement at ${t}s.` : `已在 ${t}s 人工补点。`);
   };
 

@@ -922,17 +922,21 @@ export function buildShotCompileInput(
       applySceneSpec(sceneSpec);
     }
   }
-  // C2/T17: pinned asset version elements participate in compilation. Finalized shots use
-  // their pinned version bindings (never the latest shared version), so history is not rewritten.
-  const versionsById = new Map((project.assetVersions ?? []).map((v) => [v.id, v]));
+  // A pinned asset replaces its other versions. Preserve shared elements from every
+  // selected version and defer removal until canvas sources have also been collected.
+  const versions = project.assetVersions ?? [];
+  const byVersionId = new Map(versions.map((version) => [version.id, version]));
+  const boundAssetIds = new Set<string>();
+  const selectedElements = new Set<string>();
   for (const [assetId, versionId] of Object.entries(shot.assetVersions ?? {})) {
-    const version = versionsById.get(versionId);
-    if (version && version.assetId === assetId) {
-      for (const el of version.elements) {
-        if (elementSources[el] === undefined) elementSources[el] = "shot";
-      }
-      pushUnique(elementIds, version.elements);
+    const version = byVersionId.get(versionId);
+    if (version?.assetId !== assetId) continue;
+    boundAssetIds.add(assetId);
+    for (const id of version.elements) {
+      selectedElements.add(id);
+      if (elementSources[id] === undefined) elementSources[id] = "shot";
     }
+    pushUnique(elementIds, version.elements);
   }
   for (const shotElementId of shot.elements) {
     elementSources[shotElementId] = "shot";
@@ -1081,6 +1085,23 @@ export function buildShotCompileInput(
         }
       } else if (edge.portType === "canonical_prompt") {
         pushUnique(continuityDependencies, [sourceShot.id]);
+      }
+    }
+  }
+
+  if (boundAssetIds.size > 0) {
+    const superseded = new Set<string>();
+    for (const version of versions) {
+      if (!boundAssetIds.has(version.assetId)) continue;
+      for (const id of version.elements) {
+        if (!selectedElements.has(id)) superseded.add(id);
+      }
+    }
+    for (let i = elementIds.length - 1; i >= 0; i -= 1) {
+      const id = elementIds[i]!;
+      if (superseded.has(id)) {
+        elementIds.splice(i, 1);
+        delete elementSources[id];
       }
     }
   }

@@ -1,7 +1,7 @@
-import type { TaskRecord } from "@zsx/spec";
+import { taskCanRequestCancel, type TaskRecord } from "@zsx/spec";
 import { Badge, Button } from "@zsx/ui";
 import { AlertTriangle, Ban, CheckCircle2, Download, Play, RefreshCw } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Locale } from "../i18n.js";
 import {
   TASK_CONCURRENCY_LIMIT,
@@ -21,7 +21,6 @@ export interface TaskQueuePanelProps {
   readonly locale: Locale;
   readonly project: Project;
   readonly registry: LexiconRegistry;
-  readonly onProjectChange?: ((updater: (prev: Project) => Project) => Promise<unknown> | void) | undefined;
   readonly client?: MockTaskQueueClient | undefined;
   readonly remoteConfigured?: boolean | undefined;
 }
@@ -34,17 +33,19 @@ export function TaskQueuePanel({
   locale,
   project,
   registry,
-  onProjectChange,
   client: providedClient,
   remoteConfigured = false,
 }: TaskQueuePanelProps) {
   const isEn = locale === "en-US";
   const [client, setClient] = useState<MockTaskQueueClient>(() => providedClient ?? createMockTaskQueueClient(undefined, { config: SERVICE_CONFIG }));
+  const prevProjectIdRef = useRef<string>(project.id);
   const [version, setVersion] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [backfillShotId, setBackfillShotId] = useState(project.shots[0]?.id ?? "");
   const [backfillUri, setBackfillUri] = useState("");
   const [restartJson, setRestartJson] = useState("");
+  // Backfill overrides are scoped per project id so switching projects never leaks previous backfills.
+  const [backfillOverrides, setBackfillOverrides] = useState<Record<string, Record<string, string>>>({});
   const bump = () => setVersion((v) => v + 1);
   const tasks = client.getTasks();
   const summary = useMemo(() => summarizeTasks(tasks), [tasks, version]);
@@ -52,7 +53,30 @@ export function TaskQueuePanel({
     () => buildOfflineDeliveryManifest(project, registry, "2026-12-25T00:00:00.000Z", remoteConfigured),
     [project, registry, remoteConfigured],
   );
-  const [manifest, setManifest] = useState<typeof offlineManifest>(offlineManifest);
+  const projectOverrides = backfillOverrides[project.id] ?? {};
+  const manifest = useMemo(() => {
+    let m = offlineManifest;
+    for (const [shotId, uri] of Object.entries(projectOverrides)) {
+      if (offlineManifest.items.some((item) => item.shotId === shotId)) {
+        m = applyExternalBackfill(m, { shotId, mediaUri: uri, note: "manual external backfill" });
+      }
+    }
+    return m;
+  }, [offlineManifest, projectOverrides]);
+
+  // Sync when switching projects (or if the selected shot disappears from the current project).
+  useEffect(() => {
+    const projectChanged = prevProjectIdRef.current !== project.id;
+    prevProjectIdRef.current = project.id;
+    if (projectChanged || !project.shots.some((s) => s.id === backfillShotId)) {
+      setBackfillShotId(project.shots[0]?.id ?? "");
+      setBackfillUri("");
+      if (projectChanged) {
+        setNotice(null);
+        setRestartJson("");
+      }
+    }
+  }, [project.id, project.shots, backfillShotId]);
 
   const handleDispatch = () => {
     const shot = project.shots.find((s) => s.id === backfillShotId) ?? project.shots[0];
@@ -61,13 +85,17 @@ export function TaskQueuePanel({
       return;
     }
     const item = offlineManifest.items.find((i: { readonly shotId: string }) => i.shotId === shot.id);
+    if (!item?.prompt.trim()) {
+      setNotice(isEn ? "Resolve the compilation issues before dispatch." : "请先处理编译问题再派发。");
+      return;
+    }
     const task = client.dispatch({
       idempotencyKey: `mock:${project.id}:${shot.id}:${tasks.length + 1}`,
       projectId: project.id,
       shotId: shot.id,
-      prompt: item?.prompt ?? (shot.freeText?.zh ?? "shot"),
-      params: item?.params ?? {},
-      targetModel: item?.targetModel ?? shot.targetModel ?? "kling",
+      prompt: item.prompt,
+      params: item.params,
+      targetModel: item.targetModel,
     });
     setNotice(isEn ? `Task ${task.id}: ${taskStatusLabel(task.status, locale)}` : `任务 ${task.id}：${taskStatusLabel(task.status, locale)}`);
     bump();
@@ -97,12 +125,13 @@ export function TaskQueuePanel({
       setNotice(isEn ? "Enter a media URI for manual backfill." : "请填写手动回填的媒体 URI。");
       return;
     }
-    const next = applyExternalBackfill(manifest, {
-      shotId: backfillShotId,
-      mediaUri: backfillUri.trim(),
-      note: "manual external backfill",
-    });
-    setManifest(next);
+    setBackfillOverrides((prev) => ({
+      ...prev,
+      [project.id]: {
+        ...(prev[project.id] ?? {}),
+        [backfillShotId]: backfillUri.trim(),
+      },
+    }));
     setNotice(isEn ? "Recorded manual external backfill in offline delivery manifest." : "已在离线交付清单中记录手动外部回填。");
     bump();
   };
@@ -188,7 +217,7 @@ export function TaskQueuePanel({
               <Button variant="outline" size="xs" data-testid={`task-advance-${task.id}`} onClick={() => handleAction(() => client.advance(task.id, 100), isEn ? "Advanced mock task to result_ready." : "模拟任务推进到结果可取。")}>
                 {isEn ? "Simulate done" : "模拟完成"}
               </Button>
-              <Button variant="outline" size="xs" data-testid={`task-cancel-${task.id}`} onClick={() => handleAction(() => client.cancel(task.id), isEn ? "Cancel requested." : "已请求取消。")}>
+              <Button variant="outline" size="xs" disabled={!taskCanRequestCancel(task.status)} data-testid={`task-cancel-${task.id}`} onClick={() => handleAction(() => client.cancel(task.id), isEn ? "Cancel requested." : "已请求取消。")}>
                 {isEn ? "Cancel" : "取消"}
               </Button>
               <Button variant="outline" size="xs" data-testid={`task-download-${task.id}`} onClick={() => handleAction(() => client.download(task.id), isEn ? "Downloaded and archived." : "已下载并归档。")}>

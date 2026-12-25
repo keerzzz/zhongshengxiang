@@ -1060,6 +1060,7 @@ export function ExportView({
       {/* C1/T16: offline delivery manifest, external backfill and task queue */}
       <div data-testid="export-task-queue-section" className="rounded-xl border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-2">
         <TaskQueuePanel
+          key={project.id}
           locale={locale}
           project={project}
           registry={registry}
@@ -1204,7 +1205,7 @@ export function ExportView({
                       <span className="text-[11px] font-medium text-[var(--zsx-text-secondary)]">
                         {t("exportColPrompt")}
                       </span>
-                      <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-2.5 text-xs text-[var(--zsx-text-primary)]">
+                      <pre data-testid="export-compiled-prompt" className="max-h-36 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-2.5 text-xs text-[var(--zsx-text-primary)]">
                         {isBlocked
                           ? t("exportPromptBlockedPlaceholder")
                           : shot.compileResult.prompt || "-"}
@@ -1215,7 +1216,7 @@ export function ExportView({
                       <span className="text-[11px] font-medium text-[var(--zsx-text-secondary)]">
                         {t("exportColParams")}
                       </span>
-                      <pre className="zsx-mono max-h-36 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-2.5 text-[11px] text-[var(--zsx-text-secondary)]">
+                      <pre data-testid="export-compiled-params" className="zsx-mono max-h-36 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-2.5 text-[11px] text-[var(--zsx-text-secondary)]">
                         {JSON.stringify(shot.compileResult.params, null, 2)}
                       </pre>
                     </div>

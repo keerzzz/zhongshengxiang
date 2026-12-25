@@ -70,10 +70,12 @@ describe("C1/T16 TaskQueuePanel UI", () => {
     fireEvent.click(cancelBtn);
     expect(screen.getByTestId(/^task-status-/).textContent).toContain("取消待确认");
     expect(screen.getByTestId("task-queue-list").textContent).toContain("等待远端确认");
+    expect(cancelBtn.hasAttribute("disabled")).toBe(true);
     // Download after advancing to result_ready
     fireEvent.click(screen.getByTestId(/^task-advance-/));
     fireEvent.click(screen.getByTestId(/^task-download-/));
     expect(screen.getByTestId(/^task-status-/).textContent).toContain("已归档");
+    expect(cancelBtn.hasAttribute("disabled")).toBe(true);
     // Manual external backfill
     fireEvent.change(screen.getByTestId("offline-backfill-uri"), { target: { value: "https://cdn.example.com/result.mp4" } });
     fireEvent.click(screen.getByTestId("offline-backfill-btn"));
@@ -155,5 +157,126 @@ describe("C3/T18 VideoReversePanel UI", () => {
     fireEvent.click(screen.getByTestId("video-decode-failure-btn"));
     await waitFor(() => expect(screen.getByTestId("video-reverse-notice").textContent).toContain("保留原文件可回看"));
     expect(screen.getByTestId("video-analysis-summary").textContent).toContain("decodeFailed: true");
+  });
+});
+
+describe("P1-4 cross-shot & cross-project isolation regression tests", () => {
+  function TwoShotProjectHarness() {
+    const base = buildUmbrellaHandoverProject();
+    const [project, setProject] = useState<Project>(base);
+    const [shotId, setShotId] = useState("shot-1");
+    const shot = project.shots.find((s) => s.id === shotId) ?? project.shots[0]!;
+    return (
+      <div>
+        <button type="button" data-testid="pick-shot-1" onClick={() => setShotId("shot-1")}>shot-1</button>
+        <button type="button" data-testid="pick-shot-2" onClick={() => setShotId("shot-2")}>shot-2</button>
+        <VideoReversePanel locale="zh-CN" project={project} shot={shot} onProjectChange={(updater) => setProject(updater)} />
+        <div data-testid="project-state-json">{JSON.stringify(project.shots.map((s) => ({ id: s.id, inSec: project.timeline.clips.find((c) => c.shotId === s.id)?.inSec, speed: project.timeline.clips.find((c) => c.shotId === s.id)?.speed, intent: s.videoIntent })))}</div>
+      </div>
+    );
+  }
+
+  it("switching shots without key does not write previous shot's fields into the next shot", async () => {
+    render(<TwoShotProjectHarness />);
+    // On shot-1, change inSec and speed, then SAVE to shot-1.
+    fireEvent.change(screen.getByTestId("video-in-sec-input"), { target: { value: "0.75" } });
+    fireEvent.change(screen.getByTestId("video-speed-input"), { target: { value: "1.5" } });
+    fireEvent.click(screen.getByTestId("video-save-timing-btn"));
+    await waitFor(() => expect(screen.getByTestId("video-timing-summary").textContent).toContain("src: 18-"));
+
+    // Switch to shot-2 (its persisted inSec=0, speed=1). Inputs must immediately reflect shot-2, NOT shot-1.
+    fireEvent.click(screen.getByTestId("pick-shot-2"));
+    await waitFor(() => expect((screen.getByTestId("video-in-sec-input") as HTMLInputElement).value).toBe("0"));
+    expect((screen.getByTestId("video-speed-input") as HTMLInputElement).value).toBe("1");
+
+    // Click save on shot-2 without edits -> must write shot-2's own values, and NEVER touch shot-1.
+    fireEvent.click(screen.getByTestId("video-save-timing-btn"));
+    await waitFor(() => {
+      const state = JSON.parse(screen.getByTestId("project-state-json").textContent ?? "[]") as Array<{ id: string; inSec: number; speed: number }>;
+      const s1 = state.find((x) => x.id === "shot-1")!;
+      const s2 = state.find((x) => x.id === "shot-2")!;
+      expect(s1.inSec).toBe(0.75);
+      expect(s1.speed).toBe(1.5);
+      expect(s2.inSec).toBe(0);
+      expect(s2.speed).toBe(1);
+    });
+  });
+
+  it("TaskQueuePanel resets backfillShotId and backfills on project change without leaking to other projects", () => {
+    function SwitchProjectHarness() {
+      const [proj, setProj] = useState<Project>(() => buildUmbrellaHandoverProject());
+      return (
+        <div>
+          <button type="button" data-testid="switch-proj-btn" onClick={() => setProj({ ...createDefaultStudioProject(), id: "proj-b" })}>switch</button>
+          <TaskQueuePanel locale="zh-CN" project={proj} registry={registry} />
+        </div>
+      );
+    }
+    render(<SwitchProjectHarness />);
+    const initialSelect = screen.getByTestId("task-queue-shot-select") as HTMLSelectElement;
+    expect(initialSelect.value).toBe("shot-1");
+    fireEvent.change(initialSelect, { target: { value: "shot-3" } });
+    fireEvent.change(screen.getByTestId("offline-backfill-uri"), { target: { value: "https://cdn.example.com/a.mp4" } });
+    fireEvent.click(screen.getByTestId("offline-backfill-btn"));
+    expect(screen.getByTestId("offline-delivery-summary").textContent).toContain("backfilled: 1");
+
+    fireEvent.click(screen.getByTestId("switch-proj-btn"));
+    const nextSelect = screen.getByTestId("task-queue-shot-select") as HTMLSelectElement;
+    // New project is proj-b; selected shot resets to its own first shot (not shot-3 from old project) and old backfill is not counted.
+    expect(nextSelect.value).toBe(createDefaultStudioProject().shots[0]!.id);
+    expect(screen.getByTestId("offline-delivery-summary").textContent).toContain("backfilled: 0");
+  });
+
+  it("EpisodicAssetPanel derives default asset & version dynamically from current project.assetVersions", () => {
+    function CustomAssetHarness() {
+      const [proj, setProj] = useState<Project>(() => {
+        const base = buildUmbrellaHandoverProject();
+        return {
+          ...base,
+          id: "proj-custom-assets",
+          assetVersions: [
+            { id: "char-x@v1", assetId: "char-x", assetKind: "character" as const, version: "v1", createdAt: FIXED_NOW, elements: ["D1.ROLE.HUMAN.AGE.young_adult"] },
+            { id: "char-x@v2", assetId: "char-x", assetKind: "character" as const, version: "v2", createdAt: FIXED_NOW, elements: ["D1.ROLE.HUMAN.AGE.young_adult"] },
+          ],
+        };
+      });
+      return (
+        <div>
+          <button type="button" data-testid="strip-assets-btn" onClick={() => setProj((p) => ({ ...p, assetVersions: [] }))}>strip</button>
+          <EpisodicAssetPanel locale="zh-CN" project={proj} registry={registry} />
+        </div>
+      );
+    }
+    render(<CustomAssetHarness />);
+    expect((screen.getByTestId("asset-select") as HTMLSelectElement).value).toBe("char-x");
+    expect((screen.getByTestId("asset-target-version-select") as HTMLSelectElement).value).toBe("char-x@v2");
+    // Removing assets clears selection cleanly (no stale invalid assetId crash).
+    fireEvent.click(screen.getByTestId("strip-assets-btn"));
+    expect((screen.getByTestId("asset-select") as HTMLSelectElement).value).toBe("");
+  });
+
+  it("VideoReversePanel passes caller registry to compile check (no hardcoded supplemental-only prompt dependency)", () => {
+    render(<EpisodicHarness />);
+    expect(screen.getByTestId("episodic-d4-check").textContent).toContain("D4 isolated: yes");
+  });
+});
+
+describe("P2-1 EpisodicAssetPanel uses the passed registry prop", () => {
+  it("invokes the exact registry instance supplied via props during compile check", () => {
+    let getElementCalls = 0;
+    const tracked = new Proxy(registry, {
+      get(target, prop, receiver) {
+        if (prop === "getElement") {
+          return (id: string) => {
+            getElementCalls += 1;
+            return target.getElement(id);
+          };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    render(<EpisodicAssetPanel locale="zh-CN" project={buildUmbrellaHandoverProject()} registry={tracked} onProjectChange={() => {}} />);
+    expect(getElementCalls).toBeGreaterThan(0);
   });
 });

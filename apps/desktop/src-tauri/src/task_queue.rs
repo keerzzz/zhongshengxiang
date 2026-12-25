@@ -10,9 +10,11 @@
 //!   parameter validation. When ffmpeg is missing, composition degrades gracefully and keeps
 //!   the original assets plus delivery manifest intact.
 
+use crate::project_io::AuthorizedPathsState;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::Path;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -25,6 +27,8 @@ const MAX_DIMENSION: u32 = 4096;
 const MIN_DIMENSION: u32 = 16;
 const MAX_FPS: f64 = 120.0;
 const MAX_PROBE_BYTES: usize = 1024 * 1024;
+const MEDIA_EXTENSIONS: &[&str] = &["mp4", "webm", "mov", "mkv", "m4a", "mp3", "wav", "ogg", "aac", "flac"];
+const PREVIEW_SANDBOX_DIR_NAME: &str = "zsx-preview-sandbox";
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -328,22 +332,24 @@ pub fn scrub_sensitive_text(input: &str) -> String {
     out
 }
 
-/// Validates an absolute normalized local path without traversal or NUL bytes.
+/// Validates an absolute normalized media path shape (no traversal/NUL/shell metacharacters).
+/// Note: lexical validation alone NEVER authorizes a path; callers must pass through
+/// `authorize_media_output_path` or `authorize_media_probe_path` before any ffmpeg/ffprobe run.
 pub fn validate_local_media_path(raw: &str) -> Result<String, DesktopTaskError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.contains('\0') {
         return Err(DesktopTaskError::new("invalid_path", "Path is empty or contains invalid characters."));
     }
-    if !trimmed.starts_with('/') {
+    if !Path::new(trimmed).is_absolute() {
         return Err(DesktopTaskError::new("invalid_path", "Path must be absolute."));
     }
     let path = Path::new(trimmed);
     for comp in path.components() {
         match comp {
-            std::path::Component::ParentDir => {
+            Component::ParentDir => {
                 return Err(DesktopTaskError::new("invalid_path", "Path traversal ('..') is forbidden."));
             }
-            std::path::Component::RootDir | std::path::Component::Normal(_) => {}
+            Component::RootDir | Component::Normal(_) => {}
             _ => return Err(DesktopTaskError::new("invalid_path", "Path must be normalized.")),
         }
     }
@@ -351,10 +357,138 @@ pub fn validate_local_media_path(raw: &str) -> Result<String, DesktopTaskError> 
         .file_name()
         .and_then(|n| n.to_str())
         .ok_or_else(|| DesktopTaskError::new("invalid_path", "Path must include a file name."))?;
-    if name.contains("..") || !name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')) {
+    if name.starts_with('.') || name.contains("..") || !name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')) {
         return Err(DesktopTaskError::new("invalid_path", "File name contains unsupported characters."));
     }
     Ok(trimmed.to_string())
+}
+
+/// Validates that the target file extension belongs to known media containers.
+pub fn validate_media_extension(path: &str) -> Result<(), DesktopTaskError> {
+    let ext = Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .ok_or_else(|| DesktopTaskError::new("invalid_media_extension", "Media path must have a file extension."))?;
+    if !MEDIA_EXTENSIONS.contains(&ext.as_str()) {
+        return Err(DesktopTaskError::new(
+            "invalid_media_extension",
+            format!("Media extension '.{ext}' is not permitted for FFmpeg operations."),
+        ));
+    }
+    Ok(())
+}
+
+fn reject_symlink_if_exists(path: &Path) -> Result<(), DesktopTaskError> {
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            return Err(DesktopTaskError::new("symlink_forbidden", "Symlink targets are forbidden for FFmpeg I/O."));
+        }
+        if !meta.is_file() {
+            return Err(DesktopTaskError::new("invalid_path", "Target path exists and is not a regular file."));
+        }
+    }
+    Ok(())
+}
+
+fn canonicalize_dir_checked(dir: &Path) -> Result<PathBuf, DesktopTaskError> {
+    if let Ok(meta) = fs::symlink_metadata(dir) {
+        if meta.file_type().is_symlink() {
+            return Err(DesktopTaskError::new("symlink_forbidden", "Parent directory must not be a symlink."));
+        }
+    }
+    dir.canonicalize()
+        .map_err(|e| DesktopTaskError::new("invalid_path", format!("Parent directory cannot be canonicalized: {e}")))
+}
+
+/// Resolves the controlled per-run preview sandbox directory. Only the backend constructs this
+/// directory (from OS temp dir + fixed sandbox name + app/runtime instance id or caller-provided
+/// sandbox root in tests). It is never derived from a user-supplied arbitrary directory.
+pub fn resolve_preview_sandbox_dir() -> Result<PathBuf, DesktopTaskError> {
+    let root = std::env::temp_dir().join(PREVIEW_SANDBOX_DIR_NAME);
+    fs::create_dir_all(&root)
+        .map_err(|e| DesktopTaskError::new("sandbox_unavailable", format!("Cannot create preview sandbox dir: {e}")))?;
+    canonicalize_dir_checked(&root)
+}
+
+/// Authorizes a candidate output path for FFmpeg composition:
+///  - It MUST reside directly inside `sandbox_dir` (canonicalized, non-symlink), OR
+///  - it MUST be an exact file path previously authorized through the native picker (`auth.is_file_authorized`).
+/// Never accepts arbitrary paths like ~/.bashrc or outside-temp directories.
+pub fn authorize_media_output_path(
+    raw_path: &str,
+    sandbox_dir: &Path,
+    auth: Option<&AuthorizedPathsState>,
+) -> Result<String, DesktopTaskError> {
+    let lexical = validate_local_media_path(raw_path)?;
+    validate_media_extension(&lexical)?;
+    let candidate = Path::new(&lexical);
+    let file_name = candidate
+        .file_name()
+        .ok_or_else(|| DesktopTaskError::new("invalid_path", "Missing file name."))?;
+    let parent = candidate
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .ok_or_else(|| DesktopTaskError::new("invalid_path", "Missing parent directory."))?;
+    let canonical_parent = canonicalize_dir_checked(parent)?;
+    reject_symlink_if_exists(candidate)?;
+    let resolved = canonical_parent.join(file_name);
+
+    let canonical_sandbox = canonicalize_dir_checked(sandbox_dir)?;
+    if canonical_parent == canonical_sandbox {
+        return Ok(resolved.to_string_lossy().into_owned());
+    }
+
+    if let Some(auth) = auth {
+        // Only exact picker-authorized file paths outside the sandbox are allowed.
+        if auth.is_file_authorized(&resolved) {
+            return Ok(resolved.to_string_lossy().into_owned());
+        }
+    }
+
+    Err(DesktopTaskError::new(
+        "unauthorized_media_path",
+        "Output path is outside the controlled preview sandbox and has not been authorized by a native file picker.",
+    ))
+}
+
+/// Authorizes a probe target: it must be a regular non-symlink media file either inside the
+/// preview sandbox, inside a directory that holds a picker-authorized file, or an exact
+/// picker-authorized file path.
+pub fn authorize_media_probe_path(
+    raw_path: &str,
+    sandbox_dir: &Path,
+    auth: Option<&AuthorizedPathsState>,
+) -> Result<String, DesktopTaskError> {
+    let lexical = validate_local_media_path(raw_path)?;
+    validate_media_extension(&lexical)?;
+    let path = Path::new(&lexical);
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| DesktopTaskError::new("invalid_path", "Missing file name."))?;
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .ok_or_else(|| DesktopTaskError::new("invalid_path", "Missing parent directory."))?;
+    let canonical_parent = canonicalize_dir_checked(parent)?;
+    reject_symlink_if_exists(path)?;
+    let resolved = canonical_parent.join(file_name);
+    if !resolved.is_file() {
+        return Err(DesktopTaskError::new("file_not_found", "Media file does not exist."));
+    }
+    let canonical_sandbox = canonicalize_dir_checked(sandbox_dir)?;
+    if canonical_parent == canonical_sandbox {
+        return Ok(resolved.to_string_lossy().into_owned());
+    }
+    if let Some(auth) = auth {
+        if auth.is_file_authorized(&resolved) || auth.is_directory_authorized_for_media(&canonical_parent) {
+            return Ok(resolved.to_string_lossy().into_owned());
+        }
+    }
+    Err(DesktopTaskError::new(
+        "unauthorized_media_path",
+        "Probe path is outside the controlled preview sandbox and has not been authorized via the native picker.",
+    ))
 }
 
 /// Validates a color string for ffmpeg `color=` filter (hex 0xRRGGBB or named ascii).
@@ -477,11 +611,18 @@ impl TaskQueueManager {
         validate_submit(input)?;
         let mut inner = self.lock()?;
         if let Some(existing) = inner
-            .service
-            .tasks
+            .persisted_tasks
             .iter()
             .find(|t| t.binding.idempotency_key == input.idempotency_key.trim())
             .cloned()
+            .or_else(|| {
+                inner
+                    .service
+                    .tasks
+                    .iter()
+                    .find(|t| t.binding.idempotency_key == input.idempotency_key.trim())
+                    .cloned()
+            })
         {
             let concurrency = inner.service.active_count();
             return Ok(TaskSubmitResult {
@@ -592,10 +733,12 @@ impl TaskQueueManager {
             } else if next.status == TaskStatus::CancelPending && remote.status == TaskStatus::Canceled {
                 next.status = TaskStatus::Canceled;
                 next.cancel_confirmed_at = Some(now.clone());
-            } else if remote.status == TaskStatus::Canceled && next.status != TaskStatus::Canceled {
+            } else if remote.status == TaskStatus::Canceled
+                && matches!(next.status, TaskStatus::Accepted | TaskStatus::Queued | TaskStatus::Running)
+            {
                 next.status = TaskStatus::Canceled;
             } else if remote.status == TaskStatus::ResultReady
-                && !matches!(next.status, TaskStatus::ResultReady | TaskStatus::Archived | TaskStatus::Canceled)
+                && matches!(next.status, TaskStatus::Accepted | TaskStatus::Queued | TaskStatus::Running | TaskStatus::CancelPending)
             {
                 next.status = TaskStatus::ResultReady;
             } else if remote.status == TaskStatus::Running
@@ -633,8 +776,19 @@ impl TaskQueueManager {
             return Ok(TaskCancelResult { status: "not_found".into(), remote_task_id: None });
         };
         let now = now_iso();
-        if matches!(task.status, TaskStatus::Canceled) {
-            return Ok(TaskCancelResult { status: "canceled".into(), remote_task_id: task.remote_task_id.clone() });
+        if matches!(task.status, TaskStatus::CancelPending) {
+            return Ok(TaskCancelResult { status: "cancel_pending".into(), remote_task_id: task.remote_task_id.clone() });
+        }
+        // Mirrors TASK_TRANSITIONS in packages/spec/src/task.ts: only active/queued/submit_unknown
+        // tasks can transition to cancel_pending. Terminal states and result_ready cannot be canceled.
+        if !matches!(
+            task.status,
+            TaskStatus::SubmitUnknown | TaskStatus::Queued | TaskStatus::Accepted | TaskStatus::Running
+        ) {
+            return Err(DesktopTaskError::new(
+                "invalid_transition",
+                format!("Task in status {:?} cannot transition to cancel_pending.", task.status),
+            ));
         }
         task.status = TaskStatus::CancelPending;
         task.cancel_requested_at = Some(now.clone());
@@ -670,7 +824,8 @@ impl TaskQueueManager {
                 .map(|t| t.id.clone())
                 .collect()
         };
-        let charged_before: u32 = self.lock()?.persisted_tasks.iter().map(|t| t.billing.charged_count).sum();
+        // Reconciling an earlier acceptance updates the client without a new service charge.
+        let charged_before = self.lock()?.service.accepted_submissions;
         let mut resumed = Vec::new();
         for id in ids {
             let queried = self.query(&id)?;
@@ -678,7 +833,7 @@ impl TaskQueueManager {
                 resumed.push(id);
             }
         }
-        let charged_after: u32 = self.lock()?.persisted_tasks.iter().map(|t| t.billing.charged_count).sum();
+        let charged_after = self.lock()?.service.accepted_submissions;
         Ok(TaskResumeResult { resumed, charged_during_resume: charged_after.saturating_sub(charged_before) })
     }
 
@@ -714,14 +869,39 @@ impl TaskQueueManager {
     /// Remote mock state is reconstructed from saved remote ids/progress; no charge is added.
     pub fn restore_persisted_tasks(&self, tasks: Vec<TaskRecord>) -> Result<(), DesktopTaskError> {
         let mut inner = self.lock()?;
-        inner.persisted_tasks = tasks.clone();
-        inner.service.tasks = tasks.clone();
-        inner.service.accepted_submissions = tasks
+        let mut unique_tasks: Vec<TaskRecord> = Vec::with_capacity(tasks.len());
+        for t in tasks {
+            if let Some(existing) = unique_tasks.iter_mut().find(|e| e.id == t.id) {
+                *existing = t;
+            } else {
+                unique_tasks.push(t);
+            }
+        }
+        inner.persisted_tasks = unique_tasks.clone();
+        inner.service.tasks = unique_tasks
             .iter()
-            .map(|t| t.billing.accepted_submissions)
-            .sum();
+            .filter(|t| t.remote_task_id.is_some())
+            .cloned()
+            .collect();
+        inner.service.idempotency_index.clear();
+        let keys: Vec<(String, usize)> = inner
+            .service
+            .tasks
+            .iter()
+            .enumerate()
+            .map(|(idx, remote)| (remote.binding.idempotency_key.clone(), idx))
+            .collect();
+        for (key, idx) in keys {
+            inner.service.idempotency_index.insert(key, idx);
+        }
+        inner.service.accepted_submissions = inner
+            .service
+            .tasks
+            .iter()
+            .filter(|t| t.billing.charged_count > 0 || t.billing.accepted_submissions > 0)
+            .count() as u32;
         inner.service.peak_concurrency = inner.service.active_count();
-        inner.next_remote_id = tasks
+        inner.next_remote_id = unique_tasks
             .iter()
             .filter_map(|t| t.remote_task_id.as_deref())
             .filter_map(|rid| rid.strip_prefix("mock-remote-").and_then(|n| n.parse::<u32>().ok()))
@@ -731,12 +911,37 @@ impl TaskQueueManager {
     }
 }
 
-/// Locates ffmpeg/ffprobe from PATH or explicit override; returns None when unavailable.
+/// Locates ffmpeg/ffprobe from explicit override or PATH; returns None when unavailable.
+/// - `ffmpeg`: uses `ZSX_FFMPEG_PATH` if set.
+/// - `ffprobe`: uses `ZSX_FFPROBE_PATH` if set; otherwise derives `<dir-of-ZSX_FFMPEG_PATH>/ffprobe`
+///   from `ZSX_FFMPEG_PATH` (never string-concatenates `ffmpeg` + `probe`).
+pub fn resolve_ffmpeg_tool() -> Option<String> {
+    resolve_tool("ffmpeg")
+}
+
 fn resolve_tool(name: &str) -> Option<String> {
-    if let Ok(explicit) = std::env::var("ZSX_FFMPEG_PATH") {
-        let candidate = if name == "ffprobe" { format!("{explicit}probe") } else { explicit };
-        if Path::new(&candidate).is_file() {
-            return Some(candidate);
+    let is_probe = name == "ffprobe";
+    let explicit_var = if is_probe { "ZSX_FFPROBE_PATH" } else { "ZSX_FFMPEG_PATH" };
+    if let Ok(explicit) = std::env::var(explicit_var) {
+        let trimmed = explicit.trim();
+        if !trimmed.is_empty() {
+            let candidate = PathBuf::from(trimmed);
+            if candidate.is_absolute() && candidate.is_file() {
+                return Some(candidate.to_string_lossy().into_owned());
+            }
+        }
+    }
+    if is_probe {
+        if let Ok(ffmpeg_explicit) = std::env::var("ZSX_FFMPEG_PATH") {
+            let trimmed = ffmpeg_explicit.trim();
+            if !trimmed.is_empty() {
+                if let Some(dir) = Path::new(trimmed).parent() {
+                    let sibling = dir.join("ffprobe");
+                    if sibling.is_file() {
+                        return Some(sibling.to_string_lossy().into_owned());
+                    }
+                }
+            }
         }
     }
     let path_var = std::env::var_os("PATH")?;
@@ -802,10 +1007,16 @@ pub fn parse_ffprobe_json(raw: &str) -> FfmpegProbeResult {
 /// Probes a local media file with ffprobe (argument vector, no shell). Gracefully reports
 /// `available: false` with an error when ffprobe is missing or fails.
 pub fn ffmpeg_probe(raw_path: &str) -> Result<FfmpegProbeResult, DesktopTaskError> {
-    let path = validate_local_media_path(raw_path)?;
-    if !Path::new(&path).is_file() {
-        return Ok(FfmpegProbeResult { available: false, error: Some("File not found.".into()), ..Default::default() });
-    }
+    let sandbox = resolve_preview_sandbox_dir()?;
+    ffmpeg_probe_with(raw_path, &sandbox, None)
+}
+
+pub fn ffmpeg_probe_with(
+    raw_path: &str,
+    sandbox_dir: &Path,
+    auth: Option<&AuthorizedPathsState>,
+) -> Result<FfmpegProbeResult, DesktopTaskError> {
+    let path = authorize_media_probe_path(raw_path, sandbox_dir, auth)?;
     let Some(ffprobe) = resolve_tool("ffprobe") else {
         return Ok(FfmpegProbeResult { available: false, error: Some("ffprobe is not installed.".into()), ..Default::default() });
     };
@@ -841,16 +1052,19 @@ pub fn ffmpeg_probe(raw_path: &str) -> Result<FfmpegProbeResult, DesktopTaskErro
 /// When ffmpeg is missing, returns `ok: false, degraded: true` and retains the requested
 /// original assets + delivery manifest references without crashing or losing data.
 pub fn ffmpeg_preview_compose(input: &FfmpegComposeInput) -> Result<FfmpegComposeResult, DesktopTaskError> {
-    ffmpeg_preview_compose_with(input, resolve_tool("ffmpeg"), None)
+    let sandbox = resolve_preview_sandbox_dir()?;
+    ffmpeg_preview_compose_with(input, &sandbox, None, resolve_tool("ffmpeg"), None)
 }
 
 /// Internal implementation with injectable ffmpeg binary path for deterministic tests.
 pub fn ffmpeg_preview_compose_with(
     input: &FfmpegComposeInput,
+    sandbox_dir: &Path,
+    auth: Option<&AuthorizedPathsState>,
     ffmpeg_bin: Option<String>,
     probe_bin_override: Option<&str>,
 ) -> Result<FfmpegComposeResult, DesktopTaskError> {
-    let output_path = validate_local_media_path(&input.output_path)?;
+    let output_path = authorize_media_output_path(&input.output_path, sandbox_dir, auth)?;
     if !input.duration_sec.is_finite() || input.duration_sec <= 0.0 || input.duration_sec > MAX_PREVIEW_DURATION_SEC {
         return Err(DesktopTaskError::new("invalid_duration", "Preview duration must be within (0, 600] seconds."));
     }
@@ -901,10 +1115,10 @@ pub fn ffmpeg_preview_compose_with(
                         .output();
                     match raw {
                         Ok(o) if o.status.success() => parse_ffprobe_json(&String::from_utf8_lossy(&o.stdout)),
-                        _ => ffmpeg_probe(&output_path)?,
+                        _ => ffmpeg_probe_with(&output_path, sandbox_dir, auth)?,
                     }
                 }
-                None => ffmpeg_probe(&output_path)?,
+                None => ffmpeg_probe_with(&output_path, sandbox_dir, auth)?,
             };
             Ok(FfmpegComposeResult {
                 ok: probe.available,
@@ -977,6 +1191,105 @@ mod tests {
         for bad in ["", "relative.mp4", "/tmp/../etc/passwd", "/tmp/a;rm -rf /", "/tmp/a b.mp4", "/tmp/a\0.mp4"] {
             assert!(validate_local_media_path(bad).is_err(), "expected reject: {bad}");
         }
+    }
+
+    #[test]
+    fn media_ipc_rejects_outside_sandbox_non_media_extension_and_symlinks() {
+        let sandbox_parent = tempfile::tempdir().unwrap();
+        let sandbox_dir = sandbox_parent.path().join("sandbox");
+        fs::create_dir(&sandbox_dir).unwrap();
+        let sandbox_canonical = sandbox_dir.canonicalize().unwrap();
+
+        let outside_dir = tempfile::tempdir().unwrap();
+        let outside_bashrc_like = outside_dir.path().join("preview.mp4");
+        fs::write(&outside_bashrc_like, b"sentinel-do-not-overwrite").unwrap();
+
+        // 1. Outside sandbox and not authorized -> rejected
+        let err = authorize_media_output_path(&outside_bashrc_like.to_string_lossy(), &sandbox_dir, None).unwrap_err();
+        assert_eq!(err.code, "unauthorized_media_path");
+
+        // Non-media extension (.bashrc / .zsx.json / .txt) even inside sandbox -> rejected
+        let bad_ext = sandbox_canonical.join("evil.txt");
+        assert_eq!(authorize_media_output_path(bad_ext.to_string_lossy().as_ref(), &sandbox_canonical, None).unwrap_err().code, "invalid_media_extension");
+        let home_rc = sandbox_canonical.join("config.zsx.json");
+        assert_eq!(authorize_media_output_path(home_rc.to_string_lossy().as_ref(), &sandbox_canonical, None).unwrap_err().code, "invalid_media_extension");
+
+        // Valid inside sandbox -> accepted
+        let good = sandbox_canonical.join("preview.mp4");
+        assert!(authorize_media_output_path(good.to_string_lossy().as_ref(), &sandbox_canonical, None).is_ok());
+
+        // 2. Symlink parent directory escaping sandbox -> rejected
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let link_dir = tempfile::tempdir().unwrap();
+            let link_path = link_dir.path().join("escape");
+            symlink(&sandbox_canonical, &link_path).unwrap();
+            let target_via_link = link_path.join("escape.mp4");
+            // lexical parent is link_path (symlink) -> rejected by canonicalize_dir_checked
+            assert!(authorize_media_output_path(target_via_link.to_string_lossy().as_ref(), &sandbox_canonical, None).is_err());
+
+            // Symlink file target inside sandbox pointing to outside file -> rejected
+            let outside_secret = outside_dir.path().join("secret.mp4");
+            fs::write(&outside_secret, b"original-secret").unwrap();
+            let link_file = sandbox_canonical.join("link.mp4");
+            symlink(&outside_secret, &link_file).unwrap();
+            assert_eq!(authorize_media_output_path(link_file.to_string_lossy().as_ref(), &sandbox_canonical, None).unwrap_err().code, "symlink_forbidden");
+            assert_eq!(fs::read(&outside_secret).unwrap(), b"original-secret");
+
+            // Probe rejects symlink files and unauthorized paths outside sandbox
+            assert_eq!(authorize_media_probe_path(link_file.to_string_lossy().as_ref(), &sandbox_canonical, None).unwrap_err().code, "symlink_forbidden");
+            assert_eq!(authorize_media_probe_path(outside_bashrc_like.to_string_lossy().as_ref(), &sandbox_canonical, None).unwrap_err().code, "unauthorized_media_path");
+
+            // Full IPC-layer compose with outside path MUST fail before touching ffmpeg
+            let compose_res = ffmpeg_preview_compose_with(
+                &FfmpegComposeInput {
+                    output_path: outside_bashrc_like.to_string_lossy().into_owned(),
+                    duration_sec: 1.0,
+                    width: 320,
+                    height: 180,
+                    fps: 24.0,
+                    with_audio: false,
+                    color: None,
+                },
+                &sandbox_canonical,
+                None,
+                Some("/usr/bin/ffmpeg".into()),
+                None,
+            );
+            assert_eq!(compose_res.unwrap_err().code, "unauthorized_media_path");
+            assert_eq!(fs::read(&outside_bashrc_like).unwrap(), b"sentinel-do-not-overwrite");
+
+            // Picker-authorized exact file outside sandbox IS allowed
+            let auth_state = AuthorizedPathsState::default();
+            let canon_outside = outside_bashrc_like.canonicalize().unwrap();
+            auth_state.authorize_media_path_for_record(&canon_outside).unwrap();
+            assert!(authorize_media_output_path(outside_bashrc_like.to_string_lossy().as_ref(), &sandbox_canonical, Some(&auth_state)).is_ok());
+        }
+    }
+
+    #[test]
+    fn resolve_tool_ffprobe_uses_sibling_or_explicit_env_not_concat() {
+        let dir = tempfile::tempdir().unwrap();
+        let ffmpeg_bin = dir.path().join("ffmpeg");
+        let ffprobe_bin = dir.path().join("ffprobe");
+        fs::write(&ffmpeg_bin, b"#!/bin/sh").unwrap();
+        fs::write(&ffprobe_bin, b"#!/bin/sh").unwrap();
+        unsafe {
+            std::env::remove_var("ZSX_FFPROBE_PATH");
+            std::env::set_var("ZSX_FFMPEG_PATH", &ffmpeg_bin);
+        }
+        let resolved_probe = resolve_tool("ffprobe");
+        let resolved_ffmpeg = resolve_tool("ffmpeg");
+        unsafe {
+            std::env::remove_var("ZSX_FFMPEG_PATH");
+            std::env::set_var("ZSX_FFPROBE_PATH", &ffprobe_bin);
+        }
+        let explicit_probe = resolve_tool("ffprobe");
+        unsafe { std::env::remove_var("ZSX_FFPROBE_PATH") };
+        assert_eq!(resolved_ffmpeg.as_deref(), Some(ffmpeg_bin.to_string_lossy().as_ref()));
+        assert_eq!(resolved_probe.as_deref(), Some(ffprobe_bin.to_string_lossy().as_ref()));
+        assert_eq!(explicit_probe.as_deref(), Some(ffprobe_bin.to_string_lossy().as_ref()));
     }
 
     #[test]
@@ -1056,6 +1369,16 @@ mod tests {
     }
 
     #[test]
+    fn resume_keeps_local_download_failure_when_remote_result_is_ready() {
+        let mgr = TaskQueueManager::new();
+        let id = mgr.submit(&sample_input("download-retry")).unwrap().task.id;
+        mgr.advance(&id, 100.0).unwrap();
+        mgr.lock().unwrap().persisted_tasks[0].status = TaskStatus::DownloadFailed;
+        assert_eq!(mgr.resume().unwrap().charged_during_resume, 0);
+        assert_eq!(mgr.snapshot_tasks()[0].status, TaskStatus::DownloadFailed);
+    }
+
+    #[test]
     fn scrub_sensitive_text_strips_signed_urls_and_keeps_plain_urls() {
         let scrubbed = scrub_sensitive_text("see https://cdn.example.com/a.mp4?X-Amz-Signature=SECRET&X-Amz-Expires=10 and https://example.com/ok.mp4");
         assert!(scrubbed.contains("[stripped:sensitive-url]"));
@@ -1075,8 +1398,9 @@ mod tests {
         assert_eq!(parsed.audio_channels, Some(1));
         assert_eq!(parsed.duration_sec, Some(4.0));
         // A nonexistent file must report unavailable gracefully, never panic.
-        let missing = ffmpeg_probe("/tmp/zsx-does-not-exist-preview.mp4").unwrap();
-        assert!(!missing.available);
+        let sandbox = tempfile::tempdir().unwrap();
+        let missing_err = ffmpeg_probe_with("/tmp/zsx-does-not-exist-preview.mp4", sandbox.path(), None).unwrap_err();
+        assert_eq!(missing_err.code, "file_not_found");
     }
 
     #[test]
@@ -1085,8 +1409,9 @@ mod tests {
         assert!(validate_color(Some("black")).is_ok());
         assert!(validate_color(Some("0xGGGGGG")).is_err());
         assert!(validate_color(Some("red; rm -rf /")).is_err());
+        let sandbox = tempfile::tempdir().unwrap();
         let bad = FfmpegComposeInput {
-            output_path: "/tmp/zsx-preview.mp4".into(),
+            output_path: sandbox.path().join("zsx-preview.mp4").to_string_lossy().into_owned(),
             duration_sec: 0.0,
             width: 640,
             height: 360,
@@ -1094,7 +1419,7 @@ mod tests {
             with_audio: true,
             color: None,
         };
-        assert_eq!(ffmpeg_preview_compose(&bad).unwrap_err().code, "invalid_duration");
+        assert_eq!(ffmpeg_preview_compose_with(&bad, sandbox.path(), None, resolve_tool("ffmpeg"), None).unwrap_err().code, "invalid_duration");
     }
 
     #[test]
@@ -1103,7 +1428,7 @@ mod tests {
             // Graceful-degradation path when binaries are absent.
             let dir = tempfile::tempdir().unwrap();
             let out = dir.path().join("preview.mp4");
-            let res = ffmpeg_preview_compose(&FfmpegComposeInput {
+            let res = ffmpeg_preview_compose_with(&FfmpegComposeInput {
                 output_path: out.to_string_lossy().into_owned(),
                 duration_sec: 1.0,
                 width: 320,
@@ -1111,7 +1436,7 @@ mod tests {
                 fps: 24.0,
                 with_audio: true,
                 color: Some("0x1e293b".into()),
-            })
+            }, dir.path(), None, resolve_tool("ffmpeg"), None)
             .unwrap();
             assert!(!res.ok);
             assert!(res.degraded);
@@ -1120,7 +1445,7 @@ mod tests {
         }
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("preview.mp4");
-        let res = ffmpeg_preview_compose(&FfmpegComposeInput {
+        let res = ffmpeg_preview_compose_with(&FfmpegComposeInput {
             output_path: out.to_string_lossy().into_owned(),
             duration_sec: 1.0,
             width: 320,
@@ -1128,7 +1453,7 @@ mod tests {
             fps: 24.0,
             with_audio: true,
             color: Some("0x1e293b".into()),
-        })
+        }, dir.path(), None, resolve_tool("ffmpeg"), None)
         .unwrap();
         assert!(res.ok, "compose failed: {:?}", res.message);
         let probe = res.probe.expect("probe present");
@@ -1154,6 +1479,8 @@ mod tests {
                 with_audio: true,
                 color: Some("0x1e293b".into()),
             },
+            dir.path(),
+            None,
             None,
             None,
         )
@@ -1163,7 +1490,106 @@ mod tests {
         assert!(!out.exists(), "must not fabricate a composed file when ffmpeg is missing");
         assert_eq!(res.retained_assets, vec![out.to_string_lossy().into_owned()]);
         assert!(res.message.as_deref().unwrap_or("").contains("retained"));
-        let probe = ffmpeg_probe(out.to_string_lossy().as_ref()).unwrap();
-        assert!(!probe.available);
+        let probe_err = ffmpeg_probe_with(out.to_string_lossy().as_ref(), dir.path(), None).unwrap_err();
+        assert_eq!(probe_err.code, "file_not_found");
+    }
+
+    #[test]
+    fn concurrency_full_submit_unknown_dedupes_by_idempotency_key() {
+        let mgr = TaskQueueManager::new();
+        let _a = mgr.submit(&sample_input("ca")).unwrap();
+        let _b = mgr.submit(&sample_input("cb")).unwrap();
+        // Queue is full (2 active); submit k-overflow -> SubmitUnknown
+        let r1 = mgr.submit(&sample_input("k-overflow")).unwrap();
+        let r2 = mgr.submit(&sample_input("k-overflow")).unwrap();
+        let r3 = mgr.submit(&sample_input("k-overflow")).unwrap();
+        assert_eq!(r1.task.status, TaskStatus::SubmitUnknown);
+        assert_eq!(r2.task.id, r1.task.id);
+        assert_eq!(r3.task.id, r1.task.id);
+        assert_eq!(r1.accepted_submissions, 2);
+        assert_eq!(r3.accepted_submissions, 2);
+        let snap = mgr.snapshot_tasks();
+        assert_eq!(snap.len(), 3, "persisted_tasks must not accumulate duplicate SubmitUnknown records");
+        assert_eq!(snap.iter().filter(|t| t.id == r1.task.id).count(), 1);
+    }
+
+    #[test]
+    fn restore_persisted_tasks_rebuilds_idempotency_index_for_submit_unknown() {
+        let original = TaskQueueManager::new();
+        let _a = original.submit(&sample_input("ia")).unwrap();
+        let _b = original.submit(&sample_input("ib")).unwrap();
+        let unknown = original.submit(&sample_input("i-overflow")).unwrap();
+        assert_eq!(unknown.task.status, TaskStatus::SubmitUnknown);
+
+        // Server already accepted that idempotency key once (hidden from client during submit timeout):
+        let server_side = TaskQueueManager::new();
+        let mut accepted_remote = server_side.submit(&sample_input("i-overflow")).unwrap();
+        accepted_remote.task.remote_task_id = Some("mock-remote-3".into());
+
+        // Simulate restart: new manager restores persisted tasks and receives server's remote index,
+        // or queries by idempotency key against the restored remote table.
+        let restarted = TaskQueueManager::new();
+        restarted.restore_persisted_tasks(original.snapshot_tasks()).unwrap();
+        // Inject the server's remote acceptance that happened during the lost response:
+        {
+            let mut inner = restarted.lock().unwrap();
+            let idx = inner.service.tasks.len();
+            let mut remote_copy = accepted_remote.task.clone();
+            remote_copy.status = TaskStatus::Accepted;
+            inner.service.tasks.push(remote_copy);
+            inner.service.idempotency_index.insert("i-overflow".to_string(), idx);
+            inner.service.accepted_submissions = 3;
+        }
+        assert_eq!(restarted.resume().unwrap().charged_during_resume, 0);
+        // Query the previously SubmitUnknown task: it must find the remote task via rebuilt key lookup
+        // and update persisted_tasks (not append a duplicate).
+        let queried = restarted.query(&unknown.task.id).unwrap();
+        assert_eq!(queried.task.status, TaskStatus::Accepted);
+        assert_eq!(queried.task.remote_task_id, accepted_remote.task.remote_task_id);
+        assert_eq!(queried.task.billing.charged_count, 1);
+        assert_eq!(restarted.snapshot_tasks().len(), 3);
+
+        // Also verify pure restore without server injection maps idempotency keys of restored remote tasks:
+        let pure_restart = TaskQueueManager::new();
+        pure_restart.restore_persisted_tasks(original.snapshot_tasks()).unwrap();
+        {
+            // Move one known task into SubmitUnknown with a cleared remote_task_id to force key-based lookup
+            let mut inner = pure_restart.lock().unwrap();
+            inner.persisted_tasks[0].status = TaskStatus::SubmitUnknown;
+            inner.persisted_tasks[0].remote_task_id = None;
+        }
+        let by_key = pure_restart.query(&original.snapshot_tasks()[0].id).unwrap();
+        assert_eq!(by_key.task.status, TaskStatus::Accepted, "must resolve via rebuilt idempotency_index");
+        assert!(by_key.task.remote_task_id.is_some());
+    }
+
+    #[test]
+    fn cancel_enforces_state_machine_and_rejects_terminal_and_result_ready() {
+        let mgr = TaskQueueManager::new();
+        // ResultReady -> cancel rejected
+        let t_ready = mgr.submit(&sample_input("r-ready")).unwrap();
+        mgr.advance(&t_ready.task.id, 100.0).unwrap();
+        let err = mgr.cancel(&t_ready.task.id).unwrap_err();
+        assert_eq!(err.code, "invalid_transition");
+
+        // Failed / Expired / Archived / Canceled -> cancel rejected
+        for status in [TaskStatus::Archived, TaskStatus::Failed, TaskStatus::Expired, TaskStatus::Canceled] {
+            let mgr2 = TaskQueueManager::new();
+            let t = mgr2.submit(&sample_input("t-status")).unwrap();
+            {
+                let mut inner = mgr2.lock().unwrap();
+                inner.persisted_tasks[0].status = status.clone();
+            }
+            let err2 = mgr2.cancel(&t.task.id).unwrap_err();
+            assert_eq!(err2.code, "invalid_transition", "status {:?} must reject cancel", status);
+        }
+
+        // Running -> cancel_pending allowed, repeated cancel idempotent
+        let mgr3 = TaskQueueManager::new();
+        let t_run = mgr3.submit(&sample_input("t-run")).unwrap();
+        mgr3.advance(&t_run.task.id, 50.0).unwrap();
+        assert_eq!(mgr3.query(&t_run.task.id).unwrap().task.status, TaskStatus::Running);
+        assert_eq!(mgr3.cancel(&t_run.task.id).unwrap().status, "cancel_pending");
+        assert_eq!(mgr3.cancel(&t_run.task.id).unwrap().status, "cancel_pending");
     }
 }

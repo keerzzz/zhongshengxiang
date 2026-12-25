@@ -5753,6 +5753,7 @@ export function StudioView({
 
               {selectedShot && (
                 <VideoReversePanel
+                  key={`${project.id}:${selectedShot.id}`}
                   locale={locale}
                   project={project}
                   shot={selectedShot}
@@ -5760,16 +5761,17 @@ export function StudioView({
                 />
               )}
               <EpisodicAssetPanel
+                key={project.id}
                 locale={locale}
                 project={project}
                 registry={registry}
                 onProjectChange={(updater) => updateProject(updater)}
               />
               <TaskQueuePanel
+                key={project.id}
                 locale={locale}
                 project={project}
                 registry={registry}
-                onProjectChange={(updater) => updateProject(updater)}
               />
 
               {/* Reuse CompilerPanel directly for live compilation of selected shot */}

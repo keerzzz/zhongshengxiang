@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
+import { compileProjectSequence } from "@zsx/compiler";
 import { createLexiconRegistry } from "@zsx/lexicon";
 import { STARTER_LEXICON_BUNDLE } from "./data/starter-lexicon.js";
 import { createDefaultStudioProject } from "./store/local-project-store.js";
@@ -24,6 +25,7 @@ import {
   submitTask,
   summarizeTaskQueue,
 } from "./utils/task-queue.js";
+import { createMockTaskQueueClient, restoreMockTaskQueueClient } from "./utils/task-queue-client.js";
 import {
   addAssetVersion,
   applyAssetVersionUpdate,
@@ -144,6 +146,11 @@ describe("C1/T16 task queue, state machine & mock service", () => {
     expect(ready.status).toBe("result_ready");
     const failed = downloadAndArchiveTask(ready, service, { simulateDownloadFailure: true }, { now: () => FIXED_NOW });
     expect(failed.status).toBe("download_failed");
+    const restored = restoreMockTaskQueueClient(serializeTaskQueue([failed]), { now: () => FIXED_NOW });
+    expect(restored.resumeAfterRestart().chargedDuringResume).toBe(0);
+    expect(restored.getTasks()[0]?.status).toBe("download_failed");
+    expect(restored.download(failed.id)?.status).toBe("archived");
+    expect(restored.getServiceState().acceptedSubmissions).toBe(1);
     const archived = downloadAndArchiveTask(failed, service, {}, { now: () => FIXED_NOW });
     expect(archived.status).toBe("archived");
     const probed = attachProbeMetadata(archived, { available: true, durationSec: 4, width: 1280, height: 720, fps: 24, hasAudio: true });
@@ -188,6 +195,25 @@ describe("C2/T17 umbrella handover, versioned assets & scoped updates", () => {
       expect(shot.compileResult.blocked).toEqual([]);
       expect(shot.compileResult.params).toHaveProperty("timeline_start_frame");
     }
+  });
+
+  it("applies scoped asset version update with zero stale old-version prompt tokens", () => {
+    const c2Reg = createC2LexiconRegistry();
+    let project = buildUmbrellaHandoverProject();
+    project = finalizeShot(project, "shot-1", FIXED_NOW);
+    const applied = applyAssetVersionUpdate(project, "asset-rain", "asset-rain@v2", ["shot-2"]);
+    project = applied.project;
+    expect(applied.updatedShots).toEqual(["shot-2"]);
+    const seq = compileProjectSequence(project, c2Reg, { language: "zh" });
+    const [s1, s2, s3] = seq.shots;
+    expect(s2!.compileResult.prompt).toContain("倾盆大雨");
+    expect(s2!.compileResult.prompt).not.toContain("蒙蒙细雨");
+    expect(s1!.compileResult.prompt).toContain("蒙蒙细雨");
+    expect(s1!.compileResult.prompt).not.toContain("倾盆大雨");
+    expect(s3!.compileResult.prompt).toContain("蒙蒙细雨");
+    expect(s3!.compileResult.prompt).not.toContain("倾盆大雨");
+    // Source shot.elements still intact (not mutated); exclusion is compile-time only
+    expect(project.shots[1]!.elements).toContain("D2.TIME.WEATHER.RAIN.drizzle");
   });
 
   it("previews update impact and never silently rewrites finalized shots", () => {
@@ -336,5 +362,60 @@ describe("C3/T18 video reverse inference, decoupled intent & multi-track timing"
     const parity = verifyTimebaseParity(project, registry);
     expect(parity.mismatches).toEqual([]);
     expect(parity.consistent).toBe(true);
+  });
+});
+
+describe("P1-2 regression guards (billing counts, idempotency, cancel transitions)", () => {
+  it("keeps per-task acceptedSubmissions=1 and service acceptedSubmissions=2 after query + serialize restart", () => {
+    const service = createMockServiceState();
+    const b1 = makeBinding(901);
+    const b2 = makeBinding(902);
+    // Simulate a submit timeout where server accepted both tasks once.
+    const serverTask1 = submitTask(createTaskRecord(b1, FIXED_NOW), service, {}, { now: () => FIXED_NOW }).task;
+    const serverTask2 = submitTask(createTaskRecord(b2, FIXED_NOW), service, {}, { now: () => FIXED_NOW }).task;
+    expect(serverTask1.billing.acceptedSubmissions).toBe(1);
+    expect(serverTask2.billing.acceptedSubmissions).toBe(1);
+    // Client starts with submit_unknown tasks and queries to resolve them:
+    const c1 = queryTask(createTaskRecord(b1, FIXED_NOW), service, {}, { now: () => FIXED_NOW }).task;
+    const c2 = queryTask(createTaskRecord(b2, FIXED_NOW), service, {}, { now: () => FIXED_NOW }).task;
+    expect(c1.billing.acceptedSubmissions).toBe(1);
+    expect(c2.billing.acceptedSubmissions).toBe(1);
+
+    // Restart twice to prove no N(N+1)/2 inflation accumulates:
+    let serialized = serializeTaskQueue([c1, c2]);
+    let restored = restoreMockTaskQueueClient(serialized, { now: () => FIXED_NOW });
+    expect(restored.getServiceState().acceptedSubmissions).toBe(2);
+    restored.query(c1.id);
+    restored.query(c2.id);
+    serialized = restored.serialize();
+    restored = restoreMockTaskQueueClient(serialized, { now: () => FIXED_NOW });
+    expect(restored.getServiceState().acceptedSubmissions).toBe(2);
+    for (const t of restored.getTasks()) {
+      expect(t.billing.acceptedSubmissions).toBe(1);
+      expect(t.billing.chargedCount).toBe(1);
+    }
+
+  });
+
+  it("Web cancelTask rejects terminal states and result_ready", () => {
+    const service = createMockServiceState();
+    for (const status of ["result_ready", "archived", "failed", "expired", "canceled"] as const) {
+      const t = { ...createTaskRecord(makeBinding(910), FIXED_NOW), status };
+      expect(() => cancelTask(t, service, {}, { now: () => FIXED_NOW })).toThrow(/Illegal task transition/);
+    }
+    expect(() => cancelTask(createTaskRecord(makeBinding(911), FIXED_NOW), service, {}, { now: () => FIXED_NOW })).not.toThrow();
+  });
+  it("createMockTaskQueueClient dedupes concurrency_full submit_unknown dispatches by idempotency key", () => {
+    const service = createMockServiceState();
+    const client = createMockTaskQueueClient({ tasks: [], service }, { now: () => FIXED_NOW });
+    for (const k of ["a", "b"]) {
+      client.dispatch({ idempotencyKey: `full-${k}`, projectId: "p", shotId: `s-${k}`, prompt: "雨夜", targetModel: "kling" });
+    }
+    expect(service.acceptedSubmissions).toBe(2);
+    const d1 = client.dispatch({ idempotencyKey: "full-overflow", projectId: "p", shotId: "s-x", prompt: "雨夜", targetModel: "kling" });
+    const d2 = client.dispatch({ idempotencyKey: "full-overflow", projectId: "p", shotId: "s-x", prompt: "雨夜", targetModel: "kling" });
+    expect(d1.status).toBe("submit_unknown");
+    expect(d2.id).toBe(d1.id);
+    expect(client.getTasks().filter((t) => t.id === d1.id)).toHaveLength(1);
   });
 });

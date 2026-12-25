@@ -28,7 +28,7 @@ test.describe("Phase C production build E2E (C1/T16, C2/T17, C3/T18)", () => {
     await expect(page.getByTestId("episodic-d4-check")).toContainText("D4 isolated: yes");
 
     // Shot-1 is finalized in the fixture: previewing asset-rain@v2 skips shot-1.
-    fireEventAssetSelect(page);
+    await page.getByTestId("asset-select").selectOption("asset-rain");
     await page.getByTestId("asset-preview-impact-btn").click();
     await expect(page.getByTestId("asset-impact-summary")).toContainText("shot-1");
     await expect(page.getByTestId("asset-impact-summary")).toContainText(/finalized skipped: shot-1|已定版/);
@@ -47,6 +47,12 @@ test.describe("Phase C production build E2E (C1/T16, C2/T17, C3/T18)", () => {
     await importProject(page);
 
     // C3 decoupled intent + manual supplement + decode-failure fallback.
+    // Select shot-2 first so intent edits target shot-2 explicitly.
+    await page.getByTestId("view-tab-export").click();
+    await expect(page.getByTestId("export-view")).toBeVisible();
+    await page.getByTestId("export-shot-jump-studio-shot-2").click();
+    await expect(page.getByTestId("studio-inspector")).toContainText(/镜 2/);
+
     await page.getByTestId("video-intent-borrow-camera-rain-night-btn").click();
     await expect(page.getByTestId("video-intent-borrow-camera")).toBeChecked();
     await expect(page.getByTestId("video-intent-change-style")).toBeChecked();
@@ -75,14 +81,50 @@ test.describe("Phase C production build E2E (C1/T16, C2/T17, C3/T18)", () => {
     await page.locator('[data-testid^="task-cancel-"]').first().click();
     await expect(page.locator('[data-testid^="task-status-"]').first()).toContainText(/已取消|取消待确认|Canceled|Cancel pending/);
 
-    // Verify compiled prompt has zero D4 timing/ratio tokens after persistence.
-    await page.getByTestId("export-view").count();
+    // Export the edited project, then reimport the archive to exercise the saved values.
     await page.getByTestId("view-tab-export").click();
+    await expect(page.getByTestId("export-view")).toBeVisible();
     await expect(page.getByTestId("export-shot-row-shot-2")).toBeVisible();
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByTestId("export-download-archive").click(),
+    ]);
+    expect(await download.failure()).toBeNull();
+    const stream = await download.createReadStream();
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream!) chunks.push(Buffer.from(chunk));
+    const exported = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    const shot2Exported = exported.shots.find((s: { id: string }) => s.id === "shot-2");
+    expect(shot2Exported.videoIntent.borrowCamera).toBe(true);
+    expect(shot2Exported.videoIntent.changeStyle).toBe(true);
+    expect(shot2Exported.videoIntent.borrowMotion).toBe(false);
+    expect(shot2Exported.videoIntent.keepOriginalClip).toBe(false);
+    expect(shot2Exported.videoAnalysis.manualSupplements).toContain(3.75);
+    const clip2 = exported.timeline.clips.find((c: { shotId: string }) => c.shotId === "shot-2");
+    expect(clip2.inSec).toBe(0.5);
+    expect(clip2.outSec).toBe(3.5);
+    expect(clip2.speed).toBe(0.75);
+    expect(clip2.colorGrade).toBe("rain_night");
+    // Shot-1 and Shot-3 must NOT be contaminated by shot-2's edits.
+    const shot1Exported = exported.shots.find((s: { id: string }) => s.id === "shot-1");
+    expect(shot1Exported.videoIntent).toBeUndefined();
+    expect(exported.shots.find((s: { id: string }) => s.id === "shot-3").videoIntent).toBeUndefined();
+    await page.getByTestId("topbar-import-project-input").setInputFiles({
+      name: "reopened.zsx.json",
+      mimeType: "application/json",
+      buffer: Buffer.concat(chunks),
+    });
+    await expect(page.getByTestId("studio-view")).toBeVisible();
+    await page.getByTestId("view-tab-export").click();
+    const row = page.getByTestId("export-shot-row-shot-2");
+    const prompt = row.getByTestId("export-compiled-prompt");
+    await expect(prompt).toContainText("慢推镜头");
+    await expect(prompt).not.toContainText(/rain_night|16:9|24\s*fps|0\.75|source_in_sec|timeline_start_frame|color_grade|timebase/i);
+    const params = JSON.parse(await row.getByTestId("export-compiled-params").innerText());
+    expect(params).toMatchObject({
+      source_in_sec: 0.5, source_out_sec: 3.5, speed: 0.75, volume: 0.8,
+      color_grade: "rain_night", borrow_camera: true, borrow_motion: false,
+    });
     expect(pageErrors).toEqual([]);
   });
 });
-
-function fireEventAssetSelect(page: Page): Promise<void> {
-  return page.getByTestId("asset-select").selectOption("asset-rain");
-}

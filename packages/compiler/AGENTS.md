@@ -92,3 +92,4 @@ export interface PromptCompiler {
 - [x] 实现 10 个视频模型 + 6 个图片模型适配器、全语义槽位（含 `edit`/`speed`/`era`/`texture`/`other`）映射与版本门控表。
 - [x] 建立 10 视频 Golden 回归 + 6 图片适配回归 + 16 模型 D4 隔离测试集、A3 主体分组融合与显式清除、A4 五模式生成前检查（Preflight）与序列导出 Fail-Closed 校验。
 - [x] Phase C（C2–C3）扩展：`buildShotCompileInput` 合并镜头显式绑定的 `Shot.assetVersions` 对应不可变资产版本元素（已定版镜头按绑定版本编译），并将 `Shot.videoIntent` 的 `motionNote`/`cameraNote`/`targetStyleNote` 语义说明纳入自由文本；新增 `resolveProjectTimebase`/`buildShotMediaTiming`/`mediaTimingToParams`/`resolveShotMediaTimingParams`，仅当项目/镜头含 C3 时间基准或多轨道元数据（`hasExplicitMediaTimingMetadata`）时通过 `CompileInput.mediaTiming` 在 `renderModel` 阶段合入 `params`（D4 严格不入提示词正文，未启用时保持原 `params` 形状以维持单镜/序列一致）。16 个模型档案已附 Phase C 兼容性注记，回归见 `src/c3-media-timing.test.ts`。
+- 复审注记：`buildShotCompileInput` 合并 `Shot.assetVersions` 时剔除同一 `assetId` 其它非绑定版本的词条（含 `sceneSpec`/`shot.elements`/画布边残留），实现版本替换语义且不修改源对象，回归见 `src/c2-version-replace.test.ts`。

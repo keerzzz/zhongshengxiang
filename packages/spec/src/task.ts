@@ -150,7 +150,8 @@ export type TaskRecord = z.infer<typeof TaskRecordSchema>;
 
 /** Allowed state machine transitions; unknown transitions are rejected by `applyTaskTransition`. */
 export const TASK_TRANSITIONS: Readonly<Record<TaskStatus, readonly TaskStatus[]>> = {
-  submit_unknown: ["queued", "accepted", "running", "cancel_pending", "canceled", "failed", "expired"],
+  // result_ready: a query resolving submit_unknown may find the remote job already completed.
+  submit_unknown: ["queued", "accepted", "running", "result_ready", "cancel_pending", "canceled", "failed", "expired"],
   queued: ["accepted", "running", "result_ready", "cancel_pending", "canceled", "failed", "expired"],
   accepted: ["running", "result_ready", "cancel_pending", "canceled", "failed", "expired"],
   running: ["result_ready", "cancel_pending", "canceled", "failed", "expired"],
@@ -174,6 +175,11 @@ export function taskCanResumeWithoutResubmit(status: TaskStatus): boolean {
     status === "result_ready" ||
     status === "download_failed"
   );
+}
+
+/** True when cancel may legally transition this task to cancel_pending. */
+export function taskCanRequestCancel(status: TaskStatus): boolean {
+  return TASK_TRANSITIONS[status].includes("cancel_pending");
 }
 
 export function taskIsTerminal(status: TaskStatus): boolean {

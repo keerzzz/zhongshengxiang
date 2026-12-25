@@ -19,6 +19,7 @@ import {
   secondsToTicks,
   ticksToSeconds,
   validateDispatchBinding,
+  taskCanRequestCancel,
   type TaskRecord,
 } from "./index.js";
 
@@ -66,6 +67,12 @@ describe("C1/T16 unified task state machine & contract", () => {
     const canceled = applyTaskTransition(baseTask({ status: "cancel_pending" }), "canceled");
     expect(canceled.ok).toBe(true);
     expect(applyTaskTransition(baseTask({ status: "canceled" }), "running").ok).toBe(false);
+    expect(taskCanRequestCancel("result_ready")).toBe(false);
+    expect(taskCanRequestCancel("archived")).toBe(false);
+    expect(taskCanRequestCancel("failed")).toBe(false);
+    expect(taskCanRequestCancel("expired")).toBe(false);
+    expect(taskCanRequestCancel("running")).toBe(true);
+    expect(taskCanRequestCancel("submit_unknown")).toBe(true);
   });
 
   it("fail-closed dispatch guard rejects empty prompts, paid/network scopes and scope mismatch", () => {

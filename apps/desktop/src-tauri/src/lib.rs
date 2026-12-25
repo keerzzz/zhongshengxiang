@@ -15,7 +15,7 @@ use project_io::{
 use serde::Serialize;
 use tauri::State;
 use task_queue::{
-    ffmpeg_preview_compose, ffmpeg_probe, DesktopTaskError, FfmpegComposeInput, FfmpegComposeResult,
+    ffmpeg_preview_compose_with, ffmpeg_probe_with, resolve_preview_sandbox_dir, DesktopTaskError, FfmpegComposeInput, FfmpegComposeResult,
     FfmpegProbeResult, TaskCancelResult, TaskQueryResult, TaskQueueManager, TaskResumeResult,
     TaskSubmitInput, TaskSubmitResult,
 };
@@ -232,15 +232,27 @@ fn desktop_task_queue_resume(
 }
 
 #[tauri::command]
-fn desktop_ffmpeg_probe(path: String) -> Result<FfmpegProbeResult, DesktopTaskError> {
-    ffmpeg_probe(&path)
+fn desktop_ffmpeg_probe(
+    path: String,
+    auth: State<'_, AuthorizedPathsState>,
+) -> Result<FfmpegProbeResult, DesktopTaskError> {
+    let sandbox = resolve_preview_sandbox_dir()?;
+    ffmpeg_probe_with(&path, &sandbox, Some(&auth))
 }
 
 #[tauri::command]
 fn desktop_ffmpeg_preview_compose(
     payload: FfmpegComposeInput,
+    auth: State<'_, AuthorizedPathsState>,
 ) -> Result<FfmpegComposeResult, DesktopTaskError> {
-    ffmpeg_preview_compose(&payload)
+    let sandbox = resolve_preview_sandbox_dir()?;
+    ffmpeg_preview_compose_with(
+        &payload,
+        &sandbox,
+        Some(&auth),
+        task_queue::resolve_ffmpeg_tool(),
+        None,
+    )
 }
 
 pub fn run() {
