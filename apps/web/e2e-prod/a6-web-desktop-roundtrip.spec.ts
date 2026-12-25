@@ -504,7 +504,10 @@ test.describe("A6 production Web <-> Desktop round-trip, compatibility and failu
     page,
   }) => {
     const pageErrors = attachErrorCollector(page);
-    const response = await page.request.get("/__zsx_local_lexicon.json");
+    // Match loadWebLexicon so the preview server returns 404 instead of the SPA HTML fallback.
+    const response = await page.request.get("/__zsx_local_lexicon.json", {
+      headers: { Accept: "application/json" },
+    });
     const status = response.status();
     await page.goto("/");
     if (status === 200) {
@@ -519,7 +522,7 @@ test.describe("A6 production Web <-> Desktop round-trip, compatibility and failu
         page.getByText(new RegExp("本地全量词库\\s*·\\s*" + body.bundle!.elements!.length)),
       ).toBeVisible();
     } else {
-      // Static production build without bundled local lexicon must fall back to starter explicitly.
+      expect(status).toBe(404);
       await expect(page.getByText(/公开基础词库\s*·\s*37/)).toBeVisible();
     }
     expect(pageErrors).toEqual([]);
