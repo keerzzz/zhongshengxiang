@@ -35,6 +35,7 @@ function SemanticHarness() {
     <SemanticLayerEditor
       locale="zh-CN"
       shot={shot}
+      project={project}
       onChange={(updater) =>
         setProject((prev) => ({
           ...prev,
@@ -112,6 +113,85 @@ describe("B3/T15 semantic layers and workflow import UI", () => {
     expect(screen.getByTestId("semantic-layer-hide-layer-1").textContent).toContain("已隐藏");
     fireEvent.click(screen.getByTestId("semantic-layer-lock-layer-1"));
     expect(screen.getByTestId("semantic-layer-lock-layer-1").textContent).toContain("已锁定");
+  });
+
+  it("binds project media assets to a semantic layer and enables cross-group reordering", () => {
+    function BindingHarness() {
+      const [project, setProject] = useState<Project>(() => ({
+        ...createDefaultStudioProject(),
+        mediaAssets: [
+          {
+            id: "media-subject-1",
+            kind: "image",
+            uri: TINY_PNG_URI,
+            role: "other",
+            slot: "subject",
+            purpose: "subject",
+          },
+        ],
+        shots: [
+          {
+            ...createDefaultStudioProject().shots[0]!,
+            semanticLayers: [
+              { id: "layer-a", name: "A", group: "G1", order: 0, layerKind: "subject" },
+              { id: "layer-b", name: "B", group: "G2", order: 1, layerKind: "background" },
+              { id: "layer-c", name: "C", group: "G1", order: 2, layerKind: "prop" },
+            ],
+          },
+        ],
+      }));
+      const shot = project.shots[0]!;
+      return (
+        <>
+          <SemanticLayerEditor
+            locale="zh-CN"
+            shot={shot}
+            project={project}
+            onChange={(updater) =>
+              setProject((prev) => ({
+                ...prev,
+                shots: prev.shots.map((s) => (s.id === shot.id ? updater(s) : s)),
+              }))
+            }
+          />
+          <pre data-testid="binding-shot-json">{JSON.stringify(shot.semanticLayers)}</pre>
+        </>
+      );
+    }
+    render(<BindingHarness />);
+    // Bind project media asset through the Radix Select.
+    fireEvent.click(screen.getByTestId("semantic-layer-refasset-layer-a"));
+    fireEvent.click(screen.getByRole("option", { name: /media-subject-1/ }));
+    const layersAfterBind = JSON.parse(screen.getByTestId("binding-shot-json").textContent ?? "[]") as Array<{
+      id: string;
+      referenceAssetId?: string;
+      referenceUri?: string;
+      referenceSlot?: string;
+    }>;
+    const bound = layersAfterBind.find((l) => l.id === "layer-a");
+    expect(bound?.referenceAssetId).toBe("media-subject-1");
+    expect(bound?.referenceUri).toBe(TINY_PNG_URI);
+    expect(bound?.referenceSlot).toBe("subject");
+    expect(screen.getByTestId("semantic-layer-refsummary-layer-a").textContent).toContain("media-subject-1");
+
+    // layer-b is the only layer in G2 and is neither globally first nor globally last,
+    // so both move buttons must stay enabled (cross-group boundary).
+    expect((screen.getByTestId("semantic-layer-up-layer-b") as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByTestId("semantic-layer-down-layer-b") as HTMLButtonElement).disabled).toBe(false);
+    // layer-a is globally first -> up disabled; layer-c globally last -> down disabled.
+    expect((screen.getByTestId("semantic-layer-up-layer-a") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("semantic-layer-down-layer-c") as HTMLButtonElement).disabled).toBe(true);
+    // Move layer-b up crosses into position 0.
+    fireEvent.click(screen.getByTestId("semantic-layer-up-layer-b"));
+    const reordered = JSON.parse(screen.getByTestId("binding-shot-json").textContent ?? "[]") as Array<{
+      id: string;
+      order: number;
+    }>;
+    expect([...reordered].sort((x, y) => x.order - y.order).map((l) => l.id)).toEqual([
+      "layer-b",
+      "layer-a",
+      "layer-c",
+    ]);
   });
 
   it("imports workflow parse-only, shows compatibility and missing nodes, and blocks replay approval when incompatible", async () => {

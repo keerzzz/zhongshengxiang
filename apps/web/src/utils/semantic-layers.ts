@@ -144,4 +144,97 @@ export function visibleSemanticLayerPrompts(shot: Shot, language: "zh" | "en"): 
     .filter((layer) => layer.hidden !== true)
     .map((layer) => layer.prompt?.[language]?.trim())
     .filter((text): text is string => Boolean(text));
+}export interface SemanticLayerAssetOption {
+  readonly id: string;
+  readonly uri: string;
+  readonly label?: string | undefined;
+  readonly slot?: SemanticLayer["referenceSlot"] | undefined;
+}
+
+function labelOfName(name: unknown, fallback: string): string {
+  if (typeof name === "string") return name;
+  if (name !== null && typeof name === "object") {
+    const record = name as { zh?: unknown; en?: unknown };
+    if (typeof record.zh === "string" && record.zh.trim()) return record.zh;
+    if (typeof record.en === "string" && record.en.trim()) return record.en;
+  }
+  return fallback;
+}
+
+/** Collects bindable media assets from project media library, character/scene refs and the shot itself. */
+export function collectSemanticLayerAssetOptions(
+  project: {
+    readonly mediaAssets?: readonly { readonly id: string; readonly uri: string; readonly slot?: SemanticLayer["referenceSlot"] | undefined; readonly purpose?: string | undefined }[] | undefined;
+    readonly characters?: readonly { readonly id: string; readonly name: unknown; readonly refs?: readonly { readonly id: string; readonly uri: string; readonly slot?: SemanticLayer["referenceSlot"] | undefined }[] | undefined }[] | undefined;
+    readonly scenes?: readonly { readonly id: string; readonly name: unknown; readonly refs?: readonly { readonly id: string; readonly uri: string; readonly slot?: SemanticLayer["referenceSlot"] | undefined }[] | undefined }[] | undefined;
+  },
+  shot?: Shot,
+): SemanticLayerAssetOption[] {
+  const out: SemanticLayerAssetOption[] = [];
+  const seen = new Set<string>();
+  const push = (option: SemanticLayerAssetOption) => {
+    if (!option.id || !option.uri || seen.has(option.id)) return;
+    seen.add(option.id);
+    out.push(option);
+  };
+  for (const asset of project.mediaAssets ?? []) {
+    push({
+      id: asset.id,
+      uri: asset.uri,
+      ...(asset.purpose ? { label: `${asset.purpose} · ${asset.id}` } : {}),
+      ...(asset.slot !== undefined ? { slot: asset.slot } : {}),
+    });
+  }
+  for (const character of project.characters ?? []) {
+    const name = labelOfName(character.name, character.id);
+    for (const ref of character.refs ?? []) {
+      push({
+        id: ref.id,
+        uri: ref.uri,
+        label: `${name} · ${ref.id}`,
+        ...(ref.slot !== undefined ? { slot: ref.slot } : {}),
+      });
+    }
+  }
+  for (const scene of project.scenes ?? []) {
+    const name = labelOfName(scene.name, scene.id);
+    for (const ref of scene.refs ?? []) {
+      push({
+        id: ref.id,
+        uri: ref.uri,
+        label: `${name} · ${ref.id}`,
+        ...(ref.slot !== undefined ? { slot: ref.slot } : {}),
+      });
+    }
+  }
+  for (const keyframe of shot?.keyframes ?? []) {
+    if (keyframe.imageUri) {
+      push({ id: `keyframe-${keyframe.timeSec}`, uri: keyframe.imageUri });
+    }
+  }
+  if (shot?.controlPack) {
+    const controlUris: Array<[string, string | undefined]> = [
+      ["first-frame", shot.controlPack.firstFrameUri],
+      ["last-frame", shot.controlPack.lastFrameUri],
+      ["openpose", shot.controlPack.openPoseUri],
+      ["depth", shot.controlPack.depthMapUri],
+    ];
+    for (const [label, uri] of controlUris) {
+      if (uri) push({ id: `control-${label}`, uri });
+    }
+  }
+  return out;
+}
+
+/** Moves a layer up/down relative to the global ordered list; locked layers are fixed anchors. */
+export function canMoveSemanticLayer(shot: Shot, layerId: string, delta: -1 | 1): boolean {
+  const layers = listSemanticLayers(shot);
+  const index = layers.findIndex((layer) => layer.id === layerId);
+  if (index < 0) return false;
+  if (layers[index]?.locked === true) return false;
+  let target = index + delta;
+  while (target >= 0 && target < layers.length && layers[target]?.locked) {
+    target += delta;
+  }
+  return target >= 0 && target < layers.length;
 }

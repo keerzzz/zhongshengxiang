@@ -6,7 +6,6 @@ import type { Locale } from "../i18n.js";
 import { detectImageMetadataFromUri } from "../utils/media-intake.js";
 import type { DesktopAiRefineAdapter } from "../utils/platform-bridge.js";
 import {
-  applyStructuredChangesToBaseline,
   undoStructuredChange,
   updateStructuredChangeStatus,
   type RegionAnalysis,

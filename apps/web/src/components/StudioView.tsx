@@ -170,7 +170,6 @@ import { MODEL_VERSIONS_BY_MODEL, type AiRefineSettings } from "../utils/user-se
 import { CompilerPanel } from "./CompilerPanel.js";
 import { validateRefImageFile, verifyDecodableImageFile } from "./RefImageUploader.js";
 import { getDesktopPlatformBridge } from "../utils/platform-bridge.js";
-import type { ReverseInferenceAdoptPayload } from "./ReverseInferenceDialog.js";
 import { SemanticLayerEditor, WorkflowImportDialog } from "./SemanticWorkflowPanels.js";
 import { ShotDirectorControls, type ShotSpecsPatch } from "./ShotDirectorControls.js";
 import { ShotFocusDialog } from "./ShotFocusDialog.js";
@@ -5759,6 +5758,7 @@ export function StudioView({
                   <SemanticLayerEditor
                     locale={locale}
                     shot={selectedShot}
+                    project={project}
                     onChange={(updater) => updateSelectedShot(updater)}
                   />
                 </section>

@@ -1,5 +1,5 @@
 import { createLexiconRegistry } from "@zsx/lexicon";
-import { ProjectSchema, ReferenceAssetSchema, type Project } from "@zsx/spec";
+import type { Project } from "@zsx/spec";
 import { describe, expect, it } from "vitest";
 import { STARTER_LEXICON_BUNDLE } from "./data/starter-lexicon.js";
 import { createDefaultStudioProject } from "./store/local-project-store.js";
@@ -109,6 +109,26 @@ function makeGifBytes(): Uint8Array {
   ]);
 }
 
+function makeWebpBytes(): Uint8Array {
+  // Minimal RIFF/WEBP container with a VP8X chunk declaring 16x9 and an EXIF chunk.
+  const header = [
+    0x52, 0x49, 0x46, 0x46, // RIFF
+    0x00, 0x00, 0x00, 0x00, // size placeholder
+    0x57, 0x45, 0x42, 0x50, // WEBP
+    0x56, 0x50, 0x38, 0x58, // VP8X
+    0x0a, 0x00, 0x00, 0x00, // chunk size 10
+    0x00, 0x00, 0x00, 0x00, // flags + reserved
+    0x0f, 0x00, 0x00, // canvas width - 1 = 15 -> 16
+    0x08, 0x00, 0x00, // canvas height - 1 = 8 -> 9
+  ];
+  const exif = [
+    0x45, 0x58, 0x49, 0x46, // EXIF
+    0x04, 0x00, 0x00, 0x00, // chunk size 4
+    0x01, 0x02, 0x03, 0x04,
+  ];
+  return Uint8Array.from([...header, ...exif]);
+}
+
 describe("B1/T13 media intake", () => {
   it("detects format/dimensions/metadata from PNG/JPEG/GIF bytes and data URLs", () => {
     const png = detectImageMetadataFromBytes(bytesFromBase64(TINY_PNG_BASE64));
@@ -129,6 +149,13 @@ describe("B1/T13 media intake", () => {
     expect(gif.format).toBe("gif");
     expect(gif.width).toBe(3);
     expect(gif.height).toBe(5);
+    const webp = detectImageMetadataFromBytes(makeWebpBytes());
+    expect(webp.format).toBe("webp");
+    expect(webp.mimeType).toBe("image/webp");
+    expect(webp.width).toBe(16);
+    expect(webp.height).toBe(9);
+    expect(webp.hasMetadata).toBe(true);
+    expect(webp.metadataKinds).toContain("exif");
     const detected = detectImageMetadataFromUri(TINY_PNG_URI);
     expect(detected?.format).toBe("png");
   });

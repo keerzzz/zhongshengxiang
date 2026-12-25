@@ -5,6 +5,9 @@ import { useMemo, useRef, useState } from "react";
 import type { Locale } from "../i18n.js";
 import {
   addSemanticLayer,
+  bindSemanticLayerReference,
+  canMoveSemanticLayer,
+  collectSemanticLayerAssetOptions,
   groupSemanticLayers,
   listSemanticLayers,
   moveSemanticLayer,
@@ -30,11 +33,13 @@ const ASSET_SLOTS = ["subject", "action", "environment", "scene", "prop", "wardr
 export interface SemanticLayerEditorProps {
   readonly locale: Locale;
   readonly shot: Shot;
+  /** B1 project media assets and character/scene refs available for layer binding. */
+  readonly project?: Project | undefined;
   readonly onChange: (updater: (shot: Shot) => Shot) => void;
 }
 
 /** B3/T15: per-shot semantic layers with grouping, ordering, hide/lock and layered zh/en prompts. */
-export function SemanticLayerEditor({ locale, shot, onChange }: SemanticLayerEditorProps) {
+export function SemanticLayerEditor({ locale, shot, project, onChange }: SemanticLayerEditorProps) {
   const isEn = locale === "en-US";
   const [newName, setNewName] = useState("");
   const [newGroup, setNewGroup] = useState("");
@@ -42,7 +47,22 @@ export function SemanticLayerEditor({ locale, shot, onChange }: SemanticLayerEdi
   const [notice, setNotice] = useState<string | null>(null);
   const layers = listSemanticLayers(shot);
   const grouped = useMemo(() => groupSemanticLayers(shot), [shot]);
-  const projectAssetIds = useMemo(() => [] as string[], [shot]);
+  const assetOptions = useMemo(
+    () => (project ? collectSemanticLayerAssetOptions(project, shot) : []),
+    [project, shot],
+  );
+  const layerById = useMemo(() => new Map(layers.map((layer) => [layer.id, layer])), [layers]);
+
+  const handleBindAsset = (layerId: string, assetId: string) => {
+    const option = assetOptions.find((item) => item.id === assetId);
+    onChange((prev) =>
+      bindSemanticLayerReference(prev, layerId, {
+        referenceAssetId: assetId === "__none__" ? undefined : assetId,
+        referenceUri: option?.uri,
+        referenceSlot: option?.slot ?? layerById.get(layerId)?.referenceSlot,
+      }),
+    );
+  };
 
   const handleAdd = () => {
     const name = newName.trim();
@@ -123,7 +143,7 @@ export function SemanticLayerEditor({ locale, shot, onChange }: SemanticLayerEdi
             <div className="text-[10px] font-semibold uppercase tracking-wide text-[var(--zsx-text-muted)]">
               {group.group ?? (isEn ? "Ungrouped" : "未分组")}
             </div>
-            {group.layers.map((layer, index) => (
+            {group.layers.map((layer) => (
               <div
                 key={layer.id}
                 data-testid={`semantic-layer-row-${layer.id}`}
@@ -156,7 +176,7 @@ export function SemanticLayerEditor({ locale, shot, onChange }: SemanticLayerEdi
                     variant="ghost"
                     size="xs"
                     data-testid={`semantic-layer-up-${layer.id}`}
-                    disabled={layer.locked === true || index === 0}
+                    disabled={!canMoveSemanticLayer(shot, layer.id, -1)}
                     onClick={() => onChange((prev) => moveSemanticLayer(prev, layer.id, -1))}
                   >
                     ↑
@@ -165,7 +185,7 @@ export function SemanticLayerEditor({ locale, shot, onChange }: SemanticLayerEdi
                     variant="ghost"
                     size="xs"
                     data-testid={`semantic-layer-down-${layer.id}`}
-                    disabled={layer.locked === true || index === group.layers.length - 1}
+                    disabled={!canMoveSemanticLayer(shot, layer.id, 1)}
                     onClick={() => onChange((prev) => moveSemanticLayer(prev, layer.id, 1))}
                   >
                     ↓
@@ -254,27 +274,28 @@ export function SemanticLayerEditor({ locale, shot, onChange }: SemanticLayerEdi
                   </Select>
                   <Select
                     value={layer.referenceAssetId ?? "__none__"}
-                    onValueChange={(v) =>
-                      onChange((prev) =>
-                        updateSemanticLayer(prev, layer.id, {
-                          referenceAssetId: v === "__none__" ? undefined : v,
-                        }),
-                      )
-                    }
+                    onValueChange={(v) => handleBindAsset(layer.id, v)}
                   >
                     <SelectTrigger data-testid={`semantic-layer-refasset-${layer.id}`} className="h-6 w-32 text-[10px]">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="__none__">{isEn ? "No asset binding" : "不绑定资产"}</SelectItem>
-                      {projectAssetIds.map((assetId) => (
-                        <SelectItem key={assetId} value={assetId}>
-                          {assetId}
+                      {assetOptions.map((option) => (
+                        <SelectItem key={option.id} value={option.id}>
+                          {option.label ?? option.id}
                         </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
                 </div>
+                {(layer.referenceAssetId || layer.referenceUri) && (
+                  <div data-testid={`semantic-layer-refsummary-${layer.id}`} className="zsx-mono truncate text-[10px] text-[var(--zsx-text-muted)]">
+                    {layer.referenceAssetId ?? ""}
+                    {layer.referenceSlot ? ` · ${layer.referenceSlot}` : ""}
+                    {layer.referenceUri ? ` · ${layer.referenceUri.slice(0, 48)}${layer.referenceUri.length > 48 ? "…" : ""}` : ""}
+                  </div>
+                )}
               </div>
             ))}
           </div>

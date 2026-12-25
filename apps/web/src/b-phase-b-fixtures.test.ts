@@ -1,11 +1,5 @@
-import type { Project, ReferenceAsset, SemanticLayer, WorkflowImportRecord } from "@zsx/spec";
+import { ProjectSchema } from "@zsx/spec";
 import { describe, expect, it } from "vitest";
-import {
-  ProjectSchema,
-  ReferenceAssetSchema,
-  SemanticLayerSchema,
-  WorkflowImportRecordSchema,
-} from "@zsx/spec";
 import {
   applyPortableMediaPack,
   buildPortableMediaPack,
@@ -30,7 +24,6 @@ import {
   importWorkflowIntoProject,
 } from "./utils/workflow-import.js";
 import { createDefaultStudioProject } from "./store/local-project-store.js";
-import { addSemanticLayer, listSemanticLayers, moveSemanticLayer, toggleSemanticLayerHidden, toggleSemanticLayerLocked } from "./utils/semantic-layers.js";
 
 const TINY_PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";

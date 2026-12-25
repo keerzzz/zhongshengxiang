@@ -10,6 +10,7 @@
 
 use crate::keychain::{KeychainBackend, OsKeychainBackend};
 use serde::{Deserialize, Serialize};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::Duration;
 
 pub const AI_REFINE_PROVIDER: &str = "ai_refine";
@@ -49,30 +50,81 @@ impl std::fmt::Display for DesktopAiRefineError {
     }
 }
 
-fn is_disallowed_upstream_host(hostname: &str) -> bool {
-    let lower = hostname.trim().to_ascii_lowercase();
-    if lower.is_empty() || lower == "0.0.0.0" || lower == "::" || lower == "::1" {
+fn ipv4_is_disallowed(ip: Ipv4Addr) -> bool {
+    let octets = ip.octets();
+    ip.is_loopback()
+        || ip.is_private()
+        || ip.is_link_local()
+        || ip.is_unspecified()
+        || ip.is_broadcast()
+        || ip.is_multicast()
+        || ip.is_documentation()
+        // 100.64.0.0/10 carrier-grade NAT
+        || (octets[0] == 100 && (octets[1] & 0xc0) == 64)
+        // 198.18.0.0/15 benchmarking
+        || (octets[0] == 198 && (octets[1] & 0xfe) == 18)
+        || octets[0] == 0
+}
+
+fn ipv6_is_disallowed(ip: Ipv6Addr) -> bool {
+    let segments = ip.segments();
+    if ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() {
         return true;
+    }
+    // Unique local addresses fc00::/7
+    if (segments[0] & 0xfe00) == 0xfc00 {
+        return true;
+    }
+    // Link-local fe80::/10
+    if (segments[0] & 0xffc0) == 0xfe80 {
+        return true;
+    }
+    // IPv4-mapped (::ffff:0:0/96) and IPv4-compatible (::/96) addresses.
+    if segments[..5] == [0, 0, 0, 0, 0] && (segments[5] == 0xffff || segments[5] == 0) {
+        let v4 = Ipv4Addr::new(
+            (segments[6] >> 8) as u8,
+            segments[6] as u8,
+            (segments[7] >> 8) as u8,
+            segments[7] as u8,
+        );
+        return ipv4_is_disallowed(v4);
+    }
+    // 6to4 (2002::/16) embeds an IPv4 address in the next 32 bits.
+    if segments[0] == 0x2002 {
+        let v4 = Ipv4Addr::new(
+            (segments[1] >> 8) as u8,
+            segments[1] as u8,
+            (segments[2] >> 8) as u8,
+            segments[2] as u8,
+        );
+        return ipv4_is_disallowed(v4);
+    }
+    false
+}
+
+/// Returns true when the host must not be contacted (loopback/private/link-local/ULA/metadata).
+/// Handles both bracketed IPv6 literals (from `Url::host_str`) and plain hostnames.
+fn is_disallowed_upstream_host(hostname: &str) -> bool {
+    let trimmed = hostname.trim();
+    // Any zone identifier (fe80::1%eth0) is rejected outright.
+    if trimmed.contains('%') {
+        return true;
+    }
+    let lower = trimmed
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    if lower.is_empty() || lower == "localhost" {
+        return true;
+    }
+    if let Ok(ip) = lower.parse::<IpAddr>() {
+        return match ip {
+            IpAddr::V4(v4) => ipv4_is_disallowed(v4),
+            IpAddr::V6(v6) => ipv6_is_disallowed(v6),
+        };
     }
     if lower.ends_with(".localhost") || lower.ends_with(".local") || lower.ends_with(".internal") {
-        return true;
-    }
-    if lower.starts_with("127.") || lower.starts_with("10.") || lower.starts_with("192.168.") {
-        return true;
-    }
-    if lower.starts_with("169.254.") {
-        return true;
-    }
-    if let Some(rest) = lower.strip_prefix("172.") {
-        if let Some(second) = rest.split('.').next() {
-            if let Ok(n) = second.parse::<u8>() {
-                if (16..=31).contains(&n) {
-                    return true;
-                }
-            }
-        }
-    }
-    if lower.starts_with("fc") || lower.starts_with("fd") || lower.starts_with("fe80:") {
         return true;
     }
     false
@@ -103,7 +155,7 @@ pub fn validate_ai_refine_base_url(raw: &str) -> Result<String, DesktopAiRefineE
             }
         }
         "http" => {
-            if !host.eq_ignore_ascii_case("localhost") {
+            if !host.eq_ignore_ascii_case("localhost") || host.contains('%') {
                 return Err(DesktopAiRefineError {
                     code: "invalid_endpoint".into(),
                     message: "Plain http is only allowed for localhost self-hosted endpoints.".into(),
@@ -249,16 +301,23 @@ where
     })
 }
 
+fn build_ai_refine_http_client(timeout: Duration) -> Result<reqwest::blocking::Client, String> {
+    reqwest::blocking::Client::builder()
+        .timeout(timeout)
+        // Never follow redirects: a public endpoint must not bounce the request to an
+        // internal/metadata address (SSRF) or downgrade https to http.
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| format!("Failed to build HTTP client: {e}"))
+}
+
 fn reqwest_transport(
     secret: &str,
     url: &str,
     payload: &serde_json::Value,
     timeout: Duration,
 ) -> Result<(u16, String), String> {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(timeout)
-        .build()
-        .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
+    let client = build_ai_refine_http_client(timeout)?;
     let response = client
         .post(url)
         .header("Content-Type", "application/json")
@@ -329,12 +388,35 @@ mod tests {
             "https://192.168.1.10/v1",
             "https://169.254.169.254/latest",
             "https://172.16.0.1/v1",
+            "https://[::1]/v1",
+            "https://[fc00::1]/v1",
+            "https://[fd12:3456::1]/v1",
+            "https://[fe80::1]/v1",
+            "https://[fe80::1%25eth0]/v1",
+            "https://[::ffff:127.0.0.1]/v1",
+            "https://[::ffff:10.0.0.1]/v1",
+            "https://[::ffff:169.254.169.254]/v1",
+            "https://[2002:7f00:0001::1]/v1",
+            "https://localhost/v1",
+            "https://foo.localhost/v1",
+            "https://metadata.google.internal/v1",
+            "https://100.64.0.1/v1",
             "https://api.openai.com/v1?x=1",
             "https://user:pass@api.openai.com/v1",
             "ftp://api.openai.com/v1",
         ] {
             assert!(validate_ai_refine_base_url(bad).is_err(), "expected rejection for {bad}");
         }
+        // Public IPv6 and IPv4 endpoints remain allowed.
+        assert!(validate_ai_refine_base_url("https://[2606:4700:4700::1111]/v1").is_ok());
+        assert!(validate_ai_refine_base_url("https://8.8.8.8/v1").is_ok());
+        assert!(validate_ai_refine_base_url("http://localhost:11434/v1").is_ok());
+        assert!(validate_ai_refine_base_url("http://127.0.0.1:11434/v1").is_err());
+        assert!(validate_ai_refine_base_url("http://[::1]:11434/v1").is_err());
+        assert!(is_disallowed_upstream_host("[::1]"));
+        assert!(is_disallowed_upstream_host("[fe80::1]"));
+        assert!(is_disallowed_upstream_host("[::ffff:127.0.0.1]"));
+        assert!(!is_disallowed_upstream_host("[2606:4700:4700::1111]"));
         let mut req = sample_request();
         req.model = "  ".into();
         assert_eq!(validate_ai_refine_request(&req).unwrap_err().code, "invalid_request");
@@ -404,5 +486,34 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.code, "upstream_error");
         assert!(err.message.contains("429"));
+    }
+
+    #[test]
+    fn http_client_never_follows_redirects() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::thread;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = thread::spawn(move || {
+            // First connection: return a 302 to an internal address; the client must not follow.
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf);
+            stream
+                .write_all(b"HTTP/1.1 302 Found\r\nLocation: http://169.254.169.254/latest/meta-data\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .unwrap();
+            stream.flush().unwrap();
+        });
+        let client = build_ai_refine_http_client(Duration::from_secs(5)).unwrap();
+        let response = client
+            .post(format!("http://{addr}/chat/completions"))
+            .bearer_auth("sk-test")
+            .json(&serde_json::json!({"model": "m"}))
+            .send()
+            .unwrap();
+        assert_eq!(response.status().as_u16(), 302);
+        handle.join().unwrap();
     }
 }
