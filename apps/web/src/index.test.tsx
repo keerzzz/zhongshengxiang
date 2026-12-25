@@ -1854,6 +1854,19 @@ describe("@zsx/web Stage 3 cardinality, /settings, interactive AssetDetailDialog
     expect(valid.deltas).toEqual(["，", "橘猫回眸"]);
     expect(valid.done).toBe(true);
     expect(c2.done).toBe(true);
+    const mixed = parseOpenAiSseLines(
+      [
+        'data: null',
+        'data: {"choices":[null]}',
+        'data: {"choices":[{"delta":{"content":42}}]}',
+        'data: {"delta":"雨"}',
+        'data: {"choices":[{"message":{"content":"夜"}}]}',
+        'data: [DONE]',
+        '',
+      ].join("\n"),
+    );
+    expect(mixed.deltas).toEqual(["雨", "夜"]);
+    expect(mixed.done).toBe(true);
 
     // 2. D4 post-audit & cleanup
     const dirty = "橘猫在雪夜古镇回眸，16:9，1080p，--ar 16:9，24fps，5s";
@@ -3061,6 +3074,7 @@ describe("@zsx/web Phase 5: S4 /export director overview, fail-closed gate & arc
   });
 
   it("disables control-pack, fcpxml, copy-params, and copy-json in ExportView when a shot is blocked", () => {
+    const errors = vi.spyOn(console, "error");
     const registry = createLexiconRegistry(STARTER_LEXICON_BUNDLE);
     const blockedProject = ProjectSchema.parse({
       ...createDefaultStudioProject(),
@@ -3101,6 +3115,10 @@ describe("@zsx/web Phase 5: S4 /export director overview, fail-closed gate & arc
       />,
     );
 
+    const row = within(screen.getByTestId("export-shot-row-shot-blocked-1"));
+    expect(row.getByText(/canonicalOverrides\.freeText\.zh/)).toBeTruthy();
+    expect(row.getByText(/canonicalOverrides\.freeText\.en/)).toBeTruthy();
+    expect(errors.mock.calls.flat().join(" ")).not.toContain("same key");
     expect((screen.getByTestId("export-download-control-pack") as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByTestId("export-download-fcpxml") as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByTestId("export-shot-copy-params-shot-blocked-1") as HTMLButtonElement).disabled).toBe(true);

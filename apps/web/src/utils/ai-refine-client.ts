@@ -124,6 +124,34 @@ export function buildDirectorRefineMessages(ctx: DirectorRefineContext): Directo
   return { systemPrompt, userPrompt };
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readUnknownPath(value: unknown, path: readonly (string | number)[]): unknown {
+  let current: unknown = value;
+  for (const key of path) {
+    if (typeof key === "number") {
+      if (!Array.isArray(current)) return undefined;
+      current = current[key];
+    } else {
+      if (!isPlainRecord(current)) return undefined;
+      current = current[key];
+    }
+  }
+  return current;
+}
+
+function extractSseToken(json: unknown): string | undefined {
+  const choiceDelta = readUnknownPath(json, ["choices", 0, "delta", "content"]);
+  const choiceMessage = readUnknownPath(json, ["choices", 0, "message", "content"]);
+  const topDelta = isPlainRecord(json) ? json["delta"] : undefined;
+  if (typeof choiceDelta === "string") return choiceDelta;
+  if (typeof topDelta === "string") return topDelta;
+  if (typeof choiceMessage === "string") return choiceMessage;
+  return undefined;
+}
+
 /**
  * Parses OpenAI-compatible SSE chunks cleanly across arbitrary UTF-8 line boundaries.
  */
@@ -151,21 +179,8 @@ export function parseOpenAiSseLines(chunkText: string, carry = ""): SseParseResu
       continue;
     }
     try {
-      const json = JSON.parse(payloadStr) as {
-        readonly choices?: Array<{
-          readonly delta?: { readonly content?: unknown };
-          readonly message?: { readonly content?: unknown };
-        }>;
-        readonly delta?: unknown;
-      };
-      const token =
-        typeof json.choices?.[0]?.delta?.content === "string"
-          ? json.choices[0].delta.content
-          : typeof json.delta === "string"
-            ? json.delta
-            : typeof json.choices?.[0]?.message?.content === "string"
-              ? json.choices[0].message.content
-              : undefined;
+      const parsed: unknown = JSON.parse(payloadStr);
+      const token = extractSseToken(parsed);
       if (token) {
         deltas.push(token);
       }
@@ -326,16 +341,16 @@ export async function streamPromptRefine(
     try {
       const text = await response.text();
       if (text.trim()) {
-        const parsed = JSON.parse(text) as { readonly error?: unknown };
+        const fallback = text.slice(0, 180);
+        const parsed: unknown = JSON.parse(text);
+        const errorField = isPlainRecord(parsed) ? parsed["error"] : undefined;
+        const errorMessage = isPlainRecord(errorField) ? errorField["message"] : undefined;
         errDetail =
-          typeof parsed.error === "string"
-            ? parsed.error
-            : typeof parsed.error === "object" &&
-                parsed.error !== null &&
-                "message" in parsed.error &&
-                typeof (parsed.error as { message: unknown }).message === "string"
-              ? (parsed.error as { message: string }).message
-              : text.slice(0, 180);
+          typeof errorField === "string"
+            ? errorField
+            : typeof errorMessage === "string"
+              ? errorMessage
+              : fallback;
       }
     } catch {
       // Keep status fallback
