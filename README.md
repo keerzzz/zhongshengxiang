@@ -2,7 +2,7 @@
 
 **简体中文** | [English](./README.en.md)
 
-> 目的：众生相开源项目的总览入口、核心定位、16 模型支持矩阵、模块就绪状态、仓库目录结构与快速开始指南。 ｜ 最后更新日期：2026-12-13
+> 目的：众生相开源项目的总览入口、核心定位、16 模型支持矩阵、模块就绪状态、仓库目录结构与快速开始指南。 ｜ 最后更新日期：2026-12-26
 
 > **AI 短剧的「人物 + 镜头」编译层**：一次设定角色、表演、场景与镜头，编译成跨视频/图片模型可直接执行的提示词、结构化 API 参数与控制图规格。
 > Open asset standard & model-neutral compiler for AI short drama — characters, performance, scenes and camera.
@@ -15,7 +15,7 @@
 
 ## 我们和其他项目有什么不同
 
-- **可被集成的编译层，而非封闭全流程应用**：Jellyfish、DramaClaw、OpenMontage 等聚焦端到端短剧制作，众生相提供可被它们直接嵌入的开放标准与编译器（npm / JSON Schema / MCP Server / 规划中的 Python & ComfyUI）。
+- **可嵌入的编译层**。面向 Jellyfish、DramaClaw、OpenMontage 等短剧工作台，众生相提供 npm 包、JSON Schema 和 MCP Server。Python SDK、ComfyUI 自定义节点和外部 Agent 技能包已提供 Alpha 源码。
 - **面向视频叙事的参数化 3D 替身与镜头几何**：不同于静态姿势图库，众生相支持全年龄多体型 VRM 3D 替身摆位，并将 3D 相机关键帧确定性编译为 D3 运镜词与首尾帧控制图规格。
 - **确定性防呆与跨模型重写**：每个元素具备不可变语义点分 ID、16 模型支持度矩阵及 `FORCE_LOCK` / `FORBID` 防呆规则（自动完成时长画幅钳制、零否定词正向改写、防字幕台词格式化与参数冲突阻断）。
 
@@ -33,10 +33,14 @@
 | `@zsx/camera` | 3D 相机关键帧路径几何分析、标准运镜词推导与控制图通道契约 | **v0.1 Ready** | Apache-2.0 |
 | `@zsx/ui` · `@zsx/canvas` · `@zsx/timeline` · `@zsx/stage3d` | 「墨韵片场 / 素纸分镜」双主题组件库、轻量资产连线画布、时间轴播放器与 R3F/VRM 3D 舞台 | **v0.1 Ready** | AGPL-3.0-only |
 | `apps/web`（`@zsx/web`） | Web 全功能三列实时编译工作台（支持多角色分组、配方锁禁、多模型对比与本地持久化） | **v0.2 Beta** | AGPL-3.0-only |
-| `integrations/mcp`（`@zsx/mcp`） | 标准 stdio MCP Server（暴露查词、编译、配方、16 模型列表 4 工具，含宿主机路径脱敏与 `npx` 独立运行） | **v0.1 Ready** | Apache-2.0 |
+| [`integrations/mcp`](./integrations/mcp/README.md)（`@zsx/mcp`） | `zsx-mcp` 通过 stdio 提供查词、配方查询、16 模型列表和提示词编译四个工具，错误信息中的宿主机路径经过脱敏 | **v0.1 Ready** | Apache-2.0 |
 | `apps/desktop` | Tauri 2 桌面壳，提供系统钥匙串、原生选择文件和原子保存。付费派发关闭 | **v0.2 Beta · Windows / macOS / Linux** | AGPL-3.0-only |
 | `apps/mobile` | Android 与窄屏 Web 端，提供词库、配方复制、分镜和只读时间轴预演 | **v0.2 Beta · Android / Web** | AGPL-3.0-only |
-| `integrations/python` · `comfyui` · `skills-pack` | Python SDK、ComfyUI 自定义节点与外部 Agent 技能包，提供源码，本次不发布到包管理平台 | **v0.2 Alpha** | Apache-2.0 |
+| [`integrations/python`](./integrations/python/README.md) | 离线校验 JSON 结构、查询公开词库样例。编译需显式配置 MCP stdio 服务 | **v0.2 Alpha** | Apache-2.0 |
+| [`integrations/comfyui`](./integrations/comfyui/README.md) | 四个离线节点支持选词、读取配方约束、导入预编译结果和控制图。工作流诊断只解析，不执行 | **v0.2 Alpha** | Apache-2.0 |
+| [`integrations/skills-pack`](./integrations/skills-pack/README.md) | `zsx-director` 使用上述四个 MCP 工具。四个目标宿主的安装验收状态均为 `experimental` | **v0.2 Alpha** | Apache-2.0 |
+
+本次仅提供这三个 Alpha 集成包的源码，不发布到软件包注册表。
 
 ---
 
@@ -76,7 +80,7 @@ zhongshengxiang/
 ├── docs/                      # 公开标准文档：STANDARD、glossary、rfcs、16 模型档案
 │   ├── rfcs/                  # zsx-spec 破坏性变更 RFC 模板
 │   └── models/                # 10 个视频模型 + 6 个图片模型中文档案（共 16 份）
-├── skills/                    # 仓库内置研发技能（add-element / add-recipe / compile-prompt 等 6 项）
+├── skills/                    # 7 项仓库维护技能，与下方的外部 Agent 技能包分开
 ├── packages/                  # 共用核心层与工作台组件层
 │   ├── spec/                  # [v0.1 Ready] 资产标准 Zod 与 JSON Schema（Apache-2.0）
 │   ├── lexicon/               # [v0.1 Ready] 词库合并引擎、检索索引与 Golden 词库（Apache-2.0）
@@ -91,10 +95,10 @@ zhongshengxiang/
 │   ├── desktop/               # [v0.2 Beta] 跨平台桌面壳、系统钥匙串与工程归档
 │   └── mobile/                # [v0.2 Beta] Android 与窄屏 Web 端 4-Tab 只读预演
 ├── integrations/              # 外部生态集成（Apache-2.0）
-│   ├── mcp/                   # [v0.1 Ready] 标准 MCP Server（zsx-mcp，支持 npx 启动）
+│   ├── mcp/                   # [v0.1 Ready] stdio MCP Server（zsx-mcp），内置公开词库样例作为回退
 │   ├── python/                # [v0.2 Alpha] Python SDK 校验与可选 MCP 编译桥
-│   ├── comfyui/               # [v0.2 Alpha] ComfyUI 自定义节点
-│   └── skills-pack/           # [v0.2 Alpha] 面向外部 Agent 的独立技能包
+│   ├── comfyui/               # [v0.2 Alpha] 4 个离线节点、示例工作流与只读诊断
+│   └── skills-pack/           # [v0.2 Alpha] 外部 Agent 技能 zsx-director 与校验脚本
 ├── data/                      # 数据管线说明（原始只读 data/raw/ 仅本地归档）
 ├── scripts/                   # 词库原子构建、完整性校验与企业级变更分级门禁脚本
 └── .github/                   # Issue / PR 模板与分级门禁 CI（含 Schema 漂移与 E2E 检查）
