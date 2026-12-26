@@ -1181,7 +1181,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
         assert!(validate_local_media_path(&root.join("preview.mp4").to_string_lossy()).is_ok());
-        for name in ["../other.mp4", "a;rm.mp4", "a b.mp4", "a\0.mp4"] {
+        // Preserve the raw parent component even when the Windows root has a
+        // verbatim prefix. Joining a PathBuf can normalize it before validation.
+        let sep = std::path::MAIN_SEPARATOR;
+        let traversal = format!("{}{sep}..{sep}other.mp4", root.display());
+        assert!(validate_local_media_path(&traversal).is_err());
+        for name in ["a;rm.mp4", "a b.mp4", "a\0.mp4"] {
             assert!(validate_local_media_path(&root.join(name).to_string_lossy()).is_err());
         }
         for bad in ["", "relative.mp4", r"\\server\share\preview.mp4", r"\\.\PIPE\preview.mp4"] {
