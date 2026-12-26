@@ -1,6 +1,13 @@
-import type { Project, Shot, TaskStatus } from "@zsx/spec";
-import { resolveProjectTimebase } from "@zsx/compiler";
+import { resolveTimebase, secondsToFrames, secondsToTicks, type Project, type Shot, type TaskStatus } from "@zsx/spec";
+import {
+  buildShotMediaTiming,
+  hasExplicitMediaTimingMetadata,
+  resolveProjectTimebase,
+  resolveShotMediaTiming,
+  resolveShotMediaTimingParams,
+} from "@zsx/compiler";
 import type { LexiconRegistry } from "@zsx/lexicon";
+import { resolveTimelineClips } from "./project-timeline.js";
 
 /* -------------------------------------------------------------------------- */
 /* C3/T18 multi-track timeline validation & track compilation                 */
@@ -31,6 +38,7 @@ export interface CompiledMultiTrack {
   readonly label: string;
   readonly clips: readonly {
     readonly shotId: string;
+    readonly trackIndex: number;
     readonly startSec: number;
     readonly endSec: number;
     readonly startFrame: number;
@@ -67,20 +75,25 @@ export interface MultiTrackCompileResult {
 export function compileMultiTrackTimeline(project: Project): MultiTrackCompileResult {
   const tb = resolveProjectTimebase(project);
   const issues: MultiTrackCompileIssue[] = [];
-  const clipByShot = new Map(project.timeline.clips.map((clip) => [clip.shotId, clip]));
   const shotsById = new Map(project.shots.map((shot) => [shot.id, shot]));
+  const placements = resolveTimelineClips(project).map((clip) => {
+    const shot = shotsById.get(clip.shotId);
+    const endSec = clip.startSec + clip.durationSec;
+    const timing = shot ? buildShotMediaTiming({ ...clip, shot, endSec }, tb) : undefined;
+    return { clip, endSec, timing };
+  });
   const tracks = MULTI_TRACK_KINDS.map((kind): CompiledMultiTrack => {
     const index = DEFAULT_MULTI_TRACK_INDICES[kind];
     const label = `${MULTI_TRACK_LABELS[kind].zh} / ${MULTI_TRACK_LABELS[kind].en}`;
-    const clips = project.timeline.clips.map((clip) => {
-      const shot = shotsById.get(clip.shotId);
-      if (!shot) {
+    const clips = placements.map(({ clip, endSec, timing }) => {
+      if (!timing) {
         issues.push({ shotId: clip.shotId, code: "UNKNOWN_SHOT", message: `Timeline clip references unknown shot ${clip.shotId}` });
       }
       const startSec = clip.startSec;
-      const endSec = Math.round((clip.startSec + clip.durationSec) * 1000) / 1000;
-      if (clip.inSec !== undefined && clip.outSec !== undefined && clip.outSec <= clip.inSec) {
-        issues.push({ shotId: clip.shotId, code: "INVALID_SOURCE_RANGE", message: `outSec (${clip.outSec}) must be greater than inSec (${clip.inSec})` });
+      const sourceOutSec = timing?.sourceOutSec ?? clip.outSec;
+      const sourceInSec = timing?.sourceInSec ?? clip.inSec ?? 0;
+      if (clip.outSec !== undefined && clip.outSec <= sourceInSec) {
+        issues.push({ shotId: clip.shotId, code: "INVALID_SOURCE_RANGE", message: `outSec (${clip.outSec}) must be greater than inSec (${sourceInSec})` });
       }
       if (clip.speed !== undefined && clip.speed <= 0) {
         issues.push({ shotId: clip.shotId, code: "INVALID_SPEED", message: `speed must be > 0 (got ${clip.speed})` });
@@ -98,12 +111,12 @@ export function compileMultiTrackTimeline(project: Project): MultiTrackCompileRe
         shotId: clip.shotId,
         startSec,
         endSec,
-        startFrame: Math.round(startSec * tb.fps),
-        endFrame: Math.round(endSec * tb.fps),
-        startTicks: Math.round(startSec * tb.ticksPerSecond),
-        endTicks: Math.round(endSec * tb.ticksPerSecond),
-        ...(clip.inSec !== undefined ? { sourceInSec: clip.inSec } : {}),
-        ...(clip.outSec !== undefined ? { sourceOutSec: clip.outSec } : {}),
+        startFrame: timing?.timelineStartFrame ?? secondsToFrames(startSec, tb),
+        endFrame: timing?.timelineEndFrame ?? secondsToFrames(endSec, tb),
+        startTicks: timing?.timelineStartTicks ?? secondsToTicks(startSec, tb),
+        endTicks: timing?.timelineEndTicks ?? secondsToTicks(endSec, tb),
+        sourceInSec,
+        ...(sourceOutSec !== undefined ? { sourceOutSec } : {}),
         ...(clip.speed !== undefined ? { speed: clip.speed } : {}),
         ...(clip.interpolation !== undefined ? { interpolation: clip.interpolation } : {}),
         ...(clip.volume !== undefined ? { volume: clip.volume } : {}),
@@ -117,7 +130,6 @@ export function compileMultiTrackTimeline(project: Project): MultiTrackCompileRe
   });
   // Verify each clip's source in/out and timeline position stay consistent with the shot.
   for (const clip of project.timeline.clips) {
-    if (!clipByShot.has(clip.shotId)) continue;
     if (clip.durationSec <= 0) {
       issues.push({ shotId: clip.shotId, code: "INVALID_DURATION", message: `durationSec must be > 0 (got ${clip.durationSec})` });
     }
@@ -154,51 +166,20 @@ export function resolveShotTrackIndices(project: Project, shotId: string): Recor
 
 /** Converts a shot's timing to frame-accurate positions using the shared timebase. */
 export function shotFrameRange(project: Project, shot: Shot): { readonly startFrame: number; readonly endFrame: number; readonly fps: number } {
-  const tb = resolveProjectTimebase(project);
-  const clip = project.timeline.clips.find((c) => c.shotId === shot.id);
-  const startSec = clip?.startSec ?? 0;
-  const durationSec = clip?.durationSec ?? shot.durationSec;
-  return {
-    startFrame: Math.round(startSec * tb.fps),
-    endFrame: Math.round((startSec + durationSec) * tb.fps),
-    fps: tb.fps,
-  };
+  const timing = resolveShotMediaTiming(project, shot);
+  return { startFrame: timing.timelineStartFrame, endFrame: timing.timelineEndFrame, fps: timing.fps };
 }
 
-/** Compiles a shot's clip metadata into D4 params (same keys as @zsx/compiler). */
+/** Compiles a shot's clip metadata using the shared D4 mapping. */
 export function compileShotClipParams(project: Project, shotId: string): Record<string, unknown> {
-  const clip = project.timeline.clips.find((c) => c.shotId === shotId);
   const shot = project.shots.find((s) => s.id === shotId);
-  if (!clip || !shot) return {};
-  const tb = resolveProjectTimebase(project);
-  const speed = clip.speed !== undefined && clip.speed > 0 ? clip.speed : 1;
-  const sourceInSec = clip.inSec ?? 0;
-  const sourceOutSec = clip.outSec ?? sourceInSec + clip.durationSec * speed;
-  const endSec = Math.round((clip.startSec + clip.durationSec) * 1000) / 1000;
-  return {
-    timebase: tb,
-    timeline_start_sec: clip.startSec,
-    timeline_end_sec: endSec,
-    timeline_start_frame: Math.round(clip.startSec * tb.fps),
-    timeline_end_frame: Math.round(endSec * tb.fps),
-    timeline_start_ticks: Math.round(clip.startSec * tb.ticksPerSecond),
-    timeline_end_ticks: Math.round(endSec * tb.ticksPerSecond),
-    source_in_sec: sourceInSec,
-    source_out_sec: sourceOutSec,
-    source_in_frame: Math.round(sourceInSec * tb.fps),
-    source_out_frame: Math.round(sourceOutSec * tb.fps),
-    speed,
-    interpolation: clip.interpolation ?? "linear",
-    volume: clip.volume ?? 1,
-    transition_in: clip.transitionIn ?? null,
-    transition_out: clip.transitionOut ?? null,
-    color_grade: clip.colorGrade ?? "none",
-    clip_track_index: clip.clipTrackIndex ?? clip.trackIndex ?? 0,
-    action_track_index: clip.actionTrackIndex ?? 1,
-    camera_track_index: clip.cameraTrackIndex ?? 2,
-    audio_track_index: clip.audioTrackIndex ?? 3,
-    subtitle_track_index: clip.subtitleTrackIndex ?? 4,
-  };
+  if (!shot) return {};
+  const { clips } = project.timeline;
+  const hasTiming = clips.length > 0
+    ? clips.some((c) => c.shotId === shotId)
+    : hasExplicitMediaTimingMetadata(project, shot);
+  if (!hasTiming) return {};
+  return resolveShotMediaTimingParams(project, shot);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -208,16 +189,15 @@ export function compileShotClipParams(project: Project, shotId: string): Record<
 export type SharedTaskStatus = TaskStatus;
 
 /* -------------------------------------------------------------------------- */
-/* Media timebase parity helper (Web vs Rust)                                 */
+/* Frame and tick positions for a frame rate without an explicit timebase     */
 /* -------------------------------------------------------------------------- */
 
-/** Returns canonical frame/ms positions for a list of seconds values (shared Web/Desktop math). */
+/** Converts seconds with the default tick rate for the supplied fps. */
 export function toFramePositions(secondsList: readonly number[], fps: number): { readonly frames: number[]; readonly ticks: number[] } {
-  const safeFps = Number.isFinite(fps) && fps > 0 ? Math.round(fps) : 24;
-  const ticksPerSecond = safeFps * 1000;
+  const timebase = resolveTimebase({ fps: Number.isFinite(fps) ? fps : undefined });
   return {
-    frames: secondsList.map((s) => Math.round(s * safeFps)),
-    ticks: secondsList.map((s) => Math.round(s * ticksPerSecond)),
+    frames: secondsList.map((s) => secondsToFrames(s, timebase)),
+    ticks: secondsList.map((s) => secondsToTicks(s, timebase)),
   };
 }
 

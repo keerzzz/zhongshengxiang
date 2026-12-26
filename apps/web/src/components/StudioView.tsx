@@ -127,7 +127,7 @@ import {
   createLocalProjectStore,
 } from "../store/local-project-store.js";
 import { stripLeakedD4Tokens } from "../utils/ai-refine-client.js";
-import { alignProjectTimeline, type StudioStageMode } from "../utils/project-timeline.js";
+import { alignProjectTimeline, resolveTimelineClips, updateFirstTimelineClip, type StudioStageMode } from "../utils/project-timeline.js";
 import { isUsableImageUri, resolveShotCompileBindings } from "../utils/resolve-shot-assets.js";
 import { compileShotWithSpatial } from "../utils/shot-spatial-compile.js";
 import {
@@ -2088,10 +2088,7 @@ export function StudioView({
         ...prev,
         timeline: {
           ...prev.timeline,
-          clips: prev.timeline.clips.map((clip) => {
-            if (clip.shotId !== selectedShotId) {
-              return clip;
-            }
+          clips: updateFirstTimelineClip(resolveTimelineClips(prev), selectedShotId, (clip) => {
             if (transitionIn === undefined) {
               const { transitionIn: _omitted, ...rest } = clip;
               return rest;
@@ -2323,9 +2320,9 @@ export function StudioView({
         ...prev,
         timeline: {
           ...prev.timeline,
-          clips: prev.timeline.clips.map((clip) =>
-            clip.shotId === shotId ? { ...clip, durationSec: clamped.durationSec } : clip,
-          ),
+          clips: updateFirstTimelineClip(prev.timeline.clips, shotId, (clip) => ({
+            ...clip, durationSec: clamped.durationSec,
+          })),
         },
         shots: prev.shots.map((shot) =>
           shot.id === shotId

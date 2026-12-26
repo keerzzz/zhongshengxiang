@@ -142,6 +142,38 @@ describe("C2/T17 EpisodicAssetPanel UI", () => {
 });
 
 describe("C3/T18 VideoReversePanel UI", () => {
+  it("keeps the clip trim independent of analysis and leaves an implicit out point speed-dependent", () => {
+    const project = buildUmbrellaHandoverProject();
+    const shot = project.shots[0]!;
+    const clip = project.timeline.clips[0]!;
+    clip.inSec = 2.5 / 24;
+    clip.speed = 0.75;
+    delete clip.outSec;
+    shot.videoAnalysis = {
+      cutPoints: [], keyframes: [], manualSupplements: [], sourceDurationSec: 6,
+      sourceInSec: 0, sourceOutSec: 6, timebase: { fps: 25, ticksPerSecond: 1000 },
+      originalFileRetained: true, originalEditAborted: false, decodeFailed: false, fallbackMode: "none",
+    };
+    let saved = project;
+    const panel = () => (
+      <VideoReversePanel locale="zh-CN" project={saved} shot={saved.shots[0]!} onProjectChange={(update) => { saved = update(saved); }} />
+    );
+    const { rerender } = render(panel());
+    fireEvent.change(screen.getByTestId("video-speed-input"), { target: { value: "0.5" } });
+    fireEvent.click(screen.getByTestId("video-save-timing-btn"));
+    expect.soft(saved.timeline.clips[0]).toEqual({ ...clip, speed: 0.5 });
+    rerender(panel());
+    expect((screen.getByTestId("video-out-sec-input") as HTMLInputElement).value).toBe(String(clip.inSec + 2));
+    fireEvent.click(screen.getByTestId("video-manual-supplement-btn"));
+    expect.soft(saved.shots[0]!.videoAnalysis?.timebase).toEqual(shot.videoAnalysis.timebase);
+    expect.soft(saved.shots[0]!.videoAnalysis?.fps).toBe(25);
+    rerender(panel());
+    fireEvent.change(screen.getByTestId("video-out-sec-input"), { target: { value: "3.125" } });
+    fireEvent.click(screen.getByTestId("video-save-timing-btn"));
+    expect(saved.timeline.clips[0]!.outSec).toBe(3.125);
+    expect(saved.shots[0]!.videoAnalysis?.manualSupplements).toEqual([3.75]);
+  });
+
   it("supports decoupled intents, manual supplement, decode-failure fallback and timing persistence", async () => {
     render(<VideoHarness />);
     expect(screen.getByTestId("video-analysis-summary").textContent).toContain("cuts:");

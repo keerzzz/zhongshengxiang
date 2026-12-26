@@ -3,6 +3,7 @@ import {
   AssetDependencyManifestSchema,
   AssetVersionSchema,
   EpisodeSchema,
+  MediaTimebaseSchema,
   OfflineDeliveryManifestSchema,
   PhysicalLocationSchema,
   ProjectSchema,
@@ -195,7 +196,22 @@ describe("C3/T18 video reverse inference, decoupled intents and shared media tim
     expect(analysis.manualSupplements).toEqual([3.2]);
   });
 
-  it("shares a fixed frame-accurate timebase across reads/writes and quantizes consistently", () => {
+  it("defaults ticks to fps * 1000 and preserves explicit positive integer rates", () => {
+    expect(resolveTimebase()).toMatchObject({ fps: 24, ticksPerSecond: 24000 });
+    for (const fps of [24, 25, 30]) {
+      for (const ticksPerSecond of [undefined, fps * 1000, 1000]) {
+        const timebase = MediaTimebaseSchema.parse({ fps, ticksPerSecond });
+        const expected = { fps, ticksPerSecond: ticksPerSecond ?? fps * 1000 };
+        expect(resolveTimebase(timebase)).toMatchObject(expected);
+        expect(resolveTimebase({ fps: 60, timebase })).toMatchObject(expected);
+      }
+    }
+    for (const ticksPerSecond of [0, -1, 0.5]) {
+      expect(MediaTimebaseSchema.safeParse({ fps: 24, ticksPerSecond }).success).toBe(false);
+    }
+  });
+
+  it("shares a frame-accurate timebase across reads/writes and quantizes consistently", () => {
     const tb = resolveTimebase({ fps: 24 });
     expect(tb.fps).toBe(24);
     expect(tb.ticksPerSecond).toBe(24000);

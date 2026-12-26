@@ -1,14 +1,17 @@
 import {
+  buildShotCompileInput,
   buildShotMediaTiming,
   compileProjectSequence,
+  listModelAdapters,
   resolveProjectTimebase,
+  toBasicFcpxml,
 } from "./index.js";
 import { createLexiconRegistry, type LexiconBundleInput } from "@zsx/lexicon";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import type { Project } from "@zsx/spec";
+import { ProjectSchema, type Project } from "@zsx/spec";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE_PATH = path.resolve(__dirname, "..", "..", "lexicon", "fixtures", "sample-lexicon.json");
@@ -84,10 +87,105 @@ function makeProject(overrides: Partial<Project> = {}): Project {
 }
 
 describe("C3/T18 compiler media timebase & multi-track params", () => {
-  it("resolves a shared 24fps timebase with fixed ticks per second", () => {
+  it("resolves a shared 24fps timebase with 24000 ticks per second", () => {
     const tb = resolveProjectTimebase(makeProject());
     expect(tb.fps).toBe(24);
     expect(tb.ticksPerSecond).toBe(24000);
+  });
+
+  for (const fps of [24, 25, 30]) {
+    const startSec = 2.5 / fps;
+    const endSec = startSec + 4;
+    const sourceOutSec = startSec + 4 * 0.75;
+    const clip = { shotId: "shot-1", startSec, durationSec: 4, inSec: startSec, speed: 0.75 };
+    it.each([undefined, { fps }, { fps, ticksPerSecond: fps * 1000 }, { fps, ticksPerSecond: 1000 }])(
+      `converts unrounded seconds at ${fps} fps with timebase %j`,
+      (timebase) => {
+        const project = ProjectSchema.parse(makeProject({ timeline: { fps, timebase, clips: [clip] } }));
+        const original = structuredClone(project);
+        const ticks = timebase?.ticksPerSecond ?? fps * 1000;
+        const sequence = compileProjectSequence(project, registry);
+        const compiled = sequence.shots[0]!;
+        const single = buildShotCompileInput(project, project.shots[0]!, registry).compileInput;
+        // Use the actual JS product. For example (4 + 2.5 / 30) * 30 is just below 122.5.
+        const endFrame = Math.round(endSec * fps);
+        const startTicks = Math.round(startSec * ticks);
+        const endTicks = Math.round(endSec * ticks);
+        expect.soft(compiled.mediaTiming).toMatchObject({
+          timebase: { fps, ticksPerSecond: ticks },
+          timelineStartSec: startSec, timelineEndSec: endSec,
+          timelineStartFrame: 3, timelineEndFrame: endFrame,
+          timelineStartTicks: startTicks, timelineEndTicks: endTicks,
+          sourceInFrame: 3, sourceOutSec, sourceOutFrame: Math.round(sourceOutSec * fps),
+        });
+        const params = {
+          timebase: { fps, ticksPerSecond: ticks },
+          timeline_start_sec: startSec, timeline_end_sec: endSec,
+          timeline_start_frame: 3, timeline_end_frame: endFrame,
+          timeline_start_ticks: startTicks, timeline_end_ticks: endTicks,
+          source_in_frame: 3, source_out_sec: sourceOutSec, source_out_frame: Math.round(sourceOutSec * fps),
+        };
+        expect.soft(single.mediaTiming).toMatchObject(params);
+        expect.soft(compiled.compileResult.params).toMatchObject(params);
+        expect.soft(sequence.diagnostics.totalDurationSec).toBe(endSec);
+        expect(project).toEqual(original);
+      },
+    );
+  }
+
+  it("uses the same adjacent frame boundaries for implicit clips and FCPXML", () => {
+    const project = makeProject();
+    const durationSec = 4 + 2.5 / 30;
+    project.shots = [
+      { ...project.shots[0]!, durationSec },
+      { ...project.shots[0]!, id: "shot-2", durationSec: 4.01 },
+    ];
+    project.timeline = { timebase: { fps: 30 }, clips: [] };
+    const sequence = compileProjectSequence(project, registry);
+    const next = sequence.shots[1]!;
+    expect.soft(sequence.shots[0]!.endSec).toBe(durationSec);
+    expect.soft(next.startSec).toBe(durationSec);
+    const params = { timeline_start_sec: durationSec, timeline_start_frame: 122, timeline_start_ticks: 122500 };
+    expect.soft(next.compileResult.params).toMatchObject(params);
+    expect.soft(buildShotCompileInput(project, project.shots[1]!, registry).compileInput.mediaTiming).toMatchObject(params);
+    const xml = toBasicFcpxml(sequence, project);
+    expect(xml).toContain('frameDuration="1/30s"');
+    expect(xml).toMatch(/<asset-clip ref="r_asset_2" offset="122\/30s"[^>]+duration="121\/30s"/);
+  });
+
+  it("uses the current placement when two clips reference the same shot", () => {
+    const project = makeProject();
+    project.timeline.clips.push({
+      shotId: "shot-1", startSec: 4, durationSec: 3, inSec: 1, speed: 0.5, cameraTrackIndex: 17,
+    });
+    const second = compileProjectSequence(project, registry).shots[1]!;
+    expect(second.compileResult.params).toMatchObject({
+      timeline_start_frame: 96, source_out_sec: 2.5, camera_track_index: 17,
+    });
+  });
+
+  it("keeps legacy params unchanged and isolates C3 in both texts for all adapters", () => {
+    const project = makeProject();
+    const shot = project.shots[0]!;
+    delete shot.videoAnalysis;
+    delete shot.videoIntent;
+    const clip = { shotId: shot.id, startSec: 2.5 / 24, durationSec: 4 };
+    for (const { id } of listModelAdapters()) {
+      shot.targetModel = id;
+      project.timeline = { clips: [clip] };
+      const legacy = compileProjectSequence(project, registry).shots[0]!.compileResult;
+      expect(legacy.params).not.toHaveProperty("timebase");
+      expect(legacy.params).not.toHaveProperty("timeline_start_frame");
+      project.timeline = {
+        timebase: { fps: 24, ticksPerSecond: 48000 },
+        clips: [{ ...clip, colorGrade: "C3_GRADE", cameraTrackIndex: 71, speed: 0.75 }],
+      };
+      const result = compileProjectSequence(project, registry).shots[0]!.compileResult;
+      expect(result.blocked, id).toEqual([]);
+      expect(result.params, id).toMatchObject({ timeline_end_ticks: 197000, camera_track_index: 71 });
+      expect(result.prompt, id).toBe(legacy.prompt);
+      expect(result.negative, id).toBe(legacy.negative);
+    }
   });
 
   it("compiles timing, source in/out, speed, interpolation, volume, transitions, grade and tracks into D4 params", () => {

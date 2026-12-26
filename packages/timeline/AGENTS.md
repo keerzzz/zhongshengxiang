@@ -66,4 +66,4 @@ export interface TimelinePlayerProps {
 - [x] 实现 Canvas 刻度标尺与缩放条（与轨道共享横向滚动容器）。
 - [x] 实现轨道重排与按目标模型规则钳制/吸附时长及告警聚合。
 - [x] 实现关键帧子轨与顺序播放状态机（含移动端只读模式）。
-- [x] Phase C（C3）多轨道与时间基准：`TimelineTrack.kind` 兼容 `clip`/`action`/`camera`/`audio`/`subtitle`；轨道时间换算以 `@zsx/spec` `resolveTimebase`（固定 `ticksPerSecond = fps*1000`）为统一基准，时间参数只进入 D4 `params` 与轨道结构，严禁拼入提示词正文。
+- [x] Phase C（C3）多轨道与时间基准：`TimelineTrack.kind` 兼容 `clip`/`action`/`camera`/`audio`/`subtitle`；轨道时间换算以 `@zsx/spec` `resolveTimebase`（缺省时取 `ticksPerSecond = fps * 1000`，保留显式正整数刻度）为统一基准，时间参数只进入 D4 `params` 与轨道结构，严禁拼入提示词正文。
