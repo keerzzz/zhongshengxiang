@@ -1720,6 +1720,7 @@ export function Stage3DViewport({
                 <div key={actor.id} className="inline-flex items-center gap-0.5">
                   <button
                     type="button"
+                    aria-pressed={active}
                     onClick={() => setSelectedActorId(actor.id)}
                     className={cn(
                       "rounded border px-2 py-0.5 text-[11px]",

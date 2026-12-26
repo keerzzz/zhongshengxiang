@@ -2172,17 +2172,11 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     await expect(btnB).toBeVisible();
 
     // Switch A -> B -> A under React 19 StrictMode: active TransformControls listeners must stay 3 -> 3 -> 3 with 0 on document
-    await btnA.click();
-    await page.waitForTimeout(150);
-    expect(await countTransformListeners()).toEqual({ boundCount: 3, docCount: 0 });
-
-    await btnB.click();
-    await page.waitForTimeout(150);
-    expect(await countTransformListeners()).toEqual({ boundCount: 3, docCount: 0 });
-
-    await btnA.click();
-    await page.waitForTimeout(150);
-    expect(await countTransformListeners()).toEqual({ boundCount: 3, docCount: 0 });
+    for (const actor of [btnA, btnB, btnA]) {
+      await actor.click();
+      await expect(actor).toHaveAttribute("aria-pressed", "true");
+      await expect.poll(countTransformListeners).toEqual({ boundCount: 3, docCount: 0 });
+    }
 
     // Real mouse drag on Actor A's gizmo X-axis must respond after A -> B -> A switch.
     // Project Actor A's +X gizmo arrow midpoint using the default Observer camera
