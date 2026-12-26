@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import json
 import subprocess
 import sys
 from dataclasses import replace
@@ -137,6 +138,44 @@ def test_validate_asset_positive_and_negative_d4_isolation() -> None:
     e3_report = validate_asset_detailed(reversed_dialogue_shot, "shot")
     assert e3_report.validation_scope == "json_schema_structural"
     assert e3_report.valid is True
+
+
+def test_d2_local_image_retake_optional_lineage_is_structurally_validated() -> None:
+    project = _valid_project()
+    shot = project["shots"][0]
+    retake = {
+        "id": "retake-1",
+        "createdAt": "2026-12-26T00:00:00.000Z",
+        "sourceAssetId": "base-image",
+        "baseImageAssetId": "base-image",
+        "overlayAssetId": "overlay-image",
+        "maskAssetId": "alpha-mask",
+        "outputAssetId": "composite-image",
+        "x": -2,
+        "y": 3,
+        "opacity": 0.5,
+        "blendMode": "screen",
+        "maskChannel": "alpha",
+        "colorSpace": "srgb-encoded-8bit",
+        "processingAuthorizationConfirmed": True,
+    }
+    shot["localImageRetakes"] = [retake]
+    shot["activeLocalImageRetakes"] = {"base-image": "retake-1"}
+    assert validate_asset(project, "project") is True
+    assert validate_asset(shot, "shot") is True
+    round_tripped = json.loads(json.dumps(project))
+    assert round_tripped == project
+    assert validate_asset(round_tripped, "project") is True
+    assert validate_asset(round_tripped["shots"][0], "shot") is True
+
+    for invalid in (
+        {**retake, "opacity": 1.1},
+        {**retake, "x": 0.5},
+        {**retake, "maskChannel": "red"},
+        {**retake, "processingAuthorizationConfirmed": False},
+    ):
+        bad_project = {**project, "shots": [{**shot, "localImageRetakes": [invalid]}]}
+        assert validate_asset(bad_project, "project") is False
 
 
 def test_offline_lexicon_public_fixture_search_and_strict_explicit_path(tmp_path: Path) -> None:

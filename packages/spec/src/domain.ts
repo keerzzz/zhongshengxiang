@@ -268,6 +268,26 @@ export const ShotRetakeSnapshotSchema = z.object({
 });
 export type ShotRetakeSnapshot = z.infer<typeof ShotRetakeSnapshotSchema>;
 
+/** D2/T20 local image edit lineage. Pixel files and their byte hashes stay in Project.mediaAssets. */
+export const ShotLocalImageRetakeSchema = z.object({
+  id: z.string().trim().min(1),
+  createdAt: z.string().trim().min(1),
+  sourceAssetId: z.string().trim().min(1),
+  baseImageAssetId: z.string().trim().min(1),
+  overlayAssetId: z.string().trim().min(1),
+  maskAssetId: z.string().trim().min(1),
+  outputAssetId: z.string().trim().min(1),
+  parentRetakeId: z.string().trim().min(1).optional(),
+  x: z.number().int(),
+  y: z.number().int(),
+  opacity: z.number().min(0).max(1),
+  blendMode: z.enum(["normal", "multiply", "screen"]),
+  maskChannel: z.literal("alpha"),
+  colorSpace: z.literal("srgb-encoded-8bit"),
+  processingAuthorizationConfirmed: z.literal(true),
+});
+export type ShotLocalImageRetake = z.infer<typeof ShotLocalImageRetakeSchema>;
+
 /* -------------------------------------------------------------------------- */
 /* C2/T17: episodic structure, physical locations, versioned assets & states   */
 /* -------------------------------------------------------------------------- */
@@ -473,6 +493,10 @@ export const ShotSchema = z.object({
   /** C3: decoupled keep-original / borrow-motion / borrow-camera / change-style intents. */
   videoIntent: VideoEditIntentSchema.optional(),
   retakes: z.array(ShotRetakeSnapshotSchema).optional(),
+  /** D2/T20 local compositing history. Media bytes, source metadata and hashes live in Project.mediaAssets. */
+  localImageRetakes: z.array(ShotLocalImageRetakeSchema).optional(),
+  /** sourceAssetId -> active localImageRetake id; absent entries use the original source asset. */
+  activeLocalImageRetakes: z.record(z.string().trim().min(1), z.string().trim().min(1)).optional(),
   derivedFromGeneration: z
     .object({
       recordId: z.string().trim().min(1),
