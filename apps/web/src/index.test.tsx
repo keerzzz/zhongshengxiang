@@ -3127,6 +3127,20 @@ describe("@zsx/web Phase 5: S4 /export director overview, fail-closed gate & arc
     expect((screen.getByTestId("export-shot-copy-json-shot-blocked-1") as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("sends a two-second Wan text snapshot from the library to the studio without snapping", async () => {
+    render(<Workbench skipAutoFetch />);
+    fireEvent.change(screen.getByTestId("compiler-freetext-input"), { target: { value: "橘猫穿过庭院" } });
+    fireEvent.click(document.querySelector<HTMLButtonElement>('button[data-model-id="wan"]')!);
+    fireEvent.click(screen.getByTestId("d4-collapsible-trigger"));
+    const slider = document.querySelector<HTMLInputElement>("#zsx-d4-duration")!;
+    expect(slider.min).toBe("3");
+    fireEvent.click(screen.getByTestId("compiler-version-opt-wan2.7-t2v-2026-06-12"));
+    expect(slider.min).toBe("2");
+    fireEvent.change(slider, { target: { value: "2" } });
+    fireEvent.click(screen.getByTestId("send-to-studio-btn"));
+    await waitFor(() => expect(screen.getByTestId("studio-shot-duration-badge").textContent).toBe("2s"));
+  });
+
   it("preserves freeText + subjectGroups across S1->S2 send-to-shot and restores active project on reload", async () => {
     const firstMount = render(
       <Workbench

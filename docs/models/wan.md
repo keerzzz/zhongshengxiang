@@ -77,4 +77,6 @@
 
 编译器和演练预检会拦截正文中的显式规格赋值，例如 `seed=93842`、`duration_sec=5` 和 `size=1280*720`。请在规格面板配置这些参数。
 
+[时间轴](../../packages/timeline/src/duration.ts)在上述纯文本快照下允许 2–15 秒整秒，默认版本仍显示 5 秒和 10 秒两档。手动改时长会同步目标镜头、规格和对应片段，保留源入出点与音轨。离线演练按新时长更新估价，原确认失效。保存重开和导出由生产构建回归覆盖。
+
 回归见 [适配器样例](../../packages/compiler/src/d1-text-routes.test.ts)、[离线生命周期](../../apps/web/src/d1-offline.test.ts) 和 [生产导出与重载](../../apps/web/e2e-prod/d1-offline-prod.spec.ts)。

@@ -2119,6 +2119,8 @@ function WorkbenchInner({
       specs.input_mode === "flf2v" ||
       specs.input_mode === "r2v";
     const clamped = clampClipDuration(requestedDuration, targetModel, {
+      modelVersion: activeModelVersion,
+      inputMode: specs.input_mode,
       hasReferenceAssets: hasRef,
     });
 
@@ -2265,6 +2267,8 @@ function WorkbenchInner({
       specs.input_mode === "flf2v" ||
       specs.input_mode === "r2v";
     const clamped = clampClipDuration(requestedDuration, targetModel, {
+      modelVersion: activeModelVersion,
+      inputMode: specs.input_mode,
       hasReferenceAssets: hasRef,
     });
     const primaryRecipeId = activeRecipeIds.find((id): id is RecipeId =>

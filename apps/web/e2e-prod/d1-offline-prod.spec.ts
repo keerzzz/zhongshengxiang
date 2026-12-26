@@ -7,7 +7,9 @@ const paths = [
 
 test.use({ serviceWorkers: "block" });
 
-async function openRehearsal(page: Page, baseURL: string | undefined, path: (typeof paths)[number]) {
+async function openRehearsal(
+  page: Page, baseURL: string | undefined, path: (typeof paths)[number], timedPair = false,
+) {
   const { model, version, mode } = path;
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -34,8 +36,12 @@ async function openRehearsal(page: Page, baseURL: string | undefined, path: (typ
         resolution_and_quality: { resolution: "720p" }, duration_and_fps: { duration_sec: 5, fps: 24 },
       },
     }],
-    timeline: { fps: 24, clips: [{ shotId, startSec: 0, durationSec: 5 }] },
+    timeline: { fps: 24, clips: timedPair ? [
+      { shotId, startSec: 1, durationSec: 5, inSec: 2, outSec: 7, volume: 0.6, audioTrackIndex: 4 },
+      { shotId: "d1-unchanged", startSec: 9, durationSec: 5 },
+    ] : [{ shotId, startSec: 0, durationSec: 5 }] },
   };
+  if (timedPair) project.shots.push({ ...project.shots[0]!, id: "d1-unchanged" });
   await page.goto("/");
   await page.getByTestId("topbar-import-project-input").setInputFiles({
     name: "d1-" + model + ".zsx.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(project)),
@@ -137,6 +143,57 @@ for (const path of paths) {
     expect(errors).toEqual([]);
   });
 }
+
+test("D1/T19 Wan timeline edit refreshes the quote and survives production export", async ({ page, baseURL }) => {
+  const { errors, shotId, prompt, panel, budget, approve, submit, versionOption } =
+    await openRehearsal(page, baseURL, paths[1], true);
+  await expect(panel).toContainText("¥3.00");
+  await budget.fill("8.00");
+  await approve.check();
+  await expect(submit).toBeEnabled();
+  await page.getByTestId("timeline-expand-toggle").click();
+  await page.getByTestId("resize-inc-" + shotId).click();
+  await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText("6s");
+  await expect(page.getByTestId("timeline-clip-" + shotId)).toContainText("2-15s");
+  await expect(panel).toContainText("¥3.60");
+  await expect(approve).not.toBeChecked();
+  await expect(submit).toBeDisabled();
+  const defaultVersion = page.getByTestId("compiler-version-opt-3.0");
+  const legacyTier = page.getByTestId("tier-" + shotId + "-5");
+  await defaultVersion.click();
+  await expect(defaultVersion).toHaveAttribute("aria-pressed", "true");
+  await expect(legacyTier).toBeVisible();
+  await expect(panel).toHaveCount(0);
+  await versionOption.click();
+  await expect(versionOption).toHaveAttribute("aria-pressed", "true");
+  await expect(legacyTier).toHaveCount(0);
+  await expect(panel).toContainText("¥3.60");
+  await page.getByTestId("studio-save-project-btn").click();
+  await expect(page.getByTestId("studio-save-toast")).toBeVisible();
+  await page.reload();
+  await expect(versionOption).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText("6s");
+  await expect(panel).toContainText("¥3.60");
+  await page.getByTestId("view-tab-export").click();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"), page.getByTestId("export-download-manifest").click(),
+  ]);
+  const stream = await download.createReadStream();
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream!) chunks.push(Buffer.from(chunk));
+  const manifest = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  expect(manifest.shots).toMatchObject([{
+    shotId, startSec: 1, durationSec: 6, endSec: 7,
+    params: { model: paths[1].version, duration: 6, resolution: "720P", ratio: "16:9", seed: 93842,
+      timeline_start_frame: 24, timeline_end_frame: 168, source_in_sec: 2, source_out_sec: 7,
+      volume: 0.6, audio_track_index: 4 },
+  }, {
+    shotId: "d1-unchanged", startSec: 9, durationSec: 5, endSec: 14, params: { duration: 5 },
+  }]);
+  expect(manifest.shots[0].prompt).toContain(prompt);
+  expect(manifest.shots[0].prompt).not.toMatch(/93842|16:9|720p|24\s*fps|6\s*(?:s|秒)|duration|timeline_|source_|2026-/i);
+  expect(errors).toEqual([]);
+});
 
 test("D1/T19 retries a full queue only after a slot opens and the same request is confirmed again", async ({ page, baseURL }) => {
   const { errors, panel, budget, approve, submit, task } = await openRehearsal(page, baseURL, paths[1]);

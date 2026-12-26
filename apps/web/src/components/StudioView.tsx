@@ -1123,20 +1123,38 @@ export function StudioView({
     [project.shots, selectedShotId],
   );
 
+  const getDurationOptions = useCallback(
+    (
+      shot: Shot,
+      model: TargetModelId,
+      source = project,
+      assets: readonly SharedCanvasAsset[] = sharedAssets,
+      edges: readonly CanvasEdgeRecord[] = canvasEdges,
+    ) => {
+      const bindings = resolveShotCompileBindings(shot, assets, edges, {
+        shots: source.shots,
+        characters: source.characters,
+        scenes: source.scenes,
+        styleBibleIds: source.styleBibleIds,
+        defaultSpecs: source.defaultSpecs,
+        registry,
+        locale,
+      });
+      return {
+        modelVersion: activeModelVersions[model],
+        inputMode: bindings.effectiveInputMode,
+        hasReferenceAssets: bindings.hasReferenceAssets,
+      };
+    },
+    [activeModelVersions, canvasEdges, locale, project, registry, sharedAssets],
+  );
+
   const timelineClips: TimelineClip[] = useMemo(
     () =>
       project.shots.map((shot) => {
         const model = resolveTargetModel(shot);
-        const hasRef = resolveShotCompileBindings(shot, sharedAssets, canvasEdges, {
-          shots: project.shots,
-          characters: project.characters,
-          scenes: project.scenes,
-          styleBibleIds: project.styleBibleIds,
-          defaultSpecs: project.defaultSpecs,
-          registry,
-          locale,
-        }).hasReferenceAssets;
-        const rule = getDurationRuleForModel(model, { hasReferenceAssets: hasRef });
+        const options = getDurationOptions(shot, model);
+        const rule = getDurationRuleForModel(model, options);
         return {
           shotId: shot.id,
           title: getShotTitle(shot, locale),
@@ -1148,21 +1166,11 @@ export function StudioView({
                 minDurationSec: rule.minDurationSec,
                 maxDurationSec: rule.maxDurationSec,
               }),
-          hasReferenceAssets: hasRef,
+          ...options,
           keyframes: shot.keyframes.map(toTimelineKeyframe),
         };
       }),
-    [
-      canvasEdges,
-      locale,
-      project.characters,
-      project.defaultSpecs,
-      project.scenes,
-      project.shots,
-      project.styleBibleIds,
-      registry,
-      sharedAssets,
-    ],
+    [getDurationOptions, locale, project.shots],
   );
 
   const totalDurationSec = useMemo(
@@ -1507,18 +1515,11 @@ export function StudioView({
             (e) => e.target === shot.id && e.portType === "world" && sceneIdSet.has(e.source),
           );
           const model = resolveTargetModel(shot);
-          const hasRef = resolveShotCompileBindings(shot, nextAssets, nextEdges, {
-            shots: prev.shots,
-            characters: prev.characters,
-            scenes: prev.scenes,
-            styleBibleIds: prev.styleBibleIds,
-            defaultSpecs: prev.defaultSpecs,
-            registry,
-            locale,
-          }).hasReferenceAssets;
-          const clamped = clampClipDuration(shot.durationSec, model, {
-            hasReferenceAssets: hasRef,
-          });
+          const clamped = clampClipDuration(
+            shot.durationSec,
+            model,
+            getDurationOptions(shot, model, prev, nextAssets, nextEdges),
+          );
           if (shot.id === selectedShotId) {
             nextSelectedWarnings.push(...clamped.warnings);
           }
@@ -1561,7 +1562,7 @@ export function StudioView({
         setDurationWarnings([]);
       }
     },
-    [registry, selectedShotId, updateProject],
+    [getDurationOptions, selectedShotId, updateProject],
   );
 
   const handleSharedAssetsChange = useCallback(
@@ -1955,18 +1956,11 @@ export function StudioView({
       if (!selectedShot) {
         return;
       }
-      const hasRef = resolveShotCompileBindings(selectedShot, sharedAssets, canvasEdges, {
-        shots: project.shots,
-        characters: project.characters,
-        scenes: project.scenes,
-        styleBibleIds: project.styleBibleIds,
-        defaultSpecs: project.defaultSpecs,
-        registry,
-        locale,
-      }).hasReferenceAssets;
-      const clamped = clampClipDuration(selectedShot.durationSec, nextModel, {
-        hasReferenceAssets: hasRef,
-      });
+      const clamped = clampClipDuration(
+        selectedShot.durationSec,
+        nextModel,
+        getDurationOptions(selectedShot, nextModel),
+      );
       setDurationWarnings(clamped.warnings);
       updateSelectedShot((shot) => ({
         ...shot,
@@ -1985,7 +1979,7 @@ export function StudioView({
         })),
       }));
     },
-    [canvasEdges, selectedShot, sharedAssets, updateSelectedShot],
+    [getDurationOptions, selectedShot, updateSelectedShot],
   );
 
   const handleShotRecipeChange = useCallback(
@@ -2041,18 +2035,11 @@ export function StudioView({
         };
         if (patch.input_mode !== undefined) {
           const model = resolveTargetModel(candidateShot);
-          const hasRef = resolveShotCompileBindings(candidateShot, sharedAssets, canvasEdges, {
-            shots: project.shots,
-            characters: project.characters,
-            scenes: project.scenes,
-            styleBibleIds: project.styleBibleIds,
-            defaultSpecs: project.defaultSpecs,
-            registry,
-            locale,
-          }).hasReferenceAssets;
-          const clamped = clampClipDuration(candidateShot.durationSec, model, {
-            hasReferenceAssets: hasRef,
-          });
+          const clamped = clampClipDuration(
+            candidateShot.durationSec,
+            model,
+            getDurationOptions(candidateShot, model),
+          );
           nextSelectedWarnings.push(...clamped.warnings);
           return {
             ...candidateShot,
@@ -2076,7 +2063,7 @@ export function StudioView({
         setDurationWarnings(nextSelectedWarnings);
       }
     },
-    [canvasEdges, project.shots, project.styleBibleIds, registry, sharedAssets, updateSelectedShot],
+    [getDurationOptions, updateSelectedShot],
   );
 
   const handleUpdateDialogue = useCallback(
@@ -2326,26 +2313,20 @@ export function StudioView({
 
   const handleTimelineResizeClip = useCallback(
     (shotId: string, nextDurationSec: number) => {
-      const target = project.shots.find((s) => s.id === shotId);
+      const target = timelineClips.find((clip) => clip.shotId === shotId);
       if (!target) {
         return;
       }
-      const model = resolveTargetModel(target);
-      const hasRef = resolveShotCompileBindings(target, sharedAssets, canvasEdges, {
-        shots: project.shots,
-        characters: project.characters,
-        scenes: project.scenes,
-        styleBibleIds: project.styleBibleIds,
-        defaultSpecs: project.defaultSpecs,
-        registry,
-        locale,
-      }).hasReferenceAssets;
-      const clamped = clampClipDuration(nextDurationSec, model, {
-        hasReferenceAssets: hasRef,
-      });
+      const clamped = clampClipDuration(nextDurationSec, target.targetModel, target);
       setDurationWarnings(clamped.warnings);
       updateProject((prev) => ({
         ...prev,
+        timeline: {
+          ...prev.timeline,
+          clips: prev.timeline.clips.map((clip) =>
+            clip.shotId === shotId ? { ...clip, durationSec: clamped.durationSec } : clip,
+          ),
+        },
         shots: prev.shots.map((shot) =>
           shot.id === shotId
             ? {
@@ -2367,7 +2348,7 @@ export function StudioView({
         ),
       }));
     },
-    [canvasEdges, project.shots, sharedAssets, updateProject],
+    [timelineClips, updateProject],
   );
 
   const handleTimelineReorder = useCallback(

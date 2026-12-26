@@ -1,4 +1,5 @@
 import type { CompileWarning, TargetModelId } from "@zsx/compiler";
+import type { InputMode } from "@zsx/spec";
 
 export type TimelineKeyframePayloadType = "pose" | "camera" | "expression" | "image";
 
@@ -13,6 +14,8 @@ export interface TimelineClip {
   shotId: string;
   title: string;
   targetModel: TargetModelId;
+  modelVersion?: string | undefined;
+  inputMode?: InputMode | undefined;
   durationSec: number;
   allowedDurations?: number[] | undefined;
   minDurationSec?: number | undefined;

@@ -1,9 +1,11 @@
 import {
+  WAN_TEXT_VIDEO,
   clampDurationDiscrete,
   clampDurationRange,
   type CompileWarning,
   type TargetModelId,
 } from "@zsx/compiler";
+import type { InputMode } from "@zsx/spec";
 
 export interface DiscreteDurationRule {
   readonly kind: "discrete";
@@ -26,6 +28,8 @@ export interface RangeDurationRule {
 export type ModelDurationRule = DiscreteDurationRule | RangeDurationRule;
 
 export interface DurationClampOptions {
+  readonly modelVersion?: string | undefined;
+  readonly inputMode?: InputMode | undefined;
   readonly hasReferenceAssets?: boolean | undefined;
 }
 
@@ -172,6 +176,19 @@ export function getDurationRuleForModel(
   model: TargetModelId,
   options?: DurationClampOptions,
 ): ModelDurationRule {
+  if (
+    model === "wan" && options?.modelVersion === WAN_TEXT_VIDEO &&
+    (options.inputMode ?? "t2v") === "t2v" && !options.hasReferenceAssets
+  ) {
+    return {
+      kind: "range",
+      model,
+      modality: "video",
+      minDurationSec: 2,
+      maxDurationSec: 15,
+      defaultDurationSec: 5,
+    };
+  }
   if (model === "veo" && options?.hasReferenceAssets) {
     return {
       kind: "discrete",

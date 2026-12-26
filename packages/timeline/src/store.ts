@@ -1,7 +1,7 @@
 import type { CompileWarning, TargetModelId } from "@zsx/compiler";
 import type { ShotKeyframe } from "@zsx/spec";
 import { createStore, type StoreApi } from "zustand/vanilla";
-import { clampClipDuration, clampKeyframeOffset } from "./duration.js";
+import { clampClipDuration, clampKeyframeOffset, type DurationClampOptions } from "./duration.js";
 import type { TimelineClip, TimelineKeyframe, TimelineKeyframePayloadType } from "./types.js";
 
 export interface TimelineState {
@@ -21,7 +21,7 @@ export interface TimelineActions {
   changeClipModel: (
     shotId: string,
     nextModel: TargetModelId,
-    opts?: { hasReferenceAssets?: boolean | undefined },
+    opts?: DurationClampOptions,
   ) => void;
   reorderClips: (fromIndex: number, toIndex: number) => void;
   addKeyframe: (shotId: string, keyframe: TimelineKeyframe) => void;
@@ -63,9 +63,7 @@ function normalizeClip(clip: TimelineClip): {
   readonly clip: TimelineClip;
   readonly warnings: CompileWarning[];
 } {
-  const clamped = clampClipDuration(clip.durationSec, clip.targetModel, {
-    hasReferenceAssets: clip.hasReferenceAssets,
-  });
+  const clamped = clampClipDuration(clip.durationSec, clip.targetModel, clip);
 
   const normalizedKeyframes = clip.keyframes.map((kf) => ({
     ...kf,
@@ -76,6 +74,8 @@ function normalizeClip(clip: TimelineClip): {
     shotId: clip.shotId,
     title: clip.title,
     targetModel: clip.targetModel,
+    ...(clip.modelVersion !== undefined ? { modelVersion: clip.modelVersion } : {}),
+    ...(clip.inputMode !== undefined ? { inputMode: clip.inputMode } : {}),
     durationSec: clamped.durationSec,
     ...(clamped.allowedDurations !== undefined
       ? { allowedDurations: [...clamped.allowedDurations] }
@@ -252,33 +252,9 @@ export function createTimelineStore(
             return clip;
           }
           changed = true;
-          const clamped = clampClipDuration(nextDurationSec, clip.targetModel, {
-            hasReferenceAssets: clip.hasReferenceAssets,
-          });
-          producedWarnings = clamped.warnings;
-
-          return {
-            shotId: clip.shotId,
-            title: clip.title,
-            targetModel: clip.targetModel,
-            durationSec: clamped.durationSec,
-            ...(clamped.allowedDurations !== undefined
-              ? { allowedDurations: [...clamped.allowedDurations] }
-              : {}),
-            ...(clamped.minDurationSec !== undefined
-              ? { minDurationSec: clamped.minDurationSec }
-              : {}),
-            ...(clamped.maxDurationSec !== undefined
-              ? { maxDurationSec: clamped.maxDurationSec }
-              : {}),
-            ...(clip.hasReferenceAssets !== undefined
-              ? { hasReferenceAssets: clip.hasReferenceAssets }
-              : {}),
-            keyframes: clip.keyframes.map((kf) => ({
-              ...kf,
-              timeOffsetSec: clampKeyframeOffset(kf.timeOffsetSec, clamped.durationSec),
-            })),
-          };
+          const normalized = normalizeClip({ ...clip, durationSec: nextDurationSec });
+          producedWarnings = normalized.warnings;
+          return normalized.clip;
         });
 
         if (!changed) {
@@ -313,32 +289,15 @@ export function createTimelineStore(
             return clip;
           }
           changed = true;
-          const hasReferenceAssets = opts?.hasReferenceAssets ?? clip.hasReferenceAssets;
-          const clamped = clampClipDuration(clip.durationSec, nextModel, {
-            hasReferenceAssets,
-          });
-          producedWarnings = clamped.warnings;
-
-          return {
-            shotId: clip.shotId,
-            title: clip.title,
+          const normalized = normalizeClip({
+            ...clip,
             targetModel: nextModel,
-            durationSec: clamped.durationSec,
-            ...(clamped.allowedDurations !== undefined
-              ? { allowedDurations: [...clamped.allowedDurations] }
-              : {}),
-            ...(clamped.minDurationSec !== undefined
-              ? { minDurationSec: clamped.minDurationSec }
-              : {}),
-            ...(clamped.maxDurationSec !== undefined
-              ? { maxDurationSec: clamped.maxDurationSec }
-              : {}),
-            ...(hasReferenceAssets !== undefined ? { hasReferenceAssets } : {}),
-            keyframes: clip.keyframes.map((kf) => ({
-              ...kf,
-              timeOffsetSec: clampKeyframeOffset(kf.timeOffsetSec, clamped.durationSec),
-            })),
-          };
+            modelVersion: opts?.modelVersion,
+            inputMode: opts?.inputMode ?? clip.inputMode,
+            hasReferenceAssets: opts?.hasReferenceAssets ?? clip.hasReferenceAssets,
+          });
+          producedWarnings = normalized.warnings;
+          return normalized.clip;
         });
 
         if (!changed) {

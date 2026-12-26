@@ -65,17 +65,12 @@ function getSteppedDurationCandidate(
   clip: TimelineClip,
   direction: -1 | 1,
 ): number {
-  const rule = getDurationRuleForModel(clip.targetModel, {
-    hasReferenceAssets: clip.hasReferenceAssets,
-  });
+  const rule = getDurationRuleForModel(clip.targetModel, clip);
   if (rule.kind === "discrete") {
     const allowed = rule.allowedDurations;
-    const currentIndex = allowed.indexOf(clip.durationSec);
-    if (currentIndex >= 0) {
-      const targetIndex = Math.max(0, Math.min(allowed.length - 1, currentIndex + direction));
-      return allowed[targetIndex] ?? clip.durationSec;
-    }
-    return clip.durationSec + direction;
+    // A version change can leave the current duration between two legal tiers.
+    const tiers = direction > 0 ? allowed : [...allowed].reverse();
+    return tiers.find((sec) => direction * (sec - clip.durationSec) > 0) ?? tiers.at(-1) ?? clip.durationSec;
   }
   return clip.durationSec + direction;
 }
@@ -385,9 +380,7 @@ export function TimelinePlayer({
               </div>
             ) : (
               clips.map((clip, index) => {
-                const rule = getDurationRuleForModel(clip.targetModel, {
-                  hasReferenceAssets: clip.hasReferenceAssets,
-                });
+                const rule = getDurationRuleForModel(clip.targetModel, clip);
                 const isSelected = selectedClip === clip;
                 const widthPx = Math.max(136, Math.round(clip.durationSec * activeZoom));
                 const isRefLockedVeo =
