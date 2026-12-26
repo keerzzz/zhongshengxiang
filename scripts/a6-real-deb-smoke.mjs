@@ -25,6 +25,7 @@
  */
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import {
   chmodSync,
   copyFileSync,
@@ -284,6 +285,34 @@ export function readProcComm(pid) {
   } catch {
     return null;
   }
+}
+
+// A copy of /bin/sleep may be a multicall binary that stops working when
+// renamed. Use the current Node runtime and a unique marker in argv instead.
+export async function spawnNamedDecoy(marker, env) {
+  const name = path.basename(marker);
+  const child = spawn(
+    process.execPath,
+    [
+      "-e",
+      [
+        'require("node:fs").writeFileSync("/proc/self/comm", process.argv[2]);',
+        "setTimeout(() => {}, 300000);",
+      ].join(" "),
+      marker,
+      name,
+    ],
+    { env, stdio: "ignore" },
+  );
+  await once(child, "spawn");
+  const deadline = Date.now() + 5000;
+  while (child.exitCode === null && child.signalCode === null && Date.now() < deadline) {
+    if (readProcComm(child.pid) === name && readProcCmdline(child.pid)?.includes(marker))
+      return child;
+    await delay(20);
+  }
+  if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+  throw new IsolationError("decoy did not start: " + name);
 }
 
 export function isProcessAlive(pid) {
@@ -728,11 +757,7 @@ export async function main(argv = process.argv.slice(2)) {
     state.dirs ? path.join(state.dirs.logs, "a6-isolated-smoke-pids.json") : null;
 
   try {
-    // 0. Preconditions: tools, deb, freshness, evidence dir.
-    const missingTools = requiredToolsMissing();
-    if (missingTools.length > 0) {
-      throw new IsolationError("missing required tools: " + missingTools.join(", "));
-    }
+    // Check the input package before probing desktop dependencies.
     if (!existsSync(options.deb)) {
       throw new IsolationError("deb not found: " + options.deb);
     }
@@ -747,6 +772,10 @@ export async function main(argv = process.argv.slice(2)) {
           debFreshness.latestSourcePath +
           "); rebuild the deb or pass --allow-stale-deb for harness-only validation",
       );
+    }
+    const missingTools = requiredToolsMissing();
+    if (missingTools.length > 0) {
+      throw new IsolationError("missing required tools: " + missingTools.join(", "));
     }
     mkdirSync(options.evidence, { recursive: true });
 
@@ -860,16 +889,8 @@ export async function main(argv = process.argv.slice(2)) {
     state.sentinels = createSentinels({ dirs, outsideDir: state.outsideDir });
     for (const decoyName of ["zsx-desktop", "zenity", "xclip"]) {
       const decoyPath = path.join(dirs.decoys, decoyName);
-      copyFileSync("/bin/sleep", decoyPath);
-      chmodSync(decoyPath, 0o700);
-      const child = spawn(decoyPath, ["300"], { env: state.env, stdio: "ignore" });
-      await delay(150);
+      const child = await spawnNamedDecoy(decoyPath, state.env);
       const comm = readProcComm(child.pid);
-      if (comm !== decoyName) {
-        throw new IsolationError(
-          "decoy process comm mismatch: expected " + decoyName + ", got " + comm,
-        );
-      }
       state.decoys.push({
         name: "decoy:" + decoyName,
         pid: child.pid,

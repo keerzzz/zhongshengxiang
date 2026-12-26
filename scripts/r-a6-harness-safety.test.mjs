@@ -6,12 +6,9 @@
  * This test never starts the real desktop app, Xvfb, zenity or a real .deb.
  */
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import {
-  chmodSync,
-  copyFileSync,
   existsSync,
-  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -44,6 +41,7 @@ import {
   readProcStartTime,
   recordOwnedProcess,
   scaleDesignPoint,
+  spawnNamedDecoy,
   terminateRecordedEntry,
   verifySentinels,
 } from "./a6-real-deb-smoke.mjs";
@@ -321,18 +319,11 @@ test("owned PID registry terminates only matching recorded processes, never same
   let decoy = null;
   let owned = null;
   try {
-    // Both binaries keep the same /proc/comm name "zsx-desktop" (comm is truncated to 15 bytes).
+    // Same comm, distinct argv markers. Cleanup must check both PID identity and marker.
     const decoyBin = path.join(tmp, "zsx-desktop");
-    copyFileSync("/bin/sleep", decoyBin);
-    chmodSync(decoyBin, 0o700);
-    decoy = spawn(decoyBin, ["300"], { stdio: "ignore" });
-    const ownedDir = path.join(tmp, "owned");
-    mkdirSync(ownedDir, { recursive: true });
-    const ownedBin = path.join(ownedDir, "zsx-desktop");
-    copyFileSync("/bin/sleep", ownedBin);
-    chmodSync(ownedBin, 0o700);
-    owned = spawn(ownedBin, ["300"], { stdio: "ignore" });
-    await delay(200);
+    const ownedBin = path.join(tmp, "owned", "zsx-desktop");
+    decoy = await spawnNamedDecoy(decoyBin);
+    owned = await spawnNamedDecoy(ownedBin);
     assert.equal(readProcComm(decoy.pid), "zsx-desktop");
     assert.equal(readProcComm(owned.pid), "zsx-desktop");
     const registry = createOwnedProcessRegistry();
@@ -443,7 +434,7 @@ test("smoke script CLI refuses missing deb and stale deb before touching isolati
         "--evidence",
         tmp,
       ],
-      { encoding: "utf8" },
+      { encoding: "utf8", env: { ...process.env, PATH: tmp } },
     );
     assert.notEqual(missing.status, 0, "missing deb must exit non-zero");
     assert.match(
@@ -459,7 +450,7 @@ test("smoke script CLI refuses missing deb and stale deb before touching isolati
     const stale = spawnSync(
       process.execPath,
       [path.join(ROOT, "scripts/a6-real-deb-smoke.mjs"), "--deb", staleDeb, "--evidence", tmp],
-      { encoding: "utf8" },
+      { encoding: "utf8", env: { ...process.env, PATH: tmp } },
     );
     assert.notEqual(stale.status, 0, "stale deb must exit non-zero");
     assert.match(
