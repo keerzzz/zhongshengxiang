@@ -92,6 +92,14 @@ export function OfflineDispatchPanel(props: Props) {
             <span>{en ? "Accepted" : "受理"} × {task.billing.acceptedSubmissions} · {en ? "Actual fee" : "实际费用"} ¥0 · {en ? "Cap" : "上限"} ¥{task.binding.budgetLimit.maxAmount}</span>
             {task.expiresAt && <span>{en ? "Simulated expiry" : "模拟到期"} {task.expiresAt}</span>}
             {task.failureCode && <span>{en ? "Last issue" : "最近故障"} · {task.failureCode}</span>}
+            {task.failureCode === "concurrency_full" && (
+              <span data-testid="offline-full">{en ? "Queue full. Once a slot opens, confirm the same request and cap again."
+                : "队列已满。等任务完成或取消获确认后，按原预算重新勾选并提交同一请求。"}</span>
+            )}
+            {task.failureCode === "receipt_storage_unavailable" && (
+              <span>{en ? "Check native storage, then confirm the same request again. The queue will look it up first."
+                : "请检查原生存储，恢复后重新确认同一请求。队列将先续查受理记录。"}</span>
+            )}
             <div className="flex flex-wrap gap-1">
               {!taskIsTerminal(task.status) && action("query", en ? "Resume query" : "续查")}
               {task.status === "accepted" && task.binding.inputMode === "t2v" && action("cancel", en ? "Cancel" : "请求取消")}

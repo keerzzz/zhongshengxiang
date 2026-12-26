@@ -16,6 +16,28 @@ function attachErrorCollector(page: Page): string[] {
   return errors;
 }
 
+// The export title renders before the asynchronous import transaction finishes.
+// Read the committed row before testing a reload, including after asset edits.
+async function storedCharacters(page: Page, projectId: string) {
+  return page.evaluate(async (id) => {
+    if (localStorage.getItem("zsx-active-project-id-v1") !== id) return null;
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const open = indexedDB.open("zsx-projects-v1", 1);
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    try {
+      return await new Promise<Array<{ id: string; elements: string[] }> | null>((resolve, reject) => {
+        const request = db.transaction("projects", "readonly").objectStore("projects").get(id);
+        request.onsuccess = () => resolve(request.result?.characters ?? null);
+        request.onerror = () => reject(request.error);
+      });
+    } finally {
+      db.close();
+    }
+  }, projectId);
+}
+
 async function maybeCaptureScreenshot(page: Page, fileName: string): Promise<void> {
   const outDir = process.env["ZSX_E2E_SCREENSHOT_DIR"]?.trim();
   if (!outDir) {
@@ -913,7 +935,10 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     });
     await expect(page.getByTestId("export-view")).toContainText("非默认旧绑定工程");
 
-    // Full reload must restore non-default project (NOT fallback to demo project)
+    await expect.poll(() => storedCharacters(page, importedProject.id)).toMatchObject([
+      { id: "char-legacy-linked" }, { id: "char-unreferenced-temp" },
+    ]);
+    // Full reload must restore the imported project.
     await page.reload();
     await expect(page.getByTestId("export-view")).toContainText("非默认旧绑定工程");
 
@@ -934,6 +959,7 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     await page.getByTestId("asset-delete-confirm-btn").click();
     await expect(page.getByTestId("project-char-card-char-unreferenced-temp")).toHaveCount(0);
 
+    await expect.poll(() => storedCharacters(page, importedProject.id)).toMatchObject([{ id: "char-legacy-linked" }]);
     await page.reload();
     await page.getByTestId("l0-tab-PROJECT").click();
     await expect(page.getByTestId("project-char-card-char-legacy-linked")).toBeVisible();
@@ -1110,6 +1136,9 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     await expect(page.getByTestId("export-shot-row-shot-copy")).toContainText("一个男人");
 
     // Reload first to confirm legacy project persists cleanly
+    await expect.poll(() => storedCharacters(page, legacySyncProject.id)).toMatchObject([
+      { id: "char-legacy-sync", elements: ["D1.ROLE.HUMAN.GENDER.man"] },
+    ]);
     await page.reload();
     await expect(page.getByTestId("export-shot-row-shot-bound")).toContainText("一个男人");
 
@@ -1130,6 +1159,9 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     await expect(dialog).toBeHidden();
 
     // Full reload to verify durable live-sync across S2 Studio and S4 Export
+    await expect.poll(() => storedCharacters(page, legacySyncProject.id)).toMatchObject([
+      { id: "char-legacy-sync", elements: ["D1.ROLE.HUMAN.GENDER.woman"] },
+    ]);
     await page.reload();
     await page.getByTestId("view-tab-studio").click();
     await expect(page.getByTestId("studio-view")).toBeVisible();
