@@ -29,6 +29,8 @@ from comfyui import (  # noqa: E402
     ZSXPromptCompiler,
     ZSXRecipeLoader,
 )
+from comfyui.workflow_diagnostics import diagnose_workflow_text  # noqa: E402
+from zhongshengxiang import load_public_fixture_bundle  # noqa: E402
 
 
 def _make_png_data_url(width: int, height: int, rgb: tuple[int, int, int]) -> str:
@@ -126,6 +128,50 @@ def test_four_nodes_register_mappings_input_types_and_validate_inputs() -> None:
         is not True
     )
     assert ZSXControlPackLoader.VALIDATE_INPUTS("") is not True
+
+
+def test_prompt_compiler_distinguishes_embedded_metadata_from_dictionary_items() -> None:
+    item = load_public_fixture_bundle().specs[0]
+    for specs in (
+        {"id": "SPC.TEST", "input_mode": "t2v"},
+        {"layer": "spec", "prompt_injection_allowed": False},
+        item,
+    ):
+        assert ZSXPromptCompiler.VALIDATE_INPUTS(specs=json.dumps(specs)) is True
+
+    for specs in (
+        {"id": "D1.TEST"},
+        {"layer": "element"},
+        {"prompt_injection_allowed": True},
+        {"id": "SPC.TEST", "field": "4.3_aspect_ratio"},
+        {"id": "SPC.TEST", "prompt": "leak"},
+        {**item, "metadata": {"id": "D1.TEST"}},
+        {**item, "unknown": True},
+    ):
+        assert ZSXPromptCompiler.VALIDATE_INPUTS(specs=json.dumps(specs)) is not True
+
+
+@pytest.mark.parametrize("output", ["prompt", "negative"])
+@pytest.mark.parametrize("nested", [False, True])
+def test_prompt_compiler_blocks_spec_ids_in_text_outputs(
+    tmp_path: Path, output: str, nested: bool
+) -> None:
+    shot = {"prompt": "微笑", "negative": "", "params": {"aspect_ratio": "9:16"}}
+    manifest = tmp_path / "shot.zsx-manifest.json"
+    compiler = ZSXPromptCompiler()
+    metadata = {"layer": "spec", "id": "SPC.TEST", "aspect_ratio": "9:16"}
+    specs = json.dumps(
+        {**load_public_fixture_bundle().specs[0], "metadata": metadata} if nested else metadata
+    )
+    manifest.write_text(json.dumps({"schemaVersion": "1.0.0", "shots": [shot]}), encoding="utf-8")
+    prompt, negative, params, _, _ = compiler.compile_or_load("{}", "kling", specs, str(manifest))
+    assert (prompt, negative) == ("微笑", "")
+    assert json.loads(params) == shot["params"]
+
+    shot[output] = "微笑SPC.TEST"
+    manifest.write_text(json.dumps({"schemaVersion": "1.0.0", "shots": [shot]}), encoding="utf-8")
+    with pytest.raises(ValueError, match="D4 spec ID"):
+        compiler.compile_or_load("{}", "kling", specs, str(manifest))
 
 
 def test_replay_t2v_and_flf2v_sample_workflows_without_node_dependency(tmp_path: Path) -> None:
@@ -321,7 +367,6 @@ def test_b3_workflow_diagnostics_fixed_versions_and_missing_nodes() -> None:
         KNOWN_TOOL_VERSIONS,
         detect_artifact_kind,
         diagnose_workflow_file,
-        diagnose_workflow_text,
     )
 
     assert KNOWN_TOOL_VERSIONS["comfyui"] == "0.3.40"
@@ -376,3 +421,39 @@ def test_b3_workflow_diagnostics_fixed_versions_and_missing_nodes() -> None:
     plain = diagnose_workflow_text("just a prompt")
     assert plain["compatibility"] == "partial"
     assert plain["executionPolicy"] == "parse_only"
+
+
+def test_workflow_diagnostics_distinguish_default_and_empty_node_registries() -> None:
+    node = {"type": "ZSXPromptCompiler", "widgets_values": []}
+    raw = json.dumps({"id": "wf", "nodes": [node, node]})
+    assert diagnose_workflow_text(raw)["compatibility"] == "compatible"
+    missing = diagnose_workflow_text(raw, available_node_types=[])
+    assert missing["compatibility"] == "incompatible"
+    assert missing["missingNodeTypes"] == ["ZSXPromptCompiler"]
+    assert missing["executionPolicy"] == "parse_only"
+
+
+@pytest.mark.parametrize(
+    ("payload", "kind", "note"),
+    [
+        ({"id": "wf", "nodes": [{"type": "Other"}]}, "unknown", "no node or parameter metadata"),
+        ({"workflow": {"nodes": []}}, "executable_request", "No nodes were found"),
+        (
+            {"id": "wf", "nodes": [{"type": "ZSXPromptCompiler", "inputs": []}]},
+            "comfyui_workflow",
+            "no declared inputs/widgets_values",
+        ),
+    ],
+)
+def test_incomplete_workflow_diagnostics_are_partial(
+    payload: dict[str, Any], kind: str, note: str
+) -> None:
+    result = diagnose_workflow_text(json.dumps(payload))
+    assert result["artifactKind"] == kind
+    assert result["compatibility"] == "partial"
+    assert any(note in loss for loss in result["lossNotes"])
+    assert result["executionPolicy"] == "parse_only"
+    if kind == "unknown":
+        assert result["nodeTypes"] == []
+        assert result["nodeVersions"] == {}
+        assert result["missingNodeTypes"] == []

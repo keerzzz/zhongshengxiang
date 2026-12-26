@@ -19,7 +19,7 @@ from typing import Any
 import numpy as np
 from PIL import Image, UnidentifiedImageError
 
-from zhongshengxiang import LexiconStore, validate_asset_detailed
+from zhongshengxiang import LexiconStore, load_schema, validate_asset_detailed
 
 CATEGORY = "ZhongShengXiang"
 SUPPORTED_CONTROL_PACK_SCHEMA_VERSION = "1.0.0"
@@ -280,11 +280,16 @@ class ZSXPromptCompiler:
             return f"specs must be valid JSON: {exc}"
         if not isinstance(parsed_specs, dict):
             return "specs must be a JSON object"
-        # Validate D4 spec structure via official bundled JSON Schema
-        schema_kind = "spec_item" if "layer" in parsed_specs or "id" in parsed_specs else "spec_metadata"
+        # Embedded metadata and dictionary items share id, layer and prompt_injection_allowed.
+        metadata_fields = load_schema("spec_metadata")["properties"].keys()
+        schema_kind = "spec_metadata" if parsed_specs.keys() <= metadata_fields else "spec_item"
         report = validate_asset_detailed(parsed_specs, schema_kind)
         if not report.valid:
             return f"Invalid D4 specs ({report.schema_file}): {'; '.join(report.errors)}"
+        # SpecMetadataSchema enforces the SPC. prefix in a Zod refinement, absent from JSON Schema.
+        metadata = parsed_specs if schema_kind == "spec_metadata" else parsed_specs.get("metadata", {})
+        if "id" in metadata and not metadata["id"].startswith("SPC."):
+            return "Invalid D4 specs: metadata id must start with SPC."
         return True
 
     def compile_or_load(
@@ -383,11 +388,11 @@ class ZSXPromptCompiler:
                 "Fail-closed guard: precompiled shot prompt is empty; refusing to forward empty prompt to sampler."
             )
 
-        # Verify D4 spec sentinel/IDs from node specs never leaked into prompt
+        # Keep both dictionary and embedded metadata IDs out of the two text outputs.
         parsed_specs = json.loads(specs) if isinstance(specs, str) else specs
-        spec_id = parsed_specs.get("id")
-        if isinstance(spec_id, str) and spec_id.strip() and spec_id.strip() in prompt_text:
-            raise ValueError(f"D4 spec ID {spec_id!r} leaked into compiled prompt; sampling blocked.")
+        for spec_id in (parsed_specs.get("id"), parsed_specs.get("metadata", {}).get("id")):
+            if spec_id and (spec_id in prompt_text or spec_id in str(negative_text)):
+                raise ValueError(f"D4 spec ID {spec_id!r} leaked into compiled prompt; sampling blocked.")
 
         warnings_list = selected_shot.get("warnings") or []
         return (

@@ -175,7 +175,8 @@ class LexiconStore:
                 continue
             if model:
                 support = el.get("support") or {}
-                if support.get(model) == "unsupported":
+                conflicts = el.get("conflict_rules") or {}
+                if support.get(model) == "unsupported" or model in conflicts.get("FORBID_MODELS", ()):
                     continue
 
             if needle:

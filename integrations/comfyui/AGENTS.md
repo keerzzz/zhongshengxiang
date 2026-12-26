@@ -20,7 +20,7 @@
 | `ZSXControlPackLoader` | `pack_path`, `shot_id?`, `require_first_frame?`, `require_last_frame?`, `require_openpose?`, `require_depth?` | `first_frame`, `last_frame`, `openpose`, `depth`（`IMAGE`）, `manifest_json`（`STRING`） | 从控制包文件或目录读取图像。必需通道缺失时报错，缺少的可选通道返回黑色占位图。 |
 
 - `ZSXPromptCompiler` 读取 [Web 导出](../../apps/web/src/components/ExportView.tsx)的生产清单（`.zsx-manifest.json`）或控制包（`.comfyui-control-pack.json`），两者的 `schemaVersion` 均为 `1.0.0`。两个导入节点都按 `shot_id` 选镜，省略时取首镜。
-- `ZSXPromptCompiler` 按 `specs` 是否含 `id` 或 `layer` 选择结构校验。含任一字段时按 `spec_item` 校验，否则按 `spec_metadata` 校验。清单明确标记 `canExport=false`、所选镜头声明的模型不匹配、镜头有阻断项、正文为空或含传入的 `specs.id` 时抛错。成功时 `blocked` 端口返回字符串 `"[]"`。
+- `ZSXPromptCompiler` 根据官方 Schema 区分两种 `specs`。仅包含内嵌规格字段时按 `spec_metadata` 校验，含词典字段时校验完整的 `spec_item`。两者都允许 `id`、`layer` 和 `prompt_injection_allowed`，内嵌规格的 ID 须以 `SPC.` 开头。清单标记 `canExport=false`、镜头模型不匹配、有阻断项、正文为空，或正负文本含 `specs.id` 或 `specs.metadata.id` 时抛错。成功时 `blocked` 端口返回字符串 `"[]"`。
 - `ZSXControlPackLoader` 支持内嵌 PNG 数据和包目录内的相对路径，拒绝网络 URI、绝对路径和目录越界。提供宽高时校验像素尺寸，否则按可解析的画幅校验。图像由 Pillow 解码并转为 NumPy 数组，宿主提供 PyTorch 时输出张量。
 
 ## 3. 依赖白名单
@@ -42,3 +42,4 @@
 ## 7. Phase B 工作流导入诊断（v0.2-alpha 已交付）
 - [`workflow_diagnostics.py`](./workflow_diagnostics.py) 的 `detect_artifact_kind` 区分纯文本、API 请求、原生工程、媒体包、控制包、画布、可执行请求与 ComfyUI 工作流，无法识别时返回 `unknown`。
 - `diagnose_workflow_text` / `diagnose_workflow_file` 离线报告版本、缺失节点、兼容性、告警与丢失说明。节点版本来自固定表，`executionPolicy` 恒为 `parse_only`，不执行任何工作流。[缺失节点夹具](./workflows/missing-node-diagnostics-workflow.json)用于诊断回归。
+- 省略 `available_node_types` 时使用内置表。显式传空列表表示没有可用节点，缺节点返回 `incompatible`。可识别的工作流缺少节点映射或参数信息时至少标为 `partial`。未知 JSON 只报告识别失败。

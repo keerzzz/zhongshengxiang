@@ -16,7 +16,7 @@ Python 脚本与 ComfyUI 节点可在本地校验资产结构、查询词库，�
 |---|---|
 | [`validate_asset(payload, kind)`](./src/zhongshengxiang/schemas.py) | 用内置的 9 份 Draft 2020-12 JSON Schema 做结构校验，返回 `bool`。`spec` / `spec_item` 指规格词条，`spec_metadata` 指镜头等资产内嵌的规格对象。 |
 | `validate_asset_detailed(payload, kind)` | 返回 `ValidationReport`，含 `valid`、`kind`、`schema_file`、`errors` 和 `validation_scope="json_schema_structural"`。对白结束时间须晚于开始时间等跨字段规则由 `@zsx/spec` 的 Zod 运行时检查。 |
-| [`search_elements` / `LexiconStore`](./src/zhongshengxiang/lexicon.py) | 按关键词、维度等条件返回元素列表。`LexiconStore` 的 `get_element` 与 `get_recipe` 支持主键和别名。默认只读内置公开样例（`data_coverage="public_fixture"`）。显式 `lexicon_path` 可指向单个词库 JSON 或包含元素、规格、配方、模型四份 JSON 的目录，路径缺失时报错。 |
+| [`search_elements` / `LexiconStore`](./src/zhongshengxiang/lexicon.py) | 按关键词、维度等条件返回元素列表。指定模型时，在截取结果前排除支持度为 `unsupported` 或 `conflict_rules.FORBID_MODELS` 禁止该模型的元素。`LexiconStore` 的 `get_element` 与 `get_recipe` 支持主键和别名。默认只读内置公开样例（`data_coverage="public_fixture"`）。显式 `lexicon_path` 可指向单个词库 JSON 或包含元素、规格、配方、模型四份 JSON 的目录，路径缺失时报错。 |
 | [`compile_prompt`](./src/zhongshengxiang/compiler_bridge.py) | `compile_input` 必填 `elementIds`、`specs`、`targetModel`。可选关键字参数为 `provider_command`、`data_dir` 和 `timeout_sec`（默认 15 秒）。返回结果字典，保留 `model`、可选的 `routedFromModel` 和 `negative`、`prompt`、`params` 及结构化的 `warnings`、`blocked`。 |
 
 编译时的 `specs` 按 [MCP 入参契约](../mcp/src/handlers.ts) 校验，须包含 `SPC.*` 格式的 `id`、`layer="spec"` 和 `prompt_injection_allowed=false`。
