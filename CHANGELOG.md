@@ -1,10 +1,24 @@
 # 变更日志（CHANGELOG）
 
-> 目的：按照 Keep a Changelog 格式记录众生相各版本的标准、词库、模型适配与工程变更。 ｜ 最后更新日期：2026-12-13
+> 目的：按照 Keep a Changelog 格式记录众生相各版本的标准、词库、模型适配与工程变更。 ｜ 最后更新日期：2026-12-23
 
 本文件格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
 ## [Unreleased]
+
+### Added
+- **3D 替身静态表情通道与主体身份归属闭环（`@zsx/compiler` + `@zsx/stage3d` + `apps/web`）**：
+  - **`@zsx/compiler`**：从 `resolveSpatialDirectiveBindings` 提取并公开最小身份匹配函数 `resolveSubjectGroupActorBindings`（零猜测、`actorId` 精确优先、缺失/冲突/重复不降级猜测、仅唯一 `characterPackId` 回退），既有空间诊断与 16 模型适配器输出保持不变。
+  - **`@zsx/stage3d`**：新增无 Three.js 依赖的 `headless` 静态表情映射（`expressions.ts`：`D1.ACT.EXPR.BASIC.JOY.smile_soft → happy`，权重 `0.75`，明确标注待真实合规 VRM 资产标定）与局部复位控制器（`vrm-expressions.ts`：只还原实际修改槽位，严禁调用全局 `resetValues()`，兼容 `isBinary` 预设、缺失管理器/预设/空绑定检测与覆盖提示）；`Stage3DViewport` 展示演员表情预演状态与来源，不修改 `StageActor`/`Project`/`Spec` 或提示词正文。
+  - **`apps/web`**：`STARTER_LEXICON_BUNDLE` 直接复用公开夹具 `@zsx/lexicon/fixtures/sample-lexicon.json` 的 `smile_soft`（离线 37 条，合并全量词库时本地优先零重复）；新增共用 `actor-expressions.ts` 复用 `compileShotWithSpatial(...).built.effectiveSubjectGroups` 与 `resolveSubjectGroupActorBindings` 派生只读演员表情；`StudioView` 补充「主体分组与表情归属」管理（区分单演员移除与整镜移除、显式覆盖时提示角色卡默认仍在正文、未归属全局表情不驱动替身、重绑失效演员）；`ShotRetakeSnapshot` 持久化与恢复 `subjectGroups` / `freeText`（旧版缺字段快照保留当前分组并显式提示）。
+  - **已验证边界与待验证项**：已在真实 WebGL 主视口使用两份 CC0 MakeHuman / VRM Public License 1.0 写实成人角色资产完成 `smile_soft → happy (0.75)` 中性/微笑/局部复位、双演员隔离、共享角色包双实例互换、重拍恢复及异步延迟加载实测；因尚未覆盖动漫风、全年龄体型与 `isBinary: true` 合规真实 VRM 资产，且柔和微笑强度需人工观感确认，当前仍保留 `weight: 0.75` 与 `calibrated: false`；GNM / MHR / MPFB2 仍处于调研与离线实验评估阶段。
+
+### Fixed
+- **`@zsx/stage3d`（真实 VRM 1.0 骨盆高度、四姿态手臂坐标系与蒙皮足底动态接地修复）**：`applyPoseToVrm` 改为通过 `WeakMap<VRM, number>` 记录每个 VRM 实例的初始规范化 `hips` 静息高度，并在采样前按先祖先（`updateWorldMatrix(true, false)`）后场景子树（`updateMatrixWorld(true)`）的顺序同步 `SkinnedMesh.bindMatrixInverse`，仅基于经 `index`、`drawRange`、材质组与 `material.visible` 筛选且按 `skinIndex`/`skinWeight` 实际受 `hips` 子树非零权重驱动的可绘制顶点（通过 `inv(vrm.scene.matrixWorld) * mesh.matrixWorld` 剥离父级缩放与位移）按 `(vrm, pose)` 缓存动态接地偏移，在 `idle`/`walk`/`sit`/`reach` 四姿态、跨镜头身高/位姿同时切换及共享骨架固定根顶点场景下消除鞋底穿地与悬空污染（无网格场景保留 `sit` 相对 `-0.36` 兜底）；同时按 VRM 1.0 规范化骨骼坐标系修正四姿态上臂 Z 轴方向、前臂 Y 轴屈肘及 `reach` 右臂前伸朝向，并补齐局部屈肘、姿态往返复位、冷缓存跨镜头缩放、非连续索引与共享骨架逐顶点权重回归测试。
+- **`@zsx/stage3d`（缺陷 A）**：`mapD1ActionToStagePose` 在身体姿态识别前隔离全部 `D1.ACT.EXPR.*`，消除 `eyebrow_raise` 误判为 `reach` 及干扰 `walk_casual` 顺序的问题。
+- **`@zsx/lexicon`（缺陷 B）**：`inheritDefaultConflictRules` 的口型保护规则改用语义路径与完整英文单词边界匹配，消除 `sing` 子串对 17 条非演唱动作（15 条扩展告警、2 条核心阻断）的误判，同时完整保留 7 条真实演唱与对白正例。
+- **`@zsx/stage3d`（缺陷 C 及边界加固）**：`createStage3DStore` 的 `addActor` 改用 `BigInt` 单调递增序列并支持 `reservedActorIds`（避免 `actor-9007199254740992` 等超安全整数 ID 导致死循环），同时将默认出生坐标与历史身份序号解耦，按当前场景空位排布以消除反复增删或高编号引用引发的位置漂移。
+- **`apps/web` & `@zsx/stage3d`**：`deriveActorExpressionsForShot` 与 `Stage3DViewport` / `Stage3DScene` 的演员表情及 VRM 加载错误字典改用 `Map` / 无原型对象与自有属性读取，兼容 `constructor`、`__proto__`、`toString` 等合法角色 ID；`Workbench.handleAppendToCurrentShot` 改为直接复用 `@zsx/compiler` 的 `buildShotCompileInput` 物化既有有效主体分组，保留镜头直接绑定与画布连线派生的角色卡归属；`ShotFocusDialog` 删除词条时同步清理 `subjectGroups`。
 
 ## [0.2.0-beta.2] - 2026-12-13
 

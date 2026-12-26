@@ -34,29 +34,90 @@ export function isOffAxisDialogueElement(elOrId: Element | string): boolean {
   return (elOrId.alias_ids ?? []).some((alias) => OFF_AXIS_DIALOGUE_ID_RE.test(alias));
 }
 
+export interface ActorIdentityCandidate {
+  readonly actorId: string;
+  readonly characterPackId?: string | undefined;
+}
+
+export type SubjectGroupActorBindingIssueCode =
+  | "SPATIAL_DUPLICATE_ACTOR_ID"
+  | "SPATIAL_ACTOR_NOT_FOUND"
+  | "SPATIAL_BINDING_KEY_CONFLICT"
+  | "SPATIAL_AMBIGUOUS_BINDING"
+  | "SPATIAL_BINDING_UNRESOLVED";
+
+export type SubjectGroupActorBindingStatus =
+  | "matched_actor_id"
+  | "matched_pack_id"
+  | "duplicate_actor_id"
+  | "actor_not_found"
+  | "key_conflict"
+  | "ambiguous_binding"
+  | "unresolved";
+
+export interface SubjectGroupActorBindingEntry<
+  TActor extends ActorIdentityCandidate = ActorIdentityCandidate,
+> {
+  readonly groupIndex: number;
+  readonly groupId: string;
+  readonly status: SubjectGroupActorBindingStatus;
+  readonly actor?: TActor | undefined;
+  readonly issueCode?: SubjectGroupActorBindingIssueCode | undefined;
+}
+
+export interface SubjectGroupActorBindingResolution<
+  TActor extends ActorIdentityCandidate = ActorIdentityCandidate,
+> {
+  /** Maps `subjectGroups` array index -> reliably matched actor identity candidate. */
+  readonly actorByGroupIndex: ReadonlyMap<number, TActor>;
+  /** Maps matched `actorId` -> owning `subjectGroups` array index. */
+  readonly groupIndexByActorId: ReadonlyMap<string, number>;
+  /** Per-group binding status for locatable diagnostics & UI provenance. */
+  readonly entries: readonly SubjectGroupActorBindingEntry<TActor>[];
+  /** Localized diagnostics emitted with the exact zero-guessing rules. */
+  readonly warnings: readonly CompileWarning[];
+}
+
 export interface SpatialBindingResolution {
   /** Maps `subjectGroups` array index -> reliably matched `SpatialSubjectDirective`. */
   readonly directiveByGroupIndex: ReadonlyMap<number, SpatialSubjectDirective>;
 }
 
 /**
- * Resolves `subjectGroups` against `spatialDirectives` with strict zero-guessing rules:
- * 1. Explicit `group.actorId` matches ONLY that exact `directive.actorId` instance.
+ * Matches `subjectGroups` against actor identity candidates with strict zero-guessing rules:
+ * 1. Explicit `group.actorId` matches ONLY that exact `actor.actorId` instance.
  *    If missing, duplicated, or contradicted by `characterPackId`, never downgrades or falls back.
  * 2. When `group.actorId` is absent, falls back to `group.characterPackId` ONLY if the pack ID
  *    is unique 1-to-1 across all groups in the shot (no conflict with explicit bindings) and
- *    unique across all `directive.characterPackId` candidates (never inferred from `directive.actorId`).
- * 3. Never guesses by array index, group id, or character name; emits locatable warnings instead.
+ *    unique across all `actor.characterPackId` candidates (never inferred from `actor.actorId`).
+ * 3. Never guesses by array index, group id, screen position, or character name.
  */
-export function resolveSpatialDirectiveBindings(
-  groups: readonly SubjectGroupInput[],
-  directives: readonly SpatialSubjectDirective[] | undefined,
-  warnings: CompileWarning[],
-  msgLang: PromptLanguage,
-): SpatialBindingResolution {
-  const directiveByGroupIndex = new Map<number, SpatialSubjectDirective>();
-  if (!directives || directives.length === 0) {
-    return { directiveByGroupIndex };
+export function resolveSubjectGroupActorBindings<
+  TActor extends ActorIdentityCandidate,
+>(
+  groups: readonly Pick<SubjectGroupInput, "id" | "actorId" | "characterPackId">[],
+  actors: readonly TActor[] | undefined,
+  options?: {
+    readonly language?: PromptLanguage | undefined;
+    readonly warnings?: CompileWarning[] | undefined;
+  },
+): SubjectGroupActorBindingResolution<TActor> {
+  const msgLang: PromptLanguage = options?.language ?? "zh";
+  const warnings: CompileWarning[] = options?.warnings ?? [];
+  const actorByGroupIndex = new Map<number, TActor>();
+  const groupIndexByActorId = new Map<string, number>();
+  const entriesByIndex: SubjectGroupActorBindingEntry<TActor>[] = [];
+
+  if (!actors || actors.length === 0) {
+    for (let i = 0; i < groups.length; i += 1) {
+      entriesByIndex[i] = {
+        groupIndex: i,
+        groupId: groups[i]!.id,
+        status: "unresolved",
+        issueCode: "SPATIAL_BINDING_UNRESOLVED",
+      };
+    }
+    return { actorByGroupIndex, groupIndexByActorId, entries: entriesByIndex, warnings };
   }
 
   if (groups.length === 0) {
@@ -69,18 +130,18 @@ export function resolveSpatialDirectiveBindings(
       ),
       field: "spatialDirectives",
     });
-    return { directiveByGroupIndex };
+    return { actorByGroupIndex, groupIndexByActorId, entries: [], warnings };
   }
 
-  // Count duplicate actorIds in directives
-  const directiveCountByActorId = new Map<string, number>();
-  for (const d of directives) {
-    directiveCountByActorId.set(d.actorId, (directiveCountByActorId.get(d.actorId) ?? 0) + 1);
+  // Count duplicate actorIds in actor candidates
+  const actorCountByActorId = new Map<string, number>();
+  for (const d of actors) {
+    actorCountByActorId.set(d.actorId, (actorCountByActorId.get(d.actorId) ?? 0) + 1);
   }
-  const duplicateDirectiveActorIds = new Set<string>();
-  for (const [actorId, count] of directiveCountByActorId.entries()) {
+  const duplicateActorIdsInCandidates = new Set<string>();
+  for (const [actorId, count] of actorCountByActorId.entries()) {
     if (count > 1) {
-      duplicateDirectiveActorIds.add(actorId);
+      duplicateActorIdsInCandidates.add(actorId);
       pushUniqueWarning(warnings, {
         code: "SPATIAL_DUPLICATE_ACTOR_ID",
         message: pickMsg(
@@ -93,10 +154,10 @@ export function resolveSpatialDirectiveBindings(
     }
   }
 
-  const validDirectiveByActorId = new Map<string, SpatialSubjectDirective>();
-  for (const d of directives) {
-    if (!duplicateDirectiveActorIds.has(d.actorId)) {
-      validDirectiveByActorId.set(d.actorId, d);
+  const validActorByActorId = new Map<string, TActor>();
+  for (const d of actors) {
+    if (!duplicateActorIdsInCandidates.has(d.actorId)) {
+      validActorByActorId.set(d.actorId, d);
     }
   }
 
@@ -130,7 +191,7 @@ export function resolveSpatialDirectiveBindings(
     }
   }
 
-  const claimedDirectiveActorIds = new Set<string>();
+  const claimedActorIds = new Set<string>();
 
   // Pass 1: explicit group.actorId bindings (never downgrade on failure)
   for (let i = 0; i < groups.length; i += 1) {
@@ -140,11 +201,17 @@ export function resolveSpatialDirectiveBindings(
     }
     if (
       duplicateGroupActorIds.has(group.actorId) ||
-      duplicateDirectiveActorIds.has(group.actorId)
+      duplicateActorIdsInCandidates.has(group.actorId)
     ) {
+      entriesByIndex[i] = {
+        groupIndex: i,
+        groupId: group.id,
+        status: "duplicate_actor_id",
+        issueCode: "SPATIAL_DUPLICATE_ACTOR_ID",
+      };
       continue;
     }
-    const candidate = validDirectiveByActorId.get(group.actorId);
+    const candidate = validActorByActorId.get(group.actorId);
     if (!candidate) {
       pushUniqueWarning(warnings, {
         code: "SPATIAL_ACTOR_NOT_FOUND",
@@ -155,6 +222,12 @@ export function resolveSpatialDirectiveBindings(
         ),
         field: `subjectGroups[${i}].actorId`,
       });
+      entriesByIndex[i] = {
+        groupIndex: i,
+        groupId: group.id,
+        status: "actor_not_found",
+        issueCode: "SPATIAL_ACTOR_NOT_FOUND",
+      };
       continue;
     }
     if (
@@ -171,25 +244,38 @@ export function resolveSpatialDirectiveBindings(
         ),
         field: `subjectGroups[${i}]`,
       });
+      entriesByIndex[i] = {
+        groupIndex: i,
+        groupId: group.id,
+        status: "key_conflict",
+        issueCode: "SPATIAL_BINDING_KEY_CONFLICT",
+      };
       continue;
     }
-    directiveByGroupIndex.set(i, candidate);
-    claimedDirectiveActorIds.add(candidate.actorId);
+    actorByGroupIndex.set(i, candidate);
+    groupIndexByActorId.set(candidate.actorId, i);
+    claimedActorIds.add(candidate.actorId);
+    entriesByIndex[i] = {
+      groupIndex: i,
+      groupId: group.id,
+      status: "matched_actor_id",
+      actor: candidate,
+    };
   }
 
   // Pass 2: fallback via group.characterPackId ONLY when group.actorId is absent,
-  // 1-to-1 unique across groups and directives, and non-conflicting with explicit bindings.
-  const directivesByExplicitPackId = new Map<string, SpatialSubjectDirective[]>();
-  for (const d of directives) {
-    if (duplicateDirectiveActorIds.has(d.actorId)) {
+  // 1-to-1 unique across groups and candidates, and non-conflicting with explicit bindings.
+  const actorsByExplicitPackId = new Map<string, TActor[]>();
+  for (const d of actors) {
+    if (duplicateActorIdsInCandidates.has(d.actorId)) {
       continue;
     }
     if (!d.characterPackId) {
       continue;
     }
-    const list = directivesByExplicitPackId.get(d.characterPackId) ?? [];
+    const list = actorsByExplicitPackId.get(d.characterPackId) ?? [];
     list.push(d);
-    directivesByExplicitPackId.set(d.characterPackId, list);
+    actorsByExplicitPackId.set(d.characterPackId, list);
   }
 
   for (let i = 0; i < groups.length; i += 1) {
@@ -207,12 +293,18 @@ export function resolveSpatialDirectiveBindings(
         ),
         field: `subjectGroups[${i}]`,
       });
+      entriesByIndex[i] = {
+        groupIndex: i,
+        groupId: group.id,
+        status: "unresolved",
+        issueCode: "SPATIAL_BINDING_UNRESOLVED",
+      };
       continue;
     }
 
     const packId = group.characterPackId;
     const totalGroupsForPack = totalGroupsByPackId.get(packId) ?? 0;
-    const packCandidates = directivesByExplicitPackId.get(packId) ?? [];
+    const packCandidates = actorsByExplicitPackId.get(packId) ?? [];
 
     if (totalGroupsForPack !== 1 || packCandidates.length > 1) {
       pushUniqueWarning(warnings, {
@@ -224,6 +316,12 @@ export function resolveSpatialDirectiveBindings(
         ),
         field: `subjectGroups[${i}].characterPackId`,
       });
+      entriesByIndex[i] = {
+        groupIndex: i,
+        groupId: group.id,
+        status: "ambiguous_binding",
+        issueCode: "SPATIAL_AMBIGUOUS_BINDING",
+      };
       continue;
     }
 
@@ -238,10 +336,16 @@ export function resolveSpatialDirectiveBindings(
         ),
         field: `subjectGroups[${i}].characterPackId`,
       });
+      entriesByIndex[i] = {
+        groupIndex: i,
+        groupId: group.id,
+        status: "unresolved",
+        issueCode: "SPATIAL_BINDING_UNRESOLVED",
+      };
       continue;
     }
 
-    if (claimedDirectiveActorIds.has(uniqueCandidate.actorId)) {
+    if (claimedActorIds.has(uniqueCandidate.actorId)) {
       pushUniqueWarning(warnings, {
         code: "SPATIAL_AMBIGUOUS_BINDING",
         message: pickMsg(
@@ -251,14 +355,49 @@ export function resolveSpatialDirectiveBindings(
         ),
         field: `subjectGroups[${i}].characterPackId`,
       });
+      entriesByIndex[i] = {
+        groupIndex: i,
+        groupId: group.id,
+        status: "ambiguous_binding",
+        issueCode: "SPATIAL_AMBIGUOUS_BINDING",
+      };
       continue;
     }
 
-    directiveByGroupIndex.set(i, uniqueCandidate);
-    claimedDirectiveActorIds.add(uniqueCandidate.actorId);
+    actorByGroupIndex.set(i, uniqueCandidate);
+    groupIndexByActorId.set(uniqueCandidate.actorId, i);
+    claimedActorIds.add(uniqueCandidate.actorId);
+    entriesByIndex[i] = {
+      groupIndex: i,
+      groupId: group.id,
+      status: "matched_pack_id",
+      actor: uniqueCandidate,
+    };
   }
 
-  return { directiveByGroupIndex };
+  return {
+    actorByGroupIndex,
+    groupIndexByActorId,
+    entries: entriesByIndex,
+    warnings,
+  };
+}
+
+/**
+ * Resolves `subjectGroups` against `spatialDirectives` by delegating to
+ * `resolveSubjectGroupActorBindings` with identical compiler diagnostics.
+ */
+export function resolveSpatialDirectiveBindings(
+  groups: readonly SubjectGroupInput[],
+  directives: readonly SpatialSubjectDirective[] | undefined,
+  warnings: CompileWarning[],
+  msgLang: PromptLanguage,
+): SpatialBindingResolution {
+  const resolution = resolveSubjectGroupActorBindings(groups, directives, {
+    language: msgLang,
+    warnings,
+  });
+  return { directiveByGroupIndex: resolution.actorByGroupIndex };
 }
 
 const SCREEN_ZONE_PHRASE: Record<SpatialScreenZone, { readonly zh: string; readonly en: string }> = {

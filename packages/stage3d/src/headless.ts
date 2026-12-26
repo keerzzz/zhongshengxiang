@@ -37,3 +37,14 @@ export {
   type CreateStage3DStoreOptions,
   type Stage3DState,
 } from "./store.js";
+
+export {
+  VRM_EXPRESSION_PRESET_MAP,
+  mapActorExpressionsToVrmPreset,
+  type ActorExpressionInput,
+  type MappedActorExpression,
+  type VrmEmotionPreset,
+  type VrmExpressionMappingEntry,
+  type VrmExpressionRuntimeStatus,
+  type VrmExpressionRuntimeStatusCode,
+} from "./expressions.js";

@@ -45,6 +45,11 @@ import {
   type StageExportResult,
 } from "../control-pack.js";
 import { attachWebGLContextListeners } from "../dispose.js";
+import {
+  mapActorExpressionsToVrmPreset,
+  type ActorExpressionInput,
+  type VrmExpressionRuntimeStatus,
+} from "../expressions.js";
 import { CAMERA_PATH_PRESETS, createStage3DStore } from "../store.js";
 import {
   AGE_STAGE_PRESETS,
@@ -87,6 +92,11 @@ export interface Stage3DViewportProps {
   readonly onPreviewTimeChange?: ((timeSec: number) => void) | undefined;
   readonly onApplyCameraElements?: ((analysis: CameraAnalysisResult) => void) | undefined;
   readonly onBindControlPackToShot?: ((result: StageExportResult) => void) | undefined;
+  readonly actorExpressions?: Readonly<Record<string, ActorExpressionInput>> | undefined;
+  readonly reservedActorIds?: readonly string[] | undefined;
+  readonly onActorExpressionStatus?:
+    | ((statusByActorId: Readonly<Record<string, VrmExpressionRuntimeStatus>>) => void)
+    | undefined;
   readonly isPlaying?: boolean | undefined;
   readonly readOnly?: boolean | undefined;
   readonly className?: string | undefined;
@@ -758,6 +768,27 @@ function DirectorPipMonitor({
 }
 
 /**
+ * Updates the per-actor VRM load error map safely for arbitrary schema-valid `actorId`
+ * strings (including `Object.prototype` keys such as `__proto__`, `constructor`, `toString`).
+ */
+export function updateVrmErrorMap(
+  prev: ReadonlyMap<string, string>,
+  actorId: string,
+  error: string | null,
+): ReadonlyMap<string, string> {
+  if (!error) {
+    if (!prev.has(actorId)) return prev;
+    const next = new Map(prev);
+    next.delete(actorId);
+    return next;
+  }
+  if (prev.get(actorId) === error) return prev;
+  const next = new Map(prev);
+  next.set(actorId, error);
+  return next;
+}
+
+/**
  * Interactive 3D Director Previsualization Viewport (`@zsx/stage3d`).
  * Integrates parametric all-age VRM 1.0 avatars, swappable Observer/Director PiP framing,
  * `@zsx/camera` live motion recognition HUD, camera path presets, and 2D schematic control pack exports.
@@ -777,6 +808,9 @@ export function Stage3DViewport({
   onPreviewTimeChange,
   onApplyCameraElements,
   onBindControlPackToShot,
+  actorExpressions,
+  reservedActorIds,
+  onActorExpressionStatus,
   isPlaying = false,
   readOnly = false,
   className,
@@ -786,6 +820,7 @@ export function Stage3DViewport({
   const [store] = useState(() =>
     createStage3DStore({
       actors: propActors,
+      reservedActorIds,
       cameraPath: propCameraPath,
       previewTimeSec: propPreviewTimeSec,
       activePresetId: selectedPresetId ?? null,
@@ -820,7 +855,12 @@ export function Stage3DViewport({
   const [cameraSaveNotice, setCameraSaveNotice] = useState<string | null>(null);
   const [transformMode, setTransformMode] = useState<Stage3DTransformMode>("translate");
   const [showGhostPrevShot, setShowGhostPrevShot] = useState<boolean>(false);
-  const [vrmErrors, setVrmErrors] = useState<Record<string, string>>({});
+  const [vrmErrors, setVrmErrors] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [expressionStatuses, setExpressionStatuses] = useState<
+    Record<string, VrmExpressionRuntimeStatus>
+  >(() => Object.create(null) as Record<string, VrmExpressionRuntimeStatus>);
+  const onActorExpressionStatusRef = useRef(onActorExpressionStatus);
+  onActorExpressionStatusRef.current = onActorExpressionStatus;
   const contextCleanupRef = useRef<(() => void) | null>(null);
   const blobUrlsRef = useRef<Set<string>>(new Set());
   const observerCameraSnapshotRef = useRef<(() => CameraKeyframe | null) | null>(null);
@@ -948,7 +988,7 @@ export function Stage3DViewport({
 
   const handleAddActor = () => {
     if (readOnly) return;
-    const created = store.getState().addActor("adult");
+    const created = store.getState().addActor("adult", reservedActorIds);
     const next = store.getState().actors;
     setSelectedActorId(created.id);
     commitActors(next);
@@ -1018,16 +1058,129 @@ export function Stage3DViewport({
   };
 
   const handleVrmLoadError = useCallback((actorId: string, error: string | null) => {
-    setVrmErrors((prev) => {
-      if (!error) {
-        if (!(actorId in prev)) return prev;
-        const { [actorId]: _removed, ...rest } = prev;
-        return rest;
-      }
-      if (prev[actorId] === error) return prev;
-      return { ...prev, [actorId]: error };
-    });
+    setVrmErrors((prev) => updateVrmErrorMap(prev, actorId, error));
   }, []);
+
+  const handleActorExpressionStatus = useCallback(
+    (actorId: string, status: VrmExpressionRuntimeStatus) => {
+      setExpressionStatuses((prev) => {
+        const current = Object.prototype.hasOwnProperty.call(prev, actorId)
+          ? prev[actorId]
+          : undefined;
+        if (
+          current &&
+          current.code === status.code &&
+          current.mappedPreset === status.mappedPreset &&
+          current.appliedWeight === status.appliedWeight &&
+          current.isBinary === status.isBinary &&
+          current.overrideBlink === status.overrideBlink &&
+          current.overrideLookAt === status.overrideLookAt &&
+          current.overrideMouth === status.overrideMouth &&
+          current.matchedIds.join("|") === status.matchedIds.join("|") &&
+          current.unmappedIds.join("|") === status.unmappedIds.join("|") &&
+          current.conflictingPresets.join("|") === status.conflictingPresets.join("|")
+        ) {
+          return prev;
+        }
+        const next = Object.create(null) as Record<string, VrmExpressionRuntimeStatus>;
+        for (const [id, st] of Object.entries(prev)) {
+          next[id] = st;
+        }
+        next[actorId] = status;
+        return next;
+      });
+    },
+    [],
+  );
+
+  // Keep expression status accurate in SVG/no-WebGL fallback mode and prune removed actors
+  useEffect(() => {
+    const validIds = new Set(actors.map((a) => a.id));
+    setVrmErrors((prev) => {
+      let changed = false;
+      for (const id of prev.keys()) {
+        if (!validIds.has(id)) {
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) return prev;
+      const next = new Map<string, string>();
+      for (const [id, msg] of prev.entries()) {
+        if (validIds.has(id)) {
+          next.set(id, msg);
+        }
+      }
+      return next;
+    });
+    setExpressionStatuses((prev) => {
+      let changed = false;
+      const next = Object.create(null) as Record<string, VrmExpressionRuntimeStatus>;
+      for (const [id, st] of Object.entries(prev)) {
+        if (validIds.has(id)) {
+          next[id] = st;
+        } else {
+          changed = true;
+        }
+      }
+      if (!webglAvailable || contextLost) {
+        for (const actor of actors) {
+          const exprInput =
+            actorExpressions && Object.prototype.hasOwnProperty.call(actorExpressions, actor.id)
+              ? actorExpressions[actor.id]
+              : undefined;
+          const mapped = mapActorExpressionsToVrmPreset(exprInput);
+          const code =
+            mapped.status === "neutral"
+              ? "neutral"
+              : mapped.status === "conflict"
+                ? "conflict"
+                : mapped.status === "unmapped"
+                  ? "unmapped"
+                  : "no_vrm";
+          const existing = Object.prototype.hasOwnProperty.call(next, actor.id)
+            ? next[actor.id]
+            : undefined;
+          if (
+            !existing ||
+            existing.code !== code ||
+            existing.mappedPreset !== mapped.preset ||
+            existing.matchedIds.join("|") !== mapped.matchedIds.join("|") ||
+            existing.unmappedIds.join("|") !== mapped.unmappedIds.join("|") ||
+            existing.conflictingPresets.join("|") !== mapped.conflictingPresets.join("|")
+          ) {
+            next[actor.id] = {
+              actorId: actor.id,
+              code,
+              mappedPreset: mapped.preset,
+              appliedWeight: null,
+              calibrated: mapped.calibrated,
+              isBinary: false,
+              overrideBlink: null,
+              overrideLookAt: null,
+              overrideMouth: null,
+              matchedIds: mapped.matchedIds,
+              unmappedIds: mapped.unmappedIds,
+              conflictingPresets: mapped.conflictingPresets,
+            };
+            changed = true;
+          }
+        }
+      }
+      if (!changed) return prev;
+      return next;
+    });
+  }, [actorExpressions, actors, contextLost, webglAvailable]);
+
+  // Emit expression status snapshots outside React state updaters to preserve updater purity
+  const hasEmittedExpressionStatusRef = useRef(false);
+  useEffect(() => {
+    if (!hasEmittedExpressionStatusRef.current && Object.keys(expressionStatuses).length === 0) {
+      return;
+    }
+    hasEmittedExpressionStatusRef.current = true;
+    onActorExpressionStatusRef.current?.(expressionStatuses);
+  }, [expressionStatuses]);
 
   const commitCameraPath = (nextPath: readonly CameraKeyframe[], presetId: string | null = null) => {
     store.getState().setCameraPath(nextPath, presetId);
@@ -1474,6 +1627,8 @@ export function Stage3DViewport({
                     }}
                     onActorTransformChange={handleUpdateActorTransform}
                     onVrmLoadError={handleVrmLoadError}
+                    actorExpressions={actorExpressions}
+                    onActorExpressionStatus={handleActorExpressionStatus}
                     ghostActors={ghostActors}
                     ghostCamera={ghostCamera}
                     isPlaying={isPlaying}
@@ -1819,16 +1974,156 @@ export function Stage3DViewport({
                       />
                     </label>
                   </div>
-                  {vrmErrors[selectedActor.id] && (
-                    <div
-                      role="alert"
-                      data-testid="vrm-load-error"
-                      className="rounded bg-[var(--zsx-blocked-soft)] px-1.5 py-1 text-[10px] text-[var(--zsx-blocked)]"
-                    >
-                      {vrmErrors[selectedActor.id]}
-                    </div>
-                  )}
+                  {(() => {
+                    const selectedVrmError = vrmErrors.get(selectedActor.id);
+                    return selectedVrmError ? (
+                      <div
+                        role="alert"
+                        data-testid="vrm-load-error"
+                        className="rounded bg-[var(--zsx-blocked-soft)] px-1.5 py-1 text-[10px] text-[var(--zsx-blocked)]"
+                      >
+                        {selectedVrmError}
+                      </div>
+                    ) : null;
+                  })()}
                 </div>
+
+                {/* Facial Expression Preview Status (read-only derived from shot groups) */}
+                {(() => {
+                  const exprInput =
+                    actorExpressions &&
+                    Object.prototype.hasOwnProperty.call(actorExpressions, selectedActor.id)
+                      ? actorExpressions[selectedActor.id]
+                      : undefined;
+                  const fallbackMapped = mapActorExpressionsToVrmPreset(exprInput);
+                  const runtimeStatus = Object.prototype.hasOwnProperty.call(
+                    expressionStatuses,
+                    selectedActor.id,
+                  )
+                    ? expressionStatuses[selectedActor.id]
+                    : undefined;
+                  const code =
+                    runtimeStatus?.code ??
+                    (fallbackMapped.status === "neutral"
+                      ? "neutral"
+                      : fallbackMapped.status === "conflict"
+                        ? "conflict"
+                        : fallbackMapped.status === "unmapped"
+                          ? "unmapped"
+                          : "no_vrm");
+                  const preset = runtimeStatus?.mappedPreset ?? fallbackMapped.preset;
+                  const unmappedIds = runtimeStatus?.unmappedIds ?? fallbackMapped.unmappedIds;
+                  const conflictingPresets =
+                    runtimeStatus?.conflictingPresets ?? fallbackMapped.conflictingPresets;
+                  const statusLabel = (() => {
+                    switch (code) {
+                      case "applied":
+                        return locale === "zh"
+                          ? `已应用 VRM 预设：${preset}${runtimeStatus?.appliedWeight !== null && runtimeStatus?.appliedWeight !== undefined ? ` (${runtimeStatus.appliedWeight.toFixed(2)})` : ""}`
+                          : `VRM preset applied: ${preset}${runtimeStatus?.appliedWeight !== null && runtimeStatus?.appliedWeight !== undefined ? ` (${runtimeStatus.appliedWeight.toFixed(2)})` : ""}`;
+                      case "no_vrm":
+                        return locale === "zh"
+                          ? `待加载 VRM（当前为程序化替身）：目标预设 ${preset ?? "-"}`
+                          : `Procedural avatar (load VRM to preview): target ${preset ?? "-"}`;
+                      case "missing_manager":
+                        return locale === "zh"
+                          ? "当前 VRM 缺少 expressionManager，无法驱动表情"
+                          : "VRM lacks expressionManager; expression preview unavailable";
+                      case "missing_preset":
+                        return locale === "zh"
+                          ? `当前 VRM 不支持预设「${preset ?? "-"}」`
+                          : `VRM missing preset "${preset ?? "-"}"`;
+                      case "empty_binds":
+                        return locale === "zh"
+                          ? `当前 VRM 预设「${preset ?? "-"}」存在但无有效形变绑定`
+                          : `VRM preset "${preset ?? "-"}" has no morph/material bindings`;
+                      case "conflict":
+                        return locale === "zh"
+                          ? `检测到冲突情绪（${conflictingPresets.join(" / ")}），已恢复原态`
+                          : `Conflicting emotions (${conflictingPresets.join(" / ")}); restored baseline`;
+                      case "unmapped":
+                        return locale === "zh"
+                          ? `当前表情暂无 VRM 预设映射（仅保留编译语义）`
+                          : `No VRM preset mapping yet (compile semantics preserved)`;
+                      case "neutral":
+                      default:
+                        return locale === "zh" ? "中性（无绑定表情）" : "Neutral (no bound expression)";
+                    }
+                  })();
+                  const toneClass =
+                    code === "applied"
+                      ? "border-[var(--zsx-accent)]/50 bg-[var(--zsx-accent-soft)] text-[var(--zsx-text-primary)]"
+                      : code === "conflict" || code === "missing_manager" || code === "missing_preset" || code === "empty_binds"
+                        ? "border-[var(--zsx-warning)]/60 bg-[var(--zsx-warning-soft)] text-[var(--zsx-warning)]"
+                        : "border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] text-[var(--zsx-text-secondary)]";
+                  return (
+                    <div
+                      role="status"
+                      data-testid="actor-expression-status"
+                      data-expression-status={code}
+                      className={cn("flex flex-col gap-0.5 rounded border px-1.5 py-1 text-[10px]", toneClass)}
+                    >
+                      <div className="flex items-center justify-between gap-1 font-medium">
+                        <span>{locale === "zh" ? "面部表情预演" : "Expression Preview"}</span>
+                        {exprInput?.source && (
+                          <span className="text-[9px] opacity-80">
+                            {exprInput.source === "shot_group"
+                              ? locale === "zh"
+                                ? "本镜分组"
+                                : "Shot group"
+                              : locale === "zh"
+                                ? "角色卡默认"
+                                : "Pack default"}
+                          </span>
+                        )}
+                      </div>
+                      <span>{statusLabel}</span>
+                      {code === "applied" && !runtimeStatus?.calibrated && (
+                        <span className="text-[9px] opacity-80">
+                          {locale === "zh"
+                            ? "权重尚未经真实合规 VRM 资产标定"
+                            : "Weight pending real compliant VRM calibration"}
+                        </span>
+                      )}
+                      {code === "applied" && runtimeStatus?.isBinary && (
+                        <span className="text-[9px] opacity-80">
+                          {locale === "zh"
+                            ? "二值预设：仅支持开/关（阈值 > 0.5）"
+                            : "Binary preset: on/off only (threshold > 0.5)"}
+                        </span>
+                      )}
+                      {code === "applied" &&
+                        (runtimeStatus?.overrideBlink ||
+                          runtimeStatus?.overrideLookAt ||
+                          runtimeStatus?.overrideMouth) && (
+                          <span className="text-[9px] opacity-80">
+                            {locale === "zh"
+                              ? `可能覆盖：${[
+                                  runtimeStatus.overrideBlink ? "眨眼" : null,
+                                  runtimeStatus.overrideLookAt ? "视线" : null,
+                                  runtimeStatus.overrideMouth ? "口型" : null,
+                                ]
+                                  .filter(Boolean)
+                                  .join("、")}`
+                              : `May override: ${[
+                                  runtimeStatus.overrideBlink ? "blink" : null,
+                                  runtimeStatus.overrideLookAt ? "lookAt" : null,
+                                  runtimeStatus.overrideMouth ? "mouth" : null,
+                                ]
+                                  .filter(Boolean)
+                                  .join(", ")}`}
+                          </span>
+                        )}
+                      {unmappedIds.length > 0 && (
+                        <span className="break-all text-[9px] opacity-80">
+                          {locale === "zh"
+                            ? `未映射：${unmappedIds.join("、")}`
+                            : `Unmapped: ${unmappedIds.join(", ")}`}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           )}
