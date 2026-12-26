@@ -134,6 +134,25 @@ test.describe("A6 production Web <-> Desktop round-trip, compatibility and failu
     await page.goto("/");
     await expect(page.getByTestId("topbar-import-project-btn")).toBeVisible();
 
+    // A toast can disappear while Playwright is reading the persistent banner.
+    // Observe its actual lifetime, including a save notice that might replace it.
+    const notices = await page.evaluateHandle(() => {
+      const messages: string[] = [];
+      let previous = "";
+      new MutationObserver(() => {
+        const text = document.querySelector('[data-testid="studio-save-toast"]')?.textContent ?? "";
+        if (text && text !== previous) messages.push(text);
+        previous = text;
+      }).observe(document.body, { subtree: true, childList: true, characterData: true });
+      return messages;
+    });
+    const expectCompatibilityNotice = async (index: number, message: RegExp) => {
+      await expect.poll(() => notices.evaluate((items, i) => items[i], index)).toMatch(message);
+      await expect(page.getByTestId("studio-save-toast")).toHaveCount(0);
+      expect(await notices.jsonValue()).toHaveLength(index + 1);
+      await expect(page.getByTestId("studio-persist-memory-warning")).toHaveCount(0);
+    };
+
     // 1) Current-version archive with unknown root and nested fields.
     const unknown = buildUnknownFieldsProject();
     await importArchive(page, "unknown-fields.zsx.json", unknown);
@@ -143,12 +162,7 @@ test.describe("A6 production Web <-> Desktop round-trip, compatibility and failu
     await expect(compatBanner).toBeVisible();
     await expect(compatBanner).toContainText("未知字段");
     await expect(compatBanner).toContainText("2");
-    // Unknown-field archives must not be silently auto-saved: the import notice must remain
-    // visible and no durable "saved to local library" toast may replace it.
-    await expect(page.getByTestId("studio-save-toast")).toContainText("未知字段");
-    await page.waitForTimeout(900);
-    await expect(page.getByTestId("studio-save-toast")).not.toContainText("已保存至本地项目库");
-    await expect(page.getByTestId("studio-persist-memory-warning")).toHaveCount(0);
+    await expectCompatibilityNotice(0, /未知字段/);
 
     // Lossless save-as via export keeps unknown fields verbatim.
     await page.getByTestId("view-tab-export").click();
@@ -162,19 +176,13 @@ test.describe("A6 production Web <-> Desktop round-trip, compatibility and failu
     });
 
     // 2) Legacy 0.0.9 project: opens in compatibility mode with migration notice.
-    // Wait for the previous identical compatibility toast to auto-dismiss first so the new
-    // import gets its own full 2.4s toast window.
-    await page.waitForTimeout(2600);
-    await expect(page.getByTestId("studio-save-toast")).toHaveCount(0);
     const legacy = buildLegacyProject();
     await page.getByTestId("view-tab-studio").click();
     await importArchive(page, "legacy-0.0.9.zsx.json", legacy);
-    // Toast auto-dismisses after 2.4s, so assert the transient notice before the persistent banner.
-    await expect(page.getByTestId("studio-save-toast")).toContainText("未知字段");
     await expect(page.getByTestId("studio-project-title")).toContainText("旧版 0.0.9 工程");
     await expect(page.getByTestId("studio-project-compatibility")).toContainText("未知字段");
     await expect(page.getByTestId("studio-project-compatibility")).toContainText("2");
-    await expect(page.getByTestId("studio-persist-memory-warning")).toHaveCount(0);
+    await expectCompatibilityNotice(1, /未知字段/);
     // Legacy archive's unknown fields must survive lossless save-as.
     await page.getByTestId("view-tab-export").click();
     const { text: legacyExportText } = await readDownload(page, "export-download-archive");
@@ -194,13 +202,9 @@ test.describe("A6 production Web <-> Desktop round-trip, compatibility and failu
     delete (cleanLegacy as Record<string, unknown>)["legacyRootHint"];
     delete ((cleanLegacy.shots[0] as Record<string, unknown>)["legacyShotHint"]);
     await importArchive(page, "legacy-clean-0.0.5.zsx.json", cleanLegacy);
-    await expect(page.getByTestId("studio-save-toast")).toContainText("旧版工程");
-    await expect(page.getByTestId("studio-save-toast")).toContainText("0.0.5");
     await expect(page.getByTestId("studio-project-title")).toContainText("干净旧版工程");
     await expect(page.getByTestId("studio-project-compatibility")).toContainText("未知字段");
-    await page.waitForTimeout(900);
-    await expect(page.getByTestId("studio-save-toast")).not.toContainText("已保存至本地项目库");
-    await expect(page.getByTestId("studio-persist-memory-warning")).toHaveCount(0);
+    await expectCompatibilityNotice(2, /旧版工程.*0[.]0[.]5/);
 
     // 3) Future 0.2.0 project: opened read-only, never reports reliable save, preserves unknown data.
     const future = buildFutureProject("0.2.0");
@@ -208,7 +212,7 @@ test.describe("A6 production Web <-> Desktop round-trip, compatibility and failu
     await expect(page.getByTestId("studio-project-title")).toContainText("未来版本工程 0.2.0");
     await expect(page.getByTestId("studio-import-error-toast")).toContainText("较新版本");
     await expect(page.getByTestId("studio-project-compatibility")).toContainText("较新版本");
-    await page.waitForTimeout(900);
+    await expect(page.getByTestId("studio-import-error-toast")).toHaveCount(0);
     await expect(page.getByTestId("studio-save-toast")).toHaveCount(0);
     await expect(page.getByTestId("studio-persist-memory-warning")).toHaveCount(0);
     await page.getByTestId("view-tab-export").click();
@@ -219,6 +223,26 @@ test.describe("A6 production Web <-> Desktop round-trip, compatibility and failu
     expect((futureExport["shots"] as Array<Record<string, unknown>>)[0]?.["futureShotData"]).toEqual({
       flag: true,
     });
+
+    // Inspect both real stores after the debounce window for all four imports.
+    expect(await notices.jsonValue()).toHaveLength(3);
+    const storedIds = await page.evaluate(async () => {
+      const namespace = "zsx-projects-v1";
+      const fallback = Object.keys(JSON.parse(localStorage.getItem(namespace) ?? "{}"));
+      if (!(await indexedDB.databases()).some((db) => db.name === namespace)) return fallback;
+      return new Promise<string[]>((resolve, reject) => {
+        const open = indexedDB.open(namespace);
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const db = open.result;
+          const keys = db.transaction("projects").objectStore("projects").getAllKeys();
+          keys.onerror = () => reject(keys.error);
+          keys.onsuccess = () => resolve([...fallback, ...keys.result.map(String)]);
+          db.close();
+        };
+      });
+    });
+    for (const imported of [unknown, legacy, cleanLegacy, future]) expect(storedIds).not.toContain(imported.id);
 
     // 4) Corrupt JSON: error shown, previously loaded project remains intact.
     await page.getByTestId("view-tab-studio").click();
