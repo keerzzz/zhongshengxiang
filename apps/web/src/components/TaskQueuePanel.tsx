@@ -1,4 +1,4 @@
-import { taskCanRequestCancel, type TaskRecord } from "@zsx/spec";
+import { sha256Hex, taskCanRequestCancel, textContainsSensitiveSignature, type TaskRecord } from "@zsx/spec";
 import { Badge, Button } from "@zsx/ui";
 import { AlertTriangle, Ban, CheckCircle2, Download, Play, RefreshCw } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -13,6 +13,7 @@ import {
   taskStatusLabel,
   type MockTaskQueueClient,
 } from "../utils/task-queue-client.js";
+import { canonicalJson } from "../utils/generation-records.js";
 import type { MockServiceConfig } from "../utils/task-queue.js";
 import type { LexiconRegistry } from "@zsx/lexicon";
 import type { Project } from "@zsx/spec";
@@ -90,10 +91,11 @@ export function TaskQueuePanel({
       return;
     }
     const task = client.dispatch({
-      idempotencyKey: `mock:${project.id}:${shot.id}:${tasks.length + 1}`,
+      idempotencyKey: "mock:" + sha256Hex(canonicalJson([project.id, shot.id, item.prompt, item.negative, item.params, item.targetModel])),
       projectId: project.id,
       shotId: shot.id,
       prompt: item.prompt,
+      ...(item.negative !== undefined ? { negative: item.negative } : {}),
       params: item.params,
       targetModel: item.targetModel,
     });
@@ -101,15 +103,21 @@ export function TaskQueuePanel({
     bump();
   };
 
-  const handleAction = (action: () => unknown, label: string) => {
-    action();
-    setNotice(label);
+  const handleAction = (task: TaskRecord | undefined) => {
+    if (task) setNotice((isEn ? "Simulation · " : "模拟 · ") + taskStatusLabel(task.status, locale));
     bump();
   };
 
   const handleRestartResume = () => {
     const saved = restartJson.trim() || client.serialize();
-    const restored = restoreMockTaskQueueClient(saved, { config: SERVICE_CONFIG });
+    let restored: MockTaskQueueClient;
+    try {
+      restored = restoreMockTaskQueueClient(saved, { config: SERVICE_CONFIG });
+      if (restartJson.trim() && !restored.getTasks().length) throw new Error("empty_queue");
+    } catch {
+      setNotice(isEn ? "Invalid or empty queue. Current tasks retained." : "队列为空或格式有误，已保留当前队列。");
+      return;
+    }
     const res = restored.resumeAfterRestart();
     setClient(restored);
     setNotice(
@@ -121,6 +129,10 @@ export function TaskQueuePanel({
   };
 
   const handleBackfill = () => {
+    if (textContainsSensitiveSignature(backfillUri)) {
+      setNotice(isEn ? "Use a link without access tokens or signatures." : "请使用不含签名或访问令牌的结果引用。");
+      return;
+    }
     if (!backfillUri.trim()) {
       setNotice(isEn ? "Enter a media URI for manual backfill." : "请填写手动回填的媒体 URI。");
       return;
@@ -211,16 +223,16 @@ export function TaskQueuePanel({
               </p>
             )}
             <div className="flex flex-wrap gap-1">
-              <Button variant="outline" size="xs" data-testid={`task-query-${task.id}`} onClick={() => handleAction(() => client.query(task.id), isEn ? "Queried remote status." : "已续查远端状态。")}>
+              <Button variant="outline" size="xs" data-testid={`task-query-${task.id}`} onClick={() => handleAction(client.query(task.id))}>
                 {isEn ? "Query" : "续查"}
               </Button>
-              <Button variant="outline" size="xs" data-testid={`task-advance-${task.id}`} onClick={() => handleAction(() => client.advance(task.id, 100), isEn ? "Advanced mock task to result_ready." : "模拟任务推进到结果可取。")}>
+              <Button variant="outline" size="xs" data-testid={`task-advance-${task.id}`} disabled={!task.remoteTaskId || !["accepted", "running", "cancel_pending"].includes(task.status)} onClick={() => handleAction(client.advance(task.id, 100))}>
                 {isEn ? "Simulate done" : "模拟完成"}
               </Button>
-              <Button variant="outline" size="xs" disabled={!taskCanRequestCancel(task.status)} data-testid={`task-cancel-${task.id}`} onClick={() => handleAction(() => client.cancel(task.id), isEn ? "Cancel requested." : "已请求取消。")}>
+              <Button variant="outline" size="xs" disabled={!taskCanRequestCancel(task.status)} data-testid={`task-cancel-${task.id}`} onClick={() => handleAction(client.cancel(task.id))}>
                 {isEn ? "Cancel" : "取消"}
               </Button>
-              <Button variant="outline" size="xs" data-testid={`task-download-${task.id}`} onClick={() => handleAction(() => client.download(task.id), isEn ? "Downloaded and archived." : "已下载并归档。")}>
+              <Button variant="outline" size="xs" data-testid={`task-download-${task.id}`} disabled={task.status !== "result_ready" && task.status !== "download_failed"} onClick={() => handleAction(client.download(task.id))}>
                 <Download className="h-3 w-3" aria-hidden="true" />
                 <span>{isEn ? "Download" : "下载归档"}</span>
               </Button>

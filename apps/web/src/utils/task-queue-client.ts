@@ -47,6 +47,7 @@ export function createMockTaskQueueClient(initial?: TaskQueueSnapshot, options: 
       const binding = buildTaskDispatchBinding(bindingInput);
       const existing = tasks.find((t) => t.binding.idempotencyKey === binding.idempotencyKey);
       if (existing) {
+        if (existing.binding.requestFingerprint !== binding.requestFingerprint) throw new Error("idempotency_conflict");
         return existing;
       }
       const task = createTaskRecord(binding, now());
@@ -123,7 +124,7 @@ export function restoreMockTaskQueueClient(
       service.tasks.push({
         remoteTaskId: task.remoteTaskId,
         idempotencyKey: task.binding.idempotencyKey,
-        prompt: task.binding.prompt,
+        requestFingerprint: task.binding.requestFingerprint,
         acceptedAt: task.createdAt,
         acceptedSubmissionIndex: nextIndex,
         status: task.status === "result_ready" || task.status === "archived" || task.status === "download_failed" ? "result_ready" : task.status === "running" ? "running" : task.status === "cancel_pending" ? "accepted" : task.status === "canceled" ? "canceled" : "accepted",
@@ -136,7 +137,7 @@ export function restoreMockTaskQueueClient(
   }
   // Service-level acceptedSubmissions is the count of distinct accepted remote tasks, never the sum
   // of global submission indices. Recompute deterministically from the rebuilt remote table.
-  service.acceptedSubmissions = service.tasks.filter((t) => t.charged).length;
+  service.acceptedSubmissions = service.tasks.length;
   return client;
 }
 

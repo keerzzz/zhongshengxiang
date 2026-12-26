@@ -1,8 +1,12 @@
 import {
   TaskRecordSchema,
   applyTaskTransition,
+  taskCanResumeWithoutResubmit,
+  taskIsTerminal,
   taskCanRequestCancel,
   sha256Hex,
+  stripSensitiveSignaturesFromText,
+  textContainsSensitiveSignature,
   validateDispatchBinding,
   type OfflineDeliveryManifest,
   type Project,
@@ -12,6 +16,7 @@ import {
   type TaskRecord,
   type TaskStatus,
 } from "@zsx/spec";
+import { canonicalJson } from "./generation-records.js";
 import { compileProjectSequenceWithSpatial } from "./shot-spatial-compile.js";
 import type { LexiconRegistry } from "@zsx/lexicon";
 
@@ -26,6 +31,8 @@ export interface MockServiceConfig {
   readonly concurrencyLimit?: number;
   /** Simulate a timeout/network error on submit; the task stays submit_unknown. */
   readonly simulateSubmitTimeout?: boolean;
+  /** Lost reply after a successful acceptance. */
+  readonly loseSubmitReply?: boolean;
   /** Simulate an unreachable service; submits remain submit_unknown. */
   readonly simulateNetworkDown?: boolean;
   /** When cancel is requested, keep it pending until a subsequent query confirms. */
@@ -37,7 +44,7 @@ export interface MockServiceConfig {
 export interface MockRemoteTask {
   readonly remoteTaskId: string;
   readonly idempotencyKey: string;
-  readonly prompt: string;
+  readonly requestFingerprint: string;
   readonly acceptedAt: string;
   readonly acceptedSubmissionIndex: number;
   status: "accepted" | "running" | "result_ready" | "canceled" | "failed";
@@ -85,6 +92,7 @@ export function mockSubmitTask(
   }
   const existing = state.tasks.find((t) => t.idempotencyKey === binding.idempotencyKey);
   if (existing) {
+    if (existing.requestFingerprint !== binding.requestFingerprint) throw new Error("idempotency_conflict");
     return { kind: "deduplicated", remoteTaskId: existing.remoteTaskId, progress: existing.progress };
   }
   if (config.simulateSubmitTimeout) {
@@ -95,11 +103,15 @@ export function mockSubmitTask(
     return { kind: "concurrency_full" };
   }
   state.acceptedSubmissions += 1;
-  const remoteTaskId = `mock-remote-${state.acceptedSubmissions}`;
+  // A partial restart can keep mock-remote-2 without mock-remote-1.
+  // The number of acceptances is not an ID allocator.
+  let number = state.acceptedSubmissions;
+  while (mockQueryByRemoteId(state, `mock-remote-${number}`)) number++;
+  const remoteTaskId = `mock-remote-${number}`;
   state.tasks.push({
     remoteTaskId,
     idempotencyKey: binding.idempotencyKey,
-    prompt: binding.prompt,
+    requestFingerprint: binding.requestFingerprint,
     acceptedAt: now,
     acceptedSubmissionIndex: state.acceptedSubmissions,
     status: "accepted",
@@ -109,7 +121,7 @@ export function mockSubmitTask(
     cancelRequested: false,
   });
   state.peakConcurrency = Math.max(state.peakConcurrency, activeRemoteCount(state));
-  return { kind: "accepted", remoteTaskId, progress: 10 };
+  return config.loseSubmitReply ? { kind: "timeout" } : { kind: "accepted", remoteTaskId, progress: 10 };
 }
 
 /** Queries a task by idempotency key (used to resolve submit_unknown without resubmitting). */
@@ -127,7 +139,7 @@ export function mockQueryByRemoteId(state: MockServiceState, remoteTaskId: strin
 /** Advances a remote task to result_ready (simulates async completion). */
 export function mockAdvanceTask(state: MockServiceState, remoteTaskId: string, progress = 100): MockRemoteTask | undefined {
   const task = state.tasks.find((t) => t.remoteTaskId === remoteTaskId);
-  if (!task || task.status === "canceled") return task;
+  if (!task || !["accepted", "running"].includes(task.status) || !Number.isFinite(progress) || progress < task.progress || progress > 100) return task;
   task.progress = progress;
   task.status = progress >= 100 ? "result_ready" : "running";
   return task;
@@ -138,9 +150,12 @@ export function mockRequestCancel(
   state: MockServiceState,
   remoteTaskId: string,
   config: MockServiceConfig = {},
-): { readonly status: "canceled" | "cancel_pending" | "not_found" } {
+): { readonly status: "canceled" | "cancel_pending" | "not_found" | "result_ready" | "failed" } {
   const task = state.tasks.find((t) => t.remoteTaskId === remoteTaskId);
   if (!task) return { status: "not_found" };
+  if (task.status === "result_ready" || task.status === "failed" || task.status === "canceled") {
+    return { status: task.status };
+  }
   task.cancelRequested = true;
   if (config.simulateCancelPending) {
     return { status: "cancel_pending" };
@@ -152,7 +167,7 @@ export function mockRequestCancel(
 /** Confirms a previously pending cancel (called when polling observes remote confirmation). */
 export function mockConfirmCancel(state: MockServiceState, remoteTaskId: string): boolean {
   const task = state.tasks.find((t) => t.remoteTaskId === remoteTaskId);
-  if (!task || !task.cancelRequested) return false;
+  if (!task || !task.cancelRequested || task.status === "result_ready") return false;
   task.status = "canceled";
   return true;
 }
@@ -177,7 +192,7 @@ export function buildTaskDispatchBinding(input: {
 }): TaskDispatchBinding {
   const fingerprint =
     input.requestFingerprint ??
-    sha256Hex(JSON.stringify({ shotId: input.shotId, prompt: input.prompt, params: input.params ?? {}, targetModel: input.targetModel }));
+    sha256Hex(canonicalJson({ ...input, idempotencyKey: undefined }));
   return {
     idempotencyKey: input.idempotencyKey,
     projectId: input.projectId,
@@ -274,7 +289,7 @@ export function submitTask(
   if (!guard.allowed) {
     return { task: withAttempt(task, "submit", "error", now, { note: guard.reason }), outcome: { kind: "network_error" } };
   }
-  if (task.status !== "submit_unknown" && task.status !== "queued") {
+  if (task.attempts.some((a) => a.kind === "submit") || (task.status !== "submit_unknown" && task.status !== "queued")) {
     // Already accepted/known: never resubmit. Only query.
     const queried = queryTask(task, service, config, options);
     return { task: queried.task, outcome: { kind: "deduplicated", ...(queried.task.remoteTaskId !== undefined ? { remoteTaskId: queried.task.remoteTaskId } : {}) } };
@@ -288,11 +303,11 @@ export function submitTask(
       remoteProgress: outcome.progress ?? 10,
       billing: {
         ...next.billing,
-        acceptedSubmissions: next.billing.acceptedSubmissions + (outcome.kind === "accepted" ? 1 : 0),
-        chargedCount: next.billing.chargedCount + (outcome.kind === "accepted" ? 1 : 0),
+        acceptedSubmissions: 1,
+        chargedCount: mockQueryByIdempotencyKey(service, task.binding.idempotencyKey)?.charged ? 1 : 0,
       },
     };
-    next = withAttempt(next, "submit", outcome.kind === "accepted" ? "ok" : "not_found", now, {
+    next = withAttempt(next, "submit", "ok", now, {
       ...(outcome.remoteTaskId !== undefined ? { remoteTaskId: outcome.remoteTaskId } : {}),
       note: outcome.kind === "accepted" ? "accepted" : "resolved existing remote task by idempotency key",
     });
@@ -313,11 +328,13 @@ export function queryTask(
   options: TaskQueueOptions = {},
 ): { readonly task: TaskRecord; readonly found: boolean } {
   const now = options.now?.() ?? new Date().toISOString();
+  if (taskIsTerminal(task.status)) return { task, found: false };
+  if (config.simulateNetworkDown) return { task: withAttempt(task, "query", "network_error", now), found: false };
   let remote = task.remoteTaskId !== undefined ? mockQueryByRemoteId(service, task.remoteTaskId) : undefined;
-  if (!remote && task.status === "submit_unknown") {
+  if (!remote && (task.status === "submit_unknown" || task.status === "cancel_pending")) {
     remote = mockQueryByIdempotencyKey(service, task.binding.idempotencyKey);
   }
-  if (!remote) {
+  if (!remote || remote.idempotencyKey !== task.binding.idempotencyKey || remote.requestFingerprint !== task.binding.requestFingerprint) {
     return { task: withAttempt(task, "query", "not_found", now), found: false };
   }
   let next: TaskRecord = {
@@ -328,8 +345,8 @@ export function queryTask(
       ...task.billing,
       // Per-task acceptance count: a task was accepted at most once by the remote service.
       // NEVER copy remote.acceptedSubmissionIndex (a service-wide global counter) into per-task billing.
-      acceptedSubmissions: remote.charged ? 1 : task.billing.acceptedSubmissions,
-      chargedCount: Math.max(task.billing.chargedCount, remote.charged ? 1 : 0),
+      acceptedSubmissions: 1,
+      chargedCount: remote.charged ? 1 : 0,
     },
   };
   // The service reports generation progress. A ready result must not roll back a
@@ -360,6 +377,9 @@ export function cancelTask(
   next = { ...next, cancelRequestedAt: now };
   if (next.remoteTaskId !== undefined) {
     const res = mockRequestCancel(service, next.remoteTaskId, config);
+    if (res.status === "result_ready" || res.status === "failed") {
+      return queryTask(next, service, config, options).task;
+    }
     if (res.status === "canceled") {
       next = transitionOrThrow(next, "canceled");
       next = { ...next, cancelConfirmedAt: now };
@@ -387,11 +407,15 @@ export function downloadAndArchiveTask(
     return withAttempt(failed, "download", "error", now, { note: "simulated download failure" });
   }
   const remote = task.remoteTaskId !== undefined ? mockQueryByRemoteId(service, task.remoteTaskId) : undefined;
-  const mediaUri = remote?.mediaUri ?? `mock://result/${task.remoteTaskId ?? task.id}`;
+  if (!remote || remote.status !== "result_ready" || remote.idempotencyKey !== task.binding.idempotencyKey ||
+      remote.requestFingerprint !== task.binding.requestFingerprint || config.simulateNetworkDown) {
+    return withAttempt(transitionOrThrow(task, "download_failed"), "download", "error", now);
+  }
+  const mediaUri = remote.mediaUri;
   let next = transitionOrThrow(task, "archived");
   next = {
     ...next,
-    result: { mediaUri, mediaKind: "video", source: "mock_service" },
+    result: { mediaUri, mediaKind: task.binding.inputMode === "t2i" ? "image" : "video", source: "mock_service" },
   };
   const dlExtra: { remoteTaskId?: string } = {};
   if (next.remoteTaskId !== undefined) dlExtra.remoteTaskId = next.remoteTaskId;
@@ -426,17 +450,11 @@ export function resumeTasksAfterRestart(
   // of already-accepted tasks updates billing metadata without charging again.
   const chargedBefore = service.acceptedSubmissions;
   const next = tasks.map((task) => {
-    if (task.status === "submit_unknown") {
-      const queried = queryTask(task, service, config, options);
-      if (queried.found) resumed.push(task.id);
-      return withAttempt(queried.task, "resume", queried.found ? "ok" : "not_found", options.now?.() ?? new Date().toISOString());
-    }
-    if (task.status === "accepted" || task.status === "running" || task.status === "cancel_pending" || task.status === "result_ready" || task.status === "download_failed") {
-      const queried = queryTask(task, service, config, options);
-      resumed.push(task.id);
-      return withAttempt(queried.task, "resume", "ok", options.now?.() ?? new Date().toISOString());
-    }
-    return task;
+    if (!taskCanResumeWithoutResubmit(task.status)) return task;
+    const queried = queryTask(task, service, config, options);
+    if (queried.found) resumed.push(task.id);
+    const outcome = queried.task.attempts.at(-1)?.outcome ?? "unknown";
+    return withAttempt(queried.task, "resume", outcome, options.now?.() ?? new Date().toISOString());
   });
   const chargedAfter = service.acceptedSubmissions;
   return { tasks: next, resumed, chargedDuringResume: chargedAfter - chargedBefore };
@@ -469,7 +487,7 @@ export function summarizeTaskQueue(tasks: readonly TaskRecord[]): TaskQueueView 
 
 /** Checks queue concurrency limit (<= 2). */
 export function enforceConcurrencyLimit(tasks: readonly TaskRecord[]): { readonly ok: boolean; readonly activeCount: number } {
-  const activeCount = tasks.filter((t) => t.status === "accepted" || t.status === "running").length;
+  const activeCount = summarizeTaskQueue(tasks).activeCount;
   return { ok: activeCount <= TASK_CONCURRENCY_LIMIT, activeCount };
 }
 
@@ -499,14 +517,14 @@ export function buildOfflineDeliveryManifest(
       return {
         shotId: shot.shotId,
         shotName: shot.name,
-        prompt: shot.compileResult.prompt,
-        ...(shot.compileResult.negative !== undefined ? { negative: shot.compileResult.negative } : {}),
+        prompt: shot.compileResult.blocked.length ? "" : stripSensitiveSignaturesFromText(shot.compileResult.prompt),
+        ...(shot.compileResult.negative !== undefined ? { negative: stripSensitiveSignaturesFromText(shot.compileResult.negative) } : {}),
         params: shot.compileResult.params,
         targetModel: shot.targetModel,
         ...(shot.aspectRatio !== undefined ? { aspectRatio: shot.aspectRatio } : {}),
         ...(clip?.durationSec !== undefined ? { durationSec: clip.durationSec } : {}),
-        referenceUris: shot.references.map((r) => r.uri),
-        requiredMedia: (projectShot?.characterPackIds ?? []).flatMap((id) => project.characters.find((c) => c.id === id)?.refs.map((r) => r.uri) ?? []),
+        referenceUris: shot.references.map((r) => r.uri).filter((uri) => !textContainsSensitiveSignature(uri)),
+        requiredMedia: (projectShot?.characterPackIds ?? []).flatMap((id) => project.characters.find((c) => c.id === id)?.refs.map((r) => r.uri) ?? []).filter((uri) => !textContainsSensitiveSignature(uri)),
       };
     }),
   };
@@ -525,6 +543,7 @@ export function applyExternalBackfill(
   manifest: OfflineDeliveryManifest,
   input: ExternalBackfillInput,
 ): OfflineDeliveryManifest {
+  if (textContainsSensitiveSignature(input.mediaUri)) return manifest;
   return {
     ...manifest,
     items: manifest.items.map((item) =>
@@ -536,7 +555,7 @@ export function applyExternalBackfill(
               ...(input.recordId !== undefined ? { recordId: input.recordId } : {}),
               ...(input.batchId !== undefined ? { batchId: input.batchId } : {}),
               mediaUri: input.mediaUri,
-              ...(input.note !== undefined ? { note: input.note } : {}),
+              ...(input.note !== undefined ? { note: stripSensitiveSignaturesFromText(input.note) } : {}),
             },
           },
     ),
@@ -545,55 +564,29 @@ export function applyExternalBackfill(
 
 /** Ensures no raw secrets / signed URLs leak into task logs, persistence or manifests. */
 export function sanitizeTaskRecordForLog(task: TaskRecord): TaskRecord {
-  const scrub = (text: string | undefined): string | undefined =>
-    text === undefined
-      ? undefined
-      : text.replace(/https?:\/\/[^\s"'<>]+/gi, (url) =>
-          /[?&](?:signature|token|expires|x-amz-signature|x-goog-signature|sig)=/i.test(url)
-            ? "[stripped:sensitive-url]"
-            : url,
-        );
-  const scrubValue = (value: unknown): unknown => {
-    if (typeof value === "string") return scrub(value);
-    if (Array.isArray(value)) return value.map(scrubValue);
-    if (value !== null && typeof value === "object") {
-      return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, scrubValue(v)]));
-    }
-    return value;
-  };
-  const cleanAttempts = task.attempts.map((a) => {
-    const note = scrub(a.note);
-    return {
-      ...a,
-      ...(note !== undefined ? { note } : { note: undefined }),
-    };
-  });
-  const cleanResult = task.result === undefined
-    ? undefined
-    : { ...task.result, ...(task.result.mediaUri !== undefined ? { mediaUri: scrub(task.result.mediaUri) ?? task.result.mediaUri } : {}) };
-  return TaskRecordSchema.parse({
-    ...task,
-    binding: {
-      ...task.binding,
-      params: scrubValue(task.binding.params) as Record<string, unknown>,
-      ...(task.binding.negative !== undefined ? { negative: scrub(task.binding.negative) ?? "" } : {}),
-    },
-    attempts: cleanAttempts.map((a) => {
-      if (a.note === undefined) {
-        const { note: _n, ...rest } = a;
-        return rest;
-      }
-      return a;
-    }),
-    ...(cleanResult !== undefined ? { result: cleanResult } : {}),
-    ...(task.failureMessage !== undefined ? { failureMessage: scrub(task.failureMessage) } : {}),
-  });
+  // Restarts query by ID and request fingerprint. They never need original user
+  // text, arbitrary adapter parameters, output paths, or free-form service errors.
+  const clean = TaskRecordSchema.parse(task);
+  clean.binding.prompt = "[stripped:prompt]";
+  delete clean.binding.negative;
+  clean.binding.params = {};
+  delete clean.binding.authorizationScope.note;
+  delete clean.binding.budgetLimit.note;
+  delete clean.failureMessage;
+  for (const attempt of clean.attempts) delete attempt.note;
+  if (clean.result) {
+    delete clean.result.outputPath;
+    if (clean.result.probe) delete clean.result.probe.error;
+    const uri = clean.result.mediaUri;
+    if (uri && !/^mock:\/\/result\/mock-remote-\d+$/.test(uri)) clean.result.mediaUri = "[stripped:sensitive-url]";
+  }
+  return clean;
 }
 
 /** Serializes queue state for restart persistence with signed-URL redaction. */
 export function serializeTaskQueue(tasks: readonly TaskRecord[]): string {
   return JSON.stringify(
-    { schemaVersion: 1, tasks: tasks.map((t) => sanitizeTaskRecordForLog(TaskRecordSchema.parse(t))) },
+    { schemaVersion: 1, tasks: tasks.map(sanitizeTaskRecordForLog) },
     null,
     2,
   );
@@ -602,5 +595,11 @@ export function serializeTaskQueue(tasks: readonly TaskRecord[]): string {
 export function parseTaskQueue(raw: string): readonly TaskRecord[] {
   const parsed: unknown = JSON.parse(raw);
   if (!parsed || typeof parsed !== "object" || !("tasks" in parsed) || !Array.isArray(parsed.tasks)) return [];
-  return TaskRecordSchema.array().parse(parsed.tasks);
+  const tasks = TaskRecordSchema.array().parse(parsed.tasks);
+  for (const task of tasks) {
+    // Older clients saved the service-wide acceptance index, including on
+    // terminal tasks which will never be queried again.
+    task.billing.acceptedSubmissions = Number(Boolean(task.remoteTaskId) || task.billing.acceptedSubmissions > 0);
+  }
+  return tasks;
 }

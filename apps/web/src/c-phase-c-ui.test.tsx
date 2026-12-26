@@ -55,6 +55,20 @@ function VideoHarness() {
 }
 
 describe("C1/T16 TaskQueuePanel UI", () => {
+  it("keeps the current queue on malformed restart data and only offers download when ready", () => {
+    render(<TaskHarness />);
+    fireEvent.click(screen.getByTestId("task-queue-dispatch-btn"));
+    expect(screen.getByTestId(/^task-download-/).hasAttribute("disabled")).toBe(true);
+    for (const value of ["{invalid", "null", '{"tasks":[{}]}']) {
+      fireEvent.change(screen.getByTestId("task-queue-restart-json"), { target: { value } });
+      fireEvent.click(screen.getByTestId("task-queue-resume-btn"));
+      expect(screen.getByTestId("task-queue-notice").textContent).toContain("保留当前队列");
+      expect(screen.getByTestId(/^task-status-/).textContent).toContain("已接单");
+    }
+    fireEvent.click(screen.getByTestId(/^task-advance-/));
+    expect(screen.getByTestId(/^task-download-/).hasAttribute("disabled")).toBe(false);
+  });
+
   it("dispatches mock tasks, shows cancel_pending, downloads and records manual external backfill", async () => {
     const service = createMockServiceState();
     const client = createMockTaskQueueClient({ tasks: [], service }, { config: { simulateCancelPending: true }, now: () => FIXED_NOW });

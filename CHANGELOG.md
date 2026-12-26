@@ -33,6 +33,7 @@
   - **已验证边界与待验证项**：已在真实 WebGL 主视口使用两份 CC0 MakeHuman / VRM Public License 1.0 写实成人角色资产完成 `smile_soft → happy (0.75)` 中性/微笑/局部复位、双演员隔离、共享角色包双实例互换、重拍恢复及异步延迟加载实测；因尚未覆盖动漫风、全年龄体型与 `isBinary: true` 合规真实 VRM 资产，且柔和微笑强度需人工观感确认，当前仍保留 `weight: 0.75` 与 `calibrated: false`；GNM / MHR / MPFB2 仍处于调研与离线实验评估阶段。
 
 ### Fixed
+- **Phase C 续查与导出（2026-12-26）** 修正旧归档单任务受理计数和部分恢复后的任务编号冲突。断网时保留查询失败，迟到的取消不再覆盖已就绪结果。无法解析的队列不会替换当前任务。下载操作按实际状态开放。
 - **Phase C 复审 P1/P2 整改（2026-12-25）**：
   - **复审** 收紧到当前实例预演目录和精确授权文件，拒绝覆盖，探测不符时降级。按实传词库补齐缺失的版本词条，雨夜与雨量分离，切镜清空回填草稿。
   - **P1-1 桌面 FFmpeg IPC 路径安全**：`ffmpeg_preview_compose` 输出默认限定在受控预览沙箱 `<os-temp>/zsx-preview-sandbox<随机后缀>`（或原生选择器精确授权文件），`ffmpeg_probe` 限定沙箱内或选择器授权媒体；父目录 `canonicalize`、拒绝符号链接目标与符号链接父目录、强制媒体后缀白名单；修复 `resolve_tool` 将 `ZSX_FFMPEG_PATH` 拼接成 `ffmpegprobe` 的 bug（新增 `ZSX_FFPROBE_PATH` 与同目录 `ffprobe` 解析）。

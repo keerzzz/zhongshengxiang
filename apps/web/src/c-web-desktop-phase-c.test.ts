@@ -171,7 +171,7 @@ describe("C1/T16 task queue, state machine & mock service", () => {
     expect(manifest.items.length).toBe(project.shots.length);
     expect(manifest.items[0]?.prompt.length).toBeGreaterThan(0);
     const backfilled = applyExternalBackfill(manifest, { shotId: manifest.items[0]!.shotId, mediaUri: "https://cdn.example.com/out.mp4?sig=SECRET&expires=10", note: "manual" });
-    expect(backfilled.items[0]?.externalBackfillEntry?.mediaUri).toContain("sig=SECRET");
+    expect(backfilled.items[0]?.externalBackfillEntry).toBeUndefined();
     const sanitized = sanitizeTaskRecordForLog({ ...createTaskRecord(makeBinding(50), FIXED_NOW), result: { mediaUri: "https://cdn.example.com/out.mp4?sig=SECRET&expires=10" } });
     expect(sanitized.result?.mediaUri).toBe("[stripped:sensitive-url]");
   });
@@ -375,6 +375,41 @@ describe("C3/T18 video reverse inference, decoupled intent & multi-track timing"
 });
 
 describe("P1-2 regression guards (billing counts, idempotency, cancel transitions)", () => {
+  it("restores legacy per-task counts and does not reuse a sparse remote ID", () => {
+    const service = createMockServiceState();
+    submitTask(createTaskRecord(makeBinding(1)), service);
+    const second = submitTask(createTaskRecord(makeBinding(2)), service).task;
+    // 4df9770 copied the global acceptance index to this individual task.
+    const archived = { ...second, status: "archived" as const, billing: { ...second.billing, acceptedSubmissions: 2 } };
+    const restored = restoreMockTaskQueueClient(serializeTaskQueue([archived]));
+    expect(restored.getTasks()[0]?.billing.acceptedSubmissions).toBe(1);
+    const third = restored.dispatch(makeBinding(3));
+    expect(third.remoteTaskId).not.toBe(second.remoteTaskId);
+    expect(restored.advance(third.id, 100)?.status).toBe("result_ready");
+    expect(restored.getServiceState().acceptedSubmissions).toBe(2);
+    expect(restored.getTasks()[0]?.status).toBe("archived");
+  });
+
+  it("does not report an offline query as a successful restart", () => {
+    const service = createMockServiceState();
+    const first = submitTask(createTaskRecord(makeBinding(1)), service).task;
+    const result = resumeTasksAfterRestart([first], service, { simulateNetworkDown: true });
+    expect(result.resumed).toEqual([]);
+    expect(result.tasks[0]?.attempts.at(-1)).toMatchObject({ kind: "resume", outcome: "network_error" });
+    expect(result.chargedDuringResume).toBe(0);
+  });
+
+  it("keeps a ready result when a late cancel arrives before the client has polled", () => {
+    const service = createMockServiceState();
+    const first = submitTask(createTaskRecord(makeBinding(1)), service).task;
+    mockAdvanceTask(service, first.remoteTaskId!, 100);
+    const reconciled = cancelTask(first, service);
+    expect(reconciled.status).toBe("result_ready");
+    expect(service.tasks[0]?.status).toBe("result_ready");
+    expect(downloadAndArchiveTask(reconciled, service).status).toBe("archived");
+    expect(service.acceptedSubmissions).toBe(1);
+  });
+
   it("keeps per-task acceptedSubmissions=1 and service acceptedSubmissions=2 after query + serialize restart", () => {
     const service = createMockServiceState();
     const b1 = makeBinding(901);
