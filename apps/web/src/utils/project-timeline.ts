@@ -1,6 +1,24 @@
-import type { Project } from "@zsx/spec";
+import type { Project, TimelineClip } from "@zsx/spec";
 
 export type StudioStageMode = "canvas2d" | "stage3d" | "split";
+
+/** An empty timeline uses all shots in order, up to the first explicit edit. */
+export function resolveTimelineClips(project: Project): TimelineClip[] {
+  return project.timeline.clips.length ? project.timeline.clips : alignProjectTimeline(project).timeline.clips;
+}
+
+/** Shot-based controls display the first matching placement in archive order. */
+export function updateFirstTimelineClip(
+  clips: TimelineClip[],
+  shotId: string,
+  update: (clip: TimelineClip) => TimelineClip,
+): TimelineClip[] {
+  const index = clips.findIndex((clip) => clip.shotId === shotId);
+  if (index < 0) return clips;
+  const next = [...clips];
+  next[index] = update(clips[index]!);
+  return next;
+}
 
 /**
  * Aligns `project.timeline.clips` with `project.shots` without pulling heavy canvas/timeline
@@ -8,12 +26,22 @@ export type StudioStageMode = "canvas2d" | "stage3d" | "split";
  *
  * Preserves explicit clip positions (`startSec`), source in/out, speed, interpolation,
  * volume, transitions, colorGrade, track indices and timeline timebase/resolution for
- * normal edits; re-lays clips sequentially when `shots` order was reordered so timeline
- * order always follows the shot sequence.
+ * normal edits. Only a one-to-one shot order defines a sequential re-layout.
  */
 export function alignProjectTimeline(project: Project): Project {
   const existingByShotId = new Map(project.timeline.clips.map((c) => [c.shotId, c]));
   const shotIndexById = new Map(project.shots.map((s, idx) => [s.id, idx]));
+  if (existingByShotId.size < project.timeline.clips.length) {
+    // Repeated shots have no unique position in the storyboard. Keep their explicit layout.
+    const clips = project.timeline.clips.filter((c) => shotIndexById.has(c.shotId));
+    let end = clips.reduce((max, c) => Math.max(max, c.startSec + c.durationSec), 0);
+    for (const shot of project.shots) {
+      if (existingByShotId.has(shot.id)) continue;
+      clips.push({ shotId: shot.id, startSec: end, durationSec: shot.durationSec, trackIndex: 0 });
+      end += shot.durationSec;
+    }
+    return { ...project, timeline: { ...project.timeline, clips } };
+  }
   const existingOrder = project.timeline.clips
     .map((c) => shotIndexById.get(c.shotId) ?? -1)
     .filter((idx) => idx >= 0);
@@ -23,26 +51,14 @@ export function alignProjectTimeline(project: Project): Project {
   const clips = project.shots.map((shot) => {
     const prevClip = existingByShotId.get(shot.id);
     if (prevClip && orderMatchesShots) {
-      cursor = Math.max(cursor, Math.round((prevClip.startSec + prevClip.durationSec) * 1000) / 1000);
+      cursor = Math.max(cursor, prevClip.startSec + prevClip.durationSec);
       return { ...prevClip };
     }
-    const startSec = Math.round(cursor * 1000) / 1000;
-    const durationSec = prevClip?.durationSec ?? shot.durationSec;
-    cursor = Math.round((startSec + durationSec) * 1000) / 1000;
-    return {
-      shotId: shot.id,
-      startSec,
-      durationSec,
-      trackIndex: prevClip?.trackIndex ?? 0,
-      ...(prevClip?.transitionIn !== undefined ? { transitionIn: prevClip.transitionIn } : {}),
-      ...(prevClip?.transitionOut !== undefined ? { transitionOut: prevClip.transitionOut } : {}),
-      ...(prevClip?.inSec !== undefined ? { inSec: prevClip.inSec } : {}),
-      ...(prevClip?.outSec !== undefined ? { outSec: prevClip.outSec } : {}),
-      ...(prevClip?.speed !== undefined ? { speed: prevClip.speed } : {}),
-      ...(prevClip?.interpolation !== undefined ? { interpolation: prevClip.interpolation } : {}),
-      ...(prevClip?.volume !== undefined ? { volume: prevClip.volume } : {}),
-      ...(prevClip?.colorGrade !== undefined ? { colorGrade: prevClip.colorGrade } : {}),
-    };
+    const startSec = cursor;
+    cursor += prevClip?.durationSec ?? shot.durationSec;
+    return prevClip
+      ? { ...prevClip, startSec }
+      : { shotId: shot.id, startSec, durationSec: shot.durationSec, trackIndex: 0 };
   });
   return {
     ...project,

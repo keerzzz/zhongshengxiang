@@ -901,7 +901,7 @@ export type TimelineTrack = z.infer<typeof TimelineTrackSchema>;
 export const TimelineSchema = z.object({
   fps: z.number().int().positive().optional(),
   aspectRatio: AspectRatioSchema.optional(),
-  /** C3: explicit shared media timebase (frame-accurate / fixed ms basis). */
+  /** C3: explicit project timebase with an optional custom tick rate. */
   timebase: MediaTimebaseSchema.optional(),
   /** C3: output resolution metadata (D4; never injected into prompt text). */
   resolution: z

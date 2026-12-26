@@ -217,26 +217,10 @@ export interface SequenceExportsBundle {
   readonly fcpxml: string;
 }
 
-interface AlignedShotClip {
+type AlignedShotClip = Omit<TimelineClip, "shotId"> & {
   readonly shot: Shot;
-  readonly startSec: number;
   readonly endSec: number;
-  readonly durationSec: number;
-  readonly transitionIn?: string;
-  readonly transitionOut?: string;
-  readonly inSec?: number | undefined;
-  readonly outSec?: number | undefined;
-  readonly speed?: number | undefined;
-  readonly interpolation?: TimelineClip["interpolation"] | undefined;
-  readonly volume?: number | undefined;
-  readonly colorGrade?: string | undefined;
-  readonly trackIndex?: number | undefined;
-  readonly clipTrackIndex?: number | undefined;
-  readonly actionTrackIndex?: number | undefined;
-  readonly cameraTrackIndex?: number | undefined;
-  readonly audioTrackIndex?: number | undefined;
-  readonly subtitleTrackIndex?: number | undefined;
-}
+};
 
 /** C3: resolved media timing for one compiled shot. */
 export interface ShotMediaTiming {
@@ -362,10 +346,6 @@ export function buildShotMediaTiming(
   };
 }
 
-function roundSec(value: number): number {
-  return Number(value.toFixed(3));
-}
-
 function resolveBilingualLabel(
   value: string | BilingualText | undefined,
   fallback: string,
@@ -393,7 +373,7 @@ function pushUnique(target: string[], items: readonly string[] | undefined): voi
   }
 }
 
-function alignTimelineShots(project: Project): AlignedShotClip[] {
+function alignTimelineShots(project: Pick<Project, "timeline" | "shots">): AlignedShotClip[] {
   const shotsById = new Map(project.shots.map((shot) => [shot.id, shot]));
 
   if (project.timeline.clips.length > 0) {
@@ -404,38 +384,16 @@ function alignTimelineShots(project: Project): AlignedShotClip[] {
       if (!shot) {
         continue;
       }
-      const durationSec = clip.durationSec ?? shot.durationSec;
-      aligned.push({
-        shot,
-        startSec: roundSec(clip.startSec),
-        durationSec: roundSec(durationSec),
-        endSec: roundSec(clip.startSec + durationSec),
-        ...(clip.transitionIn !== undefined ? { transitionIn: clip.transitionIn } : {}),
-        ...(clip.transitionOut !== undefined ? { transitionOut: clip.transitionOut } : {}),
-        ...(clip.inSec !== undefined ? { inSec: clip.inSec } : {}),
-        ...(clip.outSec !== undefined ? { outSec: clip.outSec } : {}),
-        ...(clip.speed !== undefined ? { speed: clip.speed } : {}),
-        ...(clip.interpolation !== undefined ? { interpolation: clip.interpolation } : {}),
-        ...(clip.volume !== undefined ? { volume: clip.volume } : {}),
-        ...(clip.colorGrade !== undefined ? { colorGrade: clip.colorGrade } : {}),
-        ...(clip.trackIndex !== undefined ? { trackIndex: clip.trackIndex } : {}),
-        ...(clip.clipTrackIndex !== undefined ? { clipTrackIndex: clip.clipTrackIndex } : {}),
-        ...(clip.actionTrackIndex !== undefined ? { actionTrackIndex: clip.actionTrackIndex } : {}),
-        ...(clip.cameraTrackIndex !== undefined ? { cameraTrackIndex: clip.cameraTrackIndex } : {}),
-        ...(clip.audioTrackIndex !== undefined ? { audioTrackIndex: clip.audioTrackIndex } : {}),
-        ...(clip.subtitleTrackIndex !== undefined ? { subtitleTrackIndex: clip.subtitleTrackIndex } : {}),
-      });
+      aligned.push({ ...clip, shot, endSec: clip.startSec + clip.durationSec });
     }
     return aligned;
   }
 
   let cursor = 0;
   return project.shots.map((shot) => {
-    const startSec = roundSec(cursor);
-    const durationSec = roundSec(shot.durationSec);
-    const endSec = roundSec(startSec + durationSec);
-    cursor = endSec;
-    return { shot, startSec, endSec, durationSec };
+    const startSec = cursor;
+    cursor += shot.durationSec;
+    return { shot, startSec, endSec: cursor, durationSec: shot.durationSec };
   });
 }
 
@@ -776,8 +734,7 @@ function escapeXml(value: string): string {
     .replaceAll("'", "&apos;");
 }
 
-function toFcpxmlRationalTime(seconds: number, fps: number): string {
-  const frames = Math.round(seconds * fps);
+function toFcpxmlRationalTime(frames: number, fps: number): string {
   if (frames <= 0) {
     return "0s";
   }
@@ -798,6 +755,17 @@ export function buildShotCompileInput(
   registry: LexiconRegistry,
   options?: BuildShotCompileInputOptions,
 ): BuiltShotCompileInput {
+  const timing = resolveShotMediaTiming(project, shot, options);
+  return buildAlignedShotCompileInput(project, shot, registry, timing, options);
+}
+
+function buildAlignedShotCompileInput(
+  project: Project,
+  shot: Shot,
+  registry: LexiconRegistry,
+  timing: ShotMediaTiming,
+  options?: BuildShotCompileInputOptions,
+): BuiltShotCompileInput {
   const preferEn = options?.language === "en";
   const shotsById = new Map(project.shots.map((s) => [s.id, s]));
   const charactersById = new Map(project.characters.map((c) => [c.id, c]));
@@ -808,11 +776,7 @@ export function buildShotCompileInput(
   );
   const allEdges = options?.canvasEdges ?? project.canvasBindings?.edges ?? [];
 
-  const timelineClip = project.timeline.clips.find((c) => c.shotId === shot.id);
-  const effectiveDurationSec =
-    options?.alignedDurationSec ?? timelineClip?.durationSec ?? shot.durationSec;
-
-  const { specs, inputMode: baseInputMode } = resolveEffectiveShotSpecs(project, shot, effectiveDurationSec);
+  const { specs, inputMode: baseInputMode } = resolveEffectiveShotSpecs(project, shot, timing.timelineDurationSec);
   const targetModel = (shot.targetModel ??
     options?.defaultTargetModel ??
     (specs.model_compatibility?.primary_routed_model as TargetModelId | undefined) ??
@@ -1245,7 +1209,7 @@ export function buildShotCompileInput(
     ...(modelVersion !== undefined ? { modelVersion } : {}),
     ...(Object.keys(canonicalOverrides).length > 0 ? { canonicalOverrides } : {}),
     ...(hasExplicitMediaTimingMetadata(project, shot)
-      ? { mediaTiming: resolveShotMediaTimingParams(project, shot, { alignedDurationSec: effectiveDurationSec }) }
+      ? { mediaTiming: mediaTimingToParams(timing) }
       : {}),
     ...(firstFrameShotHint !== undefined ? { firstFrameShotHint } : {}),
     ...(hasReferenceAssets ? { hasReferenceAssets: true } : {}),
@@ -1355,41 +1319,31 @@ export function mediaTimingToParams(
   return params;
 }
 
-/**
- * Resolves media timing params for a single shot from `project.timeline` (and `shot` itself),
- * using the exact same logic as `compileProjectSequence` so S2 single-shot compile, S4 sequence
- * compile and MCP `CompileInput` produce identical structured D4 params.
- */
+/** Resolve the same placement for single-shot compilation and the Web inspector. */
+export function resolveShotMediaTiming(
+  project: Pick<Project, "timeline"> & Partial<Pick<Project, "shots">>,
+  shot: Shot,
+  options?: { readonly alignedDurationSec?: number | undefined },
+): ShotMediaTiming {
+  const { timeline, shots } = project;
+  const clip = timeline.clips.length === 0 && shots
+    ? alignTimelineShots({ timeline, shots }).find((c) => c.shot.id === shot.id)
+    : timeline.clips.find((c) => c.shotId === shot.id);
+  const durationSec = options?.alignedDurationSec ?? clip?.durationSec ?? shot.durationSec;
+  const startSec = clip?.startSec ?? 0;
+  return buildShotMediaTiming(
+    { ...clip, shot, startSec, durationSec, endSec: startSec + durationSec },
+    resolveProjectTimebase(project),
+  );
+}
+
+/** Single-shot D4 params use the same seconds, frames and ticks as the sequence. */
 export function resolveShotMediaTimingParams(
-  project: Pick<Project, "timeline">,
+  project: Pick<Project, "timeline"> & Partial<Pick<Project, "shots">>,
   shot: Shot,
   options?: { readonly alignedDurationSec?: number | undefined },
 ): Record<string, unknown> {
-  const timebase = resolveProjectTimebase(project);
-  const clip = project.timeline.clips.find((c) => c.shotId === shot.id);
-  const durationSec = options?.alignedDurationSec ?? clip?.durationSec ?? shot.durationSec;
-  const startSec = clip?.startSec ?? 0;
-  const aligned: AlignedShotClip = {
-    shot,
-    startSec,
-    durationSec,
-    endSec: roundSec(startSec + durationSec),
-    ...(clip?.transitionIn !== undefined ? { transitionIn: clip.transitionIn } : {}),
-    ...(clip?.transitionOut !== undefined ? { transitionOut: clip.transitionOut } : {}),
-    ...(clip?.inSec !== undefined ? { inSec: clip.inSec } : {}),
-    ...(clip?.outSec !== undefined ? { outSec: clip.outSec } : {}),
-    ...(clip?.speed !== undefined ? { speed: clip.speed } : {}),
-    ...(clip?.interpolation !== undefined ? { interpolation: clip.interpolation } : {}),
-    ...(clip?.volume !== undefined ? { volume: clip.volume } : {}),
-    ...(clip?.colorGrade !== undefined ? { colorGrade: clip.colorGrade } : {}),
-    ...(clip?.trackIndex !== undefined ? { trackIndex: clip.trackIndex } : {}),
-    ...(clip?.clipTrackIndex !== undefined ? { clipTrackIndex: clip.clipTrackIndex } : {}),
-    ...(clip?.actionTrackIndex !== undefined ? { actionTrackIndex: clip.actionTrackIndex } : {}),
-    ...(clip?.cameraTrackIndex !== undefined ? { cameraTrackIndex: clip.cameraTrackIndex } : {}),
-    ...(clip?.audioTrackIndex !== undefined ? { audioTrackIndex: clip.audioTrackIndex } : {}),
-    ...(clip?.subtitleTrackIndex !== undefined ? { subtitleTrackIndex: clip.subtitleTrackIndex } : {}),
-  };
-  return mediaTimingToParams(buildShotMediaTiming(aligned, timebase));
+  return mediaTimingToParams(resolveShotMediaTiming(project, shot, options));
 }
 
 /**
@@ -1446,8 +1400,8 @@ export function compileProjectSequence(
     const { shot, startSec, endSec, durationSec, transitionIn, transitionOut } = clip;
 
     const spatialDirectives = options?.spatialDirectivesByShotId?.[shot.id];
-    const built = buildShotCompileInput(project, shot, registry, {
-      alignedDurationSec: durationSec,
+    const timing = buildShotMediaTiming(clip, timebase);
+    const built = buildAlignedShotCompileInput(project, shot, registry, timing, {
       ...(options?.defaultTargetModel !== undefined
         ? { defaultTargetModel: options.defaultTargetModel }
         : {}),
@@ -1470,7 +1424,6 @@ export function compileProjectSequence(
     pushUnique(unresolvedReferenceUris, shotUnresolvedUris);
 
     const rawCompileResult = compiler.compile(built.compileInput);
-    const timing = buildShotMediaTiming(clip, timebase);
 
     const extraWarnings: CompileWarning[] = [
       ...(options?.spatialWarningsByShotId?.[shot.id] ?? []),
@@ -1555,9 +1508,7 @@ export function compileProjectSequence(
     compiledShotsById.set(shot.id, compiledShot);
   }
 
-  const totalDurationSec = roundSec(
-    compiledShots.reduce((maxEnd, shot) => Math.max(maxEnd, shot.endSec), 0),
-  );
+  const totalDurationSec = compiledShots.reduce((maxEnd, shot) => Math.max(maxEnd, shot.endSec), 0);
   const shotCount = compiledShots.length;
   const blockedShotCount = compiledShots.filter(
     (s) => s.compileResult.blocked.length > 0,
@@ -1773,15 +1724,20 @@ export function toBasicFcpxml(
         : `Fail-closed FCPXML export blocked: ${blockedIds.length} shot(s) blocked [${blockedIds.join(", ")}].`,
     );
   }
-  const fps = project.timeline.fps ?? 24;
-  const totalDuration = toFcpxmlRationalTime(sequence.diagnostics.totalDurationSec, fps);
+  const timebase = sequence.timebase ?? resolveProjectTimebase(project);
+  const { fps } = timebase;
+  const frameAt = (seconds: number) => secondsToFrames(seconds, timebase);
+  // Subtract rounded endpoints so adjacent clips meet on the very same frame.
+  const clipDuration = (shot: CompiledSequenceShot) =>
+    toFcpxmlRationalTime(frameAt(shot.endSec) - frameAt(shot.startSec), fps);
+  const totalDuration = toFcpxmlRationalTime(frameAt(sequence.diagnostics.totalDurationSec), fps);
   const firstPack = sequence.shots.find((s) => s.controlPack)?.controlPack;
   const width = firstPack?.width ?? 1920;
   const height = firstPack?.height ?? 1080;
 
   const assetLines = sequence.shots.map((shot, idx) => {
     const assetId = `r_asset_${idx + 1}`;
-    const dur = toFcpxmlRationalTime(shot.durationSec, fps);
+    const dur = clipDuration(shot);
     const src =
       shot.references.find((r) => r.role === "first_frame")?.uri ??
       shot.controlPack?.firstFrameUri ??
@@ -1792,8 +1748,8 @@ export function toBasicFcpxml(
 
   const clipLines = sequence.shots.map((shot, idx) => {
     const assetId = `r_asset_${idx + 1}`;
-    const offset = toFcpxmlRationalTime(shot.startSec, fps);
-    const dur = toFcpxmlRationalTime(shot.durationSec, fps);
+    const offset = toFcpxmlRationalTime(frameAt(shot.startSec), fps);
+    const dur = clipDuration(shot);
     return `            <asset-clip ref="${escapeXml(assetId)}" offset="${offset}" name="${escapeXml(shot.name)}" start="0s" duration="${dur}"/>`;
   });
 

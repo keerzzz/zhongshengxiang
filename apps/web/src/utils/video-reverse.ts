@@ -1,14 +1,12 @@
 import {
   resolveTimebase,
-  secondsToFrames,
-  secondsToTicks,
   type Project,
   type ResolvedTimebase,
   type Shot,
 } from "@zsx/spec";
-import {
-  resolveProjectTimebase,
-} from "@zsx/compiler";
+import { resolveShotMediaTiming } from "@zsx/compiler";
+import { resolveTimelineClips, updateFirstTimelineClip } from "./project-timeline.js";
+import { resolveShotTrackIndices } from "./timeline-multitrack.js";
 import { compileProjectSequenceWithSpatial } from "./shot-spatial-compile.js";
 import type { LexiconRegistry } from "@zsx/lexicon";
 
@@ -54,10 +52,6 @@ export const VIDEO_REVERSE_FIXTURE = {
   keyframes: [0, 0.5, 1.25, 2.0, 3.0, 4.5, 5.5],
 } as const;
 
-function roundSec(value: number): number {
-  return Math.round(value * 1000) / 1000;
-}
-
 /**
  * Analyzes cut points and keyframe times for a source video. When a decoder is unavailable
  * (decodeFailed=true), the original editing path is aborted, the original file is retained
@@ -75,7 +69,7 @@ export function analyzeVideoCutsAndKeyframes(input: {
   const timebase = resolveTimebase({ fps: input.fps > 0 ? input.fps : 24 });
   const durationSec = Number.isFinite(input.durationSec) && input.durationSec > 0 ? input.durationSec : 0;
   const decodeFailed = Boolean(input.decodeFailed);
-  const clampTime = (t: number): number => Math.min(Math.max(0, roundSec(t)), roundSec(durationSec));
+  const clampTime = (t: number): number => Math.min(Math.max(0, t), durationSec);
   const cuts = [...new Set((input.cutPoints ?? []).map(clampTime).filter((t) => t > 0 && t < durationSec))].sort((a, b) => a - b);
   const autoKeyframes = (input.keyframes ?? [])
     .map(clampTime)
@@ -92,9 +86,9 @@ export function analyzeVideoCutsAndKeyframes(input: {
   return {
     cutPoints: cuts,
     keyframes,
-    sourceDurationSec: roundSec(durationSec),
+    sourceDurationSec: durationSec,
     sourceInSec: 0,
-    sourceOutSec: roundSec(durationSec),
+    sourceOutSec: durationSec,
     manualSupplements: manual,
     fps: timebase.fps,
     timebase,
@@ -111,7 +105,7 @@ export function addManualSupplement(
   analysis: VideoReverseAnalysis,
   timeSec: number,
 ): VideoReverseAnalysis {
-  const clamped = Math.min(Math.max(0, roundSec(timeSec)), analysis.sourceDurationSec);
+  const clamped = Math.min(Math.max(0, timeSec), analysis.sourceDurationSec);
   const manualSupplements = [...new Set([...analysis.manualSupplements, clamped])].sort((a, b) => a - b);
   const keyframes = analysis.keyframes.some((k) => k.timeSec === clamped)
     ? analysis.keyframes
@@ -195,50 +189,31 @@ export interface ShotMultiTrackTiming {
 
 /** Computes the shared media timing for a shot on the project timebase (same math as compiler). */
 export function computeShotMultiTrackTiming(project: Project, shot: Shot): ShotMultiTrackTiming {
-  const timebase = resolveProjectTimebase(project);
-  const clip = project.timeline.clips.find((c) => c.shotId === shot.id);
-  const startSec = clip?.startSec ?? 0;
-  const durationSec = clip?.durationSec ?? shot.durationSec;
-  const endSec = roundSec(startSec + durationSec);
-  const speed = clip?.speed !== undefined && clip.speed > 0 ? clip.speed : 1;
-  const sourceInSec = clip?.inSec ?? 0;
-  const sourceOutSec = clip?.outSec ?? roundSec(sourceInSec + durationSec * speed);
-  const keyframeFrames = [
-    ...new Set([
-      ...(shot.videoAnalysis?.keyframes ?? []).map((kf) => secondsToFrames(kf.timeSec, timebase)),
-      ...shot.keyframes.map((kf) => secondsToFrames(kf.timeSec, timebase)),
-    ]),
-  ].sort((a, b) => a - b);
+  const timing = resolveShotMediaTiming(project, shot);
   return {
     shotId: shot.id,
-    fps: timebase.fps,
-    timebase,
-    sourceInSec,
-    sourceOutSec,
-    sourceInFrame: secondsToFrames(sourceInSec, timebase),
-    sourceOutFrame: secondsToFrames(sourceOutSec, timebase),
-    timelineStartSec: startSec,
-    timelineEndSec: endSec,
-    timelineStartFrame: secondsToFrames(startSec, timebase),
-    timelineEndFrame: secondsToFrames(endSec, timebase),
-    timelineStartTicks: secondsToTicks(startSec, timebase),
-    timelineEndTicks: secondsToTicks(endSec, timebase),
-    speed,
-    interpolation: clip?.interpolation ?? "linear",
-    volume: clip?.volume ?? 1,
-    colorGrade: clip?.colorGrade ?? "none",
-    ...(clip?.transitionIn !== undefined ? { transitionIn: clip.transitionIn } : {}),
-    ...(clip?.transitionOut !== undefined ? { transitionOut: clip.transitionOut } : {}),
-    tracks: {
-      clip: clip?.clipTrackIndex ?? clip?.trackIndex ?? 0,
-      action: clip?.actionTrackIndex ?? 1,
-      camera: clip?.cameraTrackIndex ?? 2,
-      audio: clip?.audioTrackIndex ?? 3,
-      subtitle: clip?.subtitleTrackIndex ?? 4,
-    },
-    cutPoints: shot.videoAnalysis?.cutPoints ?? [],
-    keyframeFrames,
-    manualSupplements: shot.videoAnalysis?.manualSupplements ?? [],
+    fps: timing.fps,
+    timebase: timing.timebase,
+    sourceInSec: timing.sourceInSec,
+    sourceOutSec: timing.sourceOutSec,
+    sourceInFrame: timing.sourceInFrame,
+    sourceOutFrame: timing.sourceOutFrame,
+    timelineStartSec: timing.timelineStartSec,
+    timelineEndSec: timing.timelineEndSec,
+    timelineStartFrame: timing.timelineStartFrame,
+    timelineEndFrame: timing.timelineEndFrame,
+    timelineStartTicks: timing.timelineStartTicks,
+    timelineEndTicks: timing.timelineEndTicks,
+    speed: timing.speed,
+    interpolation: timing.interpolation ?? "linear",
+    volume: timing.volume ?? 1,
+    colorGrade: timing.colorGrade ?? "none",
+    ...(timing.transitionIn !== undefined ? { transitionIn: timing.transitionIn } : {}),
+    ...(timing.transitionOut !== undefined ? { transitionOut: timing.transitionOut } : {}),
+    tracks: resolveShotTrackIndices(project, shot.id),
+    cutPoints: timing.cutPoints,
+    keyframeFrames: [...new Set(timing.keyframes.map((kf) => kf.frame))].sort((a, b) => a - b),
+    manualSupplements: timing.manualSupplements,
   };
 }
 
@@ -267,12 +242,13 @@ export function patchShotTimelineClip(
   patch: ShotTimelinePatch,
 ): { readonly project: Project; readonly errors: string[] } {
   const errors: string[] = [];
-  const timebase = resolveProjectTimebase(project);
   const shot = project.shots.find((s) => s.id === shotId);
   if (!shot) {
     return { project, errors: [`Unknown shot: ${shotId}`] };
   }
-  const existing = project.timeline.clips.find((c) => c.shotId === shotId);
+  if (Object.keys(patch).length === 0) return { project, errors };
+  const placements = resolveTimelineClips(project);
+  const existing = placements.find((c) => c.shotId === shotId);
   const next = {
     ...existing,
     shotId,
@@ -295,7 +271,7 @@ export function patchShotTimelineClip(
   if (next.startSec < 0) errors.push("startSec must be >= 0");
   if (next.durationSec <= 0) errors.push("durationSec must be > 0");
   if (next.inSec !== undefined && next.inSec < 0) errors.push("inSec must be >= 0");
-  if (next.inSec !== undefined && next.outSec !== undefined && next.outSec <= next.inSec) {
+  if (next.outSec !== undefined && next.outSec <= (next.inSec ?? 0)) {
     errors.push("outSec must be strictly greater than inSec");
   }
   if (next.speed !== undefined && next.speed <= 0) errors.push("speed must be > 0");
@@ -304,28 +280,9 @@ export function patchShotTimelineClip(
     return { project, errors };
   }
   const clips = existing
-    ? project.timeline.clips.map((c) => (c.shotId === shotId ? next : c))
-    : [...project.timeline.clips, next];
-  const tracks = project.timeline.tracks ?? [
-    { index: 0, kind: "clip" as const, label: "片段" },
-    { index: 1, kind: "action" as const, label: "动作" },
-    { index: 2, kind: "camera" as const, label: "相机" },
-    { index: 3, kind: "audio" as const, label: "声音" },
-    { index: 4, kind: "subtitle" as const, label: "字幕" },
-  ];
-  return {
-    project: {
-      ...project,
-      timeline: {
-        ...project.timeline,
-        fps: project.timeline.fps ?? timebase.fps,
-        timebase: project.timeline.timebase ?? { fps: timebase.fps, unit: "rational", ticksPerSecond: timebase.ticksPerSecond },
-        tracks,
-        clips,
-      },
-    },
-    errors: [],
-  };
+    ? updateFirstTimelineClip(placements, shotId, () => next)
+    : [...placements, next];
+  return { project: { ...project, timeline: { ...project.timeline, clips } }, errors: [] };
 }
 
 /** Persists a decoded/reverse analysis and decoupled intent onto the shot. */
@@ -356,7 +313,10 @@ export function applyVideoReverseToShot(
             originalEditAborted: input.analysis.originalEditAborted,
             fallbackMode: input.analysis.fallbackMode,
             fps: input.analysis.fps,
-            timebase: { fps: input.analysis.timebase.fps, unit: "rational", ticksPerSecond: input.analysis.timebase.ticksPerSecond },
+            timebase: shot.videoAnalysis?.timebase ?? {
+              fps: input.analysis.timebase.fps, unit: input.analysis.timebase.unit,
+              ticksPerSecond: input.analysis.timebase.ticksPerSecond,
+            },
           },
         }
       : {}),
@@ -377,17 +337,25 @@ export function applyVideoReverseToShot(
   return { ...project, shots: project.shots.map((s) => (s.id === shotId ? nextShot : s)) };
 }
 
-/** Verifies Web and Desktop share the same timebase math for compiled timing params. */
+/** Compares Web and compiler output in TypeScript. No native decoding is performed. */
 export function verifyTimebaseParity(
   project: Project,
   registry: LexiconRegistry,
 ): { readonly consistent: boolean; readonly mismatches: string[] } {
   const sequence = compileProjectSequenceWithSpatial(project, registry);
   const mismatches: string[] = [];
+  const shots = new Map(project.shots.map((s) => [s.id, s]));
+  const placements = project.timeline.clips
+    .filter((clip) => shots.has(clip.shotId))
+    .sort((a, b) => a.startSec - b.startSec);
   for (const compiled of sequence.shots) {
-    const shot = project.shots.find((s) => s.id === compiled.shotId);
+    const shot = shots.get(compiled.shotId);
     if (!shot) continue;
-    const local = computeShotMultiTrackTiming(project, shot);
+    const clip = placements[compiled.index];
+    const local = computeShotMultiTrackTiming(
+      clip ? { ...project, timeline: { ...project.timeline, clips: [clip] } } : project,
+      shot,
+    );
     const timing = compiled.mediaTiming;
     if (!timing) {
       mismatches.push(`${shot.id}:missing-mediaTiming`);
@@ -395,6 +363,8 @@ export function verifyTimebaseParity(
     }
     if (timing.timelineStartFrame !== local.timelineStartFrame) mismatches.push(`${shot.id}:startFrame`);
     if (timing.timelineEndFrame !== local.timelineEndFrame) mismatches.push(`${shot.id}:endFrame`);
+    if (timing.timelineStartTicks !== local.timelineStartTicks) mismatches.push(shot.id + ":startTicks");
+    if (timing.timelineEndTicks !== local.timelineEndTicks) mismatches.push(shot.id + ":endTicks");
     if (timing.sourceInFrame !== local.sourceInFrame) mismatches.push(`${shot.id}:sourceInFrame`);
     if (timing.sourceOutFrame !== local.sourceOutFrame) mismatches.push(`${shot.id}:sourceOutFrame`);
   }

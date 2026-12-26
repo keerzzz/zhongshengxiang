@@ -2,7 +2,7 @@ import { Badge, Button } from "@zsx/ui";
 import { Film, GitBranch, Layers, Scissors, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Locale } from "../i18n.js";
-import type { Project, Shot } from "@zsx/spec";
+import { resolveTimebase, type Project, type Shot } from "@zsx/spec";
 import {
   addEpisode,
   addPhysicalLocation,
@@ -346,7 +346,7 @@ function analysisFromShot(shot: Shot) {
     ? (() => {
         const base = analyzeVideoCutsAndKeyframes({
           durationSec: shot.videoAnalysis.sourceDurationSec ?? VIDEO_REVERSE_FIXTURE.durationSec,
-          fps: shot.videoAnalysis.fps ?? VIDEO_REVERSE_FIXTURE.fps,
+          fps: shot.videoAnalysis.fps ?? shot.videoAnalysis.timebase?.fps ?? VIDEO_REVERSE_FIXTURE.fps,
           cutPoints: shot.videoAnalysis.cutPoints,
           keyframes: shot.videoAnalysis.keyframes.map((k) => k.timeSec),
           manualSupplements: shot.videoAnalysis.manualSupplements,
@@ -356,6 +356,9 @@ function analysisFromShot(shot: Shot) {
         // Preserve original per-keyframe provenance (auto vs manual); never flatten manual points into auto.
         return {
           ...base,
+          timebase: resolveTimebase({ fps: base.fps, timebase: shot.videoAnalysis.timebase }),
+          sourceInSec: shot.videoAnalysis.sourceInSec ?? base.sourceInSec,
+          sourceOutSec: shot.videoAnalysis.sourceOutSec ?? base.sourceOutSec,
           keyframes: shot.videoAnalysis.keyframes
             .map((k) => ({ timeSec: k.timeSec, source: k.source }))
             .slice()
@@ -375,30 +378,31 @@ export function VideoReversePanel({ locale, project, shot, onProjectChange }: Vi
   const isEn = locale === "en-US";
   const [notice, setNotice] = useState<string | null>(null);
   const [manualTime, setManualTime] = useState("3.75");
+  const timing = useMemo(() => computeShotMultiTrackTiming(project, shot), [project, shot]);
   const clip = project.timeline.clips.find((c) => c.shotId === shot.id);
-  const [startSec, setStartSec] = useState(String(project.timeline.clips.find((c) => c.shotId === shot.id)?.startSec ?? 0));
-  const [inSec, setInSec] = useState(String(shot.videoAnalysis?.sourceInSec ?? clip?.inSec ?? 0));
-  const [outSec, setOutSec] = useState(String(shot.videoAnalysis?.sourceOutSec ?? clip?.outSec ?? 4));
-  const [speed, setSpeed] = useState(String(project.timeline.clips.find((c) => c.shotId === shot.id)?.speed ?? 1));
-  const [volume, setVolume] = useState(String(project.timeline.clips.find((c) => c.shotId === shot.id)?.volume ?? 1));
+  const [startSec, setStartSec] = useState(String(timing.timelineStartSec));
+  const [inSec, setInSec] = useState(String(timing.sourceInSec));
+  const [outSec, setOutSec] = useState(String(timing.sourceOutSec));
+  const [speed, setSpeed] = useState(String(timing.speed));
+  const [volume, setVolume] = useState(String(timing.volume));
   const [interpolation, setInterpolation] = useState<"linear" | "smooth" | "ease_in" | "ease_out" | "step">(
-    project.timeline.clips.find((c) => c.shotId === shot.id)?.interpolation ?? "linear",
+    clip?.interpolation ?? "linear",
   );
-  const [colorGrade, setColorGrade] = useState(project.timeline.clips.find((c) => c.shotId === shot.id)?.colorGrade ?? "none");
-  const [transitionIn, setTransitionIn] = useState(project.timeline.clips.find((c) => c.shotId === shot.id)?.transitionIn ?? "cut");
+  const [colorGrade, setColorGrade] = useState(timing.colorGrade);
+  const [transitionIn, setTransitionIn] = useState(timing.transitionIn ?? "cut");
   const [intent, setIntent] = useState<DecoupledVideoIntent>(() => intentFromShot(shot));
   const [analysis, setAnalysis] = useState(() => analysisFromShot(shot));
   const externalKey = JSON.stringify({
     projectId: project.id,
     shotId: shot.id,
-    startSec: clip?.startSec ?? 0,
+    startSec: timing.timelineStartSec,
     speed: clip?.speed ?? 1,
     volume: clip?.volume ?? 1,
     interpolation: clip?.interpolation ?? "linear",
     colorGrade: clip?.colorGrade ?? "none",
     transitionIn: clip?.transitionIn ?? "cut",
-    sourceIn: shot.videoAnalysis?.sourceInSec ?? clip?.inSec ?? 0,
-    sourceOut: shot.videoAnalysis?.sourceOutSec ?? clip?.outSec ?? 4,
+    sourceIn: timing.sourceInSec,
+    sourceOut: timing.sourceOutSec,
     intent: shot.videoIntent ?? null,
     analysis: shot.videoAnalysis ?? null,
   });
@@ -413,24 +417,22 @@ export function VideoReversePanel({ locale, project, shot, onProjectChange }: Vi
     if (!identityChanged && !externalChanged) return;
     lastIdentityRef.current = identity;
     lastExternalKeyRef.current = externalKey;
-    const targetClip = project.timeline.clips.find((c) => c.shotId === shot.id);
-    setStartSec(String(targetClip?.startSec ?? 0));
-    setInSec(String(shot.videoAnalysis?.sourceInSec ?? clip?.inSec ?? 0));
-    setOutSec(String(shot.videoAnalysis?.sourceOutSec ?? targetClip?.outSec ?? 4));
-    setSpeed(String(targetClip?.speed ?? 1));
-    setVolume(String(targetClip?.volume ?? 1));
-    setInterpolation(targetClip?.interpolation ?? "linear");
-    setColorGrade(targetClip?.colorGrade ?? "none");
-    setTransitionIn(targetClip?.transitionIn ?? "cut");
+    setStartSec(String(timing.timelineStartSec));
+    setInSec(String(timing.sourceInSec));
+    setOutSec(String(timing.sourceOutSec));
+    setSpeed(String(timing.speed));
+    setVolume(String(timing.volume));
+    setInterpolation(clip?.interpolation ?? "linear");
+    setColorGrade(timing.colorGrade);
+    setTransitionIn(timing.transitionIn ?? "cut");
     setIntent(intentFromShot(shot));
     setAnalysis(analysisFromShot(shot));
     if (identityChanged) {
       setManualTime("3.75");
       setNotice(null);
     }
-  }, [project.id, shot.id, shot.videoAnalysis, shot.videoIntent, project.timeline.clips, externalKey]);
+  }, [project.id, shot, clip, timing, externalKey]);
 
-  const timing = useMemo(() => computeShotMultiTrackTiming(project, shot), [project, shot]);
   const apply = (updater: (prev: Project) => Project) => {
     if (onProjectChange) void onProjectChange(updater);
   };
@@ -480,27 +482,22 @@ export function VideoReversePanel({ locale, project, shot, onProjectChange }: Vi
   };
 
   const handleSaveTiming = () => {
+    // Only commit edits. An inferred out point must follow subsequent speed/trim changes.
     const res = patchShotTimelineClip(project, shot.id, {
-      startSec: Number(startSec),
-      inSec: Number(inSec),
-      outSec: Number(outSec),
-      speed: Number(speed),
-      volume: Number(volume),
-      interpolation,
-      colorGrade: colorGrade.trim() || "none",
-      transitionIn: transitionIn.trim() || "cut",
-      transitionOut: "cut",
-      clipTrackIndex: 0,
-      actionTrackIndex: 1,
-      cameraTrackIndex: 2,
-      audioTrackIndex: 3,
-      subtitleTrackIndex: 4,
+      ...(Number(startSec) !== timing.timelineStartSec ? { startSec: Number(startSec) } : {}),
+      ...(Number(inSec) !== timing.sourceInSec ? { inSec: Number(inSec) } : {}),
+      ...(Number(outSec) !== timing.sourceOutSec ? { outSec: Number(outSec) } : {}),
+      ...(Number(speed) !== timing.speed ? { speed: Number(speed) } : {}),
+      ...(Number(volume) !== timing.volume ? { volume: Number(volume) } : {}),
+      ...(interpolation !== timing.interpolation ? { interpolation } : {}),
+      ...(colorGrade !== timing.colorGrade ? { colorGrade: colorGrade.trim() || "none" } : {}),
+      ...(transitionIn !== (timing.transitionIn ?? "cut") ? { transitionIn: transitionIn.trim() || "cut" } : {}),
     });
     if (res.errors.length > 0) {
       setNotice(res.errors.join("; "));
       return;
     }
-    apply(() => res.project);
+    if (res.project !== project) apply(() => res.project);
     setNotice(isEn ? "Saved multi-track timing fields." : "已保存多轨道时间参数。");
   };
 

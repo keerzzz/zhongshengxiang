@@ -3,7 +3,7 @@ import { z } from "zod";
 /** Default project frame rate when a timeline omits fps/timebase. */
 export const DEFAULT_MEDIA_FPS = 24;
 
-/** Fixed high-precision media timebase shared by Web, Desktop and Rust ffprobe bridges. */
+/** Project frame rate and optional explicit tick rate. */
 export const MediaTimebaseSchema = z.object({
   fps: z.number().int().positive().max(240),
   unit: z.enum(["frame", "millisecond", "rational"]).optional(),
@@ -26,9 +26,8 @@ export interface ResolvedTimebase {
 }
 
 /**
- * Resolves a timeline timebase to a canonical fixed rational/millisecond basis:
- * `ticksPerSecond = fps * 1000`, one tick = 1 / (fps * 1000) seconds, frame = 1/fps.
- * Web and Desktop (Rust) MUST use the same formulas so reads/writes/quantization agree.
+ * A positive integer ticksPerSecond in the project takes precedence over the fps * 1000 default.
+ * One tick spans 1 / ticksPerSecond seconds. Frame positions use fps independently.
  */
 export function resolveTimebase(
   input?: { readonly fps?: number | undefined; readonly timebase?: MediaTimebase | null | undefined } | MediaTimebase | null,

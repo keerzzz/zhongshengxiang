@@ -1,6 +1,6 @@
 # zsx-spec 资产标准 v0.1（草案）
 
-> 目的：定义 zsx-spec 四层架构契约、D1–D4 数据字典、编译管线、防呆规则与词库合并规范。 ｜ 最后更新日期：2026-12-25
+> 目的：定义 zsx-spec 四层架构契约、D1–D4 数据字典、编译管线、防呆规则与词库合并规范。 ｜ 最后更新日期：2026-12-26
 
 > 融合两份调研：众生相自研词库（3,885 条元素 + 112 配方 + 10 模型归一化）与外部《AI 视频资产与提示词中台四层架构》报告（654 条精选基线词条 + 维度四元数据 + 编译防呆规则）。
 
@@ -113,7 +113,9 @@
 - **短剧层级与资产版本（C2/T17）**：`Project.episodes`（`EpisodeSchema`）、`Shot.episodeId`、`NarrativeSceneGroup.episodeId` 构成「剧本 → 集（Episode）→ 叙事场（NarrativeSceneGroup）→ 镜头（Shot）」组织；物理地点独立存于 `Project.locations`（`PhysicalLocationSchema`），通过 `NarrativeSceneGroup.locationId` 关联，使多个叙事场可共享同一物理地点。剪辑时间线顺序由 `timeline.clips[].startSec` 决定；故事因果承接由 `storyOrder`（`linear`/`flashback`/`parallel`）与 `continuityFromSceneId` 显式指定，倒叙/并行场景可另选承接点且不改变时间线顺序。
 - **版本化资产与更新影响预览**：`Project.assetVersions`（`AssetVersionSchema`）为人物及非人主体、场景布局与环境（如 `environment.rainIntensity`）、服饰、道具、声音、风格提供不可变版本记录及起止状态（`startState`/`endState`）；`Project.assetDependencies` 记录逻辑依赖边，可导出独立清单 `buildAssetDependencyManifest`。镜头通过 `Shot.assetVersions`（assetId → versionId）绑定具体版本；编译合并版本元素时会剔除同一 `assetId` 其它旧版本携带的词条（即使它们残留在 `shot.elements`/`sceneSpec.elements` 中也不叠加），版本升级真正替换旧语义且不修改源 `project`/`shot` 数据；`Shot.assetStateOverrides` 记录单镜状态覆盖。更新共享资产前必须先调用 `previewAssetUpdateImpact` 预览受影响场次/镜头；`applyAssetVersionUpdate` 仅更新选定且未 `finalized` 的镜头，`finalized === true` 镜头永不静默改写。逻辑组件与依赖清单可按交换需要单独导出。
 - **视频反推与意图解耦（C3/T18）**：`Shot.videoAnalysis` 记录切点 `cutPoints`、关键帧 `keyframes`、源入出点 `sourceInSec`/`sourceOutSec`、人工补点 `manualSupplements` 与解码状态；解码失败时置 `decodeFailed: true`、`originalEditAborted: true`、`originalFileRetained: true`、`fallbackMode: 'manual_frame_pick'`，明确中止原视频编辑路径并保留原文件可回看。`VideoEditIntentSchema`（`Shot.videoIntent`）将 `keepOriginalClip`（保留原片）、`borrowMotion`（借动作）、`borrowCamera`（借运镜）、`changeStyle`（换风格）拆分为独立布尔项，禁止混为一谈。
-- **多轨道与共享媒体时间基准**：`TimelineTrackSchema.kind` 扩展支持 `clip`/`action`/`camera`/`audio`/`subtitle`（保留原 `video`/`control` 兼容）；`TimelineClipSchema` 新增可选 `inSec`/`outSec`/`speed`/`interpolation`/`volume`/`colorGrade` 及五类轨道索引。`Timeline.timebase`（`MediaTimebaseSchema`）与 `@zsx/spec` `resolveTimebase` 定义全端统一时间基准：默认 `fps = 24`，固定精度 `ticksPerSecond = fps * 1000`（tick = 1/(fps×1000) 秒，frame = 1/fps 秒），Web 与 Rust/桌面端使用同一换算与四舍五入规则。
+- **多轨道与共享媒体时间基准**：`TimelineTrackSchema.kind` 扩展支持 `clip`/`action`/`camera`/`audio`/`subtitle`（保留原 `video`/`control` 兼容）；`TimelineClipSchema` 新增可选 `inSec`/`outSec`/`speed`/`interpolation`/`volume`/`colorGrade` 及五类轨道索引。`@zsx/spec` 的 `resolveTimebase` 优先读取 `timeline.timebase.fps`，其次读取 `timeline.fps`，均缺省时取 24。每秒刻度数 `ticksPerSecond` 缺省时取 `fps * 1000`。`MediaTimebaseSchema` 接受的显式正整数原样生效。例如 24 fps 下，缺省为 24000 tick/秒，显式 1000 则每 tick 为 1 毫秒，两者每帧均为 1/24 秒。
+- **片段边界** 按原始秒数计算 `endSec = startSec + durationSec`，显式 `outSec` 优先，缺省时按 `(inSec ?? 0) + durationSec * (speed ?? 1)` 计算。Web 与编译器对非负秒数分别取 `Math.round(seconds * fps)` 和 `Math.round(seconds * ticksPerSecond)`，不预先舍入到毫秒。重排时相邻片段共用同一秒值，FCPXML 片长取结束帧减开始帧。`verifyTimebaseParity` 只比较 TypeScript 路径，原生解码精度需另行验证。
+- **五轨与重排** 镜头和片段一一对应时，Web 重排按新镜头顺序从零连续放置，保留各段的五轨索引和源入出点等字段。同镜多段时，镜头列表顺序无法唯一确定片段顺序，保留已有片段的位置与顺序。镜头时间表单展示及修改归档顺序中的首段，序列按各段自己的位置和参数编译。
 - **D4 严格隔离（Phase C 强制）**：上述时间基准、帧号、源入出点、速度、插值、音量、转场、调色、轨道索引以及 `keepOriginalClip` 等结构参数，仅在 `hasExplicitMediaTimingMetadata` 为真时由 `buildShotCompileInput` 写入 `CompileInput.mediaTiming` 并合入 `params`，绝不进入 `prompt` 或 `negative`；资产版本中的 `layer === 'spec'` 词条不会被当作元素注入正文。未启用 C3 元数据的旧工程保持原有 `params` 形状与单镜/序列一致性。
 
 ## 11. D1/T19 纯文本离线演练

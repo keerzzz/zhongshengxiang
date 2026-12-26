@@ -19,12 +19,17 @@ import {
 } from "./utils/episodic-assets.js";
 import {
   VIDEO_REVERSE_FIXTURE,
+  addManualSupplement,
   analyzeVideoCutsAndKeyframes,
   applyVideoReverseToShot,
   buildBorrowCameraRainNightIntent,
+  computeShotMultiTrackTiming,
   patchShotTimelineClip,
+  verifyTimebaseParity,
 } from "./utils/video-reverse.js";
-import { compileMultiTrackTimeline } from "./utils/timeline-multitrack.js";
+import { compileMultiTrackTimeline, compileShotClipParams, shotFrameRange } from "./utils/timeline-multitrack.js";
+import { parseProjectArchiveDetailed, serializeProjectArchive } from "./utils/platform-bridge.js";
+import { alignProjectTimeline } from "./utils/project-timeline.js";
 
 describe("C1/T16 extended T16 acceptance proofs", () => {
   it("proves 5 concurrent submissions result in <=2 accepted and concurrency never exceeds 2", () => {
@@ -112,6 +117,141 @@ describe("C2/T17 extended T17 acceptance proofs", () => {
 });
 
 describe("C3/T18 extended T18 acceptance proofs", () => {
+  it("keeps implicit placements aligned when saving timing for the second shot", () => {
+    const project = buildUmbrellaHandoverProject();
+    const boundary = 4 + 2.5 / 30;
+    project.shots[0]!.durationSec = boundary;
+    project.timeline = { timebase: { fps: 30, ticksPerSecond: 1000 }, clips: [] };
+    const second = project.shots[1]!;
+    const original = structuredClone(project);
+    expect(computeShotMultiTrackTiming(project, second).timelineStartSec).toBe(boundary);
+    expect.soft(compileShotClipParams(project, second.id)).toMatchObject({
+      timeline_start_sec: boundary, timeline_start_frame: 122, timeline_start_ticks: 4083,
+    });
+    for (const track of compileMultiTrackTimeline(project).tracks) {
+      expect.soft(track.clips[1]).toMatchObject({
+        startSec: boundary, startFrame: 122, startTicks: 4083, sourceInSec: 0, sourceOutSec: second.durationSec,
+      });
+    }
+    expect.soft(patchShotTimelineClip(project, second.id, {}).project).toEqual(original);
+    expect.soft(patchShotTimelineClip(project, second.id, { outSec: 0 }).errors).toHaveLength(1);
+    const saved = patchShotTimelineClip(project, second.id, { speed: 0.75 }).project;
+    const aligned = alignProjectTimeline(project);
+    aligned.timeline.clips[1]!.speed = 0.75;
+    expect.soft(saved).toEqual(aligned);
+    expect(project).toEqual(original);
+    expect(compileShotClipParams({ ...project, timeline: { clips: [] } }, second.id)).toEqual({});
+  });
+
+  it("preserves repeated placements on save, adjacent edits and shot reorder", () => {
+    const project = buildUmbrellaHandoverProject();
+    project.timeline.clips.push({
+      shotId: "shot-1", startSec: 12, durationSec: 2, cameraTrackIndex: 18, transitionOut: "fade",
+    });
+    const original = structuredClone(project);
+    const clips = original.timeline.clips;
+    const [first, second, third] = project.shots;
+    expect.soft(alignProjectTimeline(project)).toEqual(original);
+    expect.soft(alignProjectTimeline({ ...project, shots: [second!, first!, third!] }).timeline.clips).toEqual(clips);
+    const adjacent = patchShotTimelineClip(project, "shot-2", { volume: 0.4 }).project;
+    expect.soft(alignProjectTimeline(adjacent).timeline.clips).toEqual([
+      clips[0], { ...clips[1], volume: 0.4 }, clips[2], clips[3],
+    ]);
+    const edited = patchShotTimelineClip(project, "shot-1", { speed: 0.5 }).project;
+    expect.soft(edited.timeline.clips).toEqual([{ ...clips[0], speed: 0.5 }, ...clips.slice(1)]);
+    expect.soft(verifyTimebaseParity(project, createC2LexiconRegistry()).mismatches).toEqual([]);
+    expect(project).toEqual(original);
+  });
+
+  it("keeps five track indices and trimmed clip metadata with each shot across reorder and reopen", () => {
+    const project = buildUmbrellaHandoverProject();
+    const half = 2.5 / 24;
+    project.timeline.timebase = { fps: 24, ticksPerSecond: 1000, unit: "millisecond" };
+    project.timeline.clips.forEach((clip, i) => {
+      const base = (i + 1) * 10;
+      Object.assign(clip, {
+        startSec: i * 5 + half, durationSec: i === 1 ? 3 + half : 4,
+        inSec: half, outSec: 3 + i / 10, speed: 0.75, volume: 0.8,
+        transitionIn: "fade", transitionOut: "dissolve", trackIndex: i,
+        clipTrackIndex: base, actionTrackIndex: base + 1, cameraTrackIndex: base + 2,
+        audioTrackIndex: base + 3, subtitleTrackIndex: base + 4,
+      });
+    });
+    const original = structuredClone(project);
+    expect(alignProjectTimeline(project)).toEqual(original);
+    const [first, second, third] = project.shots;
+    const moved = alignProjectTimeline({ ...project, shots: [second!, first!, third!] });
+    const reopened = parseProjectArchiveDetailed(serializeProjectArchive(moved)).project;
+    expect(project).toEqual(original);
+    expect(reopened.timeline.timebase).toEqual(original.timeline.timebase);
+    const clips = original.timeline.clips;
+    expect.soft(reopened.timeline.clips).toEqual([
+      { ...clips[1], startSec: 0 }, { ...clips[0], startSec: 3 + half },
+      { ...clips[2], startSec: 3 + half + 4 },
+    ]);
+    const sequence = compileProjectSequence(reopened, createC2LexiconRegistry());
+    const tracks = compileMultiTrackTimeline(reopened);
+    for (const [index, shot] of sequence.shots.entries()) {
+      const source = clips.find((c) => c.shotId === shot.shotId)!;
+      const params = shot.compileResult.params;
+      expect(params.source_out_sec).toBe(source.outSec);
+      for (const track of tracks.tracks) {
+        const expected = source[`${track.kind}TrackIndex`];
+        expect(params[`${track.kind}_track_index`]).toBe(expected);
+        expect(track.clips[index]).toMatchObject({ shotId: shot.shotId, trackIndex: expected });
+      }
+      if (index > 0) {
+        const previous = sequence.shots[index - 1]!.mediaTiming!;
+        expect(shot.startSec).toBe(previous.timelineEndSec);
+        expect(params.timeline_start_frame).toBe(previous.timelineEndFrame);
+        expect(params.timeline_start_ticks).toBe(previous.timelineEndTicks);
+      }
+    }
+  });
+
+  it.each([24, 25, 30])("uses raw seconds for Web tracks and speed-derived source out at %i fps", (fps) => {
+    const project = buildUmbrellaHandoverProject();
+    const shot = project.shots[0]!;
+    const startSec = 2.5 / fps;
+    const endSec = startSec + 4;
+    const sourceOutSec = startSec + 3;
+    project.timeline = { fps, clips: [{ shotId: shot.id, startSec, durationSec: 4, inSec: startSec, speed: 0.75 }] };
+    const reopened = parseProjectArchiveDetailed(serializeProjectArchive(project)).project;
+    expect(reopened.timeline.timebase).toBeUndefined();
+    const endFrame = Math.round(endSec * fps);
+    const endTicks = Math.round(endSec * (fps * 1000));
+    const sourceOutFrame = Math.round(sourceOutSec * fps);
+    expect.soft(computeShotMultiTrackTiming(reopened, shot)).toMatchObject({
+      sourceOutSec, sourceOutFrame, timelineStartFrame: 3, timelineEndFrame: endFrame,
+      timelineStartTicks: 2500, timelineEndTicks: endTicks, timelineEndSec: endSec,
+    });
+    expect.soft(compileShotClipParams(reopened, shot.id)).toMatchObject({
+      timeline_start_frame: 3, timeline_end_frame: endFrame, timeline_end_ticks: endTicks,
+      source_out_sec: sourceOutSec, source_out_frame: sourceOutFrame,
+    });
+    expect(shotFrameRange(reopened, shot)).toEqual({ startFrame: 3, endFrame, fps });
+    for (const track of compileMultiTrackTimeline(reopened).tracks) {
+      expect.soft(track.clips[0]).toMatchObject({
+        startSec, endSec, startFrame: 3, endFrame, startTicks: 2500, endTicks, sourceOutSec,
+      });
+    }
+    expect(verifyTimebaseParity(reopened, createC2LexiconRegistry()).mismatches).toEqual([]);
+  });
+
+  it("keeps sub-millisecond cuts, manual points and the final source frame", () => {
+    const half = 2.5 / 24;
+    const durationSec = 4 + half;
+    const analysis = analyzeVideoCutsAndKeyframes({
+      fps: 24, durationSec, cutPoints: [half, durationSec], keyframes: [0, durationSec],
+    });
+    const supplemented = addManualSupplement(analysis, half);
+    expect(supplemented.cutPoints).toEqual([half]);
+    expect(supplemented.sourceOutSec).toBe(durationSec);
+    expect(supplemented.manualSupplements).toEqual([half]);
+    const project = applyVideoReverseToShot(buildUmbrellaHandoverProject(), "shot-1", { analysis: supplemented });
+    expect(computeShotMultiTrackTiming(project, project.shots[0]!).keyframeFrames).toEqual([0, 3, 99]);
+  });
+
   it("verifies T18 flow end-to-end on local generated fixture: borrow slow push-in camera only, change to rain-night", () => {
     const registry = createC2LexiconRegistry();
     let project = buildUmbrellaHandoverProject();

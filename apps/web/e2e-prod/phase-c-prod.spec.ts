@@ -1,4 +1,6 @@
+import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
+import { ProjectSchema } from "@zsx/spec";
 import { buildT17UmbrellaProject } from "../../../scripts/c-phase-c-fixtures.mjs";
 
 function attachErrorCollector(page: Page): string[] {
@@ -7,16 +9,172 @@ function attachErrorCollector(page: Page): string[] {
   return errors;
 }
 
-async function importProject(page: Page): Promise<void> {
+async function importProject(page: Page, project = buildT17UmbrellaProject()): Promise<void> {
   await page.getByTestId("topbar-import-project-input").setInputFiles({
     name: "t17-umbrella.zsx.json",
     mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify(buildT17UmbrellaProject(), null, 2), "utf8"),
+    buffer: Buffer.from(JSON.stringify(project, null, 2), "utf8"),
   });
   await expect(page.getByTestId("studio-view")).toBeVisible();
 }
 
+async function downloadJson(page: Page, kind: "archive" | "manifest") {
+  const [file] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByTestId("export-download-" + kind).click(),
+  ]);
+  expect(await file.failure()).toBeNull();
+  expect(file.suggestedFilename()).toMatch(kind === "archive" ? /\.zsx\.json$/ : /\.zsx-manifest\.json$/);
+  return JSON.parse(readFileSync(await file.path(), "utf8"));
+}
+
 test.describe("Phase C production build E2E (C1/T16, C2/T17, C3/T18)", () => {
+  test("C3/T18: the first transition edit on an implicit timeline survives a reload", async ({ page }) => {
+    const errors = attachErrorCollector(page);
+    const project = ProjectSchema.parse(buildT17UmbrellaProject());
+    const boundary = 4 + 2.5 / 30;
+    project.shots[0]!.durationSec = boundary;
+    project.timeline = { timebase: { fps: 30, ticksPerSecond: 1000 }, clips: [] };
+    await page.goto("/");
+    await importProject(page, project);
+    await page.getByTestId("view-tab-export").click();
+    await page.getByTestId("export-shot-jump-studio-shot-2").click();
+    await expect(page.getByTestId("studio-inspector")).toContainText("镜 2");
+    const transition = page.getByTestId("studio-transition-select");
+    await transition.click();
+    await page.getByRole("option", { name: /Dissolve/ }).click();
+    await expect(transition).toContainText("Dissolve");
+    await page.getByTestId("studio-save-project-btn").click();
+    await expect(page.getByTestId("studio-save-toast")).toBeVisible();
+    await page.reload();
+    await expect(page.getByTestId("studio-view")).toBeVisible();
+    await page.getByTestId("view-tab-export").click();
+    const archive = await downloadJson(page, "archive");
+    expect(archive.timeline.timebase).toEqual(project.timeline.timebase);
+    expect(archive.timeline.clips).toEqual([
+      { shotId: "shot-1", startSec: 0, durationSec: boundary, trackIndex: 0 },
+      { shotId: "shot-2", startSec: boundary, durationSec: 4, trackIndex: 0, transitionIn: "dissolve" },
+      { shotId: "shot-3", startSec: boundary + 4, durationSec: 4, trackIndex: 0 },
+    ]);
+    const manifest = await downloadJson(page, "manifest");
+    expect(manifest.shots[1].params).toMatchObject({
+      transition_in: "dissolve", timeline_start_frame: 122, timeline_start_ticks: 4083,
+    });
+    expect(errors).toEqual([]);
+  });
+
+  test("C3/T18: saving and editing the displayed clip preserves a later placement of the same shot", async ({ page }) => {
+    const errors = attachErrorCollector(page);
+    const project = ProjectSchema.parse(buildT17UmbrellaProject());
+    const clips = project.timeline.clips;
+    clips.push({ shotId: "shot-1", startSec: 12, durationSec: 2, cameraTrackIndex: 18, transitionIn: "wipe" });
+    await page.goto("/");
+    await importProject(page, project);
+    await page.getByTestId("studio-save-project-btn").click();
+    await expect(page.getByTestId("studio-save-toast")).toBeVisible();
+    await page.reload();
+    await page.getByTestId("view-tab-export").click();
+    const saved = await downloadJson(page, "archive");
+    expect.soft(saved.timeline.clips).toEqual(clips);
+    await page.getByTestId("view-tab-studio").click();
+    await page.getByTestId("shot-node-shot-1").first().click();
+    await expect(page.getByTestId("video-start-sec-input")).toHaveValue("0");
+    await page.getByTestId("video-speed-input").fill("0.5");
+    await page.getByTestId("video-save-timing-btn").click();
+    await page.getByTestId("studio-transition-select").click();
+    await page.getByRole("option", { name: /Dissolve/ }).click();
+    await expect(page.getByTestId("studio-transition-select")).toContainText("Dissolve");
+    await page.getByTestId("timeline-expand-toggle").click();
+    await page.getByTestId("resize-inc-shot-1").click();
+    await page.getByTestId("view-tab-export").click();
+    const edited = await downloadJson(page, "archive");
+    expect(edited.timeline.clips).toEqual([
+      { ...clips[0], speed: 0.5, transitionIn: "dissolve", durationSec: 5 }, ...clips.slice(1),
+    ]);
+    const manifest = await downloadJson(page, "manifest");
+    expect(manifest.shots[3]).toMatchObject({
+      shotId: "shot-1", startSec: 12, durationSec: 2,
+      params: { camera_track_index: 18, transition_in: "wipe", timeline_start_frame: 288 },
+    });
+    expect(errors).toEqual([]);
+  });
+
+  for (const [fps, ticksPerSecond] of [[24, 1000], [25, undefined], [30, 30000]] as const) {
+    test(`C3/T18: reorder, save, reopen and download all five tracks at ${fps} fps`, async ({ page }) => {
+      const errors = attachErrorCollector(page);
+      const project = ProjectSchema.parse(buildT17UmbrellaProject());
+      const half = 2.5 / fps;
+      project.timeline.fps = fps;
+      if (ticksPerSecond === undefined) delete project.timeline.timebase;
+      else project.timeline.timebase = { fps, ticksPerSecond };
+      project.timeline.clips.forEach((clip, i) => {
+        const base = (i + 1) * 10;
+        Object.assign(clip, {
+          startSec: 5 * i + half, durationSec: i === 1 ? 4 + half : 4,
+          inSec: half, speed: 0.75, transitionIn: "dissolve", transitionOut: "fade",
+          trackIndex: i, clipTrackIndex: base, actionTrackIndex: base + 1,
+          cameraTrackIndex: base + 2, audioTrackIndex: base + 3, subtitleTrackIndex: base + 4,
+        });
+        if (i === 1) delete clip.outSec;
+      });
+      await page.goto("/");
+      await importProject(page, project);
+      await page.getByTestId("view-tab-export").click();
+      await page.getByTestId("export-shot-jump-studio-shot-2").click();
+      await expect(page.getByTestId("studio-inspector")).toContainText("镜 2");
+      if (fps === 25) await page.getByTestId("video-speed-input").fill("0.5");
+      await page.getByTestId("video-save-timing-btn").click();
+      await expect(page.getByTestId("video-reverse-notice")).toContainText(/已保存|Saved/);
+      expect.soft(await page.getByTestId("video-timing-summary").innerText()).toContain("clip 20/action 21/camera 22/audio 23/subtitle 24");
+      await page.getByTestId("timeline-expand-toggle").click();
+      await page.getByTestId("reorder-left-shot-2").click();
+      await expect(page.getByTestId("reorder-left-shot-2")).toBeDisabled();
+      await page.getByTestId("studio-save-project-btn").click();
+      await expect(page.getByTestId("studio-save-toast")).toBeVisible();
+      await page.reload();
+      await expect(page.getByTestId("studio-view")).toBeVisible();
+      await page.getByTestId("view-tab-export").click();
+      const archive = await downloadJson(page, "archive");
+      const [first, second, third] = project.timeline.clips;
+      const expected = [
+        { ...second!, startSec: 0, speed: fps === 25 ? 0.5 : 0.75 }, { ...first!, startSec: 4 + half },
+        { ...third!, startSec: 4 + half + 4 },
+      ];
+      expect.soft(archive.timeline.timebase).toEqual(project.timeline.timebase);
+      expect.soft(archive.timeline.clips).toEqual(expected);
+      await importProject(page, archive);
+      await page.getByTestId("view-tab-export").click();
+      const manifest = await downloadJson(page, "manifest");
+      expect(manifest.canExport).toBe(true);
+      expect(manifest.shots).toHaveLength(3);
+      const ticks = ticksPerSecond ?? fps * 1000;
+      for (const [index, clip] of expected.entries()) {
+        const { shotId, startSec, durationSec, inSec, speed } = clip;
+        const endSec = startSec + durationSec;
+        const outSec = clip.outSec ?? inSec! + durationSec * speed!;
+        const shot = manifest.shots[index];
+        expect.soft(shot).toMatchObject({
+          shotId, startSec, endSec, durationSec,
+          params: {
+            timebase: { fps, ticksPerSecond: ticks },
+            timeline_start_sec: startSec, timeline_end_sec: endSec,
+            timeline_start_frame: Math.round(startSec * fps), timeline_end_frame: Math.round(endSec * fps),
+            timeline_start_ticks: Math.round(startSec * ticks), timeline_end_ticks: Math.round(endSec * ticks),
+            source_in_sec: inSec, source_out_sec: outSec, source_out_frame: Math.round(outSec * fps),
+            speed, transition_out: "fade", clip_track_index: clip.clipTrackIndex,
+            action_track_index: clip.actionTrackIndex, camera_track_index: clip.cameraTrackIndex,
+            audio_track_index: clip.audioTrackIndex, subtitle_track_index: clip.subtitleTrackIndex,
+          },
+        });
+        for (const text of [shot.prompt, shot.negative ?? ""]) {
+          expect(text).not.toMatch(/rain_cool|0\.75|dissolve|fade|track_index|timebase|timeline_|source_out/);
+        }
+      }
+      expect(manifest.totalDurationSec).toBe(expected[2]!.startSec + 4);
+      expect(errors).toEqual([]);
+    });
+  }
+
   test("C2/T17: umbrella handover continuity, scoped update impact preview and finalized protection", async ({ page }) => {
     const pageErrors = attachErrorCollector(page);
     await page.goto("/");
