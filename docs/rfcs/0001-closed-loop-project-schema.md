@@ -1,6 +1,6 @@
 # RFC-0001：全链路闭环工程文件扩展 Schema（Closed-Loop Project Schema）
 
-> 目的：为工作台全链路闭环（角色定妆 → 3D 走位与控制图 → 镜头重拍快照 → 画布共享资产连线 → 工程持久化）提供向后兼容的 `zsx-spec` 领域扩展定义。 ｜ 最后更新日期：2026-12-03
+> 目的：为工作台全链路闭环（角色定妆 → 3D 走位与控制图 → 镜头重拍快照 → 画布共享资产连线 → 工程持久化）提供向后兼容的 `zsx-spec` 领域扩展定义。 ｜ 最后更新日期：2026-12-24
 
 - **RFC 编号**：`0001`
 - **标题**：全链路闭环工程文件扩展 Schema（Closed-Loop Project Schema）
@@ -70,3 +70,12 @@
 ## 6. 未决问题与评审决议（Open Questions & Resolution）
 
 - 已评审通过（`Accepted`）：按上述向后兼容可选字段方案在 `@zsx/spec` 落地，并同步重新导出 `packages/spec/schema/*.schema.json`。
+
+## 7. 后续兼容扩展（2026-12-24，A1–A6 闭环升级）
+
+以下均为可选字段，不改变既有字段语义，不构成破坏性变更：
+
+- `ReferenceAssetSchema` 增加来源/授权/指纹/重连字段：`source?`、`purpose?`、`version?`、`sha256?`、`license_status?`、`missing_reason?`、`original_uri?`、`relinked_at?`、`size_bytes?`、`mime_type?`。
+- `ProjectSchema` 增加可选 `lexiconRef?`、`mediaManifest?`、`generationRecords?`、`refineAdoptions?`；`ShotSchema` 增加可选 `derivedFromGeneration?` 与 `subjectGroups[].expressionMode?`。
+- 兼容策略：未知字段/旧版（0.0.x）/未来版本以只读兼容打开并允许另存兼容副本；重连换图建立新引用版本并重核授权；媒体清单不重复内嵌大内容；25 MiB 按 UTF-8 字节计算。
+- 下游影响：重新导出 `character-pack.schema.json`、`project.schema.json`、`shot.schema.json` 并同步 Python 资源；MCP/ComfyUI 消费方增量兼容。

@@ -30,6 +30,8 @@ export interface StageActor {
   readonly id: string;
   readonly characterPackId?: string | undefined;
   readonly name?: string | undefined;
+  /** A3: non-human subjects must not inherit humanoid skeleton/age defaults in preview. */
+  readonly nonHuman?: boolean | undefined;
   readonly vrmUrl: string;
   readonly bodyParams: VrmBodyParams;
   readonly position: Vec3;
@@ -297,11 +299,15 @@ const WALK_ACTION_RE = /\b(walk|run|trot|jog|stride|march|step|pace|locomotion|s
 /**
  * Heuristically maps D1 action element IDs (e.g. `D1.ACT.LOCOMOTION.trot_and_look_back`)
  * to the closest built-in `StageActorPose`.
+ *
+ * Facial expression IDs (`D1.ACT.EXPR.*`) are strictly excluded so terms like
+ * `eyebrow_raise` never distort skeletal body posture.
  */
 export function mapD1ActionToStagePose(elementIds: readonly string[]): StageActorPose {
+  const bodyIds = elementIds.filter((id) => !id.startsWith("D1.ACT.EXPR."));
   const ordered = [
-    ...elementIds.filter((id) => id.startsWith("D1.ACT.")),
-    ...elementIds.filter((id) => id.startsWith("D1.") && !id.startsWith("D1.ACT.")),
+    ...bodyIds.filter((id) => id.startsWith("D1.ACT.")),
+    ...bodyIds.filter((id) => id.startsWith("D1.") && !id.startsWith("D1.ACT.")),
   ];
   for (const id of ordered) {
     const normalized = id.toLowerCase().replace(/[._-]+/g, " ");

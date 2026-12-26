@@ -16,8 +16,18 @@ import * as THREE from "three";
 import { TransformControls as ThreeTransformControls } from "three/examples/jsm/controls/TransformControls.js";
 import { computeCanvasFovForSafeFrame, parseAspectRatio } from "../control-pack.js";
 import { disposeObject3D } from "../dispose.js";
+import {
+  mapActorExpressionsToVrmPreset,
+  type ActorExpressionInput,
+  type VrmExpressionRuntimeStatus,
+} from "../expressions.js";
+import {
+  applyMappedExpressionToVrmManager,
+  restoreVrmExpressionBaseline,
+} from "../vrm-expressions.js";
 import { loadVrmFromUrl } from "../vrm-loader.js";
 import {
+  clampVrmBodyParams,
   computeActorOpenPoseJoints,
   computeVrmBoneScales,
   type StageActor,
@@ -45,6 +55,8 @@ export interface Stage3DSceneProps {
       ) => void)
     | undefined;
   readonly onVrmLoadError?: ((actorId: string, error: string | null) => void) | undefined;
+  readonly actorExpressions?: Readonly<Record<string, ActorExpressionInput>> | undefined;
+  readonly onActorExpressionStatus?: ((actorId: string, status: VrmExpressionRuntimeStatus) => void) | undefined;
   readonly ghostActors?: readonly StageActor[] | undefined;
   readonly ghostCamera?: CameraKeyframe | undefined;
   readonly isPlaying?: boolean | undefined;
@@ -172,16 +184,233 @@ const POSE_BONE_NAMES: readonly HumanBoneName[] = [
   "rightLowerLeg",
 ];
 
-function applyPoseToVrm(vrm: VRM, poseId: string | undefined): void {
+const vrmRestHipsY = new WeakMap<VRM, number>();
+const vrmPoseGroundOffset = new WeakMap<VRM, Map<string, number>>();
+
+function isDescendantOrSelf(
+  node: THREE.Object3D | null | undefined,
+  ancestor: THREE.Object3D,
+): boolean {
+  let current: THREE.Object3D | null | undefined = node;
+  while (current) {
+    if (current === ancestor) return true;
+    current = current.parent;
+  }
+  return false;
+}
+
+type MeshHipsFilter =
+  | { readonly mode: "skip" }
+  | { readonly mode: "all" }
+  | {
+      readonly mode: "by-skin-weight";
+      readonly drivenBoneFlags: Uint8Array;
+      readonly skinIndex: THREE.BufferAttribute | THREE.InterleavedBufferAttribute;
+      readonly skinWeight: THREE.BufferAttribute | THREE.InterleavedBufferAttribute;
+    };
+
+function buildMeshHipsFilter(mesh: THREE.Mesh, hipsRoot: THREE.Object3D | null): MeshHipsFilter {
+  if (!hipsRoot) return { mode: "all" };
+  const skinned = mesh as THREE.SkinnedMesh;
+  if (skinned.isSkinnedMesh && skinned.skeleton?.bones) {
+    const bones = skinned.skeleton.bones;
+    const drivenBoneFlags = new Uint8Array(bones.length);
+    let drivenCount = 0;
+    for (let b = 0; b < bones.length; b += 1) {
+      if (isDescendantOrSelf(bones[b], hipsRoot)) {
+        drivenBoneFlags[b] = 1;
+        drivenCount += 1;
+      }
+    }
+    if (drivenCount === 0) return { mode: "skip" };
+    if (drivenCount === bones.length) return { mode: "all" };
+    const skinIndex = mesh.geometry.attributes.skinIndex;
+    const skinWeight = mesh.geometry.attributes.skinWeight;
+    if (!skinIndex || !skinWeight) {
+      return isDescendantOrSelf(mesh, hipsRoot) ? { mode: "all" } : { mode: "skip" };
+    }
+    return { mode: "by-skin-weight", drivenBoneFlags, skinIndex, skinWeight };
+  }
+  return isDescendantOrSelf(mesh, hipsRoot) ? { mode: "all" } : { mode: "skip" };
+}
+
+function isVertexDrivenByHips(vertexIndex: number, filter: MeshHipsFilter): boolean {
+  if (filter.mode === "all") return true;
+  if (filter.mode === "skip") return false;
+  const { drivenBoneFlags, skinIndex, skinWeight } = filter;
+  if (vertexIndex >= skinIndex.count || vertexIndex >= skinWeight.count) {
+    return false;
+  }
+  const components = Math.min(skinIndex.itemSize, skinWeight.itemSize);
+  let hipsWeightSum = 0;
+  for (let c = 0; c < components; c += 1) {
+    const weight =
+      c === 0
+        ? skinWeight.getX(vertexIndex)
+        : c === 1
+          ? skinWeight.getY(vertexIndex)
+          : c === 2
+            ? skinWeight.getZ(vertexIndex)
+            : skinWeight.getW(vertexIndex);
+    if (!Number.isFinite(weight) || weight <= 0) continue;
+    const boneIdx = Math.trunc(
+      c === 0
+        ? skinIndex.getX(vertexIndex)
+        : c === 1
+          ? skinIndex.getY(vertexIndex)
+          : c === 2
+            ? skinIndex.getZ(vertexIndex)
+            : skinIndex.getW(vertexIndex),
+    );
+    if (boneIdx >= 0 && boneIdx < drivenBoneFlags.length && drivenBoneFlags[boneIdx] === 1) {
+      hipsWeightSum += weight;
+    }
+  }
+  return hipsWeightSum > 1e-6;
+}
+
+function collectDrawableRanges(
+  mesh: THREE.Mesh,
+  totalCount: number,
+): Array<readonly [number, number]> {
+  const geometry = mesh.geometry;
+  const drawStart = Math.max(0, geometry.drawRange?.start ?? 0);
+  const drawCount = geometry.drawRange?.count ?? Infinity;
+  const drawEnd = Math.min(totalCount, drawStart + drawCount);
+  if (drawEnd <= drawStart) return [];
+
+  const material = mesh.material;
+  if (Array.isArray(material)) {
+    const groups = geometry.groups ?? [];
+    if (groups.length === 0) return [];
+    const ranges: Array<readonly [number, number]> = [];
+    for (const group of groups) {
+      const mat = material[group.materialIndex ?? 0];
+      if (!mat || mat.visible === false) continue;
+      const start = Math.max(drawStart, group.start);
+      const end = Math.min(drawEnd, group.start + group.count);
+      if (end > start) {
+        ranges.push([start, end] as const);
+      }
+    }
+    return ranges;
+  }
+
+  if (material && material.visible === false) {
+    return [];
+  }
+  return [[drawStart, drawEnd] as const];
+}
+
+function measureVrmMinLocalY(vrm: VRM): number | null {
+  const scene = vrm.scene;
+  if (!scene || typeof scene.updateWorldMatrix !== "function") {
+    return null;
+  }
+
+  // Update ancestor world matrices first, then run updateMatrixWorld(true) so
+  // attached SkinnedMesh.updateMatrixWorld refreshes bindMatrixInverse before skinning.
+  scene.updateWorldMatrix(true, false);
+  if (typeof scene.updateMatrixWorld === "function") {
+    scene.updateMatrixWorld(true);
+  } else {
+    scene.updateWorldMatrix(true, true);
+  }
+  const invSceneMatrix = new THREE.Matrix4().copy(scene.matrixWorld);
+  if (Math.abs(invSceneMatrix.determinant()) < 1e-12) {
+    return null;
+  }
+  invSceneMatrix.invert();
+
+  const hipsRoot =
+    vrm.humanoid?.getRawBoneNode?.("hips") ??
+    vrm.humanoid?.getNormalizedBoneNode?.("hips") ??
+    null;
+
+  const relativeMatrix = new THREE.Matrix4();
+  const vertex = new THREE.Vector3();
+  let minY = Infinity;
+
+  const visit = (obj: THREE.Object3D): void => {
+    if (!obj.visible) return;
+    if ((obj as THREE.Mesh).isMesh) {
+      const mesh = obj as THREE.Mesh;
+      const posAttr = mesh.geometry?.attributes?.position;
+      if (posAttr && posAttr.count > 0 && typeof mesh.getVertexPosition === "function") {
+        const hipsFilter = buildMeshHipsFilter(mesh, hipsRoot);
+        if (hipsFilter.mode !== "skip") {
+          const indexAttr = mesh.geometry.index;
+          const totalCount = indexAttr ? indexAttr.count : posAttr.count;
+          const ranges = collectDrawableRanges(mesh, totalCount);
+          if (ranges.length > 0) {
+            relativeMatrix.multiplyMatrices(invSceneMatrix, mesh.matrixWorld);
+            if (indexAttr) {
+              const visited = new Uint8Array(posAttr.count);
+              for (const [start, end] of ranges) {
+                for (let k = start; k < end; k += 1) {
+                  const vertexIndex = indexAttr.getX(k);
+                  if (
+                    vertexIndex < 0 ||
+                    vertexIndex >= posAttr.count ||
+                    visited[vertexIndex] === 1
+                  ) {
+                    continue;
+                  }
+                  visited[vertexIndex] = 1;
+                  if (!isVertexDrivenByHips(vertexIndex, hipsFilter)) continue;
+                  mesh.getVertexPosition(vertexIndex, vertex);
+                  vertex.applyMatrix4(relativeMatrix);
+                  if (Number.isFinite(vertex.y) && vertex.y < minY) {
+                    minY = vertex.y;
+                  }
+                }
+              }
+            } else {
+              for (const [start, end] of ranges) {
+                for (let i = start; i < end; i += 1) {
+                  if (!isVertexDrivenByHips(i, hipsFilter)) continue;
+                  mesh.getVertexPosition(i, vertex);
+                  vertex.applyMatrix4(relativeMatrix);
+                  if (Number.isFinite(vertex.y) && vertex.y < minY) {
+                    minY = vertex.y;
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    for (const child of obj.children) {
+      visit(child);
+    }
+  };
+
+  visit(scene);
+  return Number.isFinite(minY) ? minY : null;
+}
+
+export function applyPoseToVrm(vrm: VRM, poseId: string | undefined): void {
   const humanoid = vrm.humanoid;
   if (!humanoid) return;
+
+  const normalizedPoseKey =
+    poseId === "walk" || poseId === "sit" || poseId === "reach" ? poseId : "idle";
+
+  const hipsNode = humanoid.getNormalizedBoneNode("hips");
+  let restHipsY = vrmRestHipsY.get(vrm);
+  if (hipsNode && restHipsY === undefined) {
+    const initialY = hipsNode.position.y;
+    restHipsY = initialY;
+    vrmRestHipsY.set(vrm, initialY);
+  }
 
   for (const boneName of POSE_BONE_NAMES) {
     const node = humanoid.getNormalizedBoneNode(boneName);
     if (node) {
       node.rotation.set(0, 0, 0);
-      if (boneName === "hips") {
-        node.position.y = 0;
+      if (boneName === "hips" && restHipsY !== undefined) {
+        node.position.y = restHipsY;
       }
     }
   }
@@ -193,37 +422,76 @@ function applyPoseToVrm(vrm: VRM, poseId: string | undefined): void {
     }
   };
 
-  if (poseId === "walk") {
+  // VRM 1.0 normalized T-pose axes: +X left arm, -X right arm, +Y up, +Z forward.
+  // Lowering arms: leftUpperArm uses -Z, rightUpperArm uses +Z.
+  // Bending elbows forward (+Z): leftLowerArm uses -Y, rightLowerArm uses +Y.
+  if (normalizedPoseKey === "walk") {
     setBoneRot("spine", 0.08, 0, 0);
-    setBoneRot("leftUpperArm", 0.42, 0, 1.15);
-    setBoneRot("leftLowerArm", -0.35, 0, 0);
-    setBoneRot("rightUpperArm", -0.45, 0, -1.15);
-    setBoneRot("rightLowerArm", -0.25, 0, 0);
+    setBoneRot("leftUpperArm", 0.35, 0, -1.15);
+    setBoneRot("leftLowerArm", 0, -0.35, 0);
+    setBoneRot("rightUpperArm", -0.4, 0, 1.15);
+    setBoneRot("rightLowerArm", 0, 0.45, 0);
     setBoneRot("leftUpperLeg", -0.38, 0, 0);
     setBoneRot("leftLowerLeg", 0.3, 0, 0);
     setBoneRot("rightUpperLeg", 0.42, 0, 0);
     setBoneRot("rightLowerLeg", 0.15, 0, 0);
-  } else if (poseId === "sit") {
-    const hips = humanoid.getNormalizedBoneNode("hips");
-    if (hips) hips.position.y = -0.36;
-    setBoneRot("leftUpperArm", 0.15, 0, 1.15);
-    setBoneRot("leftLowerArm", -0.55, 0, 0);
-    setBoneRot("rightUpperArm", 0.15, 0, -1.15);
-    setBoneRot("rightLowerArm", -0.55, 0, 0);
+  } else if (normalizedPoseKey === "sit") {
+    setBoneRot("leftUpperArm", -0.15, 0, -1.15);
+    setBoneRot("leftLowerArm", 0, -0.75, 0);
+    setBoneRot("rightUpperArm", -0.15, 0, 1.15);
+    setBoneRot("rightLowerArm", 0, 0.75, 0);
     setBoneRot("leftUpperLeg", -1.35, 0, 0);
     setBoneRot("leftLowerLeg", 1.35, 0, 0);
     setBoneRot("rightUpperLeg", -1.35, 0, 0);
     setBoneRot("rightLowerLeg", 1.35, 0, 0);
-  } else if (poseId === "reach") {
+  } else if (normalizedPoseKey === "reach") {
     setBoneRot("spine", 0.12, -0.1, 0);
-    setBoneRot("rightUpperArm", -1.35, 0, -0.2);
-    setBoneRot("rightLowerArm", -0.25, 0, 0);
-    setBoneRot("leftUpperArm", 0.15, 0, 1.15);
-    setBoneRot("leftLowerArm", -0.3, 0, 0);
+    setBoneRot("rightUpperArm", 0, 1.35, -0.25);
+    setBoneRot("rightLowerArm", 0, 0.2, 0);
+    setBoneRot("leftUpperArm", -0.1, 0, -1.15);
+    setBoneRot("leftLowerArm", 0, -0.3, 0);
   } else {
     // idle
-    setBoneRot("leftUpperArm", 0, 0, 1.22);
-    setBoneRot("rightUpperArm", 0, 0, -1.22);
+    setBoneRot("leftUpperArm", 0, 0, -1.22);
+    setBoneRot("rightUpperArm", 0, 0, 1.22);
+  }
+
+  if (hipsNode && restHipsY !== undefined) {
+    let groundOffsets = vrmPoseGroundOffset.get(vrm);
+    const cachedOffset = groundOffsets?.get(normalizedPoseKey);
+    if (cachedOffset !== undefined) {
+      hipsNode.position.y = restHipsY + cachedOffset;
+      vrm.update(0);
+      return;
+    }
+
+    const hasScene = Boolean(vrm.scene && typeof vrm.scene.updateWorldMatrix === "function");
+    if (hasScene) {
+      vrm.update(0);
+      const minLocalY = measureVrmMinLocalY(vrm);
+      if (minLocalY !== null) {
+        const offsetY = -minLocalY;
+        if (!groundOffsets) {
+          groundOffsets = new Map<string, number>();
+          vrmPoseGroundOffset.set(vrm, groundOffsets);
+        }
+        groundOffsets.set(normalizedPoseKey, offsetY);
+        if (Math.abs(offsetY) > 1e-6) {
+          hipsNode.position.y = restHipsY + offsetY;
+          vrm.update(0);
+        }
+        return;
+      }
+      if (normalizedPoseKey === "sit") {
+        hipsNode.position.y = restHipsY - 0.36;
+        vrm.update(0);
+      }
+      return;
+    }
+
+    if (normalizedPoseKey === "sit") {
+      hipsNode.position.y = restHipsY - 0.36;
+    }
   }
 
   vrm.update(0);
@@ -381,6 +649,8 @@ interface ProceduralActorMeshProps {
       ) => void)
     | undefined;
   readonly onVrmLoadError?: ((actorId: string, error: string | null) => void) | undefined;
+  readonly expressionInput?: ActorExpressionInput | undefined;
+  readonly onExpressionStatus?: ((actorId: string, status: VrmExpressionRuntimeStatus) => void) | undefined;
 }
 
 function ProceduralActorMesh({
@@ -395,16 +665,26 @@ function ProceduralActorMesh({
   onDragStateChange,
   onTransformChange,
   onVrmLoadError,
+  expressionInput,
+  onExpressionStatus,
 }: ProceduralActorMeshProps) {
   const invalidate = useThree((s) => s.invalidate);
   const [loadedVrm, setLoadedVrm] = useState<VRM | null>(null);
   const vrmSettleSecRef = useRef<number>(0);
   const groupRef = useRef<THREE.Group | null>(null);
+  const expressionBaselineRef = useRef<Map<string, number>>(new Map());
   const onVrmLoadErrorRef = useRef(onVrmLoadError);
   onVrmLoadErrorRef.current = onVrmLoadError;
+  const onExpressionStatusRef = useRef(onExpressionStatus);
+  onExpressionStatusRef.current = onExpressionStatus;
   const latestPoseRef = useRef(actor.poseId);
   latestPoseRef.current = actor.poseId;
-  const scales = useMemo(() => computeVrmBoneScales(actor.bodyParams), [actor.bodyParams]);
+  const mappedExpression = useMemo(
+    () => mapActorExpressionsToVrmPreset(expressionInput),
+    [expressionInput],
+  );
+  const safeParams = useMemo(() => clampVrmBodyParams(actor.bodyParams), [actor.bodyParams]);
+  const scales = useMemo(() => computeVrmBoneScales(safeParams), [safeParams]);
 
   // Compute local-space OpenPose joints by passing zeroed world transform so the group handles placement
   const localJoints = useMemo(
@@ -437,7 +717,9 @@ function ProceduralActorMesh({
       }
       if (res.ok) {
         currentVrm = res.vrm;
+        expressionBaselineRef.current = new Map();
         applyPoseToVrm(res.vrm, latestPoseRef.current);
+        res.vrm.update(0);
         vrmSettleSecRef.current = 0.6;
         setLoadedVrm(res.vrm);
         onVrmLoadErrorRef.current?.(actor.id, null);
@@ -452,11 +734,54 @@ function ProceduralActorMesh({
     return () => {
       active = false;
       if (currentVrm) {
+        if (restoreVrmExpressionBaseline(currentVrm.expressionManager, expressionBaselineRef.current)) {
+          currentVrm.expressionManager?.update();
+        }
+        expressionBaselineRef.current.clear();
         disposeObject3D(currentVrm.scene);
         currentVrm = null;
       }
     };
   }, [actor.id, actor.vrmUrl, ghost]);
+
+  useEffect(() => {
+    if (ghost) return;
+    if (!loadedVrm) {
+      const code =
+        mappedExpression.status === "neutral"
+          ? "neutral"
+          : mappedExpression.status === "conflict"
+            ? "conflict"
+            : mappedExpression.status === "unmapped"
+              ? "unmapped"
+              : "no_vrm";
+      onExpressionStatusRef.current?.(actor.id, {
+        actorId: actor.id,
+        code,
+        mappedPreset: mappedExpression.preset,
+        appliedWeight: null,
+        calibrated: mappedExpression.calibrated,
+        isBinary: false,
+        overrideBlink: null,
+        overrideLookAt: null,
+        overrideMouth: null,
+        matchedIds: mappedExpression.matchedIds,
+        unmappedIds: mappedExpression.unmappedIds,
+        conflictingPresets: mappedExpression.conflictingPresets,
+      });
+      return;
+    }
+    const status = applyMappedExpressionToVrmManager(
+      actor.id,
+      loadedVrm.expressionManager,
+      mappedExpression,
+      expressionBaselineRef.current,
+    );
+    loadedVrm.update(0);
+    vrmSettleSecRef.current = Math.max(vrmSettleSecRef.current, 0.1);
+    onExpressionStatusRef.current?.(actor.id, status);
+    invalidate();
+  }, [actor.id, ghost, invalidate, loadedVrm, mappedExpression]);
 
   useEffect(() => {
     if (loadedVrm) {
@@ -553,7 +878,7 @@ function ProceduralActorMesh({
         />
       )}
 
-      {loadedVrm && !ghost ? (
+      {loadedVrm && !ghost && !actor.nonHuman ? (
         <group
           scale={[
             scales.overallScale * scales.shoulderWidthScale,
@@ -562,6 +887,16 @@ function ProceduralActorMesh({
           ]}
         >
           <primitive object={loadedVrm.scene} />
+        </group>
+      ) : actor.nonHuman ? (
+        // A3: non-human subjects render as a neutral silhouette, never a humanoid VRM rig.
+        <group>
+          <mesh
+            position={[0, Math.max(0.35, safeParams.heightMeters * 0.45), 0]}
+            scale={[0.32, Math.max(0.35, safeParams.heightMeters * 0.45), 0.32]}
+            geometry={resources.unitSphere}
+            material={bodyMaterial}
+          />
         </group>
       ) : (
         <group>
@@ -1080,6 +1415,8 @@ export function Stage3DScene({
   onDirectorCameraMove,
   onActorTransformChange,
   onVrmLoadError,
+  actorExpressions,
+  onActorExpressionStatus,
   ghostActors,
   ghostCamera,
   isPlaying = false,
@@ -1105,6 +1442,7 @@ export function Stage3DScene({
   useEffect(() => {
     invalidate();
   }, [
+    actorExpressions,
     actors,
     aspectRatio,
     cameraMode,
@@ -1172,6 +1510,12 @@ export function Stage3DScene({
           onDragStateChange={setIsDraggingActor}
           onTransformChange={onActorTransformChange}
           onVrmLoadError={onVrmLoadError}
+          expressionInput={
+            actorExpressions && Object.prototype.hasOwnProperty.call(actorExpressions, actor.id)
+              ? actorExpressions[actor.id]
+              : undefined
+          }
+          onExpressionStatus={onActorExpressionStatus}
         />
       ))}
 

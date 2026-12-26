@@ -1,6 +1,6 @@
 # `@zsx/ui` 智能体协作协议
 
-> 目的：定义设计系统与通用交互组件包 `@zsx/ui` 的职责、接口草案、依赖限制与测试要求。 ｜ 最后更新日期：2026-11-29
+> 目的：定义设计系统与通用交互组件包 `@zsx/ui` 的职责、接口草案、依赖限制与测试要求。 ｜ 最后更新日期：2026-12-25
 
 > **核心定位与最高原则**：众生相 = AI 短剧的「人物 + 镜头」编译层，是可被集成的层而非又一个全流程应用。**最高原则：语义与结构解耦——规格层（D4）严禁进入提示词正文**。完整约束参见根协议 [AGENTS.md](../../AGENTS.md)。
 
@@ -50,3 +50,4 @@ export interface ElementCardProps {
 - [x] 配置 Tailwind CSS 4 `light-dark()` 主题令牌文件与亮/暗色模式切换。
 - [x] 接入 shadcn/ui 基础组件与四维/支持度/防呆徽章组件。
 - [x] 实现 `AppShell` 自适应五槽位壳层（窄屏抽屉支持 `Escape` 关闭与背景 `inert` 隔离）。
+- [x] Phase C（C1）新增共用 `TaskStatusBadge`（覆盖 `submit_unknown` 等 11 个生命周期状态，图标 + 语义 CSS 令牌 + 中英 `aria-label`），测试见 `src/task-status-badge.test.tsx`。

@@ -23,12 +23,24 @@ import {
 } from "./vrm.js";
 
 /** Result payload produced by `exportControlPack`. */
+/** R10: per-actor control-pack degradation when no humanoid skeleton applies. */
+export interface NonHumanControlDegradation {
+  readonly actorId: string;
+  readonly reason: "non_human_subject";
+  readonly fallback: "silhouette_depth_only";
+  readonly jointsGenerated: 0;
+}
+
 export interface StageExportResult {
   readonly firstFrameDataUrl?: string | undefined;
   readonly lastFrameDataUrl?: string | undefined;
   readonly openPoseDataUrl?: string | undefined;
   readonly depthMapDataUrl?: string | undefined;
   readonly manifest: ControlPackManifest;
+  /** R10: actors rendered as non-humanoid silhouettes instead of 18-joint human skeletons. */
+  readonly nonHumanDegradations?: readonly NonHumanControlDegradation[] | undefined;
+  /** R10: true when at least one actor could not use a humanoid OpenPose skeleton. */
+  readonly humanoidSkeletonAvailable?: boolean | undefined;
 }
 
 export { projectPointToScreen, projectSegmentToScreen, type ProjectedPoint, type ProjectedSegment };
@@ -231,6 +243,8 @@ interface ProjectedActorGeometry {
   readonly headRadiusPx: number;
   readonly torsoWidthPx: number;
   readonly avgDepth: number;
+  /** R10: non-human actors have no humanoid skeleton; only silhouette/depth fallback applies. */
+  readonly nonHuman: boolean;
 }
 
 function projectActors(
@@ -245,7 +259,9 @@ function projectActors(
   const projected = actors.map((actor) => {
     const safeParams = clampVrmBodyParams(actor.bodyParams);
     const scales = computeVrmBoneScales(safeParams);
-    const joints3d = computeActorOpenPoseJoints(actor);
+    const nonHuman = actor.nonHuman === true;
+    // R10: non-human subjects never receive 18 humanoid joints; fall back to silhouette + depth.
+    const joints3d = nonHuman ? [] : computeActorOpenPoseJoints(actor);
     const joints = joints3d.map((joint) => {
       const p = projectPointToScreen(joint.position, camera, width, height);
       return {
@@ -254,11 +270,12 @@ function projectActors(
       };
     });
 
-    const headAnchor = joints[0]?.position ?? [
+    const fallbackHead: [number, number, number] = [
       actor.position[0],
-      actor.position[1] + safeParams.heightMeters - scales.headRadius,
+      actor.position[1] + Math.max(0.2, safeParams.heightMeters * 0.9),
       actor.position[2],
     ];
+    const headAnchor = joints[0]?.position ?? fallbackHead;
     const headCenter = projectPointToScreen(headAnchor, camera, width, height);
     const safeDepth = Math.max(NEAR_CLIP_METERS, headCenter.depth);
     const headRadiusPx = Math.max(3, (scales.headRadius * focalPx) / safeDepth);
@@ -271,6 +288,7 @@ function projectActors(
       headRadiusPx,
       torsoWidthPx,
       avgDepth: safeDepth,
+      nonHuman,
     };
   });
 
@@ -345,6 +363,24 @@ function renderChannelOnCanvas(
   const projectedActors = projectActors(actors, camera, width, height);
   for (const item of projectedActors) {
     const joints = item.joints;
+    if (item.nonHuman) {
+      // R10: no humanoid skeleton for non-human subjects. OpenPose stays empty (no joints);
+      // frame/depth draw a neutral silhouette/ellipse footprint instead of human limbs.
+      if (kind === "openPose") continue;
+      if (kind === "depthMap") {
+        const gray = depthToGrayscaleValue(item.avgDepth);
+        ctx.fillStyle = rgbString(gray, gray, gray);
+        ctx.beginPath();
+        ctx.ellipse(item.headCenter.x, item.headCenter.y, Math.max(6, item.torsoWidthPx * 0.7), Math.max(8, item.torsoWidthPx * 0.9), 0, 0, Math.PI * 2);
+        ctx.fill();
+        continue;
+      }
+      ctx.fillStyle = rgbString(56, 189, 248, 0.55);
+      ctx.beginPath();
+      ctx.ellipse(item.headCenter.x, item.headCenter.y, Math.max(6, item.torsoWidthPx * 0.65), Math.max(8, item.torsoWidthPx * 0.85), 0, 0, Math.PI * 2);
+      ctx.fill();
+      continue;
+    }
     if (kind === "depthMap") {
       const gray = depthToGrayscaleValue(item.avgDepth);
       const color = rgbString(gray, gray, gray);
@@ -453,6 +489,23 @@ function renderChannelAsSvgDataUrl(
   const projectedActors = projectActors(actors, camera, width, height);
   for (const item of projectedActors) {
     const joints = item.joints;
+    if (item.nonHuman) {
+      // R10: non-human subjects render as a neutral silhouette; OpenPose has no human joints.
+      if (kind === "openPose") continue;
+      const rx = Math.max(6, item.torsoWidthPx * 0.7).toFixed(2);
+      const ry = Math.max(8, item.torsoWidthPx * 0.9).toFixed(2);
+      const fill =
+        kind === "depthMap"
+          ? (() => {
+              const g = depthToGrayscaleValue(item.avgDepth);
+              return rgbString(g, g, g);
+            })()
+          : rgbString(56, 189, 248, 0.55);
+      parts.push(
+        `<ellipse cx="${item.headCenter.x}" cy="${item.headCenter.y}" rx="${rx}" ry="${ry}" fill="${fill}" />`,
+      );
+      continue;
+    }
     if (kind === "depthMap") {
       const gray = depthToGrayscaleValue(item.avgDepth);
       const fill = rgbString(gray, gray, gray);
@@ -569,11 +622,22 @@ export async function exportControlPack(
     ? renderChannelDataUrl("depthMap", actors, firstCamera, width, height)
     : undefined;
 
+  const nonHumanDegradations: NonHumanControlDegradation[] = actors
+    .filter((actor) => actor.nonHuman === true)
+    .map((actor) => ({
+      actorId: actor.id,
+      reason: "non_human_subject" as const,
+      fallback: "silhouette_depth_only" as const,
+      jointsGenerated: 0 as const,
+    }));
+
   return {
     manifest,
     ...(firstFrameDataUrl !== undefined ? { firstFrameDataUrl } : {}),
     ...(lastFrameDataUrl !== undefined ? { lastFrameDataUrl } : {}),
     ...(openPoseDataUrl !== undefined ? { openPoseDataUrl } : {}),
     ...(depthMapDataUrl !== undefined ? { depthMapDataUrl } : {}),
+    ...(nonHumanDegradations.length > 0 ? { nonHumanDegradations } : {}),
+    humanoidSkeletonAvailable: nonHumanDegradations.length === 0,
   };
 }

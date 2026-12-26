@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   createLexiconRegistry,
+  inheritDefaultConflictRules,
   type LexiconBundleInput,
   type LexiconRegistry,
 } from "@zsx/lexicon";
@@ -28,6 +29,7 @@ import {
   listModelAdapters,
   mergeElementSelections,
   resolveEffectiveShotAspectRatio,
+  resolveSubjectGroupActorBindings,
   toBasicFcpxml,
   toBatchPromptsText,
   toDirectorShotSheetCsv,
@@ -431,6 +433,74 @@ describe("@zsx/compiler 10-model Golden Regression (古镇雪夜橘猫)", () => 
       settings: { duration: 5, aspect_ratio: "9:16", resolution: "1080p" },
     });
     expect(res.warnings.some((w) => w.code === "R4_IP_STYLE_REWRITTEN")).toBe(true);
+  });
+
+  it("compiles semantic layers in deterministic order, excludes hidden, keeps locked, and blocks D4 leaks in layer prompts", () => {
+    const layerRegistry = createLexiconRegistry({
+      elements: [
+        ...JSON.parse(readFileSync(GOLDEN_FIXTURE_PATH, "utf8")).elements,
+        makeTestElement({
+          id: "D1.ROLE.ANIMAL.cat_orange",
+          dimension: "D1",
+          field: "1.1_role",
+          name: { zh: "橘猫", en: "orange cat" },
+          prompt: { zh: "一只橘猫", en: "an orange cat" },
+        }),
+      ],
+      specs: JSON.parse(readFileSync(GOLDEN_FIXTURE_PATH, "utf8")).specs,
+      recipes: JSON.parse(readFileSync(GOLDEN_FIXTURE_PATH, "utf8")).recipes,
+      models: JSON.parse(readFileSync(GOLDEN_FIXTURE_PATH, "utf8")).models,
+    });
+    const baseProject = {
+      id: "PRJ.SEMANTIC.LAYERS",
+      name: "Semantic Layer Project",
+      version: "0.1.0",
+      characters: [],
+      scenes: [],
+      shots: [
+        {
+          id: "shot_layer",
+          name: "Layer Shot",
+          elements: ["D1.ROLE.ANIMAL.cat_orange"],
+          specs: { input_mode: "t2v", aspect_ratio: "16:9" },
+          durationSec: 5,
+          targetModel: "kling",
+          keyframes: [],
+          semanticLayers: [
+            { id: "layer-b", name: "Background", order: 2, layerKind: "background", prompt: { zh: "背景暖光", en: "warm background" } },
+            { id: "layer-a", name: "Subject", order: 0, layerKind: "subject", prompt: { zh: "主体橘猫", en: "orange subject" } },
+            { id: "layer-hidden", name: "Hidden", order: 1, hidden: true, layerKind: "prop", prompt: { zh: "隐藏道具", en: "hidden prop" } },
+            { id: "layer-locked", name: "Locked", order: 3, locked: true, layerKind: "style", prompt: { zh: "锁定风格", en: "locked style" } },
+          ],
+        },
+      ],
+      timeline: { fps: 24, aspectRatio: "16:9", clips: [{ shotId: "shot_layer", startSec: 0, durationSec: 5 }] },
+    } as Project;
+    const seq = compileProjectSequence(baseProject, layerRegistry, { language: "zh" });
+    const shot = seq.shots[0]!;
+    expect(shot.compileResult.blocked).toEqual([]);
+    const prompt = shot.compileResult.prompt;
+    expect(prompt).toContain("主体橘猫");
+    expect(prompt).toContain("背景暖光");
+    expect(prompt).toContain("锁定风格");
+    expect(prompt).not.toContain("隐藏道具");
+    expect(prompt.indexOf("主体橘猫")).toBeLessThan(prompt.indexOf("背景暖光"));
+    expect(prompt.indexOf("背景暖光")).toBeLessThan(prompt.indexOf("锁定风格"));
+
+    const leakProject: Project = {
+      ...baseProject,
+      shots: [
+        {
+          ...baseProject.shots[0]!,
+          semanticLayers: [
+            { id: "layer-leak", name: "Leak", order: 0, layerKind: "subject", prompt: { zh: "橘猫，16:9，1080p" } },
+          ],
+        },
+      ],
+    };
+    const leakSeq = compileProjectSequence(leakProject, layerRegistry, { language: "zh" });
+    expect(leakSeq.shots[0]?.compileResult.blocked.some((b) => b.ruleId === "D4_SPEC_IN_FREETEXT_FORBIDDEN")).toBe(true);
+    expect(leakSeq.shots[0]?.compileResult.prompt ?? "").not.toContain("16:9");
   });
 
   it("joins multiple Chinese subjects with 、 in Kling Sequence of Events and omits empty Overall Settings / Audio", () => {
@@ -3624,5 +3694,251 @@ describe("Branch 1 (S1–S2): Spatial blocking SSOT, per-subject gaze exclusivit
     expect(klingSeg.prompt).toContain("[Sequence of Events]");
     expect(klingSeg.prompt).toContain("0–3s | 演员甲微笑看向镜头说出开场白。");
     expect(klingSeg.prompt).toContain("3–5s | 演员乙侧身点头回应。");
+  });
+
+  it("exports resolveSubjectGroupActorBindings with strict zero-guessing identity rules (Work Package D)", () => {
+    const sharedActors = [
+      { actorId: "actor-1", characterPackId: "pack-shared" },
+      { actorId: "actor-2", characterPackId: "pack-shared" },
+    ];
+    // Explicit actorId matches precisely regardless of candidate order
+    const matched = resolveSubjectGroupActorBindings(
+      [
+        { id: "g-a", actorId: "actor-1", characterPackId: "pack-shared" },
+        { id: "g-b", actorId: "actor-2", characterPackId: "pack-shared" },
+      ],
+      [...sharedActors].reverse(),
+      { language: "en" },
+    );
+    expect(matched.warnings).toEqual([]);
+    expect(matched.entries.map((e) => [e.groupId, e.status, e.actor?.actorId])).toEqual([
+      ["g-a", "matched_actor_id", "actor-1"],
+      ["g-b", "matched_actor_id", "actor-2"],
+    ]);
+
+    // Missing explicit actorId never falls back to characterPackId
+    const missing = resolveSubjectGroupActorBindings(
+      [{ id: "g-miss", actorId: "actor-deleted", characterPackId: "pack-shared" }],
+      [sharedActors[0]!],
+      { language: "en" },
+    );
+    expect(missing.actorByGroupIndex.size).toBe(0);
+    expect(missing.entries[0]?.status).toBe("actor_not_found");
+    expect(missing.warnings.map((w) => w.code)).toContain("SPATIAL_ACTOR_NOT_FOUND");
+
+    // Key conflict between explicit actorId and characterPackId skips without fallback
+    const conflict = resolveSubjectGroupActorBindings(
+      [{ id: "g-conf", actorId: "actor-1", characterPackId: "pack-other" }],
+      [sharedActors[0]!],
+      { language: "en" },
+    );
+    expect(conflict.actorByGroupIndex.size).toBe(0);
+    expect(conflict.entries[0]?.status).toBe("key_conflict");
+    expect(conflict.warnings.map((w) => w.code)).toContain("SPATIAL_BINDING_KEY_CONFLICT");
+
+    // Ambiguous pack-only group across 2 same-pack instances is skipped
+    const ambiguous = resolveSubjectGroupActorBindings(
+      [{ id: "g-amb", characterPackId: "pack-shared" }],
+      sharedActors,
+      { language: "en" },
+    );
+    expect(ambiguous.actorByGroupIndex.size).toBe(0);
+    expect(ambiguous.entries[0]?.status).toBe("ambiguous_binding");
+    expect(ambiguous.warnings.map((w) => w.code)).toContain("SPATIAL_AMBIGUOUS_BINDING");
+
+    // Unique pack-only group binds cleanly
+    const unique = resolveSubjectGroupActorBindings(
+      [{ id: "g-uniq", characterPackId: "pack-shared" }],
+      [sharedActors[0]!],
+      { language: "en" },
+    );
+    expect(unique.warnings).toEqual([]);
+    expect(unique.entries[0]?.status).toBe("matched_pack_id");
+    expect(unique.entries[0]?.actor?.actorId).toBe("actor-1");
+
+    // Unkeyed group never guesses by index or sole actor
+    const unkeyed = resolveSubjectGroupActorBindings(
+      [{ id: "g-none" }],
+      [sharedActors[0]!],
+      { language: "en" },
+    );
+    expect(unkeyed.actorByGroupIndex.size).toBe(0);
+    expect(unkeyed.entries[0]?.status).toBe("unresolved");
+    expect(unkeyed.warnings.map((w) => w.code)).toContain("SPATIAL_BINDING_UNRESOLVED");
+  });
+
+  it("removes false-positive lipsync guard blocks/warnings after Defect B fix while keeping real singing/dialogue guards", () => {
+    const samplePath = path.resolve(
+      __dirname,
+      "..",
+      "..",
+      "lexicon",
+      "fixtures",
+      "sample-lexicon.json",
+    );
+    const sample = JSON.parse(readFileSync(samplePath, "utf8")) as LexiconBundleInput;
+    const makeActionElement = (
+      id: Element["id"],
+      tier: "core" | "extended",
+      nameZh: string,
+      nameEn: string,
+      promptZh: string,
+      promptEn: string,
+      pathSegments: [string, string, ...string[]],
+    ): Element => {
+      const inherited = inheritDefaultConflictRules({
+        id,
+        dimension: "D1",
+        field: "1.3_action",
+        path: pathSegments,
+        nameZh,
+        nameEn,
+      });
+      return {
+        id,
+        layer: "element",
+        dimension: "D1",
+        tier,
+        lifecycle: "active",
+        field: "1.3_action",
+        path: pathSegments,
+        name: { zh: nameZh, en: nameEn },
+        prompt: { zh: promptZh, en: promptEn },
+        prompt_injection_allowed: true,
+        alias_ids: [],
+        ...(inherited?.conflictRules ? { conflict_rules: inherited.conflictRules } : {}),
+        rule_provenance: tier === "core" ? "explicit" : "inherited",
+        source: "public-regression-fixture",
+      };
+    };
+
+    const extremeLongShot: Element = {
+      id: "D3.SHOT.STD.extreme_long",
+      layer: "element",
+      dimension: "D3",
+      tier: "core",
+      lifecycle: "active",
+      field: "3.5_camera",
+      path: ["D3", "SHOT", "STD"],
+      name: { zh: "大远景", en: "Extreme Long Shot" },
+      prompt: { zh: "大远景镜头", en: "extreme long shot" },
+      prompt_injection_allowed: true,
+      alias_ids: [],
+      source: "public-regression-fixture",
+    };
+
+    const syntheticBundle: LexiconBundleInput = {
+      ...sample,
+      elements: [
+        ...sample.elements.filter((e) => e.id !== extremeLongShot.id),
+        extremeLongShot,
+        makeActionElement(
+          "D1.ACT.EXPR.MICRO.EYE.eyes_closed",
+          "extended",
+          "闭眼",
+          "Eyes Closed",
+          "轻闭双眼",
+          "eyes gently closing",
+          ["D1", "ACT", "EXPR", "MICRO", "EYE"],
+        ),
+        makeActionElement(
+          "D1.ACT.EXPR.MICRO.EYE.tear_drop",
+          "extended",
+          "落泪",
+          "Tear Drop",
+          "眼角滑落泪珠",
+          "a single tear rolling down",
+          ["D1", "ACT", "EXPR", "MICRO", "EYE"],
+        ),
+        makeActionElement(
+          "D1.ACT.GROUP.chopping_fresh_herbs_on_wooden",
+          "core",
+          "食材切配与烈火颠勺",
+          "Chopping Fresh Herbs and Tossing Wok",
+          "食材切配与烈火颠勺",
+          "chopping fresh herbs and tossing wok over high flame",
+          ["D1", "ACT", "GROUP"],
+        ),
+        makeActionElement(
+          "D1.ACT.GROUP.raising_spirits_with_glowing_ground",
+          "core",
+          "召唤亡灵与驱动元素法阵",
+          "Raising Spirits with Glowing Ground Rune",
+          "召唤亡灵与驱动元素法阵",
+          "raising spirits with glowing ground rune",
+          ["D1", "ACT", "GROUP"],
+        ),
+        makeActionElement(
+          "D1.ACT.GROUP.singing_passionately_with_vocal_breath",
+          "core",
+          "深情放声歌唱",
+          "Singing Passionately with Vocal Breath",
+          "深情放声歌唱",
+          "singing passionately with vocal breath",
+          ["D1", "ACT", "GROUP"],
+        ),
+        makeActionElement(
+          "D1.ACT.VOICE.SING.sing_solo",
+          "extended",
+          "独唱",
+          "Sing Solo",
+          "舞台独唱",
+          "sing solo on stage",
+          ["D1", "ACT", "VOICE", "SING"],
+        ),
+      ],
+    };
+
+    const assertDefectBContract = (cmp: ReturnType<typeof createCompiler>, label: string) => {
+      const spec = makeBaseSpec({ input_mode: "t2v", aspect_ratio: "16:9" });
+      for (const id of [
+        "D1.ACT.EXPR.MICRO.EYE.eyes_closed",
+        "D1.ACT.EXPR.MICRO.EYE.tear_drop",
+        "D1.ACT.GROUP.chopping_fresh_herbs_on_wooden",
+        "D1.ACT.GROUP.raising_spirits_with_glowing_ground",
+      ]) {
+        const r = cmp.compile({
+          elementIds: [id, "D3.SHOT.STD.extreme_long"],
+          specs: spec,
+          targetModel: "kling",
+        });
+        expect(r.blocked, `${label}:${id}`).toEqual([]);
+        expect(
+          r.warnings.filter((w) => w.code === "INFERRED_CONFLICT_WARNING"),
+          `${label}:${id}`,
+        ).toEqual([]);
+      }
+
+      // Real singing & dialogue elements MUST keep lipsync framing protection
+      const realSing = cmp.compile({
+        elementIds: ["D1.ACT.GROUP.singing_passionately_with_vocal_breath", "D3.SHOT.STD.extreme_long"],
+        specs: spec,
+        targetModel: "kling",
+      });
+      expect(realSing.blocked.map((b) => b.ruleId), `${label}:realSing`).toContain("CONFLICT_FORBID_RULE");
+      const realSolo = cmp.compile({
+        elementIds: ["D1.ACT.VOICE.SING.sing_solo", "D3.SHOT.STD.extreme_long"],
+        specs: spec,
+        targetModel: "kling",
+      });
+      expect(realSolo.warnings.map((w) => w.code), `${label}:realSolo`).toContain("INFERRED_CONFLICT_WARNING");
+    };
+
+    // Always runs in public checkouts / CI without data/generated
+    const publicCmp = createCompiler(createLexiconRegistry(syntheticBundle));
+    assertDefectBContract(publicCmp, "public-fixture");
+
+    // Additionally verifies full local generated lexicon when present
+    const dataDir = path.resolve(__dirname, "..", "..", "..", "data", "generated");
+    if (existsSync(path.join(dataDir, "elements.json"))) {
+      const fullBundle: LexiconBundleInput = {
+        elements: JSON.parse(readFileSync(path.join(dataDir, "elements.json"), "utf8")) as Element[],
+        specs: JSON.parse(readFileSync(path.join(dataDir, "specs.json"), "utf8")) as SpecItem[],
+        recipes: JSON.parse(readFileSync(path.join(dataDir, "recipes.json"), "utf8")) as Recipe[],
+        models: JSON.parse(readFileSync(path.join(dataDir, "models.json"), "utf8")) as ModelProfile[],
+      };
+      const fullCmp = createCompiler(createLexiconRegistry(fullBundle));
+      assertDefectBContract(fullCmp, "local-generated");
+    }
   });
 });

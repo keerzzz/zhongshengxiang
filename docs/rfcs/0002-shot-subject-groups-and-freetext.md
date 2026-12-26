@@ -1,6 +1,6 @@
 # RFC-0002：镜头多主体分组保真与跨语言层前缀 Schema 加固（Shot Subject Groups & Layer-Prefix JSON Schema）
 
-> 目的：在不引入任何破坏性变更的前提下，为 `ShotSchema` 补充可选多主体分组（`subjectGroups`）、剧情补充文本（`freeText`）与场景引用（`sceneSpecId`），并将层前缀校验下沉为原生正则表达式以保证跨语言 JSON Schema 100% 阻断 D4 规格混入。 ｜ 最后更新日期：2026-12-04
+> 目的：在不引入任何破坏性变更的前提下，为 `ShotSchema` 补充可选多主体分组（`subjectGroups`）、剧情补充文本（`freeText`）与场景引用（`sceneSpecId`），并将层前缀校验下沉为原生正则表达式以保证跨语言 JSON Schema 100% 阻断 D4 规格混入。 ｜ 最后更新日期：2026-12-24
 
 - **RFC 编号**：`0002`
 - **标题**：镜头多主体分组保真与跨语言层前缀 Schema 加固
@@ -64,3 +64,13 @@
 ## 6. 未决问题与评审决议（Open Questions & Resolution）
 
 - 已获项目审批通过（`Accepted`），纳入发版准入整改 Batch 1 落地。
+
+## 7. 后续兼容扩展（2026-12-24，A1–A6 闭环升级）
+
+以下均为可选字段，不改变既有字段语义，不构成破坏性变更：
+
+- `ShotSubjectGroup.expressionMode?: "inherit" | "override" | "clear" | "neutral"`：未设置时按 `inherit` 兼容旧工程；扁平 `elements` 中与已归属主体表情重复的词条按主体来源解析，不做全局字符串删除。
+- `Project.lexiconRef?`、`Project.mediaManifest?`、`Project.generationRecords?`、`Project.refineAdoptions?`、`Shot.derivedFromGeneration?`：分别记录原始词库来源、媒体清单、不可变生成记录与润色采纳历史；均为可选扩展。
+- `params` 为开放记录，其中的嵌套键不属于未知字段；封闭领域对象的未知字段与未来信封字段（`format` / `formatVersion` / `schemaVersion`）原样保留，列表按稳定 ID 回填。
+- 旧客户端读取含新增可选字段的工程时应忽略未知字段；本仓库新客户端对旧工程保持只读兼容或无损往返，不静默覆盖原文件。
+- 模型档案与回归样例同步更新见 `docs/models/*.md` 与 `CHANGELOG.md`。

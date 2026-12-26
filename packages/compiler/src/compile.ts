@@ -39,7 +39,7 @@ export function renderModel(ctx: RoutedContext): CompileResult {
     ...(ctx.routedFromModel !== undefined ? { routedFromModel: ctx.routedFromModel } : {}),
     prompt: rendered.prompt,
     ...(rendered.negative !== undefined ? { negative: rendered.negative } : {}),
-    params: rendered.params,
+    params: ctx.input.mediaTiming !== undefined ? { ...rendered.params, ...ctx.input.mediaTiming } : rendered.params,
     warnings: rendered.warnings ?? ctx.warnings,
     blocked: ctx.blocked,
     ...(hasLocks ? { lockedSlots: ctx.lockedSlots } : {}),

@@ -816,7 +816,9 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     await page.getByTestId("l0-tab-PROJECT").click();
     const assetsView = page.getByTestId("project-assets-view");
     await expect(assetsView).toContainText("本地定妆橘猫");
-    await expect(assetsView).toContainText("青少年");
+    // R10: non-human subjects (animals) do not persist human age/body defaults.
+    await expect(assetsView).not.toContainText("青少年");
+    await expect(assetsView).not.toContainText("成人 (adult)");
     const savedCardImg = assetsView.locator('img[alt="本地定妆橘猫"]');
     await expect(savedCardImg).toBeVisible();
     expect(await savedCardImg.getAttribute("src")).toContain("data:image/png;base64,");
@@ -1206,7 +1208,7 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
               kind: "image",
               uri: samplePngDataUrl,
               role: "front",
-              label: "主角正面定妆",
+              notes: "主角正面定妆",
             },
           ],
           vrmParams: { ageStage: "adult", heightMeters: 1.72 },
@@ -2170,17 +2172,11 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     await expect(btnB).toBeVisible();
 
     // Switch A -> B -> A under React 19 StrictMode: active TransformControls listeners must stay 3 -> 3 -> 3 with 0 on document
-    await btnA.click();
-    await page.waitForTimeout(150);
-    expect(await countTransformListeners()).toEqual({ boundCount: 3, docCount: 0 });
-
-    await btnB.click();
-    await page.waitForTimeout(150);
-    expect(await countTransformListeners()).toEqual({ boundCount: 3, docCount: 0 });
-
-    await btnA.click();
-    await page.waitForTimeout(150);
-    expect(await countTransformListeners()).toEqual({ boundCount: 3, docCount: 0 });
+    for (const actor of [btnA, btnB, btnA]) {
+      await actor.click();
+      await expect(actor).toHaveAttribute("aria-pressed", "true");
+      await expect.poll(countTransformListeners).toEqual({ boundCount: 3, docCount: 0 });
+    }
 
     // Real mouse drag on Actor A's gizmo X-axis must respond after A -> B -> A switch.
     // Project Actor A's +X gizmo arrow midpoint using the default Observer camera

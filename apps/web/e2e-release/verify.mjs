@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -34,8 +35,21 @@ try {
   const download = page.waitForEvent("download");
   await el("export-download-archive").click();
   const saved = await (await download).path();
-  assert.deepEqual(JSON.parse(readFileSync(saved, "utf8")), project);
-  console.log("Web exported the unmodified three-shot project offline.");
+  // A2 writes a media manifest on export. Derive expectations from the original
+  // fixture bytes, so changed shots, extra fields or stale hashes still fail.
+  const mediaManifest = project.shots.map((shot) => {
+    const ownerId = shot.id + ":kf[0]";
+    const bytes = Buffer.from(shot.keyframes[0].imageUri.split(",")[1], "base64");
+    return {
+      id: "shot_keyframe:" + ownerId + ":imageUri:0", ownerId, ownerKind: "shot_keyframe", field: "imageUri",
+      purpose: "shot_keyframe", source: "embedded", relinkStatus: "portable", licenseStatus: "unknown",
+      mediaKind: "image", mimeType: "image/png", detectedFormat: "png", hasMetadata: false,
+      width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20), sizeBytes: bytes.length,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+    };
+  });
+  assert.deepEqual(JSON.parse(readFileSync(saved, "utf8")), { ...project, mediaManifest });
+  console.log("Web preserved all three shots offline and verified the media manifest.");
 
   await page.setViewportSize({ width: 390, height: 844 });
   await open("mobile");

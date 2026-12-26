@@ -1,6 +1,6 @@
 import { getModelAdapter, type CompileResult } from "@zsx/compiler";
 import type { LexiconRegistry } from "@zsx/lexicon";
-import type { InputMode, Recipe, Spec, TargetModelId } from "@zsx/spec";
+import type { InputMode, Recipe, RefineAdoption, Spec, TargetModelId } from "@zsx/spec";
 import {
   Badge,
   Button,
@@ -51,6 +51,8 @@ import {
   type AiRefineSettings,
 } from "../utils/user-settings.js";
 import { AiRefineDrawer } from "./AiRefineDrawer.js";
+import { ReverseInferenceDialog, type ReverseInferenceAdoptPayload } from "./ReverseInferenceDialog.js";
+import type { DesktopAiRefineAdapter } from "../utils/platform-bridge.js";
 
 const ASPECT_RATIO_OPTIONS = ["16:9", "9:16", "1:1", "21:9", "4:3", "3:4", "adaptive"] as const;
 const INPUT_MODE_OPTIONS: readonly InputMode[] = [
@@ -58,6 +60,8 @@ const INPUT_MODE_OPTIONS: readonly InputMode[] = [
   "i2v",
   "flf2v",
   "r2v",
+  "v2v",
+  "edit",
   "t2i",
   "i2i",
 ];
@@ -99,6 +103,15 @@ export interface CompilerPanelProps {
   readonly compileResult: CompileResult;
   readonly onResolveConflicts: (conflictingIds: readonly string[]) => void;
   readonly showSemanticIds?: boolean | undefined;
+  /** Persists an adopted AI refinement into Project.refineAdoptions via deterministic recompile. */
+  readonly onAdoptRefinement?: ((refinedPrompt: string, baselinePrompt: string) => boolean | void) | undefined;
+  /** Previously persisted adoption records for this shot, newest last. */
+  readonly persistedRefineAdoptions?: readonly RefineAdoption[] | undefined;
+  /** B2: project + desktop adapter for region reverse inference. */
+  readonly project?: import("@zsx/spec").Project | undefined;
+  readonly desktopAiAdapter?: DesktopAiRefineAdapter | undefined;
+  /** B2: persists structured reverse-inference adoption with region analysis. */
+  readonly onAdoptReverseInference?: ((payload: ReverseInferenceAdoptPayload, baselinePrompt: string) => boolean | void) | undefined;
 }
 
 /**
@@ -141,16 +154,47 @@ export function CompilerPanel({
   compileResult,
   onResolveConflicts,
   showSemanticIds = false,
+  onAdoptRefinement,
+  persistedRefineAdoptions,
+  project,
+  desktopAiAdapter,
+  onAdoptReverseInference,
 }: CompilerPanelProps) {
   const { t } = useTranslation();
   const [toastText, setToastText] = useState<string | null>(null);
   const [d4Open, setD4Open] = useState(false);
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
+  const [reverseDialogOpen, setReverseDialogOpen] = useState(false);
   const [adoptedRefine, setAdoptedRefine] = useState<{
     readonly text: string;
     readonly baselineSnapshot: string;
+    readonly id?: string | undefined;
+    readonly baselineFingerprint?: string | undefined;
   } | null>(null);
   const [viewingBaseline, setViewingBaseline] = useState(false);
+  const [rebindConfirmed, setRebindConfirmed] = useState(false);
+
+  // R08: on mount / when the persisted list changes (e.g. after reopen), restore the latest
+  // persisted adoption as the active version so copy/capture/export/reopen use the same text.
+  useEffect(() => {
+    if (!persistedRefineAdoptions || persistedRefineAdoptions.length === 0) {
+      return;
+    }
+    const latest = persistedRefineAdoptions[persistedRefineAdoptions.length - 1];
+    if (!latest) return;
+    setAdoptedRefine((prev) => {
+      if (prev?.id === latest.id) return prev;
+      return {
+        text: latest.refinedPrompt,
+        baselineSnapshot: latest.baselinePrompt,
+        id: latest.id,
+        ...(latest.baselineFingerprint !== undefined
+          ? { baselineFingerprint: latest.baselineFingerprint }
+          : {}),
+      };
+    });
+    setViewingBaseline(false);
+  }, [persistedRefineAdoptions]);
   const [modelTab, setModelTab] = useState<"video" | "image">(() => {
     const found = MODEL_CATALOG.find((m) => m.id === targetModel);
     return found?.group ?? "video";
@@ -327,12 +371,13 @@ export function CompilerPanel({
     return selectedElementIds.map(getName).join(", ");
   }, [locale, registry, selectedElementIds, selectionState, t]);
 
-  const displayedPromptText =
-    adoptedRefine && !viewingBaseline ? adoptedRefine.text : compileResult.prompt;
   const isAdoptedStale = Boolean(
     adoptedRefine && adoptedRefine.baselineSnapshot !== compileResult.prompt,
   );
-  const isAdoptedActive = Boolean(adoptedRefine && !viewingBaseline);
+  // R08: stale adoption cannot be treated as active for copy/capture/display until reconfirmed;
+  // the deterministic compiler output remains authoritative while a persisted adoption is stale.
+  const isAdoptedActive = Boolean(adoptedRefine && !viewingBaseline && (!isAdoptedStale || rebindConfirmed));
+  const displayedPromptText = isAdoptedActive ? adoptedRefine!.text : compileResult.prompt;
   const showZeroD4VerifiedBadge = !isBlocked && !isAdoptedActive;
 
   const hasSubjectAnchor = selectionState
@@ -1102,6 +1147,18 @@ export function CompilerPanel({
               <Sparkles className="h-3 w-3 text-[var(--zsx-accent)]" aria-hidden="true" />
               <span>{t("aiRefineBtn")}</span>
             </Button>
+            {project && (
+              <Button
+                variant="outline"
+                size="xs"
+                data-testid="compiler-reverse-inference-btn"
+                disabled={isBlocked || !compileResult.prompt}
+                onClick={() => setReverseDialogOpen(true)}
+              >
+                <Sparkles className="h-3 w-3 text-[var(--zsx-accent)]" aria-hidden="true" />
+                <span>{locale === "en-US" ? "Region reverse" : "区域反推"}</span>
+              </Button>
+            )}
           </div>
         </div>
 
@@ -1111,15 +1168,54 @@ export function CompilerPanel({
             className="flex flex-wrap items-center justify-between gap-1.5 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-2 py-1 text-[11px]"
           >
             <span
+              data-testid="compiler-ai-status-text"
               className={
-                isAdoptedStale
+                isAdoptedStale && !rebindConfirmed
                   ? "text-[var(--zsx-warning)]"
                   : "text-[var(--zsx-text-secondary)]"
               }
             >
-              {isAdoptedStale ? t("aiRefineBaselineChangedBanner") : t("aiRefineAdoptedBadge")}
+              {isAdoptedStale && !rebindConfirmed
+                ? t("aiRefineBaselineChangedBanner", {
+                    defaultValue:
+                      locale === "en-US"
+                        ? "Baseline changed; reconfirm before using this refinement."
+                        : "基线已变化，请重新确认后再使用该润色。",
+                  })
+                : t("aiRefineAdoptedBadge")}
+              {adoptedRefine.id && (
+                <span className="zsx-mono ml-1 text-[10px] opacity-80">
+                  {t("aiRefineUsedVersion", {
+                    version: adoptedRefine.id,
+                    defaultValue: locale === "en-US" ? `Used: ${adoptedRefine.id}` : `使用版本：${adoptedRefine.id}`,
+                  })}
+                </span>
+              )}
             </span>
             <div className="flex items-center gap-1">
+              {isAdoptedStale && !rebindConfirmed && (
+                <Button
+                  variant="outline"
+                  size="xs"
+                  data-testid="compiler-ai-rebind-btn"
+                  onClick={() => {
+                    setRebindConfirmed(true);
+                    setAdoptedRefine((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            baselineSnapshot: compileResult.prompt,
+                            text: compileResult.prompt,
+                          }
+                        : prev,
+                    );
+                  }}
+                >
+                  {t("aiRefineRebindBtn", {
+                    defaultValue: locale === "en-US" ? "Reconfirm baseline" : "重新确认基线",
+                  })}
+                </Button>
+              )}
               <Button
                 variant="ghost"
                 size="xs"
@@ -1135,10 +1231,33 @@ export function CompilerPanel({
                 onClick={() => {
                   setAdoptedRefine(null);
                   setViewingBaseline(false);
+                  setRebindConfirmed(false);
                 }}
               >
                 {t("aiRefineRestoreBtn")}
               </Button>
+            </div>
+          </div>
+        )}
+
+        {persistedRefineAdoptions && persistedRefineAdoptions.length > 0 && (
+          <div
+            data-testid="compiler-refine-adoptions"
+            className="rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-2 py-1 text-[11px] text-[var(--zsx-text-secondary)]"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium text-[var(--zsx-text-primary)]">
+                {t("aiRefinePersistedCount", {
+                  count: persistedRefineAdoptions.length,
+                  defaultValue:
+                    locale === "en-US"
+                      ? `${persistedRefineAdoptions.length} refinement adoption(s) persisted`
+                      : `已持久保存 ${persistedRefineAdoptions.length} 次润色采纳`,
+                })}
+              </span>
+              <span className="zsx-mono text-[10px]">
+                {persistedRefineAdoptions.at(-1)?.id}
+              </span>
             </div>
           </div>
         )}
@@ -1254,6 +1373,11 @@ export function CompilerPanel({
         onClose={() => setAiDrawerOpen(false)}
         onOpenSettings={onOpenAiSettings}
         onAdopt={(refinedPrompt) => {
+          // LLM output is only a candidate; deterministic recompile + persistence decides validity.
+          const persisted = onAdoptRefinement?.(refinedPrompt, compileResult.prompt);
+          if (persisted === false) {
+            return;
+          }
           setAdoptedRefine({
             text: refinedPrompt,
             baselineSnapshot: compileResult.prompt,
@@ -1261,6 +1385,31 @@ export function CompilerPanel({
           setViewingBaseline(false);
         }}
       />
+      {project && (
+        <ReverseInferenceDialog
+          open={reverseDialogOpen}
+          locale={locale}
+          project={project}
+          baselinePrompt={compileResult.prompt}
+          targetModel={targetModel}
+          targetModelLabel={targetModelLabel}
+          aiSettings={effectiveAiSettings}
+          {...(desktopAiAdapter ? { desktopAdapter: desktopAiAdapter } : {})}
+          onClose={() => setReverseDialogOpen(false)}
+          onAdopt={(payload) => {
+            const ok = onAdoptReverseInference?.(payload, compileResult.prompt);
+            if (ok === false) {
+              return false;
+            }
+            setAdoptedRefine({
+              text: payload.refinedPrompt,
+              baselineSnapshot: compileResult.prompt,
+            });
+            setViewingBaseline(false);
+            return true;
+          }}
+        />
+      )}
     </div>
   );
 }

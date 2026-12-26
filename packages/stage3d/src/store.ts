@@ -71,7 +71,7 @@ export interface Stage3DState {
   readonly previewTimeSec: number;
   readonly selectedActorId: string | null;
   readonly activePresetId: string | null;
-  readonly addActor: (stage?: VrmAgeStage) => StageActor;
+  readonly addActor: (stage?: VrmAgeStage, extraReservedIds?: readonly string[]) => StageActor;
   readonly removeActor: (actorId: string) => void;
   readonly selectActor: (actorId: string | null) => void;
   readonly updateActorBodyParams: (actorId: string, patch: Partial<VrmBodyParams>) => void;
@@ -87,19 +87,62 @@ export interface Stage3DState {
 
 export interface CreateStage3DStoreOptions {
   readonly actors?: readonly StageActor[] | undefined;
+  readonly reservedActorIds?: readonly string[] | undefined;
   readonly cameraPath?: readonly CameraKeyframe[] | undefined;
   readonly previewTimeSec?: number | undefined;
   readonly activePresetId?: string | null | undefined;
 }
 
-function createDefaultActor(index: number, stage: VrmAgeStage = "adult"): StageActor {
-  const offset = index === 1 ? 0 : index % 2 === 0 ? index * 0.45 : -index * 0.45;
+const DEFAULT_ACTOR_ID_RE = /^actor-(\d+)$/;
+
+function computeNextActorSeq(
+  ids: Iterable<string>,
+  minFallback: number,
+): bigint {
+  let maxSeq = BigInt(Math.max(0, Math.trunc(minFallback)));
+  for (const id of ids) {
+    const match = DEFAULT_ACTOR_ID_RE.exec(id);
+    if (match?.[1]) {
+      const parsed = BigInt(match[1]);
+      if (parsed > maxSeq) {
+        maxSeq = parsed;
+      }
+    }
+  }
+  return maxSeq + 1n;
+}
+
+function computeDefaultSpawnPosition(
+  existingActors: readonly StageActor[],
+): [number, number, number] {
+  for (let slot = 1; ; slot += 1) {
+    const offset = slot === 1 ? 0 : slot % 2 === 0 ? slot * 0.45 : -slot * 0.45;
+    const occupied = existingActors.some(
+      (actor) =>
+        Math.abs(actor.position[0] - offset) < 0.35 && Math.abs(actor.position[2]) < 0.35,
+    );
+    if (!occupied) {
+      return [offset, 0, 0];
+    }
+  }
+}
+
+function createDefaultActor(
+  seq: number | bigint,
+  stage: VrmAgeStage = "adult",
+  position?: [number, number, number],
+): StageActor {
+  const seqStr = seq.toString();
+  const fallbackPos: [number, number, number] =
+    typeof seq === "number"
+      ? [seq === 1 ? 0 : seq % 2 === 0 ? seq * 0.45 : -seq * 0.45, 0, 0]
+      : [0, 0, 0];
   return {
-    id: `actor-${index}`,
-    name: `Actor ${index}`,
+    id: `actor-${seqStr}`,
+    name: `Actor ${seqStr}`,
     vrmUrl: "",
     bodyParams: clampVrmBodyParams(AGE_STAGE_PRESETS[stage]),
-    position: [offset, 0, 0],
+    position: position ?? fallbackPos,
     rotationYDeg: 0,
     poseId: "idle",
   };
@@ -119,6 +162,11 @@ export function createStage3DStore(
     options.cameraPath && options.cameraPath.length > 0
       ? options.cameraPath
       : defaultPreset.keyframes;
+  const allocatedActorIds = new Set<string>([
+    ...initialActors.map((a) => a.id),
+    ...(options.reservedActorIds ?? []),
+  ]);
+  let nextActorSeq = computeNextActorSeq(allocatedActorIds, initialActors.length);
 
   return createStore<Stage3DState>((set, get) => ({
     actors: initialActors,
@@ -128,18 +176,27 @@ export function createStage3DStore(
     activePresetId:
       options.activePresetId !== undefined ? options.activePresetId : defaultPreset.id,
 
-    addActor: (stage = "adult") => {
-      const current = get().actors;
-      const nextIndex = current.length + 1;
-      let candidateId = `actor-${nextIndex}`;
-      const existingIds = new Set(current.map((a) => a.id));
-      let suffix = nextIndex;
-      while (existingIds.has(candidateId)) {
-        suffix += 1;
-        candidateId = `actor-${suffix}`;
+    addActor: (stage = "adult", extraReservedIds = []) => {
+      for (const id of extraReservedIds) {
+        allocatedActorIds.add(id);
       }
+      const current = get().actors;
+      const existingIds = new Set(current.map((a) => a.id));
+      const computedNext = computeNextActorSeq(
+        [...existingIds, ...allocatedActorIds],
+        current.length,
+      );
+      let suffix = nextActorSeq > computedNext ? nextActorSeq : computedNext;
+      let candidateId = `actor-${suffix.toString()}`;
+      while (existingIds.has(candidateId) || allocatedActorIds.has(candidateId)) {
+        suffix += 1n;
+        candidateId = `actor-${suffix.toString()}`;
+      }
+      allocatedActorIds.add(candidateId);
+      nextActorSeq = suffix + 1n;
+      const spawnPosition = computeDefaultSpawnPosition(current);
       const created: StageActor = {
-        ...createDefaultActor(suffix, stage),
+        ...createDefaultActor(suffix, stage, spawnPosition),
         id: candidateId,
       };
       set({
@@ -150,6 +207,7 @@ export function createStage3DStore(
     },
 
     removeActor: (actorId) => {
+      allocatedActorIds.add(actorId);
       const next = get().actors.filter((a) => a.id !== actorId);
       const selected = get().selectedActorId;
       set({

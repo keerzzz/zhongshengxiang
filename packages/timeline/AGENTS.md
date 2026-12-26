@@ -1,6 +1,6 @@
 # `@zsx/timeline` 智能体协作协议
 
-> 目的：定义自研时间轴与底部播放器包 `@zsx/timeline` 的职责、接口草案、模型时长约束与测试要求。 ｜ 最后更新日期：2026-11-29
+> 目的：定义自研时间轴与底部播放器包 `@zsx/timeline` 的职责、接口草案、模型时长约束与测试要求。 ｜ 最后更新日期：2026-12-25
 
 > **核心定位与最高原则**：众生相 = AI 短剧的「人物 + 镜头」编译层，是可被集成的层而非又一个全流程应用。**最高原则：语义与结构解耦——规格层（D4）严禁进入提示词正文**。完整约束参见根协议 [AGENTS.md](../../AGENTS.md)。
 
@@ -61,3 +61,4 @@ export interface TimelinePlayerProps {
 - [x] 实现 Canvas 刻度标尺与缩放条（与轨道共享横向滚动容器）。
 - [x] 实现轨道重排与按目标模型规则钳制/吸附时长及告警聚合。
 - [x] 实现关键帧子轨与顺序播放状态机（含移动端只读模式）。
+- [x] Phase C（C3）多轨道与时间基准：`TimelineTrack.kind` 兼容 `clip`/`action`/`camera`/`audio`/`subtitle`；轨道时间换算以 `@zsx/spec` `resolveTimebase`（固定 `ticksPerSecond = fps*1000`）为统一基准，时间参数只进入 D4 `params` 与轨道结构，严禁拼入提示词正文。

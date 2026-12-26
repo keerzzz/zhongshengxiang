@@ -207,6 +207,70 @@ describe("@zsx/lexicon tree-based conflict rule inheritance", () => {
     expect(style?.ruleName).toBe("tree.style_texture_decouple");
     expect(style?.conflictRules.FORBID).toContain("D3.LOOK.FILM.grain_heavy");
   });
+
+  it("matches singing/dialogue by semantic path and word boundaries, not raw 'sing' substrings (Defect B)", () => {
+    const falsePositives = [
+      { id: "D1.ACT.EXPR.MICRO.EYE.eyes_closed", nameZh: "闭眼", nameEn: "eyes closing" },
+      { id: "D1.ACT.EXPR.MICRO.EYE.tear_drop", nameZh: "落泪", nameEn: "single tear" },
+      { id: "D1.ACT.DAILY.RUN.chase", nameZh: "追赶", nameEn: "chasing" },
+      { id: "D1.ACT.DAILY.SLEEP.toss_turn", nameZh: "辗转反侧", nameEn: "tossing and turning" },
+      { id: "D1.ACT.DAILY.SHOP.browse_shelf", nameZh: "逛货架", nameEn: "browsing shelves" },
+      { id: "D1.ACT.BODY.POSE.model_pose", nameZh: "模特摆拍", nameEn: "fashion posing" },
+      { id: "D1.ACT.WORK.COOK.stir_fry", nameZh: "颠勺", nameEn: "wok tossing" },
+      { id: "D1.ACT.WORK.REPAIR.wrench", nameZh: "拧螺丝", nameEn: "using a wrench" },
+      { id: "D1.ACT.WORK.OFFICE.handshake_deal", nameZh: "握手成交", nameEn: "closing deal handshake" },
+      { id: "D1.ACT.INTERACT.OBJECT.close_door", nameZh: "关门", nameEn: "closing a door" },
+      { id: "D1.ACT.INTERACT.OBJECT.press_button", nameZh: "按按钮", nameEn: "pressing a button" },
+      { id: "D1.ACT.INTERACT.OBJECT.release_balloon", nameZh: "放气球", nameEn: "releasing balloon" },
+      { id: "D1.ACT.ANIMAL.CAT.cat_hiss", nameZh: "猫哈气", nameEn: "cat hissing" },
+      { id: "D1.ACT.ANIMAL.SWIM.jellyfish", nameZh: "水母漂浮", nameEn: "jellyfish pulsing" },
+      { id: "D1.ACT.MOTION_QUALITY.SEQUENCE.single_action", nameZh: "单一动作", nameEn: "one action per shot" },
+      {
+        id: "D1.ACT.GROUP.chopping_fresh_herbs_on_wooden",
+        nameZh: "食材切配与烈火颠勺",
+        nameEn: "chopping fresh herbs on wooden board and wok tossing",
+      },
+      {
+        id: "D1.ACT.GROUP.raising_spirits_with_glowing_ground",
+        nameZh: "召唤亡灵与驱动元素法阵",
+        nameEn: "raising spirits with glowing ground runes",
+      },
+    ];
+    for (const item of falsePositives) {
+      const rule = inheritDefaultConflictRules({
+        ...item,
+        dimension: "D1",
+        field: "1.3_action",
+        path: ["人物和表演", "动作"],
+      });
+      expect(rule?.ruleName, item.id).toBe("tree.d1_action_decouple");
+    }
+
+    const truePositives = [
+      { id: "D1.ACT.VOICE.SING.sing_solo", nameZh: "独唱", nameEn: "singing" },
+      { id: "D1.ACT.VOICE.SING.sing_stage", nameZh: "舞台演唱", nameEn: "stage performance" },
+      { id: "D1.ACT.VOICE.SING.karaoke", nameZh: "K歌", nameEn: "karaoke" },
+      { id: "D1.ACT.VOICE.SING.opera", nameZh: "戏曲唱腔", nameEn: "Chinese opera singing" },
+      { id: "D1.ACT.VOICE.SING.choir", nameZh: "合唱", nameEn: "choir" },
+      { id: "D1.ACT.VOICE.SING.hum", nameZh: "哼歌", nameEn: "humming" },
+      {
+        id: "D1.ACT.GROUP.singing_passionately_with_vocal_breath",
+        nameZh: "深情引吭高歌与呼吸换气",
+        nameEn: "singing passionately with vocal breath",
+      },
+      { id: "D1.ACT.DIALOGUE.lip_sync", nameZh: "清晰对白口型", nameEn: "Clear lip-sync dialogue" },
+      { id: "D1.ACT.VOICE.LIPSYNC.lipsync_song", nameZh: "对口型唱歌", nameEn: "lip-sync to song" },
+    ];
+    for (const item of truePositives) {
+      const rule = inheritDefaultConflictRules({
+        ...item,
+        dimension: "D1",
+        field: "1.3_action",
+        path: ["人物和表演", "动作"],
+      });
+      expect(rule?.ruleName, item.id).toBe("tree.voice_lipsync_guard");
+    }
+  });
 });
 
 describe("@zsx/lexicon core-parser & 3-tier funnel merge", () => {
