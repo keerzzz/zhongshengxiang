@@ -172,6 +172,7 @@ import { validateRefImageFile, verifyDecodableImageFile } from "./RefImageUpload
 import { getDesktopPlatformBridge } from "../utils/platform-bridge.js";
 import { SemanticLayerEditor, WorkflowImportDialog } from "./SemanticWorkflowPanels.js";
 import { EpisodicAssetPanel, VideoReversePanel } from "./EpisodicVideoPanels.js";
+import { LocalImageRetakePanel } from "./LocalImageRetakePanel.js";
 import { OfflineDispatchPanel } from "./OfflineDispatchPanel.js";
 import { TaskQueuePanel } from "./TaskQueuePanel.js";
 import { ShotDirectorControls, type ShotSpecsPatch } from "./ShotDirectorControls.js";
@@ -5748,6 +5749,15 @@ export function StudioView({
               {selectedShot && (
                 <VideoReversePanel
                   key={`${project.id}:${selectedShot.id}`}
+                  locale={locale}
+                  project={project}
+                  shot={selectedShot}
+                  onProjectChange={(updater) => updateProject(updater)}
+                />
+              )}
+              {selectedShot && (
+                <LocalImageRetakePanel
+                  key={`local-retake:${project.id}:${selectedShot.id}`}
                   locale={locale}
                   project={project}
                   shot={selectedShot}
