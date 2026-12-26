@@ -1,4 +1,4 @@
-import { DEFAULT_MODEL_VERSIONS } from "@zsx/compiler";
+import { DEFAULT_MODEL_VERSIONS, QWEN_TEXT_IMAGE, WAN_TEXT_VIDEO } from "@zsx/compiler";
 import type { TargetModelId } from "@zsx/spec";
 import { MODEL_CATALOG, type ModelCatalogEntry } from "../data/starter-lexicon.js";
 import type { Locale } from "../i18n.js";
@@ -12,6 +12,8 @@ export const MODEL_VERSIONS_BY_MODEL: Partial<Record<TargetModelId, readonly str
   veo: ["3.1", "3.0"],
   seedance: ["2.5", "2.0"],
   hailuo: ["H3", "2.3"],
+  qwen_image: [DEFAULT_MODEL_VERSIONS.qwen_image, QWEN_TEXT_IMAGE],
+  wan: [DEFAULT_MODEL_VERSIONS.wan, WAN_TEXT_VIDEO],
 };
 
 export const MULTI_VERSION_MODELS: readonly TargetModelId[] = [
@@ -19,6 +21,8 @@ export const MULTI_VERSION_MODELS: readonly TargetModelId[] = [
   "veo",
   "seedance",
   "hailuo",
+  "qwen_image",
+  "wan",
 ];
 
 export type AiRefineMode = "proxy" | "direct";

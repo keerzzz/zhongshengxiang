@@ -484,8 +484,10 @@ function buildRequirementDispositions(
       noteEn: "This spec was not emitted into structured params for the current model (not output or ignored).",
     };
   };
+  // Qwen and earlier Wan adapters encode both dimensions in one W*H parameter.
+  const hasPixelSize = typeof params.size === "string" && /^\d+\*\d+$/.test(params.size);
   if (specs.aspect_ratio !== undefined) {
-    const emitted = paramsHas("aspect_ratio") || paramsHas("aspectRatio");
+    const emitted = paramsHas("aspect_ratio") || paramsHas("aspectRatio") || paramsHas("ratio") || hasPixelSize;
     const r = specRoutingNote("aspect_ratio", emitted, "D4 仅进入结构化 params/路由，不进入正文。", "D4 only enters structured params/routing, never prompt text.");
     addSpec("画幅比例 (aspect_ratio)", "Aspect ratio (aspect_ratio)", r.destination, r.noteZh, r.noteEn);
   }
@@ -495,7 +497,7 @@ function buildRequirementDispositions(
     addSpec("时长/帧率 (duration_and_fps)", "Duration / FPS (duration_and_fps)", r.destination, r.noteZh, r.noteEn);
   }
   if (specs.resolution_and_quality?.resolution !== undefined) {
-    const emitted = paramsHas("resolution") || paramsHas("quality");
+    const emitted = paramsHas("resolution") || paramsHas("quality") || hasPixelSize;
     const r = specRoutingNote("resolution", emitted, "D4 仅进入结构化 params。", "D4 only enters structured params.");
     addSpec("分辨率与画质 (resolution_and_quality)", "Resolution & quality (resolution_and_quality)", r.destination, r.noteZh, r.noteEn);
   }

@@ -61,3 +61,20 @@
 - **资产版本继承（C2/T17）**：`buildShotCompileInput` 合并镜头显式绑定的 `Shot.assetVersions` 所指向的不可变资产版本元素（仅合并词条 ID，经既有 `expandRecipes → route → validate → render` 管线编译）；`Shot.finalized` 镜头按已绑定的历史版本编译，不受后续共享资产新版本静默覆盖。
 - **意图与规格解耦（C3/T18）**：`Shot.videoIntent` 中 `borrowMotion`/`borrowCamera`/`changeStyle` 对应的语义说明（`motionNote`/`cameraNote`/`targetStyleNote`）作为自由文本参与编译；`keepOriginalClip`、源入出点（`inSec`/`outSec`）、时间线位置、速度、插值、音量、转场、调色、帧率、画幅与时间基准（`timeline.timebase`，默认 24fps、固定 `fps*1000` ticks/秒）仅进入结构化 `params`（`keep_original_clip`/`borrow_motion`/`borrow_camera`/`change_style`/`timeline_*_frame`/`source_*_sec`/`speed`/`interpolation`/`volume`/`transition_*`/`color_grade`/`*_track_index`/`timebase`），**严禁写入 prompt 正文**。当项目未启用 C3 时间基准/多轨道元数据时，保持既有 `params` 形态不变。
 - **Golden 回归**：16 个模型适配器模板与既有 Golden 快照未改动；C3 时间基准与 D4 隔离单测见 `packages/compiler/src/c3-media-timing.test.ts` 与 `apps/web/src/c-phase-c-acceptance.test.ts`。
+
+## D1/T19 万相纯文本演练（2026-12-25）
+
+显式选择 `wan2.7-t2v-2026-06-12` 和 `t2v`，保留默认 `3.0` 的既有输出。演练限定一个镜头、一条视频、无上传素材。
+
+| 核对项 | 结论与范围 |
+| --- | --- |
+| 接口和地域 | [文生视频 API](https://help.aliyun.com/zh/model-studio/text-to-video-api-reference) 列出该快照。候选使用中国内地北京地域异步 POST，路径为 `/api/v1/services/aigc/video-generation/video-synthesis`，异步请求头 `X-DashScope-Async: enable`。其他地域不自动切换。 |
+| 输入 | 仅用 `input.prompt` 和可选 `input.negative_prompt`。无输入媒体、音频 URL 或控制图。保留原片、带参考素材和非文生视频的请求不适用。 |
+| 参数与时基 | `parameters` 使用 `resolution`、`ratio`、整数 `duration`（2 至 15 秒）、`prompt_extend=false` 及可选 `seed`。时长必须匹配片段。C3 的帧、时间刻度、入出点与轨道信息只用于本地条件绑定，禁止写入正文或未经核实的运营商请求字段。 |
+| 估价 | [百炼模型价格](https://help.aliyun.com/zh/model-studio/model-pricing) 列出 720P 每秒 0.60 元，1080P 每秒 1.00 元。演练以整数分乘片长，与用户输入的上限比较。 |
+| 取消与取回 | [异步任务管理](https://help.aliyun.com/zh/model-studio/manage-asynchronous-tasks) 规定仅 `PENDING` 可申请取消，需查询至最终状态。任务和结果链接均有 24 小时有效期。演练在结果首次可取时启动本地 24 小时计时，重复回调不续期。真实请求回执丢失后按客户端幂等键反查的能力待验证。 |
+| 账号与实测 | 账号与地域、模型授权、额度、折扣、限流、音画质量和真实费用待验证。未发起真实创建、查询、取消或下载。 |
+
+编译器和演练预检会拦截正文中的显式规格赋值，例如 `seed=93842`、`duration_sec=5` 和 `size=1280*720`。请在规格面板配置这些参数。
+
+回归见 [适配器样例](../../packages/compiler/src/d1-text-routes.test.ts)、[离线生命周期](../../apps/web/src/d1-offline.test.ts) 和 [生产导出与重载](../../apps/web/e2e-prod/d1-offline-prod.spec.ts)。

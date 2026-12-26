@@ -116,7 +116,7 @@ export function mockSubmitTask(
     acceptedSubmissionIndex: state.acceptedSubmissions,
     status: "accepted",
     progress: 10,
-    charged: true,
+    charged: !binding.idempotencyKey.startsWith("d1:"),
     mediaUri: `mock://result/${remoteTaskId}`,
     cancelRequested: false,
   });

@@ -418,6 +418,29 @@ export interface DesktopTaskSubmitInput {
   readonly budgetAmount?: number | undefined;
   readonly currency?: string | undefined;
   readonly allowPaid?: boolean | undefined;
+  readonly allowNetwork?: boolean | undefined;
+}
+
+export interface DesktopOfflineReceipt {
+  readonly projectId: string;
+  readonly shotId: string;
+  readonly idempotencyKey: string;
+  readonly targetModel: "qwen_image" | "wan";
+  readonly prompt: string;
+  readonly params: {
+    readonly model: "qwen-image-2.0-pro-2026-04-22" | "wan2.7-t2v-2026-06-12";
+    readonly copies: 1;
+    readonly scope: "offline_text_only";
+  };
+  readonly budgetAmount: number;
+  readonly currency: "CNY";
+  readonly allowPaid: false;
+  readonly allowNetwork: false;
+}
+
+export interface DesktopTaskQueryResult {
+  readonly task: TaskRecord;
+  readonly acceptedSubmissions: number;
 }
 
 export interface DesktopTaskSubmitResult {
@@ -484,9 +507,11 @@ export class DesktopTaskQueueError extends Error {
 }
 
 export interface DesktopTaskQueueBridge {
-  submit(input: DesktopTaskSubmitInput): Promise<DesktopTaskSubmitResult>;
+  submit(input: DesktopTaskSubmitInput | DesktopOfflineReceipt): Promise<DesktopTaskSubmitResult>;
   cancel(taskId: string): Promise<DesktopTaskCancelResult>;
-  query(taskId: string): Promise<{ readonly task: TaskRecord; readonly acceptedSubmissions: number }>;
+  query(taskId: string): Promise<DesktopTaskQueryResult>;
+  lookup(idempotencyKey: string): Promise<DesktopTaskQueryResult | null>;
+  advance(taskId: string, progress: number): Promise<DesktopTaskQueryResult>;
   resume(): Promise<DesktopTaskResumeResult>;
   ffmpegProbe(path: string): Promise<DesktopFfmpegProbeResult>;
   composePreview(input: DesktopFfmpegComposeInput): Promise<DesktopFfmpegComposeResult>;
@@ -507,6 +532,8 @@ function normalizeTaskQueueError(err: unknown): DesktopTaskQueueError {
   );
 }
 
+const RECEIPT_KEY = /^d1:[a-f0-9]{64}$/;
+const RECEIPT_DIGEST = /^[a-f0-9]{64}$/;
 const SAFE_IDEMPOTENCY_KEY = /^[A-Za-z0-9_.:-]{1,128}$/;
 const SAFE_LOCAL_PATH = /^\/(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+$/;
 
@@ -527,12 +554,34 @@ function assertSafeLocalPath(path: string): string {
  */
 export function createTauriTaskQueueBridge(invoke: TauriInvokeFn): DesktopTaskQueueBridge {
   return {
-    async submit(input: DesktopTaskSubmitInput): Promise<DesktopTaskSubmitResult> {
+    async submit(input: DesktopTaskSubmitInput | DesktopOfflineReceipt): Promise<DesktopTaskSubmitResult> {
+      if (!("compiled" in input)) {
+        const model = input.targetModel === "qwen_image" ? "qwen-image-2.0-pro-2026-04-22" : "wan2.7-t2v-2026-06-12";
+        if (
+          !RECEIPT_KEY.test(input.idempotencyKey) || !RECEIPT_DIGEST.test(input.projectId) ||
+          !RECEIPT_DIGEST.test(input.shotId) || input.prompt !== "offline:" + input.idempotencyKey.slice(3) ||
+          (input.targetModel !== "wan" && input.targetModel !== "qwen_image") ||
+          input.params?.model !== model || input.params.copies !== 1 || input.params.scope !== "offline_text_only" ||
+          input.allowPaid !== false || input.allowNetwork !== false || input.currency !== "CNY" ||
+          !Number.isFinite(input.budgetAmount) || input.budgetAmount <= 0 ||
+          Object.keys(input).length !== 10 || Object.keys(input.params).length !== 3
+        ) {
+          throw new DesktopTaskQueueError("invalid_receipt", "Invalid offline task receipt.");
+        }
+        try {
+          return await invoke<DesktopTaskSubmitResult>("desktop_task_queue_submit", { payload: input });
+        } catch (err) {
+          throw normalizeTaskQueueError(err);
+        }
+      }
+      if (input.idempotencyKey.startsWith("d1:") || input.compiled.params.scope === "offline_text_only") {
+        throw new DesktopTaskQueueError("invalid_receipt", "D1 requires an offline task receipt.");
+      }
       const gate = canDispatchCompiledJob(input.compiled);
       if (!gate.allowed) {
         throw new DesktopTaskQueueError("dispatch_blocked", gate.reason ?? "Compiled job cannot be dispatched.");
       }
-      if (input.allowPaid === true) {
+      if (input.allowPaid === true || input.allowNetwork === true) {
         throw new DesktopTaskQueueError("paid_dispatch_disabled", "Paid dispatch is disabled in this phase.");
       }
       if (!SAFE_IDEMPOTENCY_KEY.test(input.idempotencyKey)) {
@@ -568,9 +617,29 @@ export function createTauriTaskQueueBridge(invoke: TauriInvokeFn): DesktopTaskQu
         throw normalizeTaskQueueError(err);
       }
     },
-    async query(taskId: string): Promise<{ readonly task: TaskRecord; readonly acceptedSubmissions: number }> {
+    async query(taskId: string): Promise<DesktopTaskQueryResult> {
       try {
         return await invoke("desktop_task_queue_query", { taskId });
+      } catch (err) {
+        throw normalizeTaskQueueError(err);
+      }
+    },
+    async lookup(idempotencyKey: string): Promise<DesktopTaskQueryResult | null> {
+      if (!RECEIPT_KEY.test(idempotencyKey)) {
+        throw new DesktopTaskQueueError("invalid_receipt", "Invalid offline task receipt.");
+      }
+      try {
+        return await invoke("desktop_task_queue_lookup", { idempotencyKey });
+      } catch (err) {
+        throw normalizeTaskQueueError(err);
+      }
+    },
+    async advance(taskId: string, progress: number): Promise<DesktopTaskQueryResult> {
+      if (!Number.isFinite(progress) || progress < 0 || progress > 100) {
+        throw new DesktopTaskQueueError("invalid_progress", "Progress must be in [0, 100].");
+      }
+      try {
+        return await invoke("desktop_task_queue_advance", { taskId, progress });
       } catch (err) {
         throw normalizeTaskQueueError(err);
       }

@@ -292,6 +292,14 @@ const D4_FREETEXT_LEAK_PATTERNS: ReadonlyArray<{ readonly label: string; readonl
     re: /\bSPC\.[A-Za-z0-9_.]+\b/,
   },
   {
+    label: "D4 numeric parameter assignment",
+    re: /\b(?:seed|fps|duration(?:_?sec)?|(?:source_(?:in|out)|timeline_(?:start|end))_(?:frame|sec))['"]?\s*[:：=]\s*['"]?[-+]?\d+(?:\.\d+)?/i,
+  },
+  {
+    label: "D4 pixel size assignment",
+    re: /\b(?:size|resolution)['"]?\s*[:：=]\s*['"]?\d+\s*[x×*]\s*\d+/i,
+  },
+  {
     label: "D4 resolution token",
     re: /\b(?:360p|480p|540p|720p|1080p|1440p|2160p|2k|4k)\b/i,
   },

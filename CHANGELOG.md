@@ -7,6 +7,10 @@
 ## [Unreleased]
 
 ### Added
+- **D1/T19 图片与视频离线演练**提供两个快照，千问图像 `qwen-image-2.0-pro-2026-04-22` 和万相 `wan2.7-t2v-2026-06-12` 均需显式选择，默认适配器和旧工程保持兼容。仅支持百炼北京地域、一份、纯文本。用实际编译词库、最终路由、B3 语义图层、C3 时间基准、预算与范围生成请求指纹。规格仅进入结构化参数。正文中的显式种子、时长、帧号和像素尺寸赋值会触发编译拦截。
+- **Qwen 2.0 离线长度检查**针对官方 1300 Token 正文约束增加 1300 个 UTF-16 code unit 的本地长度代理。没有运营商 tokenizer，代理值不构成真实 API 可受理证明，外发仍关闭。
+- **Web 与桌面续查**复用本地模拟队列，记录脱敏凭条、受理、估价、零实付、故障与模拟结果。桌面使用原生持久化与按键查询。恢复时检查原授权范围和有效期，迟到的查询不会覆盖已确认的取消。回执丢失先查，重复回调不重计，视频排队时可申请取消，过期后禁止取回。模拟回填只预览，保留定版。未启用联网、密钥读取或付费派发。回归覆盖两条路径的编译、状态恢复和浏览器重载导出。
+
 - **Phase C（C1–C3 / T16–T18）任务队列、短剧结构与版本化资产继承、视频反推与多轨道时间基准（Web + 桌面端）**：
   - **C1/T16 任务队列与本地预演合成**：`@zsx/spec` 新增 `task.ts`（`TaskStatusSchema` 11 态、`TASK_TRANSITIONS`、`TaskDispatchBindingSchema` 不可变请求 + 幂等键 + 预算上限 + 授权范围、`validateDispatchBinding` 拒绝付费/联网与空正文、`OfflineDeliveryManifestSchema`）；`apps/web` 新增 `utils/task-queue.ts`、`utils/task-queue-client.ts` 与 `TaskQueuePanel`（并发上限 2、`submit_unknown` 先续查禁止盲目重发、`cancel_pending` 可见、重启按远端 ID 续查不重扣、下载失败恢复、手动外部回填与签名 URL 脱敏）。桌面端 Rust 新增 `task_queue.rs`（并发上限 2 的本地模拟队列与 `desktop_task_queue_submit/cancel/query/resume` 命令；`desktop_ffmpeg_preview_compose` 使用本地 `ffmpeg` 合成预演视频并以 `ffprobe` 核查时长/宽高/帧率/音轨；缺失 `ffmpeg` 时优雅降级保留原素材与交付清单，严格参数数组调用与路径/尺寸/色彩校验），TS 新增 `createTauriTaskQueueBridge`，`DESKTOP_BRIDGE_INIT_SCRIPT` 注入 `taskQueue` 适配器，`platform-bridge.ts` 声明 `taskQueue` 契约；`@zsx/ui` 新增共用 `TaskStatusBadge`。
   - **C2/T17 短剧结构与版本化资产**：`Project` 新增可选 `episodes`、`locations`、`assetVersions`、`assetDependencies`，`Shot` 新增可选 `episodeId`、`finalized`/`finalizedAt`、`assetVersions`、`assetStateOverrides`，`NarrativeSceneGroup` 新增可选 `locationId`/`continuityFromSceneId`/`storyOrder`/`episodeId`；新增「集 → 叙事场 → 镜头」与「物理地点」分离、倒叙/并行场景显式承接点、不可变资产版本（人物/非人、布局/雨势、服饰、道具、声音、风格与起止状态）、更新影响预览 `previewAssetUpdateImpact` 与 `applyAssetVersionUpdate`（仅更新选定未 `finalized` 镜头）及独立依赖清单导出 `buildAssetDependencyManifest`；`@zsx/compiler` `buildShotCompileInput` 合并镜头绑定的资产版本元素，已定版镜头历史不被静默改写；`apps/web` 新增 `utils/episodic-assets.ts` 与 `EpisodicAssetPanel`，提供固定「三镜递伞」验收（甲右手持伞 → 乙左手接伞 → 乙持伞回望，雨衣/细雨/雨夜石巷一致、反打视线承接）与 保留 starter 37 条基线不变，并提供 `C2_SUPPLEMENTAL_ELEMENTS` / `createC2LexiconRegistry`（用于固定 C2 验收与本地词库补充，已存在 ID 优先不覆盖）。
@@ -33,7 +37,7 @@
   - **已验证边界与待验证项**：已在真实 WebGL 主视口使用两份 CC0 MakeHuman / VRM Public License 1.0 写实成人角色资产完成 `smile_soft → happy (0.75)` 中性/微笑/局部复位、双演员隔离、共享角色包双实例互换、重拍恢复及异步延迟加载实测；因尚未覆盖动漫风、全年龄体型与 `isBinary: true` 合规真实 VRM 资产，且柔和微笑强度需人工观感确认，当前仍保留 `weight: 0.75` 与 `calibrated: false`；GNM / MHR / MPFB2 仍处于调研与离线实验评估阶段。
 
 ### Fixed
-- **Phase C 续查与导出（2026-12-26）** 修正旧归档单任务受理计数和部分恢复后的任务编号冲突。断网时保留查询失败，迟到的取消不再覆盖已就绪结果。无法解析的队列不会替换当前任务。下载操作按实际状态开放。
+- **Phase C 续查与导出（2026-12-26）** 修正旧归档单任务受理计数和部分恢复后的任务编号冲突。断网时保留查询失败，迟到的取消不再覆盖已就绪结果。无法解析的队列不会替换当前任务。下载操作按实际状态开放，导出页区分同一规则命中的中英文诊断。
 - **Phase C 复审 P1/P2 整改（2026-12-25）**：
   - **复审** 收紧到当前实例预演目录和精确授权文件，拒绝覆盖，探测不符时降级。按实传词库补齐缺失的版本词条，雨夜与雨量分离，切镜清空回填草稿。
   - **P1-1 桌面 FFmpeg IPC 路径安全**：`ffmpeg_preview_compose` 输出默认限定在受控预览沙箱 `<os-temp>/zsx-preview-sandbox<随机后缀>`（或原生选择器精确授权文件），`ffmpeg_probe` 限定沙箱内或选择器授权媒体；父目录 `canonicalize`、拒绝符号链接目标与符号链接父目录、强制媒体后缀白名单；修复 `resolve_tool` 将 `ZSX_FFMPEG_PATH` 拼接成 `ffmpegprobe` 的 bug（新增 `ZSX_FFPROBE_PATH` 与同目录 `ffprobe` 解析）。

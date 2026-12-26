@@ -49,7 +49,7 @@ function cloneJson<T>(value: T): T {
   return structuredClone(value);
 }
 
-function deepFreeze<T>(value: T): T {
+export function deepFreeze<T>(value: T): T {
   if (value === null || typeof value !== "object") {
     return value;
   }
