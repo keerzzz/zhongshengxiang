@@ -2,7 +2,7 @@
 
 [简体中文](./README.md) | **English**
 
-> Purpose: English open-source entry point for ZhongShengXiang — core positioning, 16-model adapter matrix, honest module readiness, repository structure, quick start, and tri-licensing. | Last Updated: 2026-12-13
+> Purpose: English open-source entry point for ZhongShengXiang — core positioning, 16-model adapter matrix, honest module readiness, repository structure, quick start, and tri-licensing. | Last Updated: 2026-12-26
 
 > **The Character + Camera Compilation Layer for AI Short Drama**: define characters, performance, scenes, and camera trajectories once as open standard assets (`zsx-spec`), and compile them deterministically into model-specific prompts, structured API parameters, and control-map specs across video and image generators.
 
@@ -14,7 +14,7 @@ Mainstream platforms (Kling, Seedance, Hailuo, Veo, Midjourney, etc.) lock chara
 
 ## How ZhongShengXiang Differs
 
-- **An embeddable compilation layer, not another walled-garden studio**: End-to-end apps like Jellyfish, DramaClaw, and OpenMontage handle full production pipelines; ZhongShengXiang provides the open standard and compiler they can embed via npm, JSON Schema, MCP Server, and upcoming Python/ComfyUI packages.
+- **An embeddable compilation layer**. Short-drama workbenches such as Jellyfish, DramaClaw, and OpenMontage can integrate ZhongShengXiang via npm packages, JSON Schema, or the MCP server. The Python SDK, ComfyUI custom nodes, and external agent skill pack are available in alpha from source.
 - **Parameterized 3D VRM stand-ins & camera geometry**: Beyond static pose galleries, ZhongShengXiang supports all-age, multi-body-type 3D VRM blocking and compiles 3D camera keyframes into canonical D3 camera-movement IDs and first/last-frame control specs.
 - **Deterministic guardrails & cross-model rewriting**: Every element has an immutable dotted ID, a 16-model support matrix, and `FORCE_LOCK` / `FORBID` conflict rules (handling discrete duration/ratio clamping, zero-negation positive rewriting, subtitle-safe dialogue formatting, and hard compliance blocks).
 
@@ -32,10 +32,14 @@ See [docs/STANDARD.md](./docs/STANDARD.md) for the `zsx-spec` specification, [DE
 | `@zsx/camera` | 3D camera trajectory geometry analyzer, camera-move classifier & control-pack contracts | **v0.1 Ready** | Apache-2.0 |
 | `@zsx/ui` · `@zsx/canvas` · `@zsx/timeline` · `@zsx/stage3d` | Dual-theme design system ("Ink Cinema" / "Paper Storyboard"), React Flow shot canvas, timeline player & R3F/VRM 3D stage | **v0.1 Ready** | AGPL-3.0-only |
 | `apps/web` (`@zsx/web`) | Full-featured three-column real-time compiler workbench with multi-character groups, recipe locks, multi-model diff & local persistence | **v0.2 Beta** | AGPL-3.0-only |
-| `integrations/mcp` (`@zsx/mcp`) | Standard stdio MCP Server exposing 4 tools with host-path sanitization & standalone `npx` execution | **v0.1 Ready** | Apache-2.0 |
+| [`integrations/mcp`](./integrations/mcp/README.md) (`@zsx/mcp`) | `zsx-mcp` exposes four tools over stdio for element search, recipe lookup, listing 16 models, and prompt compilation. It redacts host paths in errors | **v0.1 Ready** | Apache-2.0 |
 | `apps/desktop` | Tauri 2 shell with OS keychain, native file selection and atomic saves. Paid dispatch is disabled | **v0.2 Beta · Windows / macOS / Linux** | AGPL-3.0-only |
 | `apps/mobile` | Android and narrow-screen web app with lexicon browsing, recipe copying, storyboards and read-only timeline playback | **v0.2 Beta · Android / Web** | AGPL-3.0-only |
-| `integrations/python` · `comfyui` · `skills-pack` | Python SDK, ComfyUI custom nodes and Agent skills available from source. No registry publication in this release | **v0.2 Alpha** | Apache-2.0 |
+| [`integrations/python`](./integrations/python/README.md) | Offline JSON Schema validation and search over the public sample lexicon. Compilation requires an explicitly configured MCP stdio server | **v0.2 Alpha** | Apache-2.0 |
+| [`integrations/comfyui`](./integrations/comfyui/README.md) | Four offline nodes select elements, read recipe constraints, and load precompiled results and control images. Workflow diagnostics parse files without executing them | **v0.2 Alpha** | Apache-2.0 |
+| [`integrations/skills-pack`](./integrations/skills-pack/README.md) | `zsx-director` uses the four MCP tools. All four target hosts remain `experimental` pending installation tests | **v0.2 Alpha** | Apache-2.0 |
+
+This release provides these three alpha integrations as source only, with no package registry publication.
 
 ---
 
@@ -75,7 +79,7 @@ zhongshengxiang/
 ├── docs/                      # Public standard docs: STANDARD, glossary, RFCs, 16 model profiles
 │   ├── rfcs/                  # Breaking-change RFC template for zsx-spec
 │   └── models/                # 10 video + 6 image model profiles (16 profiles in Chinese)
-├── skills/                    # Built-in repo engineering skills (6 standard skills)
+├── skills/                    # 7 repository maintenance skills, separate from the external agent skill pack
 ├── packages/                  # Shared core & workbench UI packages
 │   ├── spec/                  # [v0.1 Ready] zsx-spec Zod schemas & JSON Schema exports (Apache-2.0)
 │   ├── lexicon/               # [v0.1 Ready] Lexicon merger, search index & Golden fixture (Apache-2.0)
@@ -90,10 +94,10 @@ zhongshengxiang/
 │   ├── desktop/               # [v0.2 Beta] Cross-platform desktop shell, OS keychain and project archives
 │   └── mobile/                # [v0.2 Beta] Four-tab read-only preview for Android and mobile web
 ├── integrations/              # External ecosystem integrations (Apache-2.0)
-│   ├── mcp/                   # [v0.1 Ready] Standard MCP Server (zsx-mcp, standalone npx ready)
+│   ├── mcp/                   # [v0.1 Ready] stdio MCP server (zsx-mcp) with a bundled sample lexicon fallback
 │   ├── python/                # [v0.2 Alpha] Python SDK validation and optional MCP bridge
-│   ├── comfyui/               # [v0.2 Alpha] ComfyUI custom nodes
-│   └── skills-pack/           # [v0.2 Alpha] External Agent skills
+│   ├── comfyui/               # [v0.2 Alpha] 4 offline nodes, sample workflows, and read-only diagnostics
+│   └── skills-pack/           # [v0.2 Alpha] External zsx-director skill and validation script
 ├── data/                      # Data pipeline docs (raw Phase 2 CSVs kept in local archive)
 ├── scripts/                   # Atomic lexicon builder, data validator & tiered governance gatekeeper
 └── .github/                   # Issue / PR templates & tiered CI (with Schema drift & E2E gates)
