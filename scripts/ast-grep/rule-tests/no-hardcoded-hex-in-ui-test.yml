@@ -1,0 +1,11 @@
+id: no-hardcoded-hex-in-ui
+valid:
+  - "const style = { color: \"var(--zsx-accent)\" };"
+  - "const cls = \"bg-zsx-bg-canvas text-zsx-text-primary\";"
+  - "const border = \"1px solid var(--zsx-border-subtle)\";"
+  - "const id = '#hash-anchor-id';"
+invalid:
+  - "const style = { color: \"#ff0000\" };"
+  - "const bg = \"#0B0D11\";"
+  - "const badge = `#4F46E5`;"
+  - "const rgbaHex = \"#FFFFFF80\";"

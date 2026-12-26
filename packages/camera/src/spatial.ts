@@ -138,6 +138,11 @@ function computeRolledCameraAxes(camera: CameraKeyframe): {
   return { camPos, forward: basis.forward, rightRolled, upRolled };
 }
 
+// Saturate overflowing coordinates on their original side of the viewport.
+function finiteScreenCoordinate(value: number): number {
+  return sanitizeFinite(value, Math.sign(value) * Number.MAX_VALUE);
+}
+
 /**
  * Projects a 3D world-space point into 2D pixel and normalized screen coordinates using
  * Y-up right-handed pinhole perspective projection with full `rollDeg` and near-plane checks.
@@ -159,24 +164,31 @@ export function projectPointToScreen(
   const camX = dot3(rel, rightRolled);
   const camY = dot3(rel, upRolled);
 
-  const safeDepth = Math.max(depth, NEAR_CLIP_METERS);
+  const safeDepth = Math.max(sanitizeFinite(depth, 0), NEAR_CLIP_METERS);
   const aspect = w / h;
   const halfFovRad = degToRad(clamp(sanitizeFinite(camera.fovDeg, 50), 1, 179)) * 0.5;
   const tanHalfFov = Math.max(1e-4, Math.tan(halfFovRad));
 
-  const ndcX = camX / (safeDepth * tanHalfFov * aspect);
-  const ndcY = camY / (safeDepth * tanHalfFov);
+  const rawX = camX / (safeDepth * tanHalfFov * aspect);
+  const rawY = camY / (safeDepth * tanHalfFov);
+  const ndcX = finiteScreenCoordinate(rawX);
+  const ndcY = finiteScreenCoordinate(rawY);
   const u = ndcX * 0.5 + 0.5;
   const v = 0.5 - ndcY * 0.5;
-
-  const x = Number((u * w).toFixed(2));
-  const y = Number((v * h).toFixed(2));
-  const visible = depth > NEAR_CLIP_METERS && u >= 0 && u <= 1 && v >= 0 && v <= 1;
+  const x = Number(finiteScreenCoordinate(u * w).toFixed(2));
+  const y = Number(finiteScreenCoordinate(v * h).toFixed(2));
+  const safeDepthOut = Number(sanitizeFinite(depth, 0).toFixed(4));
+  const visible =
+    rel.every(Number.isFinite) &&
+    Number.isFinite(depth) &&
+    depth > NEAR_CLIP_METERS &&
+    Math.abs(rawX) <= 1 &&
+    Math.abs(rawY) <= 1;
 
   return {
     x,
     y,
-    depth: Number(depth.toFixed(4)),
+    depth: safeDepthOut,
     visible,
     ndcX: Number(ndcX.toFixed(6)),
     ndcY: Number(ndcY.toFixed(6)),
@@ -253,7 +265,8 @@ export function parseAspectRatio(
       mediaDimensions.width > 0 &&
       mediaDimensions.height > 0
     ) {
-      return mediaDimensions.width / mediaDimensions.height;
+      const ratio = mediaDimensions.width / mediaDimensions.height;
+      return Number.isFinite(ratio) && ratio > 0 ? ratio : null;
     }
     return null;
   }
@@ -266,7 +279,9 @@ export function parseAspectRatio(
   if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) {
     return null;
   }
-  return w / h;
+  // Reject ratios whose division overflows to Infinity (e.g. huge width with tiny height).
+  const ratio = w / h;
+  return Number.isFinite(ratio) && ratio > 0 ? ratio : null;
 }
 
 /**
@@ -365,12 +380,13 @@ export function projectActorSpatialDirective(
   const pos = sanitizeVec3(actor.position);
   const heightMeters = clamp(sanitizeFinite(actor.bodyParams?.heightMeters ?? 1.7, 1.7), 0.4, 2.6);
 
-  const samplePoints: ReadonlyArray<{ readonly part: ActorVisibleBodyPart; readonly point: Vec3 }> = [
-    { part: "head", point: [pos[0], pos[1] + heightMeters * 0.9, pos[2]] },
-    { part: "chest", point: [pos[0], pos[1] + heightMeters * 0.72, pos[2]] },
-    { part: "hip", point: [pos[0], pos[1] + heightMeters * 0.5, pos[2]] },
-    { part: "feet", point: [pos[0], pos[1], pos[2]] },
-  ];
+  const samplePoints: ReadonlyArray<{ readonly part: ActorVisibleBodyPart; readonly point: Vec3 }> =
+    [
+      { part: "head", point: [pos[0], pos[1] + heightMeters * 0.9, pos[2]] },
+      { part: "chest", point: [pos[0], pos[1] + heightMeters * 0.72, pos[2]] },
+      { part: "hip", point: [pos[0], pos[1] + heightMeters * 0.5, pos[2]] },
+      { part: "feet", point: [pos[0], pos[1], pos[2]] },
+    ];
 
   const projectedByPart = new Map<ActorVisibleBodyPart, ProjectedPoint>();
   const visibleBodyParts: ActorVisibleBodyPart[] = [];

@@ -255,6 +255,16 @@ describe("@zsx/spec primitives & unified dictionary", () => {
 });
 
 describe("@zsx/spec mandatory red-line isolation guards", () => {
+  it("reports invalid fields without serializing their object graphs", () => {
+    const field: Record<string, unknown> = { nested: 1n };
+    field["cycle"] = field;
+    for (const patch of [{ layer: field }, { dimension: field }, { id: field }]) {
+      const result = validateLayerIsolation({ ...validElement, ...patch });
+      expect(result.valid).toBe(false);
+      expect(result.errors[0]).toContain("[object Object]");
+    }
+  });
+
   it("RED LINE 1: rejects layer: 'spec' with prompt_injection_allowed: true", () => {
     const poisonedSpecItem = { ...validSpecItem, prompt_injection_allowed: true };
     expect(SpecItemSchema.safeParse(poisonedSpecItem).success).toBe(false);

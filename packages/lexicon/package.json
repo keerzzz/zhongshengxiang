@@ -21,10 +21,13 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "lint": "oxlint src"
+    "lint": "oxlint src --ignore-pattern 'dist/**' --ignore-pattern 'target/**' --ignore-pattern '_handoff/**'"
   },
   "dependencies": {
     "@zsx/spec": "workspace:*"
+  },
+  "devDependencies": {
+    "fast-check": "4.11.0"
   },
   "license": "Apache-2.0"
 }

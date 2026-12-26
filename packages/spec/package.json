@@ -22,7 +22,7 @@
     "export:schema": "node scripts/export-schema.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "lint": "oxlint src"
+    "lint": "oxlint src --ignore-pattern 'dist/**' --ignore-pattern 'target/**' --ignore-pattern '_handoff/**'"
   },
   "dependencies": {
     "zod": "^4.6.7"

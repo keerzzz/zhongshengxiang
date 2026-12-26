@@ -1,0 +1,32 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 100,
+  "semi": true,
+  "singleQuote": false,
+  "trailingComma": "all",
+  "tabWidth": 2,
+  "useTabs": false,
+  "endOfLine": "lf",
+  "insertFinalNewline": true,
+  "proseWrap": "preserve",
+  "sortPackageJson": false,
+  "sortImports": false,
+  "sortTailwindcss": false,
+  "embeddedLanguageFormatting": "off",
+  "ignorePatterns": [
+    "README.md",
+    "README.en.md",
+    "**/*.md",
+    "**/*.toml",
+    "packages/spec/schema/**",
+    "integrations/python/src/zhongshengxiang/schemas/**",
+    "integrations/python/src/zhongshengxiang/fixtures/**",
+    "packages/lexicon/fixtures/**",
+    "data/**",
+    "**/*.css",
+    "scripts/ast-grep/**",
+    ".githooks/**",
+    "pnpm-lock.yaml",
+    ".venv/**"
+  ]
+}

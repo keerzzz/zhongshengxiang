@@ -1,0 +1,82 @@
+id: no-direct-spec-prompt-concat
+language: Tsx
+severity: error
+message: "D4 规格字段（specs.*）严禁直接插值进提示词模板字符串或拼入 prompt；必须映射到结构化 params 或受控参数映射函数。"
+note: |
+  风险：违反最高红线「规格层不入词」。D4 字段（input_mode / model_compatibility / aspect_ratio / duration_and_fps / resolution_and_quality / ai_reusability / audio_track_spec / rights_and_compliance / seed）只能进入 params、检索过滤或路由决策。
+  合法放行：params 对象映射（如 { seed: ctx.specs.seed }）、时长/画幅钳制函数参数、以及 Midjourney 受控 CLI 白名单后缀（--seed/--ar 等仅进入 params 的后缀数组）。
+files:
+  - "**/packages/compiler/src/adapters/**"
+  - "**/packages/compiler/src/compile.ts"
+ignores:
+  - "**/*.test.*"
+  - "**/*.spec.*"
+utils:
+  text-target:
+    any:
+      - kind: variable_declarator
+        has:
+          field: name
+          regex: '^(?i:prompt|negative)$'
+      - any:
+          - kind: assignment_expression
+          - kind: augmented_assignment_expression
+        has:
+          field: left
+          regex: '(?i)(^|\.)(prompt|negative)$'
+      - kind: pair
+        has:
+          field: key
+          regex: '^(?i:prompt|negative)$'
+rule:
+  all:
+    - any:
+        - kind: member_expression
+        - kind: subscript_expression
+      has:
+        field: object
+        regex: '(^|\.)specs$'
+    # A ternary's condition selects text without inserting the specification value.
+    - not:
+        inside:
+          kind: ternary_expression
+          field: condition
+          stopBy:
+            kind: statement_block
+    - any:
+        # Inspect the destination even when the spec is the first operand or a CLI-looking string.
+        - inside:
+            matches: text-target
+            stopBy:
+              kind: statement_block
+        - inside:
+            kind: binary_expression
+            regex: '\+'
+            has:
+              regex: '^(?i:prompt|negative)$'
+            stopBy:
+              kind: statement_block
+        - inside:
+            kind: template_substitution
+            stopBy: end
+          not:
+            inside:
+              any:
+                - kind: variable_declarator
+                  has:
+                    field: name
+                    regex: '^(params|flags|cliFlags)$'
+                - kind: call_expression
+                  has:
+                    field: function
+                    regex: '^(cliFlags|flags)\.push$'
+                - kind: pair
+                  has:
+                    field: key
+                    regex: '^(params|cli_flags|cli_flags_string)$'
+                - kind: assignment_expression
+                  has:
+                    field: left
+                    regex: '^params[.\[]'
+              stopBy:
+                kind: statement_block

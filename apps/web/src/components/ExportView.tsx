@@ -1226,7 +1226,7 @@ export function ExportView({
                   {(isBlocked || hasWarnings) && (
                     <div className="flex flex-wrap gap-1.5 text-[11px]">
                       {shot.compileResult.blocked.map((b) => (
-                        <Badge key={b.ruleId} variant="danger" className="text-[10px]">
+                        <Badge key={`${b.ruleId}:${b.message}`} variant="danger" className="text-[10px]">
                           {b.ruleId}: {b.message}
                         </Badge>
                       ))}

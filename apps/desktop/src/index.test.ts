@@ -80,9 +80,10 @@ describe("@zsx/desktop v0.2-beta shell contract & Tauri 2 bridges", () => {
   it("wires Tauri keychain bridge without exposing secret readback and rejects empty secrets", async () => {
     const store = new Map<string, string>();
     const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
-      const provider = String(args?.["provider"] ?? "");
+      const provider = typeof args?.["provider"] === "string" ? args["provider"] : "";
       if (cmd === "desktop_set_api_key") {
-        store.set(provider, String(args?.["secret"] ?? ""));
+        const secret = args?.["secret"];
+        store.set(provider, typeof secret === "string" ? secret : "");
         return undefined;
       }
       if (cmd === "desktop_has_api_key") {
@@ -110,9 +111,12 @@ describe("@zsx/desktop v0.2-beta shell contract & Tauri 2 bridges", () => {
     const files = new Map<string, string>();
     const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
       if (cmd === "desktop_pick_save_project_archive") {
-        const p = `/authorized/${String(args?.["suggestedName"] ?? "demo.zsx.json")}`;
+        const suggested = args?.["suggestedName"];
+        const name = typeof suggested === "string" ? suggested : "demo.zsx.json";
+        const p = `/authorized/${name}`;
+        const content = args?.["content"];
         authorized.add(p);
-        files.set(p, String(args?.["content"] ?? ""));
+        files.set(p, typeof content === "string" ? content : "");
         return p;
       }
       if (cmd === "desktop_pick_open_project_archive") {
@@ -120,12 +124,14 @@ describe("@zsx/desktop v0.2-beta shell contract & Tauri 2 bridges", () => {
         if (!first) return null;
         return { path: first, content: files.get(first)! };
       }
-      const filePath = String(args?.["path"] ?? "");
+      const rawPath = args?.["path"];
+      const filePath = typeof rawPath === "string" ? rawPath : "";
       if (!authorized.has(filePath)) {
         throw new Error("Unauthorized project path");
       }
       if (cmd === "desktop_write_project_archive") {
-        files.set(filePath, String(args?.["content"] ?? ""));
+        const content = args?.["content"];
+        files.set(filePath, typeof content === "string" ? content : "");
         return undefined;
       }
       if (cmd === "desktop_read_project_archive") {

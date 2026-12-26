@@ -1,0 +1,7 @@
+ruleDirs:
+  - rules
+testConfigs:
+  - testDir: rule-tests
+# Use a single parser for JSX and the TS/JS extensions used by the workspace.
+languageGlobs:
+  tsx: ['*.ts', '*.mts', '*.cts', '*.js', '*.mjs', '*.cjs', '*.jsx']

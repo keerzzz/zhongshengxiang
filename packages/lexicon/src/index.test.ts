@@ -32,6 +32,16 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE_PATH = path.resolve(__dirname, "..", "fixtures", "sample-lexicon.json");
 
 describe("@zsx/lexicon RFC 4180 CSV parser & serializer", () => {
+  it("keeps the existing String conversion for non-null CSV cells", () => {
+    const circular: Record<string, unknown> = {};
+    circular["self"] = circular;
+    const values = [[1, 2], circular, { nested: 1n }, Symbol("id"), 12n, false, null, undefined];
+    const csv = serializeCsv(["field", "row"], values.map((value, index) => [value, index]));
+    expect(parseCsv(csv).slice(1).map(([cell]) => cell)).toEqual([
+      "1,2", "[object Object]", "[object Object]", "Symbol(id)", "12", "false", "", "",
+    ]);
+  });
+
   it("strips UTF-8 BOM and parses quoted commas, newlines, and escaped double quotes", () => {
     const csv =
       '\uFEFF"id","prompt","notes"\r\n' +

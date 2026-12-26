@@ -1,0 +1,18 @@
+id: no-hardcoded-hex-in-ui
+language: Tsx
+severity: error
+message: "UI 组件（packages/ui/src/**）严禁硬编码十六进制颜色；必须使用 DESIGN.md 与 tokens.css 定义的 --zsx-* CSS 语义变量（如 var(--zsx-accent)）。"
+note: |
+  风险：硬编码颜色绕过墨韵片场（暗色）/素纸分镜（亮色）双主题令牌，导致对比度与品牌色漂移。
+  允许：tokens.css 主题令牌定义本身（CSS 文件不在本规则扫描范围）与测试文件。
+files:
+  - "**/packages/ui/src/**"
+ignores:
+  - "**/*.test.*"
+  - "**/*.spec.*"
+rule:
+  any:
+    - kind: string
+      regex: "#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?:[^0-9a-zA-Z]|$)"
+    - kind: template_string
+      regex: "#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?:[^0-9a-zA-Z]|$)"

@@ -68,7 +68,9 @@ for (const forbidden of ["docs/PRD.md", "docs/CONTEXT_SUMMARY.md", "_handoff/", 
 }
 
 // Verify all 4 required MCP tool names are documented in SKILL.md
-const manifestTools = [...(manifest.requiresMcpTools ?? [])].sort();
+const manifestTools = [...(manifest.requiresMcpTools ?? [])].sort((a, b) =>
+  String(a).localeCompare(String(b)),
+);
 for (const toolName of manifestTools) {
   if (!skillMd.includes(toolName)) {
     fail(`SKILL.md does not reference required MCP tool: ${toolName}`);

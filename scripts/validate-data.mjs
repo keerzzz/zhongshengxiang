@@ -24,13 +24,8 @@ if (!existsSync(SPEC_DIST_ENTRY) || !existsSync(LEXICON_DIST_ENTRY)) {
   process.exit(1);
 }
 
-const {
-  ElementSchema,
-  SpecItemSchema,
-  RecipeSchema,
-  ModelProfileSchema,
-  validateLayerIsolation,
-} = await import(pathToFileURL(SPEC_DIST_ENTRY).href);
+const { ElementSchema, SpecItemSchema, RecipeSchema, ModelProfileSchema, validateLayerIsolation } =
+  await import(pathToFileURL(SPEC_DIST_ENTRY).href);
 
 const { createLexiconRegistry, isMetaAnnotationText, CORE_META_POLLUTION_REGEX } = await import(
   pathToFileURL(LEXICON_DIST_ENTRY).href
@@ -47,13 +42,7 @@ const GENERATED_FILES = {
   models: path.join(GENERATED_DIR, "models.json"),
 };
 
-const FIXTURE_PATH = path.join(
-  ROOT_DIR,
-  "packages",
-  "lexicon",
-  "fixtures",
-  "sample-lexicon.json",
-);
+const FIXTURE_PATH = path.join(ROOT_DIR, "packages", "lexicon", "fixtures", "sample-lexicon.json");
 
 const presentCoreFiles = Object.entries(GENERATED_FILES).filter(([, p]) => existsSync(p));
 const missingCoreFiles = Object.entries(GENERATED_FILES)
@@ -87,7 +76,9 @@ if (useGenerated) {
   };
 } else {
   if (!existsSync(FIXTURE_PATH)) {
-    console.error(`[validate-data] 缺少公开 Golden Fixture: ${path.relative(ROOT_DIR, FIXTURE_PATH)}`);
+    console.error(
+      `[validate-data] 缺少公开 Golden Fixture: ${path.relative(ROOT_DIR, FIXTURE_PATH)}`,
+    );
     process.exit(1);
   }
   sourceLabel = path.relative(ROOT_DIR, FIXTURE_PATH);

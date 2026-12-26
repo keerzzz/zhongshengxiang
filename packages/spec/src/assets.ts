@@ -153,6 +153,12 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function describeUnknown(value: unknown): string {
+  return typeof value === "object" && value !== null
+    ? Object.prototype.toString.call(value)
+    : String(value);
+}
+
 /**
  * Explicit layer-isolation guard enforcing the top-level zsx-spec invariant:
  * - `element`: `prompt_injection_allowed === true`, dimension in D1/D2/D3/SND, matching ID prefix, non-empty prompt
@@ -171,8 +177,13 @@ export function validateLayerIsolation(input: unknown): LayerIsolationResult {
   const id = input["id"];
 
   if (layer !== "element" && layer !== "spec" && layer !== "recipe") {
-    errors.push(`Invalid or missing layer "${String(layer)}". Expected "element" | "spec" | "recipe".`);
-    if (promptAllowed === true && (dimension === "D4" || (typeof id === "string" && id.startsWith("SPC.")))) {
+    errors.push(
+      `Invalid or missing layer "${describeUnknown(layer)}". Expected "element" | "spec" | "recipe".`,
+    );
+    if (
+      promptAllowed === true &&
+      (dimension === "D4" || (typeof id === "string" && id.startsWith("SPC.")))
+    ) {
       errors.push("D4/SPC payload cannot set prompt_injection_allowed to true.");
     }
     return { valid: false, errors };
@@ -180,18 +191,15 @@ export function validateLayerIsolation(input: unknown): LayerIsolationResult {
 
   if (layer === "element") {
     if (promptAllowed !== true) {
-      errors.push('Element layer requires prompt_injection_allowed === true.');
+      errors.push("Element layer requires prompt_injection_allowed === true.");
     }
-    if (
-      dimension !== "D1" &&
-      dimension !== "D2" &&
-      dimension !== "D3" &&
-      dimension !== "SND"
-    ) {
-      errors.push(`Element layer requires dimension in ["D1", "D2", "D3", "SND"], got "${String(dimension)}".`);
+    if (dimension !== "D1" && dimension !== "D2" && dimension !== "D3" && dimension !== "SND") {
+      errors.push(
+        `Element layer requires dimension in ["D1", "D2", "D3", "SND"], got "${describeUnknown(dimension)}".`,
+      );
     } else if (typeof id !== "string" || !id.startsWith(ELEMENT_PREFIX_BY_DIMENSION[dimension])) {
       errors.push(
-        `Element id "${String(id)}" must start with "${ELEMENT_PREFIX_BY_DIMENSION[dimension]}" for dimension "${dimension}".`,
+        `Element id "${describeUnknown(id)}" must start with "${ELEMENT_PREFIX_BY_DIMENSION[dimension]}" for dimension "${dimension}".`,
       );
     }
     const promptCheck = BilingualTextSchema.safeParse(input["prompt"]);
@@ -200,13 +208,15 @@ export function validateLayerIsolation(input: unknown): LayerIsolationResult {
     }
   } else if (layer === "spec") {
     if (promptAllowed !== false) {
-      errors.push("Spec layer strictly requires prompt_injection_allowed === false (D4 must never enter prompt text).");
+      errors.push(
+        "Spec layer strictly requires prompt_injection_allowed === false (D4 must never enter prompt text).",
+      );
     }
     if (dimension !== undefined && dimension !== "D4") {
-      errors.push(`Spec layer dimension must be "D4", got "${String(dimension)}".`);
+      errors.push(`Spec layer dimension must be "D4", got "${describeUnknown(dimension)}".`);
     }
     if (typeof id !== "string" || !id.startsWith("SPC.")) {
-      errors.push(`Spec id "${String(id)}" must start with "SPC.".`);
+      errors.push(`Spec id "${describeUnknown(id)}" must start with "SPC.".`);
     }
     if ("prompt" in input && input["prompt"] !== undefined) {
       errors.push("Spec layer must not contain an injectable prompt field.");
@@ -219,10 +229,10 @@ export function validateLayerIsolation(input: unknown): LayerIsolationResult {
       errors.push("Recipe layer strictly requires prompt_injection_allowed === false.");
     }
     if (dimension !== "RCP") {
-      errors.push(`Recipe layer dimension must be "RCP", got "${String(dimension)}".`);
+      errors.push(`Recipe layer dimension must be "RCP", got "${describeUnknown(dimension)}".`);
     }
     if (typeof id !== "string" || !id.startsWith("RCP.")) {
-      errors.push(`Recipe id "${String(id)}" must start with "RCP.".`);
+      errors.push(`Recipe id "${describeUnknown(id)}" must start with "RCP.".`);
     }
   }
 

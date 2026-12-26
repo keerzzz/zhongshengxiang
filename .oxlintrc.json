@@ -1,0 +1,642 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["unicorn", "typescript", "oxc"],
+  "categories": {
+    "correctness": "error"
+  },
+  "env": {
+    "es2022": true,
+    "node": true,
+    "browser": true
+  },
+  "options": {
+    "typeAware": true
+  },
+  "ignorePatterns": [
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/build/**",
+    "**/target/**",
+    "**/.turbo/**",
+    "**/_handoff/**",
+    "**/playwright-report/**",
+    "**/test-results/**",
+    "packages/spec/schema/**",
+    "integrations/python/src/zhongshengxiang/**",
+    "data/**"
+  ],
+  "rules": {
+    "typescript/no-floating-promises": "error",
+    "typescript/no-misused-promises": [
+      "error",
+      {
+        "checksVoidReturn": false
+      }
+    ],
+    "typescript/no-misused-spread": "error",
+    "typescript/no-base-to-string": "error",
+    "typescript/await-thenable": "error",
+    "typescript/no-for-in-array": "error",
+    "typescript/no-implied-eval": "error",
+    "typescript/no-duplicate-type-constituents": "off",
+    "typescript/no-redundant-type-constituents": "off",
+    "typescript/unbound-method": "off",
+    "typescript/no-unnecessary-type-assertion": "off"
+  },
+  "overrides": [
+    {
+      "files": ["packages/spec/src/**/*.{ts,tsx,cts,mts,js,jsx,cjs,mjs}"],
+      "excludeFiles": ["packages/spec/src/**/*.{test,spec}.{ts,tsx,cts,mts,js,jsx,cjs,mjs}"],
+      "env": {
+        "browser": false
+      },
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^(react|react-dom|three|@pixiv/three-vrm|@(react-three|xyflow|tauri-apps)/[^/]+)(/|$)",
+                "message": "底层包禁止依赖 UI、3D 渲染或 Tauri。"
+              },
+              {
+                "regex": "^@zsx/(ui|canvas|timeline|stage3d|lexicon|compiler|camera|web|desktop|mobile)(/|$)|(^|/)(apps/|(ui|canvas|timeline|stage3d|lexicon|compiler|camera)/src(/|$))",
+                "message": "底层包必须遵循 spec ← lexicon ← compiler ← camera 单向依赖。"
+              },
+              {
+                "regex": "^(node:|(fs|path|os|child_process|worker_threads|net|http|https|stream|url|crypto|buffer)(/|$))",
+                "message": "底层运行时代码不得依赖 Node.js 平台模块。"
+              }
+            ]
+          }
+        ],
+        "no-restricted-globals": [
+          "error",
+          "window",
+          "document",
+          "localStorage",
+          "sessionStorage",
+          "navigator"
+        ]
+      }
+    },
+    {
+      "files": ["packages/spec/src/**/*.{test,spec}.{ts,tsx,cts,mts,js,jsx,cjs,mjs}"],
+      "env": {
+        "browser": false
+      },
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^(react|react-dom|three|@pixiv/three-vrm|@(react-three|xyflow|tauri-apps)/[^/]+)(/|$)",
+                "message": "底层包禁止依赖 UI、3D 渲染或 Tauri。"
+              },
+              {
+                "regex": "^@zsx/(ui|canvas|timeline|stage3d|lexicon|compiler|camera|web|desktop|mobile)(/|$)|(^|/)(apps/|(ui|canvas|timeline|stage3d|lexicon|compiler|camera)/src(/|$))",
+                "message": "底层包必须遵循 spec ← lexicon ← compiler ← camera 单向依赖。"
+              }
+            ]
+          }
+        ],
+        "no-restricted-globals": [
+          "error",
+          "window",
+          "document",
+          "localStorage",
+          "sessionStorage",
+          "navigator"
+        ]
+      }
+    },
+    {
+      "files": ["packages/lexicon/src/**/*.{ts,tsx,cts,mts,js,jsx,cjs,mjs}"],
+      "excludeFiles": ["packages/lexicon/src/**/*.{test,spec}.{ts,tsx,cts,mts,js,jsx,cjs,mjs}"],
+      "env": {
+        "browser": false
+      },
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^(react|react-dom|three|@pixiv/three-vrm|@(react-three|xyflow|tauri-apps)/[^/]+)(/|$)",
+                "message": "底层包禁止依赖 UI、3D 渲染或 Tauri。"
+              },
+              {
+                "regex": "^@zsx/(ui|canvas|timeline|stage3d|compiler|camera|web|desktop|mobile)(/|$)|(^|/)(apps/|(ui|canvas|timeline|stage3d|compiler|camera)/src(/|$))",
+                "message": "底层包必须遵循 spec ← lexicon ← compiler ← camera 单向依赖。"
+              },
+              {
+                "regex": "^(node:|(fs|path|os|child_process|worker_threads|net|http|https|stream|url|crypto|buffer)(/|$))",
+                "message": "底层运行时代码不得依赖 Node.js 平台模块。"
+              }
+            ]
+          }
+        ],
+        "no-restricted-globals": [
+          "error",
+          "window",
+          "document",
+          "localStorage",
+          "sessionStorage",
+          "navigator"
+        ]
+      }
+    },
+    {
+      "files": ["packages/lexicon/src/**/*.{test,spec}.{ts,tsx,cts,mts,js,jsx,cjs,mjs}"],
+      "env": {
+        "browser": false
+      },
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^(react|react-dom|three|@pixiv/three-vrm|@(react-three|xyflow|tauri-apps)/[^/]+)(/|$)",
+                "message": "底层包禁止依赖 UI、3D 渲染或 Tauri。"
+              },
+              {
+                "regex": "^@zsx/(ui|canvas|timeline|stage3d|compiler|camera|web|desktop|mobile)(/|$)|(^|/)(apps/|(ui|canvas|timeline|stage3d|compiler|camera)/src(/|$))",
+                "message": "底层包必须遵循 spec ← lexicon ← compiler ← camera 单向依赖。"
+              }
+            ]
+          }
+        ],
+        "no-restricted-globals": [
+          "error",
+          "window",
+          "document",
+          "localStorage",
+          "sessionStorage",
+          "navigator"
+        ]
+      }
+    },
+    {
+      "files": ["packages/compiler/src/**/*.{ts,tsx,cts,mts,js,jsx,cjs,mjs}"],
+      "excludeFiles": ["packages/compiler/src/**/*.{test,spec}.{ts,tsx,cts,mts,js,jsx,cjs,mjs}"],
+      "env": {
+        "browser": false
+      },
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^(react|react-dom|three|@pixiv/three-vrm|@(react-three|xyflow|tauri-apps)/[^/]+)(/|$)",
+                "message": "底层包禁止依赖 UI、3D 渲染或 Tauri。"
+              },
+              {
+                "regex": "^@zsx/(ui|canvas|timeline|stage3d|camera|web|desktop|mobile)(/|$)|(^|/)(apps/|(ui|canvas|timeline|stage3d|camera)/src(/|$))",
+                "message": "底层包必须遵循 spec ← lexicon ← compiler ← camera 单向依赖。"
+              },
+              {
+                "regex": "^(node:|(fs|path|os|child_process|worker_threads|net|http|https|stream|url|crypto|buffer)(/|$))",
+                "message": "底层运行时代码不得依赖 Node.js 平台模块。"
+              }
+            ]
+          }
+        ],
+        "no-restricted-globals": [
+          "error",
+          "window",
+          "document",
+          "localStorage",
+          "sessionStorage",
+          "navigator"
+        ]
+      }
+    },
+    {
+      "files": ["packages/compiler/src/**/*.{test,spec}.{ts,tsx,cts,mts,js,jsx,cjs,mjs}"],
+      "env": {
+        "browser": false
+      },
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^(react|react-dom|three|@pixiv/three-vrm|@(react-three|xyflow|tauri-apps)/[^/]+)(/|$)",
+                "message": "底层包禁止依赖 UI、3D 渲染或 Tauri。"
+              },
+              {
+                "regex": "^@zsx/(ui|canvas|timeline|stage3d|camera|web|desktop|mobile)(/|$)|(^|/)(apps/|(ui|canvas|timeline|stage3d|camera)/src(/|$))",
+                "message": "底层包必须遵循 spec ← lexicon ← compiler ← camera 单向依赖。"
+              }
+            ]
+          }
+        ],
+        "no-restricted-globals": [
+          "error",
+          "window",
+          "document",
+          "localStorage",
+          "sessionStorage",
+          "navigator"
+        ]
+      }
+    },
+    {
+      "files": ["packages/camera/src/**/*.{ts,tsx,cts,mts,js,jsx,cjs,mjs}"],
+      "excludeFiles": ["packages/camera/src/**/*.{test,spec}.{ts,tsx,cts,mts,js,jsx,cjs,mjs}"],
+      "env": {
+        "browser": false
+      },
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^(react|react-dom|three|@pixiv/three-vrm|@(react-three|xyflow|tauri-apps)/[^/]+)(/|$)",
+                "message": "底层包禁止依赖 UI、3D 渲染或 Tauri。"
+              },
+              {
+                "regex": "^@zsx/(ui|canvas|timeline|stage3d|web|desktop|mobile)(/|$)|(^|/)(apps/|(ui|canvas|timeline|stage3d)/src(/|$))",
+                "message": "底层包必须遵循 spec ← lexicon ← compiler ← camera 单向依赖。"
+              },
+              {
+                "regex": "^(node:|(fs|path|os|child_process|worker_threads|net|http|https|stream|url|crypto|buffer)(/|$))",
+                "message": "底层运行时代码不得依赖 Node.js 平台模块。"
+              }
+            ]
+          }
+        ],
+        "no-restricted-globals": [
+          "error",
+          "window",
+          "document",
+          "localStorage",
+          "sessionStorage",
+          "navigator"
+        ]
+      }
+    },
+    {
+      "files": ["packages/camera/src/**/*.{test,spec}.{ts,tsx,cts,mts,js,jsx,cjs,mjs}"],
+      "env": {
+        "browser": false
+      },
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^(react|react-dom|three|@pixiv/three-vrm|@(react-three|xyflow|tauri-apps)/[^/]+)(/|$)",
+                "message": "底层包禁止依赖 UI、3D 渲染或 Tauri。"
+              },
+              {
+                "regex": "^@zsx/(ui|canvas|timeline|stage3d|web|desktop|mobile)(/|$)|(^|/)(apps/|(ui|canvas|timeline|stage3d)/src(/|$))",
+                "message": "底层包必须遵循 spec ← lexicon ← compiler ← camera 单向依赖。"
+              }
+            ]
+          }
+        ],
+        "no-restricted-globals": [
+          "error",
+          "window",
+          "document",
+          "localStorage",
+          "sessionStorage",
+          "navigator"
+        ]
+      }
+    },
+    {
+      "files": ["packages/ui/src/**/*.{ts,tsx,cts,mts,js,jsx,cjs,mjs}"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "@zsx/canvas",
+                  "@zsx/canvas/*",
+                  "@zsx/canvas/**/*",
+                  "**/canvas/src/**",
+                  "@zsx/timeline",
+                  "@zsx/timeline/*",
+                  "@zsx/timeline/**/*",
+                  "**/timeline/src/**",
+                  "@zsx/stage3d",
+                  "@zsx/stage3d/*",
+                  "@zsx/stage3d/**/*",
+                  "**/stage3d/src/**",
+                  "**/apps/**",
+                  "**/web/**",
+                  "**/desktop/**",
+                  "**/mobile/**",
+                  "@zsx/web",
+                  "@zsx/web/**",
+                  "@zsx/desktop",
+                  "@zsx/desktop/**",
+                  "@zsx/mobile",
+                  "@zsx/mobile/**"
+                ],
+                "message": "违反分层依赖/边界协议（见对应 AGENTS.md 与根 AGENTS.md §4）。"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/canvas/src/**/*.{ts,tsx,cts,mts,js,jsx,cjs,mjs}"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "tldraw",
+                  "tldraw/**",
+                  "**/apps/**",
+                  "**/web/**",
+                  "**/desktop/**",
+                  "**/mobile/**",
+                  "@zsx/web",
+                  "@zsx/web/**",
+                  "@zsx/desktop",
+                  "@zsx/desktop/**",
+                  "@zsx/mobile",
+                  "@zsx/mobile/**"
+                ],
+                "message": "违反分层依赖/边界协议（见对应 AGENTS.md 与根 AGENTS.md §4）。"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/timeline/src/**/*.{ts,tsx,cts,mts,js,jsx,cjs,mjs}"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "**/apps/**",
+                  "**/web/**",
+                  "**/desktop/**",
+                  "**/mobile/**",
+                  "@zsx/web",
+                  "@zsx/web/**",
+                  "@zsx/desktop",
+                  "@zsx/desktop/**",
+                  "@zsx/mobile",
+                  "@zsx/mobile/**"
+                ],
+                "message": "违反分层依赖/边界协议（见对应 AGENTS.md 与根 AGENTS.md §4）。"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/stage3d/src/**/*.{ts,tsx,cts,mts,js,jsx,cjs,mjs}"],
+      "excludeFiles": ["packages/stage3d/src/{headless,vrm,control-pack,store}.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "**/apps/**",
+                  "**/web/**",
+                  "**/desktop/**",
+                  "**/mobile/**",
+                  "@zsx/web",
+                  "@zsx/web/**",
+                  "@zsx/desktop",
+                  "@zsx/desktop/**",
+                  "@zsx/mobile",
+                  "@zsx/mobile/**"
+                ],
+                "message": "违反分层依赖/边界协议（见对应 AGENTS.md 与根 AGENTS.md §4）。"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/stage3d/src/{headless,vrm,control-pack,store}.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "**/apps/**",
+                  "**/web/**",
+                  "**/desktop/**",
+                  "**/mobile/**",
+                  "@zsx/web",
+                  "@zsx/web/**",
+                  "@zsx/desktop",
+                  "@zsx/desktop/**",
+                  "@zsx/mobile",
+                  "@zsx/mobile/**",
+                  "three",
+                  "three/**",
+                  "@react-three/*",
+                  "@react-three/**/*",
+                  "@pixiv/three-vrm",
+                  "@pixiv/three-vrm/*",
+                  "@pixiv/three-vrm/**/*",
+                  "react",
+                  "react/**",
+                  "react-dom",
+                  "react-dom/**"
+                ],
+                "message": "违反分层依赖/边界协议（见对应 AGENTS.md 与根 AGENTS.md §4）。"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["apps/**/*.{ts,tsx,cts,mts,js,jsx,cjs,mjs}"],
+      "excludeFiles": [
+        "apps/web/src/**/*.{ts,tsx,cts,mts,js,jsx,cjs,mjs}",
+        "apps/desktop/src/**/*.{ts,tsx,cts,mts,js,jsx,cjs,mjs}",
+        "apps/mobile/src/**/*.{ts,tsx,cts,mts,js,jsx,cjs,mjs}"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/packages/*/src/**", "@zsx/*/src/**"],
+                "message": "违反分层依赖/边界协议（见对应 AGENTS.md 与根 AGENTS.md §4）。"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["apps/web/src/**/*.{ts,tsx,cts,mts,js,jsx,cjs,mjs}"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/packages/*/src/**", "@zsx/*/src/**"],
+                "message": "违反分层依赖/边界协议（见对应 AGENTS.md 与根 AGENTS.md §4）。"
+              },
+              {
+                "group": [
+                  "**/apps/desktop/**",
+                  "**/desktop/**",
+                  "**/apps/mobile/**",
+                  "**/mobile/**",
+                  "@zsx/desktop",
+                  "@zsx/desktop/**",
+                  "@zsx/mobile",
+                  "@zsx/mobile/**",
+                  "@tauri-apps",
+                  "@tauri-apps/*",
+                  "@tauri-apps/**/*"
+                ],
+                "message": "违反分层依赖/边界协议（见对应 AGENTS.md 与根 AGENTS.md §4）。"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["apps/desktop/src/**/*.{ts,tsx,cts,mts,js,jsx,cjs,mjs}"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/packages/*/src/**", "@zsx/*/src/**"],
+                "message": "违反分层依赖/边界协议（见对应 AGENTS.md 与根 AGENTS.md §4）。"
+              },
+              {
+                "group": ["**/apps/mobile/**", "**/mobile/**", "@zsx/mobile", "@zsx/mobile/**"],
+                "message": "违反分层依赖/边界协议（见对应 AGENTS.md 与根 AGENTS.md §4）。"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["apps/mobile/src/**/*.{ts,tsx,cts,mts,js,jsx,cjs,mjs}"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/packages/*/src/**", "@zsx/*/src/**"],
+                "message": "违反分层依赖/边界协议（见对应 AGENTS.md 与根 AGENTS.md §4）。"
+              },
+              {
+                "group": [
+                  "@zsx/canvas",
+                  "@zsx/canvas/*",
+                  "@zsx/canvas/**/*",
+                  "**/canvas/src/**",
+                  "@zsx/stage3d",
+                  "@zsx/stage3d/*",
+                  "@zsx/stage3d/**/*",
+                  "**/stage3d/src/**",
+                  "**/apps/desktop/**",
+                  "**/desktop/**",
+                  "@zsx/desktop",
+                  "@zsx/desktop/**"
+                ],
+                "message": "违反分层依赖/边界协议（见对应 AGENTS.md 与根 AGENTS.md §4）。"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["integrations/mcp/src/**/*.{ts,tsx,cts,mts,js,jsx,cjs,mjs}"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/packages/*/src/**", "@zsx/*/src/**"],
+                "message": "违反分层依赖/边界协议（见对应 AGENTS.md 与根 AGENTS.md §4）。"
+              },
+              {
+                "group": [
+                  "@zsx/ui",
+                  "@zsx/ui/*",
+                  "@zsx/ui/**/*",
+                  "**/ui/src/**",
+                  "@zsx/canvas",
+                  "@zsx/canvas/*",
+                  "@zsx/canvas/**/*",
+                  "**/canvas/src/**",
+                  "@zsx/timeline",
+                  "@zsx/timeline/*",
+                  "@zsx/timeline/**/*",
+                  "**/timeline/src/**",
+                  "@zsx/stage3d",
+                  "@zsx/stage3d/*",
+                  "@zsx/stage3d/**/*",
+                  "**/stage3d/src/**",
+                  "**/apps/**",
+                  "**/web/**",
+                  "**/desktop/**",
+                  "**/mobile/**",
+                  "@zsx/web",
+                  "@zsx/web/**",
+                  "@zsx/desktop",
+                  "@zsx/desktop/**",
+                  "@zsx/mobile",
+                  "@zsx/mobile/**"
+                ],
+                "message": "违反分层依赖/边界协议（见对应 AGENTS.md 与根 AGENTS.md §4）。"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["**/*.{js,mjs,cjs}"],
+      "rules": {
+        "typescript/no-floating-promises": "off",
+        "typescript/no-misused-promises": "off",
+        "typescript/no-misused-spread": "off",
+        "typescript/no-base-to-string": "off",
+        "typescript/await-thenable": "off",
+        "typescript/no-for-in-array": "off",
+        "typescript/no-implied-eval": "off"
+      }
+    }
+  ]
+}

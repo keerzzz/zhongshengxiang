@@ -4,14 +4,14 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - 'CHANGELOG.md'
-      - '.github/release.yml'
-      - '.github/workflows/release-notes.yml'
-      - 'scripts/release-notes*.mjs'
-      - 'skills/release/SKILL.md'
+      - "CHANGELOG.md"
+      - ".github/release.yml"
+      - ".github/workflows/release-notes.yml"
+      - "scripts/release-notes*.mjs"
+      - "skills/release/SKILL.md"
   workflow_dispatch:
   push:
-    tags: ['v[0-9]*']
+    tags: ["v[0-9]*"]
 
 permissions:
   contents: read

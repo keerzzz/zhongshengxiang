@@ -6,15 +6,22 @@ import { releaseNotes } from "./release-notes.mjs";
 
 const read = (path) => readFileSync(path, "utf8");
 const json = (path) => JSON.parse(read(path));
-const run = (bin, ...args) => execFileSync(bin, args, { encoding: "utf8", maxBuffer: 16 * 1024 ** 2 });
+const run = (bin, ...args) =>
+  execFileSync(bin, args, { encoding: "utf8", maxBuffer: 16 * 1024 ** 2 });
 const version = json("package.json").version;
 const tag = `v${version}`;
 const commit = run("git", "rev-parse", "HEAD").trim();
 const repo = `https://github.com/${process.env.GITHUB_REPOSITORY ?? "keerzzz/zhongshengxiang"}`;
 const source = `${repo}/tree/${commit}`;
 const manifest = "apps/desktop/src-tauri/Cargo.toml";
-if (process.env.GITHUB_REF_TYPE === "tag") assert.equal(process.env.GITHUB_REF_NAME, tag, "Unexpected tag");
-for (const file of ["apps/web/package.json", "apps/mobile/package.json", "apps/desktop/package.json", "apps/desktop/src-tauri/tauri.conf.json"]) {
+if (process.env.GITHUB_REF_TYPE === "tag")
+  assert.equal(process.env.GITHUB_REF_NAME, tag, "Unexpected tag");
+for (const file of [
+  "apps/web/package.json",
+  "apps/mobile/package.json",
+  "apps/desktop/package.json",
+  "apps/desktop/src-tauri/tauri.conf.json",
+]) {
   assert.equal(json(file).version, version, `Check ${file}`);
 }
 releaseNotes(read("CHANGELOG.md"), { tag, repository: repo, commit });
@@ -28,9 +35,26 @@ const targets = {
 assert.ok(Object.hasOwn(targets, platform), "Unknown installer target");
 const crates = new Map();
 for (const target of targets[platform]) {
-  const cargo = JSON.parse(run("cargo", "metadata", "--locked", "--format-version", "1", "--manifest-path", manifest,
-    "--features", "custom-protocol", "--filter-platform", target));
-  assert.equal(cargo.packages.find((p) => p.id === cargo.resolve.root).version, version, `Check ${manifest}`);
+  const cargo = JSON.parse(
+    run(
+      "cargo",
+      "metadata",
+      "--locked",
+      "--format-version",
+      "1",
+      "--manifest-path",
+      manifest,
+      "--features",
+      "custom-protocol",
+      "--filter-platform",
+      target,
+    ),
+  );
+  assert.equal(
+    cargo.packages.find((p) => p.id === cargo.resolve.root).version,
+    version,
+    `Check ${manifest}`,
+  );
   for (const pkg of cargo.packages) if (pkg.source) crates.set(pkg.id, pkg);
 }
 
@@ -39,7 +63,8 @@ const attribution = `ZhongShengXiang ${tag} · AGPL-3.0-only (apps), Apache-2.0 
 writeFileSync(`${out}/SOURCE.txt`, attribution);
 
 // Only inline the two files that Vite emitted for this entry. Reject new chunks or external assets.
-const inlineApps = platform === "linux" ? ["web", "mobile"] : platform === "android" ? ["mobile"] : [];
+const inlineApps =
+  platform === "linux" ? ["web", "mobile"] : platform === "android" ? ["mobile"] : [];
 for (const app of inlineApps) {
   const dir = `apps/${app}/dist/standalone`;
   const files = readdirSync(`${dir}/assets`).sort();
@@ -56,7 +81,8 @@ for (const app of inlineApps) {
   const style = /<link rel="stylesheet" crossorigin href="\/assets\/[^"]+\.css">/;
   assert.match(html, script);
   assert.match(html, style);
-  const inline = html.replace(script, () => `<script type="module">${js}</script>`)
+  const inline = html
+    .replace(script, () => `<script type="module">${js}</script>`)
     .replace(style, () => `<style>${css}</style>`);
   writeFileSync(`${out}/zsx-${app}-${tag}.html`, `${inline}\n<!-- ${attribution}-->\n`);
 }
@@ -65,15 +91,19 @@ for (const app of inlineApps) {
 const dependencies = json(`${out}/dependencies.json`);
 const notices = new Map();
 function collect(name, license, dir) {
-  const files = readdirSync(dir, { withFileTypes: true }).filter((entry) =>
-    entry.isFile() && /^(licen[cs]e|notice|copying|copyright|unlicense)([.-]|$)/i.test(entry.name));
+  const files = readdirSync(dir, { withFileTypes: true }).filter(
+    (entry) =>
+      entry.isFile() &&
+      /^(licen[cs]e|notice|copying|copyright|unlicense)([.-]|$)/i.test(entry.name),
+  );
   const text = files.map((entry) => read(join(dir, entry.name)).trim()).join("\n\n");
   const key = text || `SPDX: ${license}`;
   if (!notices.has(key)) notices.set(key, new Set());
   notices.get(key).add(`${name} (${license})`);
 }
 for (const pkg of Object.values(dependencies).flat()) {
-  for (const dir of pkg.paths) collect(`${pkg.name} ${json(join(dir, "package.json")).version}`, pkg.license, dir);
+  for (const dir of pkg.paths)
+    collect(`${pkg.name} ${json(join(dir, "package.json")).version}`, pkg.license, dir);
 }
 for (const pkg of crates.values()) {
   collect(`${pkg.name} ${pkg.version}`, pkg.license, dirname(pkg.manifest_path));

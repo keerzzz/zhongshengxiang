@@ -24,7 +24,10 @@ export function sanitizeFinite(n: number, fallback = 0): number {
 }
 
 /** Sanitizes a 3D vector component-wise against `NaN`/`Infinity`. */
-export function sanitizeVec3(v: readonly [number, number, number], fallback: Vec3 = [0, 0, 0]): Vec3 {
+export function sanitizeVec3(
+  v: readonly [number, number, number],
+  fallback: Vec3 = [0, 0, 0],
+): Vec3 {
   return [
     sanitizeFinite(v[0], fallback[0]),
     sanitizeFinite(v[1], fallback[1]),
@@ -110,16 +113,24 @@ export function length3(v: readonly [number, number, number]): number {
 }
 
 /** Unit vector in direction of `v`, or `fallback` when degenerate/zero-length. */
-export function normalize3(
-  v: readonly [number, number, number],
-  fallback: Vec3 = [0, 0, 0],
-): Vec3 {
+export function normalize3(v: readonly [number, number, number], fallback: Vec3 = [0, 0, 0]): Vec3 {
   const sv = sanitizeVec3(v, fallback);
   const len = Math.hypot(sv[0], sv[1], sv[2]);
   if (!Number.isFinite(len) || len <= EPSILON) {
     return sanitizeVec3(fallback, [0, 0, 0]);
   }
   return sanitizeVec3([sv[0] / len, sv[1] / len, sv[2] / len]);
+}
+
+// Opposite finite endpoints can have an infinite difference. In that case
+// interpolate the weighted endpoints directly, including for camera roll.
+function lerpScalar(from: number, to: number, alpha: number): number {
+  if (alpha === 1) return to;
+  const delta = to - from;
+  return sanitizeFinite(
+    Number.isFinite(delta) ? from + delta * alpha : from * (1 - alpha) + to * alpha,
+    from,
+  );
 }
 
 /** Linear interpolation between `a` and `b` at factor `t`. */
@@ -132,9 +143,9 @@ export function lerp3(
   const sb = sanitizeVec3(b);
   const alpha = sanitizeFinite(t, 0);
   return [
-    sa[0] + (sb[0] - sa[0]) * alpha,
-    sa[1] + (sb[1] - sa[1]) * alpha,
-    sa[2] + (sb[2] - sa[2]) * alpha,
+    lerpScalar(sa[0], sb[0], alpha),
+    lerpScalar(sa[1], sb[1], alpha),
+    lerpScalar(sa[2], sb[2], alpha),
   ];
 }
 
@@ -217,7 +228,10 @@ export function computeCameraBasis(
 ): CameraBasis {
   const forward = normalize3(sub3(target, position), DEFAULT_FORWARD);
   const rawRight = cross3(forward, WORLD_UP);
-  const right = length3(rawRight) <= EPSILON ? [...DEFAULT_RIGHT] as Vec3 : normalize3(rawRight, DEFAULT_RIGHT);
+  const right =
+    length3(rawRight) <= EPSILON
+      ? ([...DEFAULT_RIGHT] as Vec3)
+      : normalize3(rawRight, DEFAULT_RIGHT);
   const up = normalize3(cross3(right, forward), WORLD_UP);
   return { forward, right, up };
 }
@@ -243,7 +257,9 @@ export function sanitizeKeyframe(kf: CameraKeyframe): CameraKeyframe {
 export function sortKeyframes(keyframes: readonly CameraKeyframe[]): CameraKeyframe[] {
   return keyframes
     .map((kf, index) => ({ kf: sanitizeKeyframe(kf), index }))
-    .sort((a, b) => (a.kf.timeSec !== b.kf.timeSec ? a.kf.timeSec - b.kf.timeSec : a.index - b.index))
+    .sort((a, b) =>
+      a.kf.timeSec !== b.kf.timeSec ? a.kf.timeSec - b.kf.timeSec : a.index - b.index,
+    )
     .map((entry) => entry.kf);
 }
 
@@ -301,16 +317,8 @@ function interpolateSegmentPose(
   const n = frames.length;
   const p1 = frames[segIndex]!;
   const p2 = frames[(segIndex + 1) % n]!;
-  const p0 = closed
-    ? frames[(segIndex - 1 + n) % n]!
-    : segIndex > 0
-      ? frames[segIndex - 1]!
-      : p1;
-  const p3 = closed
-    ? frames[(segIndex + 2) % n]!
-    : segIndex + 2 < n
-      ? frames[segIndex + 2]!
-      : p2;
+  const p0 = closed ? frames[(segIndex - 1 + n) % n]! : segIndex > 0 ? frames[segIndex - 1]! : p1;
+  const p3 = closed ? frames[(segIndex + 2) % n]! : segIndex + 2 < n ? frames[segIndex + 2]! : p2;
 
   const r1 = sanitizeFinite(p1.rollDeg ?? 0, 0);
   const r2 = sanitizeFinite(p2.rollDeg ?? 0, 0);
@@ -325,17 +333,9 @@ function interpolateSegmentPose(
       mode,
       n,
     ),
-    target: interpolateVec3Segment(
-      p0.target,
-      p1.target,
-      p2.target,
-      p3.target,
-      alpha,
-      mode,
-      n,
-    ),
+    target: interpolateVec3Segment(p0.target, p1.target, p2.target, p3.target, alpha, mode, n),
     fovDeg: clamp(sanitizeFinite(p1.fovDeg + (p2.fovDeg - p1.fovDeg) * alpha, p1.fovDeg), 1, 179),
-    rollDeg: sanitizeFinite(r1 + (r2 - r1) * alpha, r1),
+    rollDeg: lerpScalar(r1, r2, alpha),
   };
 }
 
@@ -381,7 +381,8 @@ export function interpolateCameraPath(
     const n = loopFrames.length;
     const closeDt = hasCoincidentEnd ? 0 : span / Math.max(1, sorted.length - 1);
     const period = span + closeDt;
-    const wrappedTime = first.timeSec + ((((queryTime - first.timeSec) % period) + period) % period);
+    const wrappedTime =
+      first.timeSec + ((((queryTime - first.timeSec) % period) + period) % period);
 
     for (let i = 0; i < n; i += 1) {
       const startTime = loopFrames[i]!.timeSec;
