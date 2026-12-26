@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,7 @@ from zhongshengxiang import (
     CompilerProviderUnavailableError,
     LexiconStore,
     compile_prompt,
+    load_public_fixture_bundle,
     load_schema,
     search_elements,
     validate_asset,
@@ -151,6 +153,20 @@ def test_offline_lexicon_public_fixture_search_and_strict_explicit_path(tmp_path
     # Explicit missing path must fail loudly rather than silently falling back
     with pytest.raises(FileNotFoundError):
         LexiconStore(lexicon_path=tmp_path / "does-not-exist")
+
+
+def test_model_search_excludes_forbidden_and_unsupported_elements_before_limit() -> None:
+    bundle = load_public_fixture_bundle()
+    first, second, third = bundle.elements[:3]
+    forbidden = {**first, "support": {"kling": "prompt"}, "conflict_rules": {"FORBID_MODELS": ["kling"]}}
+    unsupported = {**second, "support": {"kling": "unsupported"}}
+    unlisted = {**third, "support": {}}
+    elements = (forbidden, unsupported, unlisted)
+    store = LexiconStore(replace(bundle, elements=elements))
+
+    assert store.search_elements(model="kling", limit=1) == [unlisted]
+    assert store.search_elements(model="veo") == list(elements)
+    assert store.search_elements() == list(elements)
 
 
 def test_compile_prompt_requires_explicit_provider_without_blocking_offline_tools(

@@ -156,7 +156,9 @@ def diagnose_workflow_text(
             "executionPolicy": "parse_only",
         }
 
-    obj = parsed if isinstance(parsed, dict) else {}
+    obj = parsed if isinstance(parsed, dict) and artifact_kind != "unknown" else {}
+    if artifact_kind == "unknown":
+        loss_notes.append("Artifact kind could not be recognized; no node or parameter metadata was read.")
     if artifact_kind == "native_project":
         fmt = "zsx"
         format_version = obj.get("version") if isinstance(obj.get("version"), str) else None
@@ -196,11 +198,14 @@ def diagnose_workflow_text(
         tool_name = tool_name or "zsx-compiler"
 
     nodes = obj.get("nodes") if isinstance(obj.get("nodes"), list) else []
-    available = set(available_node_types or FIXED_NODE_VERSIONS.keys())
+    available = set(FIXED_NODE_VERSIONS if available_node_types is None else available_node_types)
+    missing_inputs = False
     for node in nodes:
         if not isinstance(node, dict) or not isinstance(node.get("type"), str):
             continue
         node_type = node["type"]
+        if not isinstance(node.get("inputs"), dict) and "widgets_values" not in node:
+            missing_inputs = True
         if node_type not in node_types:
             node_types.append(node_type)
         node_versions.setdefault(node_type, FIXED_NODE_VERSIONS.get(node_type, "unknown"))
@@ -208,6 +213,10 @@ def diagnose_workflow_text(
             missing_node_types.append(node_type)
         if node_type in UNSAFE_NODE_TYPES:
             warnings.append(f"Node type {node_type} is flagged as unsafe and will not be executed.")
+    if not node_types and artifact_kind in ("comfyui_workflow", "executable_request"):
+        loss_notes.append("No nodes were found; workflow structure could not be mapped.")
+    if missing_inputs:
+        loss_notes.append("Some nodes have no declared inputs/widgets_values; those parameters are unknown.")
     if missing_node_types:
         warnings.append(f"Missing node types: {', '.join(missing_node_types)}")
     if missing_node_types or any("unsafe" in w for w in warnings):
@@ -229,8 +238,6 @@ def diagnose_workflow_text(
         loss_notes.append(
             "Workflow is parsed and diagnosed only; execution requires explicit approval and a compatible runtime."
         )
-    if artifact_kind == "unknown":
-        loss_notes.append("Unrecognized JSON structure; no fields were interpreted.")
 
     return {
         "artifactKind": artifact_kind,
