@@ -645,7 +645,7 @@ fn new_mock_task(binding: TaskBinding, remote_number: Option<u32>, now: String) 
             charged_count: u32::from(accepted && !d1),
         },
         cancel_requested_at: None, cancel_confirmed_at: None,
-        failure_code: None, failure_message: None,
+        failure_code: (d1 && !accepted).then(|| "concurrency_full".into()), failure_message: None,
         created_at: now.clone(), updated_at: now,
     }
 }
@@ -676,41 +676,44 @@ impl TaskQueueManager {
         let binding = make_binding(input);
         if binding.idempotency_key.starts_with("d1:") { self.check_storage()?; }
         let mut inner = self.lock()?;
-        if let Some(existing) = inner
-            .persisted_tasks
-            .iter()
-            .find(|t| t.binding.idempotency_key == input.idempotency_key.trim())
-            .cloned()
-            .or_else(|| {
-                inner
-                    .service
-                    .tasks
-                    .iter()
-                    .find(|t| t.binding.idempotency_key == input.idempotency_key.trim())
-                    .cloned()
-            })
-        {
+        let concurrency = inner.service.active_count();
+        let accepted = concurrency < MAX_CONCURRENCY;
+        let slot = inner.persisted_tasks.iter().position(|t| t.binding.idempotency_key == binding.idempotency_key);
+        let remote = inner.service.tasks.iter().find(|t| t.binding.idempotency_key == binding.idempotency_key);
+        if let Some(existing) = slot.map(|i| &inner.persisted_tasks[i]).or(remote) {
             if binding.idempotency_key.starts_with("d1:") && existing.binding != binding {
                 return Err(DesktopTaskError::new("idempotency_conflict", "Receipt conflicts with the original request."));
             }
-            let concurrency = inner.service.active_count();
-            return Ok(TaskSubmitResult {
-                task: existing,
-                accepted_submissions: inner.service.accepted_submissions,
-                concurrency,
-            });
+            // Only an explicit D1 submit can promote a known capacity rejection.
+            // Lookup and restart never allocate a slot, even if capacity has returned.
+            let retry = accepted && remote.is_none() && binding.idempotency_key.starts_with("d1:")
+                && existing.status == TaskStatus::SubmitUnknown && existing.remote_task_id.is_none()
+                && existing.failure_code.as_deref() == Some("concurrency_full")
+                && existing.billing.accepted_submissions == 0 && existing.billing.charged_count == 0;
+            if !retry {
+                return Ok(TaskSubmitResult {
+                    task: existing.clone(), accepted_submissions: inner.service.accepted_submissions, concurrency,
+                });
+            }
         }
-        let accepted = inner.service.active_count() < MAX_CONCURRENCY;
         let number = if accepted {
             Some(inner.next_remote_id.checked_add(1).filter(|n| *n != u32::MAX)
                 .ok_or_else(|| DesktopTaskError::new("id_exhausted", "Local task IDs exhausted."))?)
         } else { None };
-        let task = new_mock_task(binding, number, now_iso());
+        let mut task = new_mock_task(binding, number, now_iso());
+        if let Some(index) = slot {
+            let previous = &inner.persisted_tasks[index];
+            task.created_at = previous.created_at.clone();
+            task.attempts.splice(..0, previous.attempts.iter().cloned());
+        }
         self.save_receipt(&task)?;
+        if let Some(index) = slot {
+            inner.persisted_tasks[index] = task.clone();
+        } else {
+            inner.persisted_tasks.push(task.clone());
+        }
         inner.service.submit_attempts += 1;
         if !accepted {
-            inner.persisted_tasks.push(task.clone());
-            let concurrency = inner.service.active_count();
             return Ok(TaskSubmitResult { task, accepted_submissions: inner.service.accepted_submissions, concurrency });
         }
         inner.service.accepted_submissions += 1;
@@ -719,7 +722,6 @@ impl TaskQueueManager {
         inner.service.idempotency_index.insert(task.binding.idempotency_key.clone(), index);
         inner.service.tasks.push(task.clone());
         inner.service.peak_concurrency = inner.service.peak_concurrency.max(inner.service.active_count());
-        inner.persisted_tasks.push(task.clone());
         let concurrency = inner.service.active_count();
         Ok(TaskSubmitResult { task, accepted_submissions: inner.service.accepted_submissions, concurrency })
     }

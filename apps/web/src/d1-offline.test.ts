@@ -313,3 +313,149 @@ it("refuses mismatched scope and missing or malformed expiry on restart without 
     expect(raw()).toBe(snapshot);
   }
 });
+
+it("retries a confirmed full queue under the same key only after a slot is released", async () => {
+  const first = rehearsal(fixture(true));
+  const second = rehearsal(fixture(false));
+  const third = rehearsal(fixture(true, "庭院飘起细雨"));
+  const { runtime, raw } = first;
+  const send = () => runOfflineOperation(runtime, third.submit);
+  await first.send();
+  await runOfflineOperation(runtime, second.submit);
+  const pending = await send();
+  expect(pending).toMatchObject({ failureCode: "concurrency_full", billing: { acceptedSubmissions: 0 } });
+  await first.step("cancel");
+  expect((await send()).billing.acceptedSubmissions).toBe(0);
+  await first.step("confirmCancel");
+  const attempts = JSON.parse(raw()).service.submitAttempts;
+  expect((await runOfflineOperation(runtime, { action: "query", key: third.key })).remoteTaskId).toBeUndefined();
+  await expect(runOfflineOperation(runtime, { ...third.submit, confirmedDigest: undefined })).rejects.toThrow();
+  expect(JSON.parse(raw()).service.submitAttempts).toBe(attempts);
+  const retry = await send();
+  expect(retry).toMatchObject({ id: pending.id, status: "accepted", binding: pending.binding,
+    billing: { acceptedSubmissions: 1, chargedCount: 0 } });
+  expect((await send()).remoteTaskId).toBe(retry.remoteTaskId);
+  expect(JSON.parse(raw()).service).toMatchObject({ acceptedSubmissions: 3, submitAttempts: attempts + 1, peakConcurrency: 2 });
+  expect(first.history()).toHaveLength(3);
+});
+
+function desktopRehearsal() {
+  const { runtime, key, submit } = rehearsal(fixture(true));
+  const { payload, digest } = offlineReceipt(submit.plan, submit.confirmedDigest);
+  const initial = createTaskRecord(buildTaskDispatchBinding({ ...payload, requestFingerprint: digest }), now());
+  const pending = { ...initial, id: "task-" + digest, failureCode: "concurrency_full" };
+  const accepted: TaskRecord = { ...initial, id: pending.id, status: "accepted", remoteTaskId: "mock-remote-3",
+    billing: { acceptedSubmissions: 1, chargedCount: 0 } };
+  const ready: TaskRecord = { ...accepted, status: "result_ready", remoteProgress: 100,
+    updatedAt: "1798156800.123Z", result: { mediaKind: "video", source: "mock_service", mediaUri: "mock://result/mock-remote-3" } };
+  const native = nativeQueue();
+  native.submit.mockResolvedValue({ task: accepted, acceptedSubmissions: 3, concurrency: 2 });
+  native.query.mockResolvedValue({ task: accepted, acceptedSubmissions: 3 });
+  const env = { ...runtime, native };
+  return { env, native, pending, accepted, ready, submit, key, send: () => runOfflineOperation(env, submit),
+    step: (action: RehearsalAction) => runOfflineOperation(env, { key, action }) };
+}
+
+it("only retries confirmed native capacity or storage failures after checking the original receipt", async () => {
+  for (const code of ["concurrency_full", "receipt_storage_unavailable", "ipc_unknown"]) {
+    const { native, pending, accepted, send, step } = desktopRehearsal();
+    if (code === "concurrency_full") {
+      native.submit.mockResolvedValueOnce({ task: pending, acceptedSubmissions: 2, concurrency: 2 });
+      native.lookup.mockResolvedValue({ task: pending, acceptedSubmissions: 2 });
+    } else {
+      native.submit.mockRejectedValueOnce({ code, message: "private error" });
+      native.lookup.mockResolvedValue(null);
+    }
+    expect((await send()).failureCode).toBe(code);
+    expect((await step("query")).billing.acceptedSubmissions).toBe(0);
+    expect(native.submit).toHaveBeenCalledTimes(1);
+    const retry = await send();
+    expect(native.lookup).toHaveBeenCalledTimes(2);
+    if (code === "ipc_unknown") {
+      expect(retry.status).toBe("submit_unknown");
+      expect(native.submit).toHaveBeenCalledTimes(1);
+    } else {
+      expect(retry.remoteTaskId).toBe(accepted.remoteTaskId);
+      expect((await send()).billing).toMatchObject({ acceptedSubmissions: 1, chargedCount: 0 });
+      expect(native.submit).toHaveBeenCalledTimes(2);
+      expect(native.submit.mock.calls[1]).toEqual(native.submit.mock.calls[0]);
+    }
+  }
+});
+
+it("anchors expiry to native completion even after losing the reply or the WebView cache", async () => {
+  const { native, env, key, ready, submit, send, step } = desktopRehearsal();
+  await send();
+  native.advance.mockRejectedValueOnce(new Error("reply lost"));
+  expect((await step("finish")).failureCode).toBe("ipc_unknown");
+  native.query.mockResolvedValue({ task: ready, acceptedSubmissions: 3 });
+  const later = { ...env, now: () => "2026-12-26T00:00:00.123Z" };
+  const expired = await runOfflineOperation(later, { key, action: "query" });
+  expect(expired).toMatchObject({ status: "expired", expiresAt: later.now() });
+  native.submit.mockResolvedValueOnce({ task: ready, acceptedSubmissions: 3, concurrency: 0 });
+  const fresh = { ...later, store: rehearsal(fixture(true)).runtime.store };
+  await runOfflineOperation(fresh, submit);
+  expect((await runOfflineOperation(fresh, { key, action: "download" })).status).toBe("expired");
+});
+
+it("keeps valid native progress when a concurrent query only changed the attempt log", async () => {
+  vi.stubGlobal("navigator", {});
+  for (const action of ["start", "finish", "cancel"] as const) {
+    const { native, accepted, ready, send, step } = desktopRehearsal();
+    await send();
+    const status = action === "finish" ? "result_ready" : action === "cancel" ? "cancel_pending" : "running";
+    native.advance.mockResolvedValue({ task: action === "finish" ? ready : { ...accepted, status: "running", remoteProgress: 50 }, acceptedSubmissions: 3 });
+    native.cancel.mockResolvedValue({ status: "cancel_pending", remoteTaskId: accepted.remoteTaskId });
+    native.query.mockResolvedValueOnce({ task: accepted, acceptedSubmissions: 3 })
+      .mockResolvedValueOnce({ task: { ...accepted, status: "cancel_pending" }, acceptedSubmissions: 3 });
+    const [, changed] = await Promise.all([step("query"), step(action)]);
+    expect(changed.status).toBe(status);
+  }
+});
+
+it("reconciles native acceptance without resending on lookup failure, mismatch, or a missing capacity receipt", async () => {
+  const { native, accepted, pending, submit, env, send } = desktopRehearsal();
+  native.submit.mockResolvedValueOnce({ task: pending, acceptedSubmissions: 2, concurrency: 2 });
+  await send();
+  await expect(runOfflineOperation(env, { ...submit, confirmedDigest: undefined })).rejects.toThrow("offline_authorization_required");
+  expect(native.lookup).not.toHaveBeenCalled();
+  const mismatch = { ...pending, binding: { ...pending.binding, budgetLimit: { ...pending.binding.budgetLimit, maxAmount: 7 } } };
+  native.lookup.mockRejectedValueOnce({ code: "receipt_storage_unavailable", message: "private" })
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce({ task: mismatch, acceptedSubmissions: 2 })
+    .mockResolvedValueOnce({ task: accepted, acceptedSubmissions: 3 });
+  for (const issue of ["ipc_unknown", "unconfirmed", "unconfirmed"]) {
+    expect((await send()).failureCode).toBe(issue);
+  }
+  expect((await send()).remoteTaskId).toBe(accepted.remoteTaskId);
+  expect(native.submit).toHaveBeenCalledTimes(1);
+  expect(native.lookup).toHaveBeenCalledTimes(4);
+  expect(env.store.getItem("zsx.offline.native.v1")).not.toContain("private");
+});
+
+it("recovers a lost native capacity rejection only after lookup and a new confirmation", async () => {
+  const { native, pending, send, step } = desktopRehearsal();
+  native.submit.mockRejectedValueOnce(new Error("reply lost"));
+  native.lookup.mockResolvedValue({ task: pending, acceptedSubmissions: 2 });
+  expect((await send()).failureCode).toBe("ipc_unknown");
+  expect((await step("query")).failureCode).toBe("concurrency_full");
+  expect(native.submit).toHaveBeenCalledTimes(1);
+  expect((await send()).status).toBe("accepted");
+  expect(native.lookup).toHaveBeenCalledTimes(2);
+  expect(native.submit).toHaveBeenCalledTimes(2);
+});
+
+it("rejects malformed native completion times and never extends a deadline on a repeated reply", async () => {
+  const { native, ready, send, step } = desktopRehearsal();
+  await send();
+  for (const updatedAt of ["not a timestamp", "1Z", "2026-02-30T00:00:00.000Z"]) {
+    native.query.mockResolvedValueOnce({ task: { ...ready, updatedAt }, acceptedSubmissions: 3 });
+    expect(await step("query")).toMatchObject({ status: "accepted", failureCode: "invalid_result" });
+    expect((await step("download")).result).toBeUndefined();
+  }
+  native.query.mockResolvedValueOnce({ task: ready, acceptedSubmissions: 3 })
+    .mockResolvedValueOnce({ task: { ...ready, updatedAt: "2026-12-25T02:00:00.000Z" }, acceptedSubmissions: 3 });
+  const first = await step("query");
+  expect(first.expiresAt).toBe("2026-12-26T00:00:00.123Z");
+  expect((await step("query")).expiresAt).toBe(first.expiresAt);
+});

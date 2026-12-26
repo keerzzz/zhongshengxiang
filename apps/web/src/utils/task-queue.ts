@@ -290,9 +290,16 @@ export function submitTask(
     return { task: withAttempt(task, "submit", "error", now, { note: guard.reason }), outcome: { kind: "network_error" } };
   }
   if (task.attempts.some((a) => a.kind === "submit") || (task.status !== "submit_unknown" && task.status !== "queued")) {
-    // Already accepted/known: never resubmit. Only query.
+    // A D1 capacity rejection is definitive. Reconfirming it still requires
+    // a successful lookup with no matching remote acceptance.
     const queried = queryTask(task, service, config, options);
-    return { task: queried.task, outcome: { kind: "deduplicated", ...(queried.task.remoteTaskId !== undefined ? { remoteTaskId: queried.task.remoteTaskId } : {}) } };
+    if (task.status !== "submit_unknown" || !task.binding.idempotencyKey.startsWith("d1:") ||
+        task.remoteTaskId || task.billing.acceptedSubmissions !== 0 || config.simulateNetworkDown ||
+        task.attempts.filter((a) => a.kind === "submit").at(-1)?.note !== "concurrency_full" ||
+        mockQueryByIdempotencyKey(service, task.binding.idempotencyKey)) {
+      return { task: queried.task, outcome: { kind: "deduplicated", ...(queried.task.remoteTaskId !== undefined ? { remoteTaskId: queried.task.remoteTaskId } : {}) } };
+    }
+    task = queried.task;
   }
   const outcome = mockSubmitTask(service, task.binding, config, now);
   if (outcome.kind === "accepted" || outcome.kind === "deduplicated") {

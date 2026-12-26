@@ -353,6 +353,41 @@ mod tests {
     }
 
     #[test]
+    fn full_receipt_only_retries_on_explicit_matching_submit_after_capacity_returns() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || TaskQueueManager::with_local_storage(Some(dir.path().into()));
+        let queue = open();
+        let first = queue.submit(&input("1", true)).unwrap().task;
+        queue.submit(&input("2", false)).unwrap();
+        let request = input("3", false);
+        let waiting = queue.submit(&request).unwrap().task;
+        queue.cancel(&first.id).unwrap();
+        assert_eq!(queue.submit(&request).unwrap().accepted_submissions, 2);
+        drop(queue);
+        let restarted = open();
+        restarted.advance(&first.id, 0.0).unwrap();
+        assert_eq!(restarted.lookup(&request.idempotency_key).unwrap().unwrap().task.billing.accepted_submissions, 0);
+        assert_eq!(restarted.query(&waiting.id).unwrap().accepted_submissions, 2);
+        let mut conflict = request.clone();
+        conflict.budget_amount = Some(7.0);
+        assert_eq!(restarted.submit(&conflict).unwrap_err().code, "idempotency_conflict");
+        let accepted = restarted.submit(&request).unwrap();
+        assert_eq!(accepted.task.status, TaskStatus::Accepted);
+        assert_eq!(accepted.task.id, waiting.id);
+        assert_eq!(accepted.task.created_at, waiting.created_at);
+        assert_eq!(accepted.task.billing.accepted_submissions, 1);
+        assert_eq!(accepted.task.billing.charged_count, 0);
+        assert_eq!(accepted.accepted_submissions, 3);
+        assert_eq!(restarted.snapshot_tasks().len(), 3);
+        assert_eq!(restarted.peak_concurrency(), 2);
+        drop(restarted);
+        let restored = open();
+        let repeated = restored.submit(&request).unwrap();
+        assert_eq!(repeated.task.remote_task_id, accepted.task.remote_task_id);
+        assert_eq!(repeated.accepted_submissions, 3);
+    }
+
+    #[test]
     fn failed_write_or_invalid_store_cannot_issue_a_new_receipt() {
         let dir = tempfile::tempdir().unwrap();
         let queue = TaskQueueManager::with_local_storage(Some(dir.path().into()));
