@@ -802,11 +802,12 @@ export function CompilerPanel({
                     variant={isVerActive ? "default" : "outline"}
                     size="xs"
                     data-testid={`compiler-version-opt-${ver}`}
+                    title={ver}
                     aria-pressed={isVerActive}
                     onClick={() => onModelVersionChange(ver)}
                     className="zsx-mono"
                   >
-                    v{ver}
+                    {ver.startsWith("wan2.") || ver.startsWith("qwen-image-") ? ver.split("-").slice(-3).join("-") : "v" + ver}
                   </Button>
                 );
               })}

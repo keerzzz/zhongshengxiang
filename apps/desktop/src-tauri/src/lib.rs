@@ -13,7 +13,7 @@ use project_io::{
     CompiledJobGateInput, DispatchGateCheck, OpenedProjectArchive, OsFileDialog,
 };
 use serde::Serialize;
-use tauri::State;
+use tauri::{Manager, State};
 use task_queue::{
     ffmpeg_preview_compose_with, ffmpeg_probe_with, PreviewSandbox, DesktopTaskError, FfmpegComposeInput, FfmpegComposeResult,
     FfmpegProbeResult, TaskCancelResult, TaskQueryResult, TaskQueueManager, TaskResumeResult,
@@ -75,6 +75,12 @@ const DESKTOP_BRIDGE_INIT_SCRIPT: &str = r#"
     taskQueue: Object.freeze({
       submit: function (payload) {
         return invokeTauri("desktop_task_queue_submit", { payload: payload });
+      },
+      lookup: function (idempotencyKey) {
+        return invokeTauri("desktop_task_queue_lookup", { idempotencyKey: idempotencyKey });
+      },
+      advance: function (taskId, progress) {
+        return invokeTauri("desktop_task_queue_advance", { taskId: taskId, progress: progress });
       },
       cancel: function (taskId) {
         return invokeTauri("desktop_task_queue_cancel", { taskId: taskId });
@@ -202,10 +208,27 @@ async fn desktop_ai_refine_request(
 
 #[tauri::command]
 fn desktop_task_queue_submit(
-    payload: TaskSubmitInput,
+    payload: serde_json::Value,
     queue: State<'_, TaskQueueManager>,
 ) -> Result<TaskSubmitResult, DesktopTaskError> {
-    queue.submit(&payload)
+    queue.submit(&TaskSubmitInput::from_ipc(payload)?)
+}
+
+#[tauri::command]
+fn desktop_task_queue_lookup(
+    idempotency_key: String,
+    queue: State<'_, TaskQueueManager>,
+) -> Result<Option<TaskQueryResult>, DesktopTaskError> {
+    queue.lookup(&idempotency_key)
+}
+
+#[tauri::command]
+fn desktop_task_queue_advance(
+    task_id: String,
+    progress: f64,
+    queue: State<'_, TaskQueueManager>,
+) -> Result<TaskQueryResult, DesktopTaskError> {
+    queue.advance(&task_id, progress)
 }
 
 #[tauri::command]
@@ -264,7 +287,10 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(AuthorizedPathsState::default())
-        .manage(TaskQueueManager::new())
+        .setup(|app| {
+            app.manage(TaskQueueManager::with_local_storage(app.path().app_local_data_dir().ok()));
+            Ok(())
+        })
         .manage(PreviewSandbox::default())
         .plugin(bridge_plugin)
         .invoke_handler(tauri::generate_handler![
@@ -280,6 +306,8 @@ pub fn run() {
             desktop_ai_refine_available,
             desktop_ai_refine_request,
             desktop_task_queue_submit,
+            desktop_task_queue_lookup,
+            desktop_task_queue_advance,
             desktop_task_queue_cancel,
             desktop_task_queue_query,
             desktop_task_queue_resume,

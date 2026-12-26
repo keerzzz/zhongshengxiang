@@ -1,4 +1,6 @@
 export * from "./types.js";
+export { QWEN_TEXT_IMAGE } from "./adapters/qwen-image.js";
+export { WAN_TEXT_VIDEO } from "./adapters/wan.js";
 export {
   EMPTY_ASSET_SELECTION_STATE,
   applyAssetAction,

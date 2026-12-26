@@ -10,6 +10,7 @@
 //!   parameter validation. When ffmpeg is missing, composition degrades gracefully and keeps
 //!   the original assets plus delivery manifest intact.
 
+mod d1;
 use crate::project_io::AuthorizedPathsState;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -51,7 +52,7 @@ impl std::fmt::Display for DesktopTaskError {
 
 impl std::error::Error for DesktopTaskError {}
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskBudgetLimit {
     #[serde(default)]
@@ -62,7 +63,7 @@ pub struct TaskBudgetLimit {
     pub currency: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskAuthorizationScope {
     pub project_id: String,
@@ -80,7 +81,7 @@ fn default_operator() -> String {
     "user".into()
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskBinding {
     pub idempotency_key: String,
@@ -88,36 +89,36 @@ pub struct TaskBinding {
     pub shot_id: String,
     pub request_fingerprint: String,
     pub prompt: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub negative: Option<String>,
     #[serde(default)]
     pub params: serde_json::Value,
     pub target_model: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget_limit: Option<TaskBudgetLimit>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub authorization_scope: Option<TaskAuthorizationScope>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TaskSubmitInput {
     pub project_id: String,
     pub shot_id: String,
     pub idempotency_key: String,
     pub target_model: String,
     pub prompt: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub negative: Option<String>,
     #[serde(default)]
     pub params: serde_json::Value,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generation_record_id: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub batch_id: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget_amount: Option<f64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub currency: Option<String>,
     #[serde(default)]
     pub allow_paid: bool,
@@ -147,9 +148,9 @@ pub struct TaskAttempt {
     pub at: String,
     pub kind: String,
     pub outcome: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_task_id: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
 
@@ -169,23 +170,23 @@ pub struct TaskRecord {
     pub status: TaskStatus,
     pub binding: TaskBinding,
     pub provider: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_task_id: Option<String>,
     #[serde(default)]
     pub remote_progress: f64,
     #[serde(default)]
     pub attempts: Vec<TaskAttempt>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<serde_json::Value>,
     #[serde(default)]
     pub billing: TaskBilling,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cancel_requested_at: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cancel_confirmed_at: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure_code: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure_message: Option<String>,
     pub created_at: String,
     pub updated_at: String,
@@ -203,7 +204,7 @@ pub struct TaskSubmitResult {
 #[serde(rename_all = "camelCase")]
 pub struct TaskCancelResult {
     pub status: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_task_id: Option<String>,
 }
 
@@ -540,6 +541,7 @@ impl MockServiceState {
 #[derive(Debug, Default)]
 pub struct TaskQueueManager {
     inner: Mutex<QueueInner>,
+    storage: Option<Result<d1::Storage, DesktopTaskError>>,
 }
 
 #[derive(Debug, Default)]
@@ -560,6 +562,9 @@ fn validate_submit(input: &TaskSubmitInput) -> Result<(), DesktopTaskError> {
         return Err(DesktopTaskError::new("paid_dispatch_disabled", "Paid/network dispatch is disabled in this phase."));
     }
     let key = input.idempotency_key.trim();
+    if key.starts_with("d1:") || input.params["scope"] == "offline_text_only" {
+        return d1::validate_receipt(input);
+    }
     if key.is_empty() || key.len() > MAX_IDEMPOTENCY_KEY_CHARS {
         return Err(DesktopTaskError::new("invalid_idempotency_key", "Idempotency key is missing or malformed."));
     }
@@ -581,7 +586,8 @@ fn make_binding(input: &TaskSubmitInput) -> TaskBinding {
         idempotency_key: input.idempotency_key.trim().to_string(),
         project_id: input.project_id.clone(),
         shot_id: input.shot_id.clone(),
-        request_fingerprint: crate::task_queue::stable_hex(&fingerprint_source),
+        request_fingerprint: input.idempotency_key.strip_prefix("d1:").map(str::to_owned)
+            .unwrap_or_else(|| stable_hex(&fingerprint_source)),
         prompt: input.prompt.clone(),
         negative: input.negative.as_ref().map(|n| scrub_sensitive_text(n)),
         params: input.params.clone(),
@@ -611,6 +617,49 @@ pub fn stable_hex(input: &str) -> String {
     format!("{hash:016x}")
 }
 
+fn new_mock_task(binding: TaskBinding, remote_number: Option<u32>, now: String) -> TaskRecord {
+    let d1 = binding.idempotency_key.starts_with("d1:");
+    let id = if d1 { format!("task-{}", binding.request_fingerprint) }
+        else { format!("task-{}", stable_hex(&binding.idempotency_key)) };
+    let remote_task_id = remote_number.map(|n| format!("mock-remote-{n}"));
+    let accepted = remote_task_id.is_some();
+    TaskRecord {
+        id,
+        project_id: binding.project_id.clone(),
+        shot_id: binding.shot_id.clone(),
+        status: if accepted { TaskStatus::Accepted } else { TaskStatus::SubmitUnknown },
+        binding,
+        provider: "mock-local".into(),
+        remote_task_id: remote_task_id.clone(),
+        remote_progress: if accepted && !d1 { 10.0 } else { 0.0 },
+        attempts: vec![TaskAttempt {
+            at: now.clone(), kind: "submit".into(),
+            outcome: if accepted { "ok" } else { "pending" }.into(),
+            remote_task_id,
+            note: Some(if accepted { "accepted" } else { "concurrency_full" }.into()),
+        }],
+        result: None,
+        billing: TaskBilling {
+            accepted_submissions: u32::from(accepted),
+            // C1 exercises a simulated charge. D1 records only local acceptance.
+            charged_count: u32::from(accepted && !d1),
+        },
+        cancel_requested_at: None, cancel_confirmed_at: None,
+        failure_code: None, failure_message: None,
+        created_at: now.clone(), updated_at: now,
+    }
+}
+
+fn mock_result(task: &TaskRecord) -> Result<serde_json::Value, DesktopTaskError> {
+    let remote = task.remote_task_id.as_deref()
+        .ok_or_else(|| DesktopTaskError::new("invalid_transition", "Task has not been accepted."))?;
+    Ok(serde_json::json!({
+        "mediaUri": format!("mock://result/{remote}"),
+        "mediaKind": if task.binding.target_model == "qwen_image" { "image" } else { "video" },
+        "source": "mock_service",
+    }))
+}
+
 impl TaskQueueManager {
     pub fn new() -> Self {
         Self::default()
@@ -624,6 +673,8 @@ impl TaskQueueManager {
     /// blindly resubmitted. A duplicate idempotency key resolves to the existing task without charging.
     pub fn submit(&self, input: &TaskSubmitInput) -> Result<TaskSubmitResult, DesktopTaskError> {
         validate_submit(input)?;
+        let binding = make_binding(input);
+        if binding.idempotency_key.starts_with("d1:") { self.check_storage()?; }
         let mut inner = self.lock()?;
         if let Some(existing) = inner
             .persisted_tasks
@@ -639,6 +690,9 @@ impl TaskQueueManager {
                     .cloned()
             })
         {
+            if binding.idempotency_key.starts_with("d1:") && existing.binding != binding {
+                return Err(DesktopTaskError::new("idempotency_conflict", "Receipt conflicts with the original request."));
+            }
             let concurrency = inner.service.active_count();
             return Ok(TaskSubmitResult {
                 task: existing,
@@ -646,70 +700,23 @@ impl TaskQueueManager {
                 concurrency,
             });
         }
-        let now = now_iso();
-        let binding = make_binding(input);
-        let id = format!("task-{}", stable_hex(&binding.idempotency_key));
+        let accepted = inner.service.active_count() < MAX_CONCURRENCY;
+        let number = if accepted {
+            Some(inner.next_remote_id.checked_add(1).filter(|n| *n != u32::MAX)
+                .ok_or_else(|| DesktopTaskError::new("id_exhausted", "Local task IDs exhausted."))?)
+        } else { None };
+        let task = new_mock_task(binding, number, now_iso());
+        self.save_receipt(&task)?;
         inner.service.submit_attempts += 1;
-        if inner.service.active_count() >= MAX_CONCURRENCY {
-            let task = TaskRecord {
-                id,
-                project_id: input.project_id.clone(),
-                shot_id: input.shot_id.clone(),
-                status: TaskStatus::SubmitUnknown,
-                binding,
-                provider: "mock-local".into(),
-                remote_task_id: None,
-                remote_progress: 0.0,
-                attempts: vec![TaskAttempt {
-                    at: now.clone(),
-                    kind: "submit".into(),
-                    outcome: "pending".into(),
-                    remote_task_id: None,
-                    note: Some("concurrency_full".into()),
-                }],
-                result: None,
-                billing: TaskBilling::default(),
-                cancel_requested_at: None,
-                cancel_confirmed_at: None,
-                failure_code: None,
-                failure_message: None,
-                created_at: now.clone(),
-                updated_at: now,
-            };
+        if !accepted {
             inner.persisted_tasks.push(task.clone());
             let concurrency = inner.service.active_count();
             return Ok(TaskSubmitResult { task, accepted_submissions: inner.service.accepted_submissions, concurrency });
         }
         inner.service.accepted_submissions += 1;
         inner.next_remote_id += 1;
-        let remote_task_id = format!("mock-remote-{}", inner.next_remote_id);
-        let task = TaskRecord {
-            id,
-            project_id: input.project_id.clone(),
-            shot_id: input.shot_id.clone(),
-            status: TaskStatus::Accepted,
-            binding: binding.clone(),
-            provider: "mock-local".into(),
-            remote_task_id: Some(remote_task_id.clone()),
-            remote_progress: 10.0,
-            attempts: vec![TaskAttempt {
-                at: now.clone(),
-                kind: "submit".into(),
-                outcome: "ok".into(),
-                remote_task_id: Some(remote_task_id.clone()),
-                note: Some("accepted".into()),
-            }],
-            result: Some(serde_json::json!({ "mediaUri": format!("mock://result/{remote_task_id}"), "mediaKind": "video", "source": "mock_service" })),
-            billing: TaskBilling { accepted_submissions: 1, charged_count: 1 },
-            cancel_requested_at: None,
-            cancel_confirmed_at: None,
-            failure_code: None,
-            failure_message: None,
-            created_at: now.clone(),
-            updated_at: now,
-        };
         let index = inner.service.tasks.len();
-        inner.service.idempotency_index.insert(binding.idempotency_key.clone(), index);
+        inner.service.idempotency_index.insert(task.binding.idempotency_key.clone(), index);
         inner.service.tasks.push(task.clone());
         inner.service.peak_concurrency = inner.service.peak_concurrency.max(inner.service.active_count());
         inner.persisted_tasks.push(task.clone());
@@ -726,6 +733,10 @@ impl TaskQueueManager {
             .find(|t| t.id == task_id)
             .cloned()
             .ok_or_else(|| DesktopTaskError::new("task_not_found", "Task was not found."))?;
+        // The native simulator commits D1 progress and billing before acknowledging changes.
+        if task.binding.idempotency_key.starts_with("d1:") {
+            return Ok(TaskQueryResult { task, accepted_submissions: inner.service.accepted_submissions });
+        }
         let remote = task
             .remote_task_id
             .as_ref()
@@ -805,9 +816,17 @@ impl TaskQueueManager {
                 format!("Task in status {:?} cannot transition to cancel_pending.", task.status),
             ));
         }
-        task.status = TaskStatus::CancelPending;
-        task.cancel_requested_at = Some(now.clone());
-        task.updated_at = now;
+        if task.binding.idempotency_key.starts_with("d1:")
+            && (task.binding.target_model != "wan" || task.status != TaskStatus::Accepted)
+        {
+            return Err(DesktopTaskError::new("invalid_transition", "Only a waiting video can be canceled."));
+        }
+        let mut pending = task.clone();
+        pending.status = TaskStatus::CancelPending;
+        pending.cancel_requested_at = Some(now.clone());
+        pending.updated_at = now;
+        self.save_receipt(&pending)?;
+        *task = pending;
         let remote_task_id = task.remote_task_id.clone();
         if let Some(remote) = remote_task_id.as_ref().and_then(|rid| {
             inner.service.tasks.iter_mut().find(|t| t.remote_task_id.as_deref() == Some(rid.as_str()))
@@ -840,7 +859,7 @@ impl TaskQueueManager {
                 .collect()
         };
         // Reconciling an earlier acceptance updates the client without a new service charge.
-        let charged_before = self.lock()?.service.accepted_submissions;
+        // Count operations in this resume only. Concurrent submissions belong to their own jobs.
         let mut resumed = Vec::new();
         for id in ids {
             let queried = self.query(&id)?;
@@ -848,27 +867,50 @@ impl TaskQueueManager {
                 resumed.push(id);
             }
         }
-        let charged_after = self.lock()?.service.accepted_submissions;
-        Ok(TaskResumeResult { resumed, charged_during_resume: charged_after.saturating_sub(charged_before) })
+        Ok(TaskResumeResult { resumed, charged_during_resume: 0 })
     }
 
-    /// Advances a mock task to a given progress (test/simulation hook).
+    /// Zero only confirms a pending cancellation. Late callbacks must not reopen finished tasks.
     pub fn advance(&self, task_id: &str, progress: f64) -> Result<TaskQueryResult, DesktopTaskError> {
-        {
-            let mut inner = self.lock()?;
-            let remote_id = inner
-                .persisted_tasks
-                .iter()
-                .find(|t| t.id == task_id)
-                .and_then(|t| t.remote_task_id.clone());
-            if let Some(rid) = remote_id {
-                if let Some(remote) = inner.service.tasks.iter_mut().find(|t| t.remote_task_id.as_deref() == Some(rid.as_str())) {
-                    remote.remote_progress = progress.clamp(0.0, 100.0);
-                    remote.status = if progress >= 100.0 { TaskStatus::ResultReady } else { TaskStatus::Running };
+        if !(0.0..=100.0).contains(&progress) {
+            return Err(DesktopTaskError::new("invalid_progress", "Progress must be in [0, 100]."));
+        }
+        let mut inner = self.lock()?;
+        let accepted_submissions = inner.service.accepted_submissions;
+        let slot = inner.persisted_tasks.iter_mut().find(|t| t.id == task_id)
+            .ok_or_else(|| DesktopTaskError::new("task_not_found", "Task was not found."))?;
+        let mut task = slot.clone();
+        let now = now_iso();
+        match task.status {
+            TaskStatus::CancelPending if progress == 0.0 => {
+                task.status = TaskStatus::Canceled;
+                task.cancel_confirmed_at = Some(now.clone());
+            }
+            TaskStatus::Accepted | TaskStatus::Running if progress > 0.0 => {
+                if task.status == TaskStatus::Running && progress <= task.remote_progress {
+                    return Ok(TaskQueryResult { task, accepted_submissions });
+                }
+                task.remote_progress = progress;
+                if progress == 100.0 {
+                    task.status = TaskStatus::ResultReady;
+                    task.result = Some(mock_result(&task)?);
+                } else {
+                    task.status = TaskStatus::Running;
                 }
             }
+            TaskStatus::ResultReady | TaskStatus::Canceled | TaskStatus::Expired |
+            TaskStatus::Archived | TaskStatus::Failed | TaskStatus::DownloadFailed => {
+                return Ok(TaskQueryResult { task, accepted_submissions });
+            }
+            _ => return Err(DesktopTaskError::new("invalid_transition", "Progress is not valid in this task state.")),
         }
-        self.query(task_id)
+        task.updated_at = now;
+        self.save_receipt(&task)?;
+        *slot = task.clone();
+        if let Some(remote) = inner.service.tasks.iter_mut().find(|remote| remote.id == task_id) {
+            *remote = task.clone();
+        }
+        Ok(TaskQueryResult { task, accepted_submissions })
     }
 
     pub fn peak_concurrency(&self) -> usize {

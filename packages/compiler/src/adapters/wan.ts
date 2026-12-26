@@ -13,6 +13,8 @@ import {
   resolvePixelSize,
 } from "./shared.js";
 
+export const WAN_TEXT_VIDEO = "wan2.7-t2v-2026-06-12";
+
 const WAN_ASPECT_RATIOS = ["16:9", "9:16", "1:1", "4:3", "3:4"] as const;
 
 export const wanAdapter: ModelAdapter = {
@@ -142,9 +144,12 @@ export const wanAdapter: ModelAdapter = {
       : `wan-${wanVerMatch?.[1] ?? "3.0"}`;
 
     const params: Record<string, unknown> = {
-      model: wanModelId,
+      ...(ctx.modelVersion === WAN_TEXT_VIDEO ? {
+        model: WAN_TEXT_VIDEO,
+        ratio: ratioClamp.ratio,
+        resolution: ctx.specs.resolution_and_quality?.resolution?.toUpperCase() ?? "720P",
+      } : { model: wanModelId, size }),
       duration,
-      size,
       prompt_extend: false,
       ...(negative !== undefined ? { negative_prompt: negative } : {}),
       ...(ctx.specs.seed !== undefined ? { seed: ctx.specs.seed } : {}),

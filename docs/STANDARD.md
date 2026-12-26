@@ -115,3 +115,10 @@
 - **视频反推与意图解耦（C3/T18）**：`Shot.videoAnalysis` 记录切点 `cutPoints`、关键帧 `keyframes`、源入出点 `sourceInSec`/`sourceOutSec`、人工补点 `manualSupplements` 与解码状态；解码失败时置 `decodeFailed: true`、`originalEditAborted: true`、`originalFileRetained: true`、`fallbackMode: 'manual_frame_pick'`，明确中止原视频编辑路径并保留原文件可回看。`VideoEditIntentSchema`（`Shot.videoIntent`）将 `keepOriginalClip`（保留原片）、`borrowMotion`（借动作）、`borrowCamera`（借运镜）、`changeStyle`（换风格）拆分为独立布尔项，禁止混为一谈。
 - **多轨道与共享媒体时间基准**：`TimelineTrackSchema.kind` 扩展支持 `clip`/`action`/`camera`/`audio`/`subtitle`（保留原 `video`/`control` 兼容）；`TimelineClipSchema` 新增可选 `inSec`/`outSec`/`speed`/`interpolation`/`volume`/`colorGrade` 及五类轨道索引。`Timeline.timebase`（`MediaTimebaseSchema`）与 `@zsx/spec` `resolveTimebase` 定义全端统一时间基准：默认 `fps = 24`，固定精度 `ticksPerSecond = fps * 1000`（tick = 1/(fps×1000) 秒，frame = 1/fps 秒），Web 与 Rust/桌面端使用同一换算与四舍五入规则。
 - **D4 严格隔离（Phase C 强制）**：上述时间基准、帧号、源入出点、速度、插值、音量、转场、调色、轨道索引以及 `keepOriginalClip` 等结构参数，仅在 `hasExplicitMediaTimingMetadata` 为真时由 `buildShotCompileInput` 写入 `CompileInput.mediaTiming` 并合入 `params`，绝不进入 `prompt` 或 `negative`；资产版本中的 `layer === 'spec'` 词条不会被当作元素注入正文。未启用 C3 元数据的旧工程保持原有 `params` 形状与单镜/序列一致性。
+
+## 11. D1/T19 纯文本离线演练
+
+- 以 Studio 的最终编译结果和生成前检查为准。仅支持显式选中的[千问文生图](./models/qwen_image.md)和[万相文生视频](./models/wan.md)快照。导入工作流仍受 B3 执行策略约束，演练不重放任何工作流。拒绝阻断、模式或路由不一致、引用媒体、空提示词、规格泄漏及预算不足的请求。
+- 请求指纹覆盖工程、镜头修订、实际编译词库、语义图层、版本、模式、语言、正文、参数、视频时基、运营商与地域、空素材授权列表、一份、估价、预算和仅允许本地演练的操作范围。确认只对这个指纹有效。D4 仅进入结构化字段。完整请求只在内存中使用。
+- Web 本地队列与桌面原生队列分开记账，桌面桥失败后只查原任务。先写入摘要凭条，提交结果未知时按键查询。单任务受理最多一次，实际收费次数和金额均为零。只有尚未开始的视频演练能请求取消，确认前保留并发占位。取回失败可重试，模拟结果到期后禁止取回。
+- 模拟回填仅供预览，不写入工程、生成记录、定版或真实采纳统计。运营商授权、凭据托管、实际费用、结果保留策略和真实回调须另行核实。离线确认不授予联网或付费权限。

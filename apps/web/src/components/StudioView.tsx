@@ -172,6 +172,7 @@ import { validateRefImageFile, verifyDecodableImageFile } from "./RefImageUpload
 import { getDesktopPlatformBridge } from "../utils/platform-bridge.js";
 import { SemanticLayerEditor, WorkflowImportDialog } from "./SemanticWorkflowPanels.js";
 import { EpisodicAssetPanel, VideoReversePanel } from "./EpisodicVideoPanels.js";
+import { OfflineDispatchPanel } from "./OfflineDispatchPanel.js";
 import { TaskQueuePanel } from "./TaskQueuePanel.js";
 import { ShotDirectorControls, type ShotSpecsPatch } from "./ShotDirectorControls.js";
 import { ShotFocusDialog } from "./ShotFocusDialog.js";
@@ -5491,6 +5492,21 @@ export function StudioView({
                     </p>
                   )}
                 </section>
+              )}
+
+              {modePreflight && selectedShot && spatialCompileResult && (
+                <OfflineDispatchPanel
+                  key={JSON.stringify([project.id, selectedShot.id, modePreflight.effectiveVersion, modePreflight.mode])}
+                  locale={locale}
+                  project={project}
+                  shot={selectedShot}
+                  preflight={modePreflight}
+                  compiledLexicon={lexiconMetadata}
+                  hasReferences={Boolean(spatialCompileResult.built.references.length ||
+                    spatialCompileResult.built.unresolvedReferenceUris.length || spatialCompileResult.built.compileInput.hasReferenceAssets)}
+                  refinement={activeRefineAdoption?.recompileResult.valid
+                    ? { id: activeRefineAdoption.id, prompt: activeRefineAdoption.refinedPrompt } : undefined}
+                />
               )}
 
               {/* A5 generation records, manual candidate entry, adoption and continuation */}

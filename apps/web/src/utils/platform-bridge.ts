@@ -89,6 +89,8 @@ export interface DesktopFfmpegProbePayload {
 }
 
 export interface DesktopTaskQueueAdapter {
+  lookup(idempotencyKey: string): Promise<{ readonly task: TaskRecord; readonly acceptedSubmissions: number } | null>;
+  advance(taskId: string, progress: number): Promise<{ readonly task: TaskRecord; readonly acceptedSubmissions: number }>;
   submit(payload: DesktopTaskQueueSubmitPayload): Promise<{ readonly task: TaskRecord; readonly acceptedSubmissions: number; readonly concurrency: number }>;
   cancel(taskId: string): Promise<{ readonly status: string; readonly remoteTaskId?: string | undefined }>;
   query(taskId: string): Promise<{ readonly task: TaskRecord; readonly acceptedSubmissions: number }>;
