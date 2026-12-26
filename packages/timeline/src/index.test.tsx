@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { WAN_TEXT_VIDEO } from "@zsx/compiler";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -35,6 +36,36 @@ describe("@zsx/timeline duration clamping & store", () => {
     expect(getDefaultClipDuration("kling")).toBe(5);
     expect(getDefaultClipDuration("midjourney")).toBe(3);
     expect(getDefaultClipDuration("qwen_image")).toBe(3);
+  });
+
+  it("keeps all integer seconds for the explicit Wan text snapshot and preserves legacy tiers", () => {
+    const snapshot = { modelVersion: WAN_TEXT_VIDEO, inputMode: "t2v" } as const;
+    for (let seconds = 2; seconds <= 15; seconds += 1) {
+      expect(clampClipDuration(seconds, "wan", snapshot)).toMatchObject({
+        durationSec: seconds, clamped: false, warnings: [],
+      });
+    }
+    for (const [request, expected] of [[1, 2], [6.5, 7], [16, 15]] as const) {
+      const result = clampClipDuration(request, "wan", snapshot);
+      expect(result.durationSec).toBe(expected);
+      expect(result.warnings[0]?.code).toBe("R8_DURATION_CLAMPED");
+    }
+    expect(clampClipDuration(6, "wan").durationSec).toBe(5);
+    expect(clampClipDuration(6, "wan", { modelVersion: "3.0" }).durationSec).toBe(5);
+    expect(clampClipDuration(6, "wan", { ...snapshot, inputMode: "i2v" }).durationSec).toBe(5);
+    expect(clampClipDuration(6, "wan", { ...snapshot, hasReferenceAssets: true }).durationSec).toBe(5);
+    const store = createTimelineStore({ clips: [makeClip({ targetModel: "wan", ...snapshot })] });
+    expect(store.getState().clips[0]?.durationSec).toBe(12);
+    store.getState().resizeClip("shot-1", 7);
+    expect(store.getState().clips[0]).toMatchObject({ ...snapshot, durationSec: 7 });
+    store.getState().changeClipModel("shot-1", "wan", { modelVersion: "3.0" });
+    expect(store.getState().clips[0]?.allowedDurations).toEqual([5, 10]);
+    expect(store.getState().clips[0]?.minDurationSec).toBeUndefined();
+    expect(store.getState().clips[0]?.maxDurationSec).toBeUndefined();
+    store.getState().changeClipModel("shot-1", "wan", snapshot);
+    expect(store.getState().clips[0]?.allowedDurations).toBeUndefined();
+    store.getState().resizeClip("shot-1", 14);
+    expect(store.getState().clips[0]?.durationSec).toBe(14);
   });
 
   it("clamps and snaps durations when switching target models", () => {
@@ -202,6 +233,23 @@ describe("@zsx/timeline components", () => {
 
     fireEvent.keyDown(canvas, { key: "ArrowRight" });
     expect(onSeek).toHaveBeenLastCalledWith(2.5);
+  });
+
+  it("steps to adjacent legal tiers after switching from a six-second Wan text snapshot", () => {
+    const onResizeClip = vi.fn();
+    render(
+      <TimelinePlayer
+        clips={[makeClip({ targetModel: "wan", modelVersion: "3.0", durationSec: 6 })]}
+        currentTimeSec={0}
+        isPlaying={false}
+        onResizeClip={onResizeClip}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("timeline-expand-toggle"));
+    fireEvent.click(screen.getByTestId("resize-inc-shot-1"));
+    expect(onResizeClip).toHaveBeenLastCalledWith("shot-1", 10);
+    fireEvent.click(screen.getByTestId("resize-dec-shot-1"));
+    expect(onResizeClip).toHaveBeenLastCalledWith("shot-1", 5);
   });
 
   it("toggles compact/expanded modes, seeks, and clamps onResizeClip", () => {

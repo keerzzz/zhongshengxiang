@@ -1,6 +1,7 @@
 import { getModelAdapter, type CompileResult } from "@zsx/compiler";
 import type { LexiconRegistry } from "@zsx/lexicon";
 import type { InputMode, Recipe, RefineAdoption, Spec, TargetModelId } from "@zsx/spec";
+import { getDurationRuleForModel } from "@zsx/timeline";
 import {
   Badge,
   Button,
@@ -251,6 +252,9 @@ export function CompilerPanel({
   const currentAspect = lockedAspect ?? specs?.aspect_ratio ?? "16:9";
   const currentMode = (lockedInputMode as InputMode | undefined) ?? specs?.input_mode ?? "t2v";
   const currentDuration = specs?.duration_and_fps?.duration_sec ?? 5;
+  const wanRule = targetModel === "wan"
+    ? getDurationRuleForModel(targetModel, { modelVersion: effectiveVersion, inputMode: currentMode })
+    : undefined;
   const isCommercial = specs?.rights_and_compliance?.commercial_license_tier === "commercial";
   const lockDetails = [
     lockedAspect ? t("lockedSlotAspect", { value: lockedAspect }) : "",
@@ -973,7 +977,7 @@ export function CompilerPanel({
                 <input
                   id="zsx-d4-duration"
                   type="range"
-                  min={3}
+                  min={wanRule?.kind === "range" ? wanRule.minDurationSec : 3}
                   max={15}
                   step={1}
                   value={currentDuration}

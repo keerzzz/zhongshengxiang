@@ -1,6 +1,6 @@
 # `@zsx/timeline` 智能体协作协议
 
-> 目的：定义自研时间轴与底部播放器包 `@zsx/timeline` 的职责、接口草案、模型时长约束与测试要求。 ｜ 最后更新日期：2026-12-25
+> 目的：定义自研时间轴与底部播放器包 `@zsx/timeline` 的职责、接口草案、模型时长约束与测试要求。 ｜ 最后更新日期：2026-12-26
 
 > **核心定位与最高原则**：众生相 = AI 短剧的「人物 + 镜头」编译层，是可被集成的层而非又一个全流程应用。**最高原则：语义与结构解耦——规格层（D4）严禁进入提示词正文**。完整约束参见根协议 [AGENTS.md](../../AGENTS.md)。
 
@@ -10,6 +10,7 @@
 ## 2. 公开 API 草案（TypeScript 签名，仅类型占位）
 
 ```ts
+import type { InputMode } from '@zsx/spec';
 import type { TargetModelId } from '@zsx/compiler';
 
 export interface TimelineKeyframe {
@@ -23,6 +24,9 @@ export interface TimelineClip {
   shotId: string;
   title: string;
   targetModel: TargetModelId;
+  modelVersion?: string;
+  inputMode?: InputMode;
+  hasReferenceAssets?: boolean;
   durationSec: number;
   allowedDurations?: number[];
   minDurationSec?: number;
@@ -43,6 +47,7 @@ export interface TimelinePlayerProps {
 ## 3. 模型时长对齐规则
 - 镜头卡入轨时默认时长按目标模型自动初始化，拖拽改时长时强制钳制/吸附至目标模型合法范围（依据 [docs/models/](../../docs/models/) 与 `docs/design/INTERACTION_SPEC.md`（本地归档） §3）：
   - Veo 3.1：离散 `4 / 6 / 8s`（参考图锁定 `8s`）；Hailuo 2.3：离散 `6 / 10s`；Luma Ray 3.2：离散 `5 / 10s`；Kling 4.0：`3–30s`；Seedance 2.5：`≤ 30s`；Vidu Q3：`1–16s`；Runway Gen-4.5：`2–10s` 整数。
+  - [万相](../../docs/models/wan.md)显式选择 `wan2.7-t2v-2026-06-12` 且为无参考素材的文生视频时，允许 2–15 秒整秒。未指定版本、默认版本或带参考素材时沿用 5 秒和 10 秒两档。
 
 ## 4. 依赖白名单
 - 允许依赖：`@zsx/spec`、`@zsx/compiler`、`@zsx/ui`、`@dnd-kit/core`、`zustand`。
