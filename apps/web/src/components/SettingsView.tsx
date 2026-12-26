@@ -1,5 +1,5 @@
 import { validateLexiconIntegrity, type LexiconBundleInput } from "@zsx/lexicon";
-import type { TargetModelId } from "@zsx/spec";
+import type { Project, ProjectLexiconRef, TargetModelId } from "@zsx/spec";
 import {
   Badge,
   Button,
@@ -28,10 +28,21 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { MODEL_CATALOG, type LexiconSourceKind } from "../data/starter-lexicon.js";
+import {
+  MODEL_CATALOG,
+  buildLexiconMetadata,
+  type LexiconSourceKind,
+} from "../data/starter-lexicon.js";
 import type { Locale } from "../i18n.js";
+import {
+  buildProjectLexiconProvenance,
+  computeProjectLexiconUsage,
+  type LexiconMetadata,
+  type ProjectLexiconProvenance,
+  type ProjectLexiconUsage,
+} from "../utils/lexicon-info.js";
 import { getDesktopPlatformBridge } from "../utils/platform-bridge.js";
 import {
   DEFAULT_AI_REFINE_SETTINGS,
@@ -51,9 +62,19 @@ export interface SettingsViewProps {
   readonly onDefaultModelSelected?: ((model: TargetModelId) => void) | undefined;
   readonly bundle: LexiconBundleInput;
   readonly lexiconSource: LexiconSourceKind;
+  /** Optional precomputed metadata; falls back to metadata computed from `bundle`. */
+  readonly lexiconMetadata?: LexiconMetadata;
   readonly importNotice: string | null;
   readonly onDismissImportNotice: () => void;
   readonly onTriggerImportFile: () => void;
+  /** R11: current project; enables real dependency-based missing reference computation. */
+  readonly project?: Project | undefined;
+  /** R11: precomputed project dependency usage against the available lexicon. */
+  readonly projectLexiconUsage?: ProjectLexiconUsage | undefined;
+  /** R11: precomputed original/available/compiled provenance snapshot. */
+  readonly projectLexiconProvenance?: ProjectLexiconProvenance | undefined;
+  /** R11: explicit user confirmation to update the project original requirement lexicon. */
+  readonly onConfirmLexiconUpgrade?: (() => void) | undefined;
 }
 
 /**
@@ -68,9 +89,14 @@ export function SettingsView({
   onDefaultModelSelected,
   bundle,
   lexiconSource,
+  lexiconMetadata,
   importNotice,
   onDismissImportNotice,
   onTriggerImportFile,
+  project,
+  projectLexiconUsage,
+  projectLexiconProvenance,
+  onConfirmLexiconUpgrade,
 }: SettingsViewProps) {
   const { t } = useTranslation();
   const [updateCheckMessage, setUpdateCheckMessage] = useState<string | null>(null);
@@ -202,7 +228,66 @@ export function SettingsView({
       ? t("lexiconLocalBadge")
       : lexiconSource === "imported"
         ? t("lexiconImportedBadge")
-        : t("lexiconStarterBadge");
+        : lexiconSource === "custom"
+          ? t("lexiconCustomBadge", {
+              defaultValue: locale === "en-US" ? "Custom Lexicon" : "自定义词库",
+            })
+          : t("lexiconStarterBadge");
+
+  const resolvedMetadata = useMemo(
+    () => lexiconMetadata ?? buildLexiconMetadata(bundle, lexiconSource),
+    [bundle, lexiconMetadata, lexiconSource],
+  );
+  const resolvedUsage = useMemo<ProjectLexiconUsage | undefined>(() => {
+    if (projectLexiconUsage) return projectLexiconUsage;
+    if (!project) return undefined;
+    return computeProjectLexiconUsage(project, bundle);
+  }, [bundle, project, projectLexiconUsage]);
+  const resolvedProvenance = useMemo<ProjectLexiconProvenance | undefined>(() => {
+    if (projectLexiconProvenance) return projectLexiconProvenance;
+    if (!project) return undefined;
+    return buildProjectLexiconProvenance(project, resolvedMetadata, {
+      bundle,
+      ...(resolvedUsage !== undefined ? { usage: resolvedUsage } : {}),
+    });
+  }, [bundle, project, projectLexiconProvenance, resolvedMetadata, resolvedUsage]);
+  const metadataMissingTotal =
+    resolvedMetadata.missingElementIds.length +
+    resolvedMetadata.missingRecipeIds.length +
+    resolvedMetadata.missingModelIds.length;
+  const missingElementIds = resolvedUsage
+    ? resolvedUsage.missingElementIds
+    : resolvedMetadata.missingElementIds;
+  const missingRecipeIds = resolvedUsage
+    ? resolvedUsage.missingRecipeIds
+    : resolvedMetadata.missingRecipeIds;
+  const missingModelIds = resolvedUsage
+    ? resolvedUsage.missingModelIds
+    : resolvedMetadata.missingModelIds;
+  const missingModelVersions = resolvedUsage?.missingModelVersions ?? {};
+  const missingTotal = resolvedUsage ? resolvedUsage.missingCount : metadataMissingTotal;
+  const missingPreview = [
+    ...missingElementIds,
+    ...missingRecipeIds,
+    ...missingModelIds,
+    ...Object.keys(missingModelVersions).map((id) => `${id}@${missingModelVersions[id]?.required ?? "?"}`),
+  ].slice(0, 6);
+  const affectedOwnerIds = resolvedUsage?.affectedOwnerIds ?? [];
+  const upgradePending = resolvedProvenance?.upgradePending === true;
+  const compiledRef = resolvedProvenance?.compiled ?? null;
+  const originalRef: ProjectLexiconRef | null = resolvedProvenance?.original ?? null;
+  const availableRef: ProjectLexiconRef | null = resolvedProvenance?.available ?? null;
+  const provenanceLabel = (ref: ProjectLexiconRef | null): string => {
+    if (!ref) return locale === "en-US" ? "not recorded" : "未记录";
+    return `${ref.source} · v${ref.version} · ${ref.digest.slice(0, 12)}`;
+  };
+  const modelVersionIds = Array.from(
+    new Set([
+      ...Object.keys(resolvedMetadata.modelProfileVersions),
+      ...missingModelIds,
+      ...Object.keys(missingModelVersions),
+    ]),
+  ).sort();
 
   const handleCheckUpdates = () => {
     const integrity = validateLexiconIntegrity(bundle);
@@ -494,6 +579,175 @@ export function SettingsView({
                     recipes: bundle.recipes.length,
                     models: bundle.models.length,
                   })}
+                </div>
+                <div
+                  data-testid="settings-lexicon-meta"
+                  className="flex flex-col gap-2 border-t border-[var(--zsx-border-subtle)] pt-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[var(--zsx-text-secondary)]">
+                      {t("settingsLexiconSourceLabel", {
+                        defaultValue: locale === "en-US" ? "Lexicon Source" : "词库来源",
+                      })}
+                    </span>
+                    <span
+                      data-testid="settings-lexicon-source"
+                      className="zsx-mono text-[11px] text-[var(--zsx-text-muted)]"
+                    >
+                      {sourceLabel}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[var(--zsx-text-secondary)]">
+                      {t("settingsLexiconVersionLabel", {
+                        defaultValue: locale === "en-US" ? "Lexicon Version" : "词库版本",
+                      })}
+                    </span>
+                    <Badge variant="outline" className="zsx-mono">
+                      <span data-testid="settings-lexicon-version">
+                        v{resolvedMetadata.version}
+                      </span>
+                    </Badge>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[var(--zsx-text-secondary)]">
+                      {t("settingsLexiconDigestLabel", {
+                        defaultValue: locale === "en-US" ? "Lexicon Digest" : "词库摘要",
+                      })}
+                    </span>
+                    <span
+                      data-testid="settings-lexicon-digest"
+                      title={resolvedMetadata.digest}
+                      className="zsx-mono text-[11px] text-[var(--zsx-text-muted)]"
+                    >
+                      {resolvedMetadata.digest.slice(0, 12)}
+                    </span>
+                  </div>
+                  <div
+                    data-testid="settings-lexicon-counts"
+                    className="zsx-mono text-[11px] text-[var(--zsx-text-muted)]"
+                  >
+                    {`${resolvedMetadata.elementsCount} elements · ${resolvedMetadata.specsCount} specs · ${resolvedMetadata.recipesCount} recipes · ${resolvedMetadata.modelsCount} models`}
+                  </div>
+                  <div
+                    data-testid="settings-lexicon-missing"
+                    className={`zsx-mono text-[11px] ${
+                      missingTotal > 0
+                        ? "text-[var(--zsx-warning)]"
+                        : "text-[var(--zsx-text-muted)]"
+                    }`}
+                  >
+                    {missingTotal === 0
+                      ? t("settingsLexiconMissingNone", {
+                          defaultValue: locale === "en-US"
+                            ? "Missing references: 0 (complete)"
+                            : "缺失引用：0（完整）",
+                        })
+                      : `${
+                          locale === "en-US" ? "Missing references" : "缺失引用"
+                        }: ${missingTotal} · ${missingPreview.join(", ")}`}
+                  </div>
+                  {resolvedProvenance && (
+                    <div
+                      data-testid="settings-lexicon-provenance"
+                      className="flex flex-col gap-1 border-t border-[var(--zsx-border-subtle)] pt-2 text-[11px] text-[var(--zsx-text-muted)]"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span>
+                          {locale === "en-US"
+                            ? "Original requirement"
+                            : "原始要求词库"}
+                        </span>
+                        <span
+                          data-testid="settings-lexicon-original"
+                          className="zsx-mono text-[var(--zsx-text-secondary)]"
+                        >
+                          {provenanceLabel(originalRef)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span>
+                          {locale === "en-US"
+                            ? "Available now"
+                            : "当前可用词库"}
+                        </span>
+                        <span
+                          data-testid="settings-lexicon-available"
+                          className="zsx-mono text-[var(--zsx-text-secondary)]"
+                        >
+                          {provenanceLabel(availableRef)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span>
+                          {locale === "en-US"
+                            ? "Compiled source"
+                            : "实际编译来源"}
+                        </span>
+                        <span
+                          data-testid="settings-lexicon-compiled"
+                          className="zsx-mono text-[var(--zsx-text-secondary)]"
+                        >
+                          {compiledRef
+                            ? provenanceLabel(compiledRef)
+                            : locale === "en-US"
+                              ? "not compiled yet"
+                              : "尚未编译记录"}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                  {resolvedProvenance && affectedOwnerIds.length > 0 && (
+                    <div
+                      data-testid="settings-lexicon-affected"
+                      className="zsx-mono text-[11px] text-[var(--zsx-warning)]"
+                    >
+                      {`${locale === "en-US" ? "Affected owners" : "受影响对象"}: ${affectedOwnerIds.join(", ")}`}
+                    </div>
+                  )}
+                  {upgradePending && (
+                    <div
+                      data-testid="settings-lexicon-upgrade"
+                      className="flex flex-col gap-1.5 rounded-md border border-[var(--zsx-warning)]/50 bg-[var(--zsx-warning-soft)] px-2.5 py-2 text-[11px] text-[var(--zsx-warning)]"
+                    >
+                      <span>
+                        {resolvedProvenance?.upgradeReason ??
+                          (locale === "en-US"
+                            ? "Available lexicon differs from the project original requirement."
+                            : "当前可用词库与工程原始要求词库不一致。")}
+                      </span>
+                      {onConfirmLexiconUpgrade && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          data-testid="settings-lexicon-upgrade-btn"
+                          onClick={onConfirmLexiconUpgrade}
+                          className="self-start"
+                        >
+                          {locale === "en-US"
+                            ? "Confirm lexicon upgrade"
+                            : "确认升级原始词库"}
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                  <div
+                    data-testid="settings-model-profile-versions"
+                    className="zsx-mono flex flex-wrap gap-1 text-[10px] text-[var(--zsx-text-muted)]"
+                  >
+                    {modelVersionIds.map((modelId) => {
+                      const version = resolvedMetadata.modelProfileVersions[modelId];
+                      return (
+                        <span
+                          key={modelId}
+                          className="rounded border border-[var(--zsx-border-subtle)] px-1 py-0.5"
+                        >
+                          {`${modelId}: ${version ?? (locale === "en-US" ? "missing" : "缺失")}`}
+                        </span>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
 

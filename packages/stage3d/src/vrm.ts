@@ -30,6 +30,8 @@ export interface StageActor {
   readonly id: string;
   readonly characterPackId?: string | undefined;
   readonly name?: string | undefined;
+  /** A3: non-human subjects must not inherit humanoid skeleton/age defaults in preview. */
+  readonly nonHuman?: boolean | undefined;
   readonly vrmUrl: string;
   readonly bodyParams: VrmBodyParams;
   readonly position: Vec3;

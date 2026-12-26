@@ -35,6 +35,12 @@ import {
   SupportLevelSchema,
   TierSchema,
   validateLayerIsolation,
+  MAX_PROJECT_ARCHIVE_BYTES,
+  inspectProjectCompatibility,
+  parseProjectArchiveText,
+  reattachPreservedUnknown,
+  sha256Hex,
+  utf8ByteLength,
   type CanonicalPrompt,
   type CanvasAssetSpec,
   type CanvasBindings,
@@ -1181,4 +1187,188 @@ it("locates VRM and reference slots without interpreting prompt text or fetching
     ["character_ref", "uri", "audio"], ["character_vrm", "vrmUrl", "vrm"],
     ["actor_vrm", "vrmUrl", "vrm"], ["actor_vrm", "bodyParams.vrmUrl", "vrm"],
   ]);
+});
+
+describe("project archive compatibility, unknown-field preservation and UTF-8 size boundary", () => {
+  const baseProject = {
+    id: "compat-proj",
+    name: "Compatibility Test",
+    version: "0.1.0",
+    characters: [],
+    scenes: [],
+    shots: [{ id: "s1", elements: [], specs: {}, durationSec: 5, keyframes: [] }],
+    timeline: { clips: [] },
+  };
+
+  it("is idempotent for legacy migration and reports legacy kind", () => {
+    const legacy = { ...baseProject, version: "0.0.9" };
+    const first = parseProjectArchiveText(JSON.stringify(legacy));
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    expect(first.value.report.kind).toBe("legacy");
+    expect(first.value.report.needsMigration).toBe(true);
+    const second = parseProjectArchiveText(JSON.stringify(first.value.project));
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    expect(second.value.project).toEqual(first.value.project);
+  });
+
+  it("rejects corrupt JSON and future versions without mutating or stripping data", () => {
+    const corrupt = parseProjectArchiveText("{broken");
+    expect(corrupt.ok).toBe(false);
+    if (!corrupt.ok) expect(corrupt.code).toBe("invalid_json");
+
+    const future = parseProjectArchiveText(
+      JSON.stringify({ ...baseProject, version: "99.0.0", futureProjectData: { keep: 1 } }),
+    );
+    expect(future.ok).toBe(false);
+    if (!future.ok) expect(future.code).toBe("future_version");
+  });
+
+  it("preserves nested unknown fields verbatim for lossless round-trip", () => {
+    const raw = {
+      ...baseProject,
+      futureProjectData: { nested: [1, { keep: "yes" }] },
+      shots: [{ ...baseProject.shots[0], futureShotData: { flag: true } }],
+    };
+    const parsed = parseProjectArchiveText(JSON.stringify(raw));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.value.report.unknownPaths).toEqual(
+      expect.arrayContaining(["futureProjectData", "shots[0].futureShotData"]),
+    );
+    expect(parsed.value.report.canEditSafely).toBe(false);
+    expect(parsed.value.report.canRoundTripWithoutLoss).toBe(false);
+    const merged = reattachPreservedUnknown(parsed.value.project, parsed.value.preservedUnknown) as typeof raw;
+    expect(merged.futureProjectData).toEqual(raw.futureProjectData);
+    expect(merged.shots[0]!.futureShotData).toEqual({ flag: true });
+  });
+
+  it("measures the 25 MiB archive boundary in UTF-8 bytes, not UTF-16 code units", () => {
+    const asciiPrefix = JSON.stringify(baseProject);
+    // Each 3-byte Chinese character counts as 1 JS code unit but 3 UTF-8 bytes.
+    const padChars = Math.floor((MAX_PROJECT_ARCHIVE_BYTES - utf8ByteLength(asciiPrefix) - 100) / 3);
+    const under = `${asciiPrefix}${' '.repeat(0)}`;
+    const projectWithChinese = {
+      ...baseProject,
+      notes: "雨".repeat(padChars),
+    };
+    const rawAt = JSON.stringify(projectWithChinese);
+    const bytes = utf8ByteLength(rawAt);
+    expect(bytes).toBeLessThanOrEqual(MAX_PROJECT_ARCHIVE_BYTES);
+    expect(rawAt.length).toBeLessThan(bytes);
+    expect(parseProjectArchiveText(rawAt).ok).toBe(true);
+
+    const over = JSON.stringify({ ...baseProject, notes: "雨".repeat(padChars + 40) });
+    expect(utf8ByteLength(over)).toBeGreaterThan(MAX_PROJECT_ARCHIVE_BYTES);
+    const res = parseProjectArchiveText(over);
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.code).toBe("too_large");
+    expect(under.length).toBeGreaterThan(0);
+  }, 30_000);
+
+  it("treats known root archive envelope fields as metadata, not unknown fields", () => {
+    const envelope = { ...baseProject, format: "zsx-project", formatVersion: 2, schemaVersion: "0.1.0" };
+    const report = inspectProjectCompatibility(envelope);
+    expect(report.kind).toBe("current");
+    expect(report.unknownPaths).toEqual([]);
+    expect(report.canEditSafely).toBe(true);
+    expect(report.canRoundTripWithoutLoss).toBe(true);
+    expect(parseProjectArchiveText(JSON.stringify(envelope)).ok).toBe(true);
+
+    // Nested unknown keys that happen to share a name are still detected.
+    const nested = { ...baseProject, shots: [{ ...baseProject.shots[0], format: "custom" }] };
+    expect(inspectProjectCompatibility(nested).unknownPaths).toEqual(["shots[0].format"]);
+  });
+
+  it("computes deterministic SHA-256 digests matching known vectors", () => {
+    expect(sha256Hex("")).toBe("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    expect(sha256Hex("abc")).toBe("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  });
+
+  it("R03: treats open params records as known while keeping closed nested objects checked", () => {
+    const raw = {
+      ...baseProject,
+      generationRecords: [
+        {
+          id: "g1",
+          fingerprint: "f",
+          createdAt: "2026-01-01T00:00:00Z",
+          projectId: "compat-proj",
+          shotId: "s1",
+          request: {
+            projectId: "compat-proj",
+            shotId: "s1",
+            shotRevision: "1",
+            createdAt: "2026-01-01T00:00:00Z",
+            targetModel: "kling",
+            routedModel: "kling",
+            inputMode: "t2v",
+            language: "zh",
+            prompt: "p",
+            params: { model: "kling-4.0", settings: { duration: 5, aspect_ratio: "16:9", resolution: "1080p" } },
+          },
+          batches: [],
+          adoptionHistory: [],
+        },
+      ],
+    };
+    const report = inspectProjectCompatibility(raw);
+    expect(report.kind).toBe("current");
+    expect(report.unknownPaths).toEqual([]);
+    expect(report.canEditSafely).toBe(true);
+    // A closed nested object with an unknown key is still reported.
+    const bad = { ...baseProject, shots: [{ ...baseProject.shots[0], specs: { bogusKey: 1 } }] };
+    expect(inspectProjectCompatibility(bad).unknownPaths).toEqual(["shots[0].specs.bogusKey"]);
+  });
+
+  it("R03: preserves future envelope metadata across parse and re-serialize", () => {
+    const raw = { ...baseProject, format: "zsx-project", formatVersion: 3, schemaVersion: "0.2.0", futureProjectData: { keep: 1 } };
+    const parsed = parseProjectArchiveText(JSON.stringify(raw));
+    expect(parsed.ok).toBe(false);
+    if (!parsed.ok) expect(parsed.code).toBe("future_version");
+    const report = inspectProjectCompatibility(raw);
+    expect(report.kind).toBe("future");
+    expect(report.formatVersion).toBe(3);
+    // Envelope metadata is preserved in the parsed report so the caller can re-serialize it verbatim.
+    expect(report.format).toBe("zsx-project");
+    expect(report.schemaVersion).toBe("0.2.0");
+  });
+
+  it("R03: reattaches unknown fields by stable ID after reorder, never resurrecting deleted known fields", () => {
+    const raw = {
+      ...baseProject,
+      futureRootData: { keep: true },
+      shots: [
+        { id: "s1", elements: [], specs: {}, durationSec: 5, keyframes: [], recipeId: "RCP.001", futureShotData: { forShot: "s1" } },
+        { id: "s2", elements: [], specs: {}, durationSec: 5, keyframes: [], futureShotData: { forShot: "s2" } },
+      ],
+    };
+    const parsed = parseProjectArchiveText(JSON.stringify(raw));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.value.report.unknownMapping).toBe("stable");
+    // Edit: reorder shots and explicitly clear recipeId on s1 (the original s2 moves to index 0).
+    const edited = {
+      ...parsed.value.project,
+      shots: [
+        { ...parsed.value.project.shots[1]! },
+        { ...parsed.value.project.shots[0]! },
+      ],
+    };
+    const { recipeId: _removed, ...shotWithoutRecipe } = edited.shots[1]!;
+    edited.shots[1] = shotWithoutRecipe as typeof edited.shots[1];
+    const merged = reattachPreservedUnknown(edited, parsed.value.preservedUnknown) as {
+      futureRootData?: unknown;
+      shots: Array<{ id: string; recipeId?: string; futureShotData?: unknown }>;
+    };
+    // Unknown data follows the stable shot id, not the array index.
+    expect(merged.shots[0]!.id).toBe("s2");
+    expect(merged.shots[0]!.futureShotData).toEqual({ forShot: "s2" });
+    expect(merged.shots[1]!.id).toBe("s1");
+    expect(merged.shots[1]!.futureShotData).toEqual({ forShot: "s1" });
+    // A known field explicitly deleted by the editor must not come back from the raw snapshot.
+    expect(merged.shots[1]!.recipeId).toBeUndefined();
+    expect(merged.futureRootData).toEqual({ keep: true });
+  });
 });

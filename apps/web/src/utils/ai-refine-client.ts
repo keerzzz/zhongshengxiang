@@ -1,5 +1,6 @@
 import type { TargetModelId } from "@zsx/spec";
 import type { Locale } from "../i18n.js";
+import type { DesktopAiRefineAdapter } from "./platform-bridge.js";
 import type { AiRefineSettings } from "./user-settings.js";
 
 export type AiRefinePreset = "cinematic" | "continuity" | "concise" | "translate";
@@ -381,4 +382,107 @@ export async function streamPromptRefine(
   }
 
   return fullText.trim();
+}
+
+/**
+ * B2: runs one controlled refinement request through the Rust desktop bridge when available.
+ * The API key stays inside the OS keychain; only sanitized prompts are sent and content returned.
+ */
+export async function requestDesktopPromptRefine(
+  ctx: DirectorRefineContext,
+  settings: AiRefineSettings,
+  adapter: DesktopAiRefineAdapter,
+  callbacks: {
+    readonly onDelta?: ((delta: string, fullText: string) => void) | undefined;
+    readonly locale?: Locale | undefined;
+  } = {},
+): Promise<string> {
+  const isEn = (callbacks.locale ?? "zh-CN") === "en-US";
+  const messages = buildDirectorRefineMessages(ctx);
+  const baseUrl = settings.directBaseUrl.trim();
+  if (!baseUrl) {
+    throw new Error(
+      isEn
+        ? "Desktop controlled AI request requires a direct base URL."
+        : "桌面端受控 AI 请求需要配置直连 Base URL。",
+    );
+  }
+  const result = await adapter.request({
+    baseUrl,
+    model: settings.model.trim() || "gpt-4o-mini",
+    systemPrompt: messages.systemPrompt,
+    userPrompt: messages.userPrompt,
+  });
+  const content = result.content.trim();
+  callbacks.onDelta?.(content, content);
+  return content;
+}
+
+export interface RefinePlanRequest {
+  readonly mode: "refine" | "region_analysis";
+  readonly baselinePrompt?: string | undefined;
+  readonly targetModel?: TargetModelId | undefined;
+  readonly targetModelLabel?: string | undefined;
+  readonly language: "zh" | "en";
+  readonly maxLengthChars?: number | undefined;
+  readonly subjectSummary?: string | undefined;
+  readonly presets?: readonly AiRefinePreset[] | undefined;
+  readonly userNote?: string | undefined;
+  readonly mediaUri?: string | undefined;
+  readonly timecodeSec?: number | undefined;
+  readonly imageKind?: "image" | "video" | "unknown" | undefined;
+}
+
+export interface RefinePlanMessages {
+  readonly systemPrompt: string;
+  readonly userPrompt: string;
+}
+
+/** Builds deterministic D4-isolated messages for region analysis or structured refinement JSON. */
+export function buildRefinePlanMessages(req: RefinePlanRequest): RefinePlanMessages {
+  const isEn = req.language === "en";
+  if (req.mode === "region_analysis") {
+    const systemPrompt = isEn
+      ? [
+          "You are a cinematography image analyst for ZhongShengXiang.",
+          "Return ONLY a JSON object with keys: imageKind, regions[{id,label,box{x,y,width,height},evidence[],inference[],goal[],timecodeSec?}], evidence[], inference[], goals[].",
+          "Boxes are normalized 0..1. Put only observable record facts in evidence and interpretations in inference. NEVER output D4 specs (aspect ratios, fps, resolution, durations, model params).",
+        ].join("\n")
+      : [
+          "你是众生相（ZhongShengXiang）的影视画面分析专家。",
+          "只输出一个 JSON 对象，字段：imageKind、regions[{id,label,box{x,y,width,height},evidence[],inference[],goal[],timecodeSec?}]、evidence[]、inference[]、goals[]。",
+          "区域坐标为 0..1 归一化。evidence 只放可观测的原始记录事实，inference 放推断，严禁输出任何 D4 规格参数（画幅比、帧率、分辨率、时长、模型参数）。",
+        ].join("\n");
+    const userPrompt = [
+      `imageKind: ${req.imageKind ?? "unknown"}`,
+      req.timecodeSec !== undefined ? `timecodeSec: ${req.timecodeSec}` : "timecodeSec: (none)",
+      req.mediaUri ? `mediaUri: ${req.mediaUri}` : "mediaUri: (none)",
+      req.userNote?.trim() ? `userGoal: ${req.userNote.trim()}` : "userGoal: (none)",
+    ].join("\n");
+    return { systemPrompt, userPrompt };
+  }
+  const baseCtx: DirectorRefineContext = {
+    baselinePrompt: req.baselinePrompt ?? "",
+    targetModel: req.targetModel ?? "kling",
+    targetModelLabel: req.targetModelLabel ?? String(req.targetModel ?? "kling"),
+    language: req.language,
+    maxLengthChars: req.maxLengthChars ?? 500,
+    subjectSummary: req.subjectSummary ?? "",
+    presets: req.presets ?? [],
+    userNote: req.userNote,
+  };
+  const base = buildDirectorRefineMessages(baseCtx);
+  const extra = isEn
+    ? 'Return ONLY a JSON object {"changes":[{"id","field","before","after","kind":"add|remove|replace","evidence","inference","goal"}]} describing field-level edits to the baseline prompt. NEVER output D4 specs.'
+    : '只输出一个 JSON 对象 {"changes":[{"id","field","before","after","kind":"add|remove|replace","evidence","inference","goal"}]}，描述对底稿的字段级修改。严禁输出任何 D4 规格参数。';
+  return {
+    systemPrompt: `${base.systemPrompt}\n${extra}`,
+    userPrompt: base.userPrompt,
+  };
+}
+
+/** Parses an SSE text body into accumulated content (used for desktop/proxy JSON stream fallback). */
+export function parseSseTextToContent(body: string): string {
+  const parsed = parseOpenAiSseLines(body, "");
+  return parsed.deltas.join("").trim();
 }

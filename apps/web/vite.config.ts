@@ -5,6 +5,10 @@ import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
+import {
+  mergeLocalWithStarterBundle,
+  validateAndParseLexiconBundle,
+} from "./src/data/starter-lexicon.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const LOCAL_GENERATED_DIR = path.resolve(__dirname, "..", "..", "data", "generated");
@@ -86,6 +90,79 @@ function localLexiconDevPlugin(): Plugin {
             }),
           );
         }
+      });
+    },
+  };
+}
+
+const LOCAL_LEXICON_FILES = ["elements.json", "specs.json", "recipes.json", "models.json"] as const;
+
+/**
+ * Reads `data/generated/*.json`, merges missing starter demo entries and returns the
+ * production static lexicon artifact payload. Returns null when generated data is absent.
+ */
+function buildStaticLexiconPayload(): string | null {
+  const paths = LOCAL_LEXICON_FILES.map((file) => path.join(LOCAL_GENERATED_DIR, file));
+  if (!paths.every((p) => existsSync(p))) {
+    return null;
+  }
+  const [elementsRaw, specsRaw, recipesRaw, modelsRaw] = paths.map((p) =>
+    readFileSync(p, "utf8"),
+  );
+  const raw = {
+    elements: JSON.parse(elementsRaw ?? "[]"),
+    specs: JSON.parse(specsRaw ?? "[]"),
+    recipes: JSON.parse(recipesRaw ?? "[]"),
+    models: JSON.parse(modelsRaw ?? "[]"),
+  };
+  const parsed = validateAndParseLexiconBundle(raw);
+  if (!parsed.ok) {
+    throw new Error(`Local generated lexicon is invalid: ${parsed.error}`);
+  }
+  const merged = mergeLocalWithStarterBundle(parsed.bundle);
+  const reportPath = path.join(LOCAL_GENERATED_DIR, "merge_report.json");
+  let version = "0.1.0";
+  let generatedAt: string | undefined;
+  if (existsSync(reportPath)) {
+    try {
+      const report = JSON.parse(readFileSync(reportPath, "utf8")) as {
+        version?: unknown;
+        generatedAt?: unknown;
+      };
+      if (typeof report.version === "string" && report.version.trim()) {
+        version = report.version.trim();
+      }
+      if (typeof report.generatedAt === "string" && report.generatedAt.trim()) {
+        generatedAt = report.generatedAt.trim();
+      }
+    } catch {
+      // merge_report is optional metadata; keep defaults when unreadable.
+    }
+  }
+  return JSON.stringify({
+    source: "local",
+    version,
+    ...(generatedAt !== undefined ? { generatedAt } : {}),
+    bundle: merged,
+  });
+}
+
+function localLexiconBuildPlugin(): Plugin {
+  return {
+    name: "zsx-local-lexicon-build-asset",
+    apply: "build",
+    generateBundle() {
+      const payload = buildStaticLexiconPayload();
+      if (!payload) {
+        this.warn(
+          `data/generated lexicon not found at ${LOCAL_GENERATED_DIR}; production build will fall back to the 37-element starter lexicon.`,
+        );
+        return;
+      }
+      this.emitFile({
+        type: "asset",
+        fileName: "__zsx_local_lexicon.json",
+        source: payload,
       });
     },
   };
@@ -314,7 +391,13 @@ function aiRefineDevProxyPlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), localLexiconDevPlugin(), aiRefineDevProxyPlugin()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    localLexiconDevPlugin(),
+    localLexiconBuildPlugin(),
+    aiRefineDevProxyPlugin(),
+  ],
   build: {
     outDir: "dist/app",
     emptyOutDir: true,

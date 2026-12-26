@@ -23,7 +23,9 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Locale } from "../i18n.js";
 import type { PersistProjectResult } from "../store/local-project-store.js";
+import { ProjectMediaAssetsSection } from "./ProjectMediaAssetsSection.js";
 import type { CustomCategory } from "../utils/custom-categories.js";
+import { isHumanSubjectPack } from "../utils/actor-expressions.js";
 import {
   getPrimaryRefImageUri,
   inspectAssetUsages,
@@ -54,6 +56,8 @@ export interface ProjectAssetsViewProps {
   readonly onRenameCustomCategory: (id: string, nextName: string) => void;
   readonly onDeleteCustomCategory: (id: string) => void;
   readonly onAddSelectedToCustomCategory: (categoryId: string) => void;
+  /** B1: persists project media assets changes through the workbench project update path. */
+  readonly onUpdateProject?: ((updater: (prev: Project) => Project) => Promise<unknown> | void) | undefined;
 }
 
 interface PendingDeleteTarget {
@@ -101,6 +105,7 @@ export function ProjectAssetsView({
   onRenameCustomCategory,
   onDeleteCustomCategory,
   onAddSelectedToCustomCategory,
+  onUpdateProject,
 }: ProjectAssetsViewProps) {
   const { t } = useTranslation();
   const [deleteTarget, setDeleteTarget] = useState<PendingDeleteTarget | null>(null);
@@ -238,9 +243,12 @@ export function ProjectAssetsView({
                           {charName}
                         </h3>
                         <div className="flex flex-wrap items-center gap-1">
-                          <Badge variant="muted" className="text-[10px]">
-                            {ageStageLabel(char.vrmParams?.ageStage)}
-                          </Badge>
+                          {/* R10: non-human packs carry no human age/body defaults and must not show one. */}
+                          {char.vrmParams?.ageStage !== undefined && isHumanSubjectPack(char) && (
+                            <Badge variant="muted" className="text-[10px]">
+                              {ageStageLabel(char.vrmParams.ageStage)}
+                            </Badge>
+                          )}
                           <Badge variant="muted" className="zsx-mono text-[10px] tabular-nums">
                             {t("projectAssetsElementCount", { count: char.elements.length })}
                           </Badge>
@@ -467,6 +475,13 @@ export function ProjectAssetsView({
           </div>
         )}
       </section>
+
+      {/* B1: project media assets mapped to slots (source/purpose/license, dedupe, metadata) */}
+      <ProjectMediaAssetsSection
+        locale={locale}
+        project={project}
+        onProjectChange={onUpdateProject}
+      />
 
       {/* Style Bible Section */}
       <section aria-label={t("projectBibleStyleLabel")} className="flex flex-col gap-2.5">

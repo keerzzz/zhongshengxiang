@@ -25,6 +25,8 @@ export interface SubjectGroupInput {
   readonly id: string;
   readonly actorId?: string | undefined;
   readonly characterPackId?: string | undefined;
+  /** Per-shot expression inheritance/override/clear/neutral semantics. */
+  readonly expressionMode?: "inherit" | "override" | "clear" | "neutral" | undefined;
   readonly anchorId?: string | null | undefined;
   readonly traitIds?: readonly string[] | undefined;
   readonly lookIds?: readonly string[] | undefined;
@@ -35,6 +37,8 @@ export interface SubjectGroupInput {
 export interface CompileInput {
   readonly elementIds: string[];
   readonly subjectGroups?: readonly SubjectGroupInput[];
+  /** C3/T18: shared media timing metadata; mapped to D4 `params` only, never prompt text. */
+  readonly mediaTiming?: Record<string, unknown> | undefined;
   readonly spatialDirectives?: readonly SpatialSubjectDirective[];
   readonly recipeIds?: string[];
   readonly specs: Spec;

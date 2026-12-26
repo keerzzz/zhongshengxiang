@@ -61,6 +61,7 @@ export interface ResolvedShotCompileBindings {
   readonly firstFrameThumbnailUri?: string | undefined;
   readonly lastFrameThumbnailUri?: string | undefined;
   readonly firstFrameIsSchematic?: boolean | undefined;
+  readonly effectiveInputMode: InputMode;
 }
 
 export function isRenderableThumbnailUri(uri: string | undefined): uri is string {
@@ -194,9 +195,46 @@ export function resolveShotCompileBindings(
     sceneById.set(scene.id, scene);
   }
 
-  const portAvailability = resolveShotPortAvailability(shot, options?.defaultSpecs);
-  const inputMode: InputMode = shot.specs.input_mode ?? options?.defaultSpecs?.input_mode ?? "t2v";
   const incomingEdges = edges.filter((edge) => edge.target === shot.id);
+  const preRecipeIds: string[] = shot.recipeId ? [shot.recipeId] : [];
+  for (const edge of incomingEdges) {
+    const asset = assetById.get(edge.source);
+    if (asset?.kind === "recipe" && asset.recipeId && !preRecipeIds.includes(asset.recipeId)) {
+      preRecipeIds.push(asset.recipeId);
+    }
+  }
+  const baseInputMode: InputMode =
+    shot.specs.input_mode ?? options?.defaultSpecs?.input_mode ?? "t2v";
+  let inputMode: InputMode = baseInputMode;
+  if (options?.registry && preRecipeIds.length > 0) {
+    const expanded = expandRecipes(
+      {
+        elementIds: [],
+        recipeIds: preRecipeIds,
+        specs: {
+          ...options?.defaultSpecs,
+          ...shot.specs,
+          id:
+            shot.specs.id ??
+            `SPC.SHOT.${shot.id.replace(/[^A-Za-z0-9_]/g, "_") || "PRE"}`,
+          layer: "spec",
+          prompt_injection_allowed: false,
+          input_mode: baseInputMode,
+        },
+        targetModel: shot.targetModel ?? "kling",
+      },
+      options.registry,
+    );
+    inputMode = (expanded.specs.input_mode ?? baseInputMode) as InputMode;
+  }
+  const effectiveShotForPorts: Shot =
+    inputMode !== shot.specs.input_mode
+      ? { ...shot, specs: { ...shot.specs, input_mode: inputMode } }
+      : shot;
+  const portAvailability = resolveShotPortAvailability(
+    effectiveShotForPorts,
+    options?.defaultSpecs,
+  );
   const mergedElementIds: ElementId[] = [];
   const subjectGroups: SubjectGroupInput[] = [];
   const elementSet = new Set<string>();
@@ -523,5 +561,6 @@ export function resolveShotCompileBindings(
     ...(firstFrameThumbnailUri !== undefined ? { firstFrameThumbnailUri } : {}),
     ...(lastFrameThumbnailUri !== undefined ? { lastFrameThumbnailUri } : {}),
     ...(firstFrameIsSchematic ? { firstFrameIsSchematic: true } : {}),
+    effectiveInputMode: inputMode,
   };
 }

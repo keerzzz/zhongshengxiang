@@ -1,0 +1,13 @@
+{
+  "id": "zsx-comfyui-missing-node-fixture",
+  "version": "0.3.40",
+  "description": "Fixture with a missing third-party node and a parameter-less node to exercise missing-dependency and loss diagnostics.",
+  "toolName": "ComfyUI",
+  "toolVersion": "0.3.40",
+  "nodes": [
+    { "id": 1, "type": "ZSXElementSelector", "inputs": { "dimension": "D1", "keyword": "smile", "limit": 5 } },
+    { "id": 2, "type": "ZSXPromptCompiler", "inputs": { "target_model": "kling" } },
+    { "id": 3, "type": "ZSXControlPackLoader", "inputs": {} },
+    { "id": 4, "type": "NotInstalledCustomNode", "inputs": { "strength": 0.8 } }
+  ]
+}

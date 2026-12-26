@@ -1,6 +1,6 @@
 # 模型档案：可灵 Kling（快手）
 
-> 目的：记录可灵（`kling-4.0` / `kling-4.0-flash` 及 v2.x/v3 兼容 API）的结构化模板、语言上限、负向处理、版本时长钳制、显式分段空间锚点与防呆规则。 ｜ 最后更新日期：2026-12-22
+> 目的：记录可灵（`kling-4.0` / `kling-4.0-flash` 及 v2.x/v3 兼容 API）的结构化模板、语言上限、负向处理、版本时长钳制、显式分段空间锚点与防呆规则。 ｜ 最后更新日期：2026-12-25
 
 - **模型键名**：`kling`
 - **默认版本代号**：`4.0`（模型标识归一化为 `kling-4.0` / `kling-4.0-flash`；兼容保留 v2.x / v3 旧版参数）
@@ -53,3 +53,18 @@
 - 禁用 R11 空洞抽象词（如“电影感”“高级感”），必须落到具体光影、焦段与介质词汇。
 - 参考分镜九宫格图时须声明输出完整单画幅成片，避免网格边框泄漏至生成画面。
 - **2026-12-22 编译器兼容性注记**：`@zsx/compiler` 提取共享主体身份绑定函数 `resolveSubjectGroupActorBindings` 供 3D 预演与空间编译复用，原 `resolveSpatialDirectiveBindings` 改为委托实现；Kling 适配器模板、参数、空间锚点及诊断输出保持完全兼容，未变更模型能力假设。
+
+## A1–A6 兼容性注记（2026-12-24）
+
+- **主体与表情模式**：`subjectGroups[].expressionMode` 支持 `inherit` / `override` / `clear` / `neutral`；本适配器按最终有效输入渲染，清除/中性主体不输出默认表情词，扁平元素与分组冲突按主体来源解析。
+- **非人主体**：不套用成人年龄、人形骨架或人类皮肤纹理；无适用骨架时预演与控制包明确降级，跨物种动作仅输出 `warnings`。
+- **D4 与开放参数**：规格层仅进入 `params` / 路由 / 校验，绝不进入 `prompt` 正文；`params` 为开放记录，嵌套键不视为未知字段。
+- **时长与版本**：时长钳制、版本回退与生命周期路由按实际路由后的最终模型/版本校验，预检显示最终模型与版本；警告可继续，`blocked` 不产生复制/采纳/导出/派发副作用。
+- **实测状态**：未经运营商侧真实调用实测的能力保持 `unverified`，不得声称已通过或已减少抽卡；变更须同步本档案、回归样例与 `CHANGELOG.md`。
+
+
+## Phase C（C2–C3）资产版本与时间基准兼容性注记（2026-12-25）
+
+- **资产版本继承（C2/T17）**：`buildShotCompileInput` 合并镜头显式绑定的 `Shot.assetVersions` 所指向的不可变资产版本元素（仅合并词条 ID，经既有 `expandRecipes → route → validate → render` 管线编译）；`Shot.finalized` 镜头按已绑定的历史版本编译，不受后续共享资产新版本静默覆盖。
+- **意图与规格解耦（C3/T18）**：`Shot.videoIntent` 中 `borrowMotion`/`borrowCamera`/`changeStyle` 对应的语义说明（`motionNote`/`cameraNote`/`targetStyleNote`）作为自由文本参与编译；`keepOriginalClip`、源入出点（`inSec`/`outSec`）、时间线位置、速度、插值、音量、转场、调色、帧率、画幅与时间基准（`timeline.timebase`，默认 24fps、固定 `fps*1000` ticks/秒）仅进入结构化 `params`（`keep_original_clip`/`borrow_motion`/`borrow_camera`/`change_style`/`timeline_*_frame`/`source_*_sec`/`speed`/`interpolation`/`volume`/`transition_*`/`color_grade`/`*_track_index`/`timebase`），**严禁写入 prompt 正文**。当项目未启用 C3 时间基准/多轨道元数据时，保持既有 `params` 形态不变。
+- **Golden 回归**：16 个模型适配器模板与既有 Golden 快照未改动；C3 时间基准与 D4 隔离单测见 `packages/compiler/src/c3-media-timing.test.ts` 与 `apps/web/src/c-phase-c-acceptance.test.ts`。

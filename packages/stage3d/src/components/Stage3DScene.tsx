@@ -27,6 +27,7 @@ import {
 } from "../vrm-expressions.js";
 import { loadVrmFromUrl } from "../vrm-loader.js";
 import {
+  clampVrmBodyParams,
   computeActorOpenPoseJoints,
   computeVrmBoneScales,
   type StageActor,
@@ -682,7 +683,8 @@ function ProceduralActorMesh({
     () => mapActorExpressionsToVrmPreset(expressionInput),
     [expressionInput],
   );
-  const scales = useMemo(() => computeVrmBoneScales(actor.bodyParams), [actor.bodyParams]);
+  const safeParams = useMemo(() => clampVrmBodyParams(actor.bodyParams), [actor.bodyParams]);
+  const scales = useMemo(() => computeVrmBoneScales(safeParams), [safeParams]);
 
   // Compute local-space OpenPose joints by passing zeroed world transform so the group handles placement
   const localJoints = useMemo(
@@ -876,7 +878,7 @@ function ProceduralActorMesh({
         />
       )}
 
-      {loadedVrm && !ghost ? (
+      {loadedVrm && !ghost && !actor.nonHuman ? (
         <group
           scale={[
             scales.overallScale * scales.shoulderWidthScale,
@@ -885,6 +887,16 @@ function ProceduralActorMesh({
           ]}
         >
           <primitive object={loadedVrm.scene} />
+        </group>
+      ) : actor.nonHuman ? (
+        // A3: non-human subjects render as a neutral silhouette, never a humanoid VRM rig.
+        <group>
+          <mesh
+            position={[0, Math.max(0.35, safeParams.heightMeters * 0.45), 0]}
+            scale={[0.32, Math.max(0.35, safeParams.heightMeters * 0.45), 0.32]}
+            geometry={resources.unitSphere}
+            material={bodyMaterial}
+          />
         </group>
       ) : (
         <group>

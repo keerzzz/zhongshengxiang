@@ -1,6 +1,6 @@
 # `@zsx/compiler` 智能体协作协议
 
-> 目的：定义核心编译包 `@zsx/compiler` 的四步编译管线、防呆规则、R1–R12 归一化规则、依赖白名单与强约束测试要求。 ｜ 最后更新日期：2026-11-29
+> 目的：定义核心编译包 `@zsx/compiler` 的四步编译管线、防呆规则、R1–R12 归一化规则、依赖白名单与强约束测试要求。 ｜ 最后更新日期：2026-12-25
 
 > **核心定位与最高原则**：众生相 = AI 短剧的「人物 + 镜头」编译层，是可被集成的层而非又一个全流程应用。**最高原则：语义与结构解耦——规格层（D4）严禁进入提示词正文**。完整约束参见根协议 [AGENTS.md](../../AGENTS.md)。
 
@@ -82,11 +82,14 @@ export interface PromptCompiler {
 - **严禁**在未经过 `validate()` 拦截的情况下放行 `blocked` 状态给下游生成。
 
 ## 6. 测试要求
-- **黄金回归测试**：以「古镇雪夜橘猫」Canonical Prompt 对 10 个模型分别做输出快照测试。
-- **D4 隔离测试（强制）**：单元测试必须断言任何 D4 规格字段值（如分辨率、FPS、版权等级、seed）绝不出现在 `CompileResult.prompt` 中。
-- **防呆覆盖测试**：覆盖所有 6 大类防呆拦截与 `retired` 模型自动回退路由。
+- **视频黄金回归测试（10 模型）**：以「古镇雪夜橘猫」Canonical Prompt 对 10 个视频模型分别做输出快照回归测试。
+- **图片适配回归测试（6 模型）**：覆盖 6 家图片模型（Midjourney CLI 后缀与 5 家 JSON API `params`）及图片/视频跨模态提示词约束。
+- **D4 隔离测试（16 模型强制）**：单元测试必须断言任何 D4 规格字段值（如分辨率、FPS、版权等级、seed）绝不出现在 16 个目标模型的 `CompileResult.prompt` 中。
+- **防呆覆盖测试**：覆盖所有 6 大类防呆拦截、`retired` 模型自动回退路由、A3 主体来源/显式清除/非人主体保护与 A4 五模式生成前检查（Preflight）。
 
 ## 7. 已完成基线
 - [x] 实现 `expandRecipes`、`route`、`validate(guardrails)`、`render` 四阶段纯函数及自由文本 D4 泄漏硬拦截（`D4_SPEC_IN_FREETEXT_FORBIDDEN`）。
 - [x] 实现 10 个视频模型 + 6 个图片模型适配器、全语义槽位（含 `edit`/`speed`/`era`/`texture`/`other`）映射与版本门控表。
-- [x] 建立 16 模型 Golden 回归测试集、主体分组融合一致性与序列导出 Fail-Closed 校验。
+- [x] 建立 10 视频 Golden 回归 + 6 图片适配回归 + 16 模型 D4 隔离测试集、A3 主体分组融合与显式清除、A4 五模式生成前检查（Preflight）与序列导出 Fail-Closed 校验。
+- [x] Phase C（C2–C3）扩展：`buildShotCompileInput` 合并镜头显式绑定的 `Shot.assetVersions` 对应不可变资产版本元素（已定版镜头按绑定版本编译），并将 `Shot.videoIntent` 的 `motionNote`/`cameraNote`/`targetStyleNote` 语义说明纳入自由文本；新增 `resolveProjectTimebase`/`buildShotMediaTiming`/`mediaTimingToParams`/`resolveShotMediaTimingParams`，仅当项目/镜头含 C3 时间基准或多轨道元数据（`hasExplicitMediaTimingMetadata`）时通过 `CompileInput.mediaTiming` 在 `renderModel` 阶段合入 `params`（D4 严格不入提示词正文，未启用时保持原 `params` 形状以维持单镜/序列一致）。16 个模型档案已附 Phase C 兼容性注记，回归见 `src/c3-media-timing.test.ts`。
+- 复审注记：`buildShotCompileInput` 合并 `Shot.assetVersions` 时剔除同一 `assetId` 其它非绑定版本的词条（含 `sceneSpec`/`shot.elements`/画布边残留），实现版本替换语义且不修改源对象，回归见 `src/c2-version-replace.test.ts`。

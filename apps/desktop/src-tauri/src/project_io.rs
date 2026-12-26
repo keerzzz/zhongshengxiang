@@ -146,6 +146,19 @@ impl AuthorizedPathsState {
             )
         }
     }
+
+    /// True when an exact canonical file path was previously authorized via the native picker.
+    pub fn is_file_authorized(&self, canonical: &Path) -> bool {
+        self.paths
+            .lock()
+            .map(|guard| guard.contains(canonical))
+            .unwrap_or(false)
+    }
+
+    #[cfg(test)]
+    pub fn authorize_media_path_for_record(&self, canonical_file: &Path) -> Result<(), String> {
+        self.record_selection(canonical_file)
+    }
 }
 
 pub trait NativeFileDialog: Send + Sync {
@@ -289,21 +302,25 @@ fn read_canonical_archive(path: &Path) -> Result<String, String> {
     if !meta.is_file() {
         return Err("Project archive path must refer to a regular file.".into());
     }
-    if meta.len() as usize > MAX_PROJECT_ARCHIVE_BYTES {
+    // File size is a byte count; reject oversized files before allocating a UTF-8 buffer.
+    if meta.len() > MAX_PROJECT_ARCHIVE_BYTES as u64 {
         return Err("Project archive exceeds 25 MiB limit.".into());
     }
-    let mut content = String::new();
+    let mut bytes = Vec::new();
     file.take(MAX_PROJECT_ARCHIVE_BYTES as u64 + 1)
-        .read_to_string(&mut content)
-        .map_err(|e| format!("Failed to read UTF-8 project archive: {e}"))?;
-    if content.len() > MAX_PROJECT_ARCHIVE_BYTES {
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("Failed to read project archive: {e}"))?;
+    if bytes.len() > MAX_PROJECT_ARCHIVE_BYTES {
         return Err("Project archive exceeds 25 MiB limit.".into());
     }
+    let content = String::from_utf8(bytes)
+        .map_err(|_| "Failed to read UTF-8 project archive: file is not valid UTF-8.".to_string())?;
     validate_project_json_envelope(&content)?;
     Ok(content)
 }
 
 fn write_canonical_archive_atomic(path: &Path, json_content: &str) -> Result<(), String> {
+    // `str::len()` counts UTF-8 bytes, matching the shared 25 MiB archive boundary.
     if json_content.len() > MAX_PROJECT_ARCHIVE_BYTES {
         return Err("Project archive exceeds 25 MiB limit.".into());
     }
@@ -354,7 +371,7 @@ pub fn pick_and_write_project_archive(
     suggested_name: &str,
     json_content: &str,
 ) -> Result<Option<String>, String> {
-    // Validate JSON envelope BEFORE invoking dialog or authorizing path
+    // Validate size and JSON envelope BEFORE invoking dialog or authorizing path
     if json_content.len() > MAX_PROJECT_ARCHIVE_BYTES {
         return Err("Project archive exceeds 25 MiB limit.".into());
     }
@@ -389,6 +406,10 @@ pub fn write_authorized_project_archive(
     write_canonical_archive_atomic(&canonical, json_content)
 }
 
+/// Validates the minimal JSON envelope at the Rust file boundary. Schema compatibility,
+/// future-version detection and unknown-field preservation are handled verbatim by the
+/// shared `@zsx/spec` compatibility pipeline in the Web/Desktop TypeScript bridge; Rust
+/// never rewrites project JSON so unknown fields and newer versions round-trip losslessly.
 fn validate_project_json_envelope(raw: &str) -> Result<(), String> {
     let parsed: serde_json::Value =
         serde_json::from_str(raw).map_err(|e| format!("Invalid JSON in project archive: {e}"))?;
@@ -555,5 +576,154 @@ mod tests {
             blocked: vec![],
         };
         assert!(!evaluate_dispatch_gate(&empty_job, true).allowed);
+    }
+
+    #[test]
+    fn unknown_fields_and_legacy_versions_round_trip_verbatim_through_rust_io() {
+        let dir = tempdir().unwrap();
+        let target = dir.path().join("compat.zsx.json");
+        let auth = AuthorizedPathsState::default();
+        let legacy_with_unknown = r#"{
+  "id": "proj-compat",
+  "name": { "zh": "兼容", "en": "Compat" },
+  "version": "0.0.1",
+  "shots": [],
+  "futureRootField": { "keep": [1, 2, 3] },
+  "format": "zsx-project",
+  "formatVersion": 2
+}"#;
+        fs::write(&target, legacy_with_unknown).unwrap();
+        let dialog = StubDialog {
+            open_result: Some(target.clone()),
+            save_result: Some(target.clone()),
+        };
+
+        // Legacy 0.0.x archive with unknown fields opens verbatim.
+        let opened = pick_and_read_project_archive(&dialog, &auth)
+            .unwrap()
+            .expect("legacy archive should open");
+        assert_eq!(opened.content, legacy_with_unknown);
+        assert!(opened.content.contains("futureRootField"));
+
+        // Authorized write keeps unknown fields and multi-byte UTF-8 verbatim.
+        let edited = legacy_with_unknown.replace("兼容", "已编辑");
+        write_authorized_project_archive(&opened.path, &edited, &auth).unwrap();
+        let reread = read_authorized_project_archive(&opened.path, &auth).unwrap();
+        assert_eq!(reread, edited);
+        assert!(reread.contains("futureRootField"));
+        assert!(reread.contains("已编辑"));
+    }
+
+    #[test]
+    fn future_versions_and_unknown_fields_round_trip_verbatim_through_rust_io() {
+        let dir = tempdir().unwrap();
+        let target = dir.path().join("future.zsx.json");
+        let future_archive = r#"{
+  "id": "proj-1",
+  "version": "1.0.0",
+  "format": "zsx-project",
+  "formatVersion": 3,
+  "shots": [],
+  "futureRootField": { "keep": [1, 2, 3] }
+}"#;
+        fs::write(&target, future_archive).unwrap();
+        let auth = AuthorizedPathsState::default();
+        let dialog = StubDialog {
+            open_result: Some(target.clone()),
+            save_result: Some(target.clone()),
+        };
+
+        // Rust is a lossless file boundary: future-version archives and unknown fields are
+        // returned verbatim so the TypeScript bridge can open them read-only or save a copy.
+        let opened = pick_and_read_project_archive(&dialog, &auth)
+            .unwrap()
+            .expect("future archive should be readable for read-only handling");
+        assert_eq!(opened.content, future_archive);
+        assert!(opened.content.contains("futureRootField"));
+        assert!(opened.content.contains("\"version\": \"1.0.0\""));
+
+        // Re-writing the exact opened content (explicit user action) remains lossless.
+        write_authorized_project_archive(&opened.path, &opened.content, &auth).unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), future_archive);
+
+        // Corrupt or schema-envelope-invalid writes are rejected without touching the file.
+        let err = write_authorized_project_archive(&opened.path, "{not-json", &auth).unwrap_err();
+        assert!(err.contains("Invalid JSON"));
+        let missing_shots = r#"{"id":"proj-1","version":"1.0.0"}"#;
+        let err = write_authorized_project_archive(&opened.path, missing_shots, &auth).unwrap_err();
+        assert!(err.contains("shots"));
+        assert_eq!(fs::read_to_string(&target).unwrap(), future_archive);
+    }
+
+    #[test]
+    fn enforces_25_mib_utf8_byte_limit_for_reads_writes_and_picker_saves() {
+        let dir = tempdir().unwrap();
+        let target = dir.path().join("limit.zsx.json");
+        let auth = AuthorizedPathsState::default();
+        let dialog = StubDialog {
+            open_result: Some(target.clone()),
+            save_result: Some(target.clone()),
+        };
+
+        // Multi-byte UTF-8: fewer than 25 MiB of characters but exactly 25 MiB of bytes.
+        let prefix = r#"{"id":"proj-limit","version":"0.1.0","shots":[],"note":""#;
+        let suffix = r#""}"#;
+        let budget = MAX_PROJECT_ARCHIVE_BYTES - prefix.len() - suffix.len();
+        let three_byte_chars = budget / 3;
+        let mut exact = String::from(prefix);
+        exact.push_str(&"字".repeat(three_byte_chars));
+        let remaining = budget - three_byte_chars * 3;
+        exact.push_str(&"a".repeat(remaining));
+        exact.push_str(suffix);
+        assert_eq!(exact.len(), MAX_PROJECT_ARCHIVE_BYTES);
+        assert!(exact.chars().count() < MAX_PROJECT_ARCHIVE_BYTES);
+
+        let saved = pick_and_write_project_archive(&dialog, &auth, "limit", &exact)
+            .unwrap()
+            .expect("exact 25 MiB archive should be accepted");
+        assert_eq!(fs::read_to_string(&target).unwrap().len(), MAX_PROJECT_ARCHIVE_BYTES);
+        assert_eq!(
+            read_authorized_project_archive(&saved, &auth).unwrap().len(),
+            MAX_PROJECT_ARCHIVE_BYTES
+        );
+
+        // One extra UTF-8 byte exceeds the boundary and must leave the existing file untouched.
+        let mut oversized = exact.clone();
+        oversized.push('a');
+        assert_eq!(oversized.len(), MAX_PROJECT_ARCHIVE_BYTES + 1);
+        let write_err = write_authorized_project_archive(&saved, &oversized, &auth).unwrap_err();
+        assert!(write_err.contains("25 MiB"));
+        let pick_err =
+            pick_and_write_project_archive(&dialog, &auth, "limit", &oversized).unwrap_err();
+        assert!(pick_err.contains("25 MiB"));
+        assert_eq!(fs::read_to_string(&target).unwrap().len(), MAX_PROJECT_ARCHIVE_BYTES);
+
+        // Reading an oversized file on disk is rejected before UTF-8 decoding.
+        fs::write(&target, &oversized).unwrap();
+        let read_err = read_authorized_project_archive(&saved, &auth).unwrap_err();
+        assert!(read_err.contains("25 MiB"));
+    }
+
+    #[test]
+    fn rejects_non_utf8_files_and_preserves_existing_archive_on_failed_write() {
+        let dir = tempdir().unwrap();
+        let target = dir.path().join("utf8.zsx.json");
+        let auth = AuthorizedPathsState::default();
+        let dialog = StubDialog {
+            open_result: Some(target.clone()),
+            save_result: Some(target.clone()),
+        };
+
+        fs::write(&target, [0xff, 0xfe, 0xfd]).unwrap();
+        let open_err = pick_and_read_project_archive(&dialog, &auth).unwrap_err();
+        assert!(open_err.contains("UTF-8"));
+
+        let valid = r#"{"id":"proj-1","version":"0.1.0","shots":[]}"#;
+        let saved = pick_and_write_project_archive(&dialog, &auth, "utf8", valid)
+            .unwrap()
+            .expect("valid archive should save");
+        let corrupt_err = write_authorized_project_archive(&saved, "{broken", &auth).unwrap_err();
+        assert!(corrupt_err.contains("Invalid JSON"));
+        assert_eq!(fs::read_to_string(&target).unwrap(), valid);
     }
 }

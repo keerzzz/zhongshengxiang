@@ -12,6 +12,13 @@ import type {
 import { isHumanAgeElement, isHumanRoleTraitElement } from "./cardinality.js";
 import { buildElementTextBag, pickMsg, pushUniqueWarning, resolveMessageLanguage } from "./helpers.js";
 import {
+  findExpressionWordInFreeText,
+  hasNonHumanSubjectElements,
+  isExpressionElementId,
+  sanitizeElementPhraseText,
+  stripHumanSkinTextureForNonHuman,
+} from "./subject-consistency.js";
+import {
   formatGazeIntentPhrase,
   formatSpatialDirectivePhrase,
   isDirectCameraGazeElement,
@@ -174,6 +181,9 @@ export function selectElementPhrase(
   } else {
     chosen = el.prompt[lang];
   }
+
+  // A3: Strip internal authoring notes and D4 spec tokens from element text.
+  chosen = sanitizeElementPhraseText(chosen, lang, warnings, msgLang, el.field);
 
   // R4: Descriptive style rewrite for IP / studio / living artist names
   chosen = applyR4IpStyleRewrite(chosen, lang, warnings, msgLang);
@@ -1248,6 +1258,8 @@ export function collectNormalizedSlots(
       readonly looks: Element[];
       readonly actions: Element[];
       readonly voices: Element[];
+      readonly expressionMode: "inherit" | "override" | "clear" | "neutral";
+      readonly nonHuman: boolean;
     }
     const resolvedGroups: ResolvedSubjectGroup[] = [];
 
@@ -1296,8 +1308,64 @@ export function collectNormalizedSlots(
         }
       }
 
+      const expressionMode = group.expressionMode ?? "inherit";
+      const nonHuman =
+        (anchor !== undefined && !anchor.id.startsWith("D1.ROLE.HUMAN.") && anchor.id.startsWith("D1.ROLE.")) ||
+        (anchor === undefined && traits.some((t) => t.id.startsWith("D1.ROLE.") && !t.id.startsWith("D1.ROLE.HUMAN.")));
       if (anchor || traits.length > 0 || looks.length > 0 || actions.length > 0 || voices.length > 0) {
-        resolvedGroups.push({ sourceIndex: groupIdx, anchor, traits, looks, actions, voices });
+        resolvedGroups.push({ sourceIndex: groupIdx, anchor, traits, looks, actions, voices, expressionMode, nonHuman });
+      }
+      // R10: cross-species action inference only warns (never blocks) and keeps intentional
+      // anthropomorphism possible. Example: golden retriever anchor + cat kneading action.
+      if (nonHuman) {
+        const roleIds = [
+          ...(anchor ? [anchor.id] : []),
+          ...traits.map((t) => t.id),
+        ];
+        const normalizeRoleSpecies = (rid: string): string | undefined => {
+          const fiveSeg = /^D1\.ROLE\.ANIMAL\.([A-Z0-9_]+)\./.exec(rid);
+          if (fiveSeg?.[1]) {
+            const raw = fiveSeg[1];
+            if (raw === "PET_DOG") return "DOG";
+            if (raw === "PET_CAT") return "CAT";
+            return raw;
+          }
+          const fourSeg = /^D1\.ROLE\.ANIMAL\.([a-z0-9_]+)$/.exec(rid);
+          if (fourSeg?.[1]) {
+            const slug = fourSeg[1];
+            if (slug === "cat" || slug.startsWith("cat_")) return "CAT";
+            if (slug === "dog" || slug.startsWith("dog_")) return "DOG";
+            if (slug === "bird" || slug.startsWith("bird_")) return "BIRD";
+          }
+          return undefined;
+        };
+        const SPECIES_SPECIFIC_ACTION_GROUPS = new Set(["CAT", "DOG", "BIRD"]);
+        const species = new Set<string>();
+        for (const rid of roleIds) {
+          const normalized = normalizeRoleSpecies(rid);
+          if (normalized) species.add(normalized);
+        }
+        if (species.size === 1) {
+          const anchorSpecies = [...species][0]!;
+          for (const action of actions) {
+            const am = /^D1\.ACT\.ANIMAL\.([A-Z0-9_]+)\./.exec(action.id);
+            if (
+              am?.[1] &&
+              SPECIES_SPECIFIC_ACTION_GROUPS.has(am[1]) &&
+              am[1] !== anchorSpecies
+            ) {
+              pushUniqueWarning(warnings, {
+                code: "CROSS_SPECIES_ACTION_WARNING",
+                message: pickMsg(
+                  msgLang,
+                  `动作「${action.name.zh}」属于 ${am[1]} 物种，与主体 ${anchorSpecies} 不一致；已保留并提示，若为有意拟人化可忽略。`,
+                  `Action "${action.name.en}" belongs to species ${am[1]} but the subject is ${anchorSpecies}; kept with a warning (ignore if intentional anthropomorphism).`,
+                ),
+                ...(action.field !== undefined ? { field: action.field } : {}),
+              });
+            }
+          }
+        }
       }
     }
 
@@ -1315,6 +1383,42 @@ export function collectNormalizedSlots(
       }
       return directiveGaze;
     };
+
+    const expressionActionPhrases = (
+      g: ResolvedSubjectGroup,
+      mode: "inherit" | "override" | "clear" | "neutral",
+    ): string[] => {
+      const expressionElements = g.actions.filter((el) => isExpressionElementId(el.id));
+      const nonExpressionElements = g.actions.filter((el) => !isExpressionElementId(el.id));
+      const phrases: string[] = [];
+      if (mode !== "clear" && mode !== "neutral") {
+        for (const el of expressionElements) {
+          const phrase = selectElementPhrase(el, ctx.model, lang, warnings, msgLang);
+          if (phrase) phrases.push(phrase);
+        }
+      }
+      if (mode === "neutral") {
+        phrases.push(lang === "zh" ? "神情平静自然，表情中性" : "calm neutral expression");
+      }
+      for (const el of nonExpressionElements) {
+        const phrase = selectElementPhrase(el, ctx.model, lang, warnings, msgLang);
+        if (phrase) phrases.push(phrase);
+      }
+      return phrases;
+    };
+
+    const nonHumanMode = resolvedGroups.some((g) => g.nonHuman);
+    if (nonHumanMode) {
+      // Non-human subjects never receive human-only age/gender/skin traits.
+      for (const g of resolvedGroups) {
+        if (!g.nonHuman) continue;
+        for (let ti = g.traits.length - 1; ti >= 0; ti -= 1) {
+          if (g.traits[ti]!.id.startsWith("D1.LOOK.SKIN_TONE")) {
+            g.traits.splice(ti, 1);
+          }
+        }
+      }
+    }
 
     if (resolvedGroups.length === 1) {
       const only = resolvedGroups[0]!;
@@ -1343,12 +1447,12 @@ export function collectNormalizedSlots(
         spatialAnchorSummary.push(subjectWithSpatial || spatialPhrase);
       }
       for (const el of only.looks) {
-        const phrase = selectElementPhrase(el, ctx.model, lang, warnings, msgLang);
+        let phrase = selectElementPhrase(el, ctx.model, lang, warnings, msgLang);
+        if (only.nonHuman) phrase = stripHumanSkinTextureForNonHuman(phrase, warnings, msgLang, el.field);
         if (phrase) slots.look.push(phrase);
       }
-      for (const el of only.actions) {
-        const phrase = selectElementPhrase(el, ctx.model, lang, warnings, msgLang);
-        if (phrase) slots.action.push(phrase);
+      for (const phrase of expressionActionPhrases(only, only.expressionMode)) {
+        slots.action.push(phrase);
       }
       for (const el of only.voices) {
         const phrase = selectElementPhrase(el, ctx.model, lang, warnings, msgLang);
@@ -1376,11 +1480,12 @@ export function collectNormalizedSlots(
           ? formatSpatialDirectivePhrase(directive, effectiveGaze, lang)
           : "";
         const lookPhrases = g.looks
-          .map((el) => selectElementPhrase(el, ctx.model, lang, warnings, msgLang))
+          .map((el) => {
+            const phrase = selectElementPhrase(el, ctx.model, lang, warnings, msgLang);
+            return g.nonHuman ? stripHumanSkinTextureForNonHuman(phrase, warnings, msgLang, el.field) : phrase;
+          })
           .filter(Boolean);
-        const actionPhrases = g.actions
-          .map((el) => selectElementPhrase(el, ctx.model, lang, warnings, msgLang))
-          .filter(Boolean);
+        const actionPhrases = expressionActionPhrases(g, g.expressionMode);
         const voicePhrases = g.voices
           .map((el) => selectElementPhrase(el, ctx.model, lang, warnings, msgLang))
           .filter(Boolean);
@@ -1417,10 +1522,38 @@ export function collectNormalizedSlots(
     }
   }
 
+  // R09: when any group carries an explicit non-inherit expressionMode, flat expression elements
+  // that were not attributed to a group must not leak back into the prompt (clear/neutral/override).
+  const explicitExpressionModeActive =
+    (ctx.input.subjectGroups ?? []).length > 0 &&
+    (ctx.input.subjectGroups ?? []).every(
+      (g) => g.expressionMode !== undefined && g.expressionMode !== "inherit",
+    );
   const ungroupedSubjectElements: Element[] = [];
+  const nonHumanUngrouped = hasNonHumanSubjectElements(
+    ctx.elements
+      .filter((el) => !groupedIds.has(el.id))
+      .map((el) => el.id),
+  );
+  // R10: a non-human character pack bound via subjectGroups is still non-human; global style
+  // elements (e.g. photoreal "real skin texture") must be stripped on that path too.
+  const nonHumanGroupPresent =
+    (ctx.input.subjectGroups ?? []).length > 0 &&
+    ctx.input.subjectGroups!.some((g) => {
+      const anchorId = g.anchorId ?? undefined;
+      if (anchorId && anchorId.startsWith("D1.ROLE.") && !anchorId.startsWith("D1.ROLE.HUMAN.")) return true;
+      const ids = [...(g.traitIds ?? [])];
+      return ids.some((id) => id.startsWith("D1.ROLE.") && !id.startsWith("D1.ROLE.HUMAN."));
+    }) &&
+    !ctx.input.subjectGroups!.some((g) => (g.anchorId ?? "").startsWith("D1.ROLE.HUMAN."));
+  const nonHumanFlatSkinStrip = nonHumanUngrouped || nonHumanGroupPresent;
 
   for (const el of ctx.elements) {
     if (groupedIds.has(el.id)) {
+      continue;
+    }
+    if (explicitExpressionModeActive && isExpressionElementId(el.id)) {
+      // R09: owned by an explicit expression-mode group (clear/neutral/override); never emit flat.
       continue;
     }
     const slotKey = classifyElementSlot(el);
@@ -1442,7 +1575,10 @@ export function collectNormalizedSlots(
       continue;
     }
 
-    const phrase = selectElementPhrase(el, ctx.model, lang, warnings, msgLang);
+    let phrase = selectElementPhrase(el, ctx.model, lang, warnings, msgLang);
+    if (nonHumanFlatSkinStrip) {
+      phrase = stripHumanSkinTextureForNonHuman(phrase, warnings, msgLang, el.field);
+    }
     if (phrase) {
       slots[slotKey].push(phrase);
     }
@@ -1577,6 +1713,24 @@ export function collectNormalizedSlots(
       ? ctx.input.canonicalOverrides?.freeText?.zh ?? ctx.input.canonicalOverrides?.freeText?.en
       : ctx.input.canonicalOverrides?.freeText?.en ?? ctx.input.canonicalOverrides?.freeText?.zh) ??
     "";
+  // A3: free-text expression conflicts with explicit clear/neutral/override must warn without rewriting user text.
+  const expressionModeGroups = (ctx.input.subjectGroups ?? []).filter(
+    (g) => g.expressionMode === "clear" || g.expressionMode === "neutral" || g.expressionMode === "override",
+  );
+  if (expressionModeGroups.length > 0) {
+    const conflictWord = findExpressionWordInFreeText(rawFreeText);
+    if (conflictWord) {
+      pushUniqueWarning(warnings, {
+        code: "FREETEXT_EXPRESSION_CONFLICT",
+        message: pickMsg(
+          msgLang,
+          `自由文本中的表情词「${conflictWord}」与主体表情语义（clear/neutral/override）可能冲突；已保留原文，请确认。`,
+          `Free-text expression word "${conflictWord}" may conflict with subject expression semantics (clear/neutral/override); user text was preserved.`,
+        ),
+        field: "canonicalOverrides.freeText",
+      });
+    }
+  }
   let freeText = applyR4IpStyleRewrite(rawFreeText.trim(), lang, warnings, msgLang);
   freeText = applyR11AbstractReplacement(freeText, lang, warnings, msgLang);
   if (negativeMode === "positive_rewrite" && freeText) {

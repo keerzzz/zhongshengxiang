@@ -264,6 +264,38 @@ describe("@zsx/stage3d control pack & camera projection", () => {
       }
     }
   });
+  it("R10: non-human actors degrade to silhouette/depth without humanoid OpenPose joints", async () => {
+    const human = actors[0]!;
+    const cat = { ...human, id: "actor-cat", nonHuman: true };
+    const spec = {
+      includeFirstFrame: true,
+      includeLastFrame: true,
+      includeOpenPose: true,
+      includeDepthMap: true,
+      width: 1280,
+      height: 720,
+    };
+    const humanRes = await exportControlPack([human], pushInPath, spec);
+    const catRes = await exportControlPack([cat], pushInPath, spec);
+    expect(humanRes.humanoidSkeletonAvailable).toBe(true);
+    expect(humanRes.nonHumanDegradations).toBeUndefined();
+    expect(catRes.humanoidSkeletonAvailable).toBe(false);
+    expect(catRes.nonHumanDegradations).toEqual([
+      { actorId: "actor-cat", reason: "non_human_subject", fallback: "silhouette_depth_only", jointsGenerated: 0 },
+    ]);
+    // All four channels still render (fallback), but non-human OpenPose has no humanoid joints.
+    for (const url of [catRes.firstFrameDataUrl, catRes.lastFrameDataUrl, catRes.openPoseDataUrl, catRes.depthMapDataUrl]) {
+      expect(url).toBeDefined();
+      expect(decodeDataUrlDimensions(url!)).toEqual({ width: 1280, height: 720 });
+    }
+    expect(catRes.openPoseDataUrl).not.toBe(humanRes.openPoseDataUrl);
+    expect(catRes.openPoseDataUrl!.length).toBeLessThan(humanRes.openPoseDataUrl!.length);
+    expect(catRes.firstFrameDataUrl).not.toBe(humanRes.firstFrameDataUrl);
+    expect(catRes.depthMapDataUrl).not.toBe(humanRes.depthMapDataUrl);
+    const decoded = decodeURIComponent(catRes.openPoseDataUrl!.replace(/^data:image\/svg\+xml;charset=utf-8,/, ""));
+    expect(decoded).not.toContain("<circle");
+    expect(decoded).not.toContain("<line");
+  });
 });
 
 describe("@zsx/stage3d Stage3DViewport UI & jsdom fallback", () => {

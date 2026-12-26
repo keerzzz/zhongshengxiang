@@ -1,8 +1,11 @@
+pub mod ai_refine;
 pub mod keychain;
 pub mod project_io;
+pub mod task_queue;
 #[cfg(windows)]
 mod windows;
 
+use ai_refine::{run_ai_refine_request, DesktopAiRefineError, DesktopAiRefineRequest, DesktopAiRefineResult};
 use keychain::{KeychainBackend, OsKeychainBackend, KEYCHAIN_SERVICE_NAME};
 use project_io::{
     evaluate_dispatch_gate, pick_and_read_project_archive, pick_and_write_project_archive,
@@ -11,6 +14,11 @@ use project_io::{
 };
 use serde::Serialize;
 use tauri::State;
+use task_queue::{
+    ffmpeg_preview_compose_with, ffmpeg_probe_with, PreviewSandbox, DesktopTaskError, FfmpegComposeInput, FfmpegComposeResult,
+    FfmpegProbeResult, TaskCancelResult, TaskQueryResult, TaskQueueManager, TaskResumeResult,
+    TaskSubmitInput, TaskSubmitResult,
+};
 
 /// Injected into every desktop WebView window before app scripts execute so the shared
 /// Web bundle (`apps/web/dist/app`) automatically routes API key storage to the OS keychain
@@ -54,6 +62,34 @@ const DESKTOP_BRIDGE_INIT_SCRIPT: &str = r#"
       },
       writeAuthorizedArchive: function (path, content) {
         return invokeTauri("desktop_write_project_archive", { path: path, content: content });
+      },
+    }),
+    aiRefine: Object.freeze({
+      isAvailable: function () {
+        return invokeTauri("desktop_ai_refine_available", {});
+      },
+      request: function (payload) {
+        return invokeTauri("desktop_ai_refine_request", { payload: payload });
+      },
+    }),
+    taskQueue: Object.freeze({
+      submit: function (payload) {
+        return invokeTauri("desktop_task_queue_submit", { payload: payload });
+      },
+      cancel: function (taskId) {
+        return invokeTauri("desktop_task_queue_cancel", { taskId: taskId });
+      },
+      query: function (taskId) {
+        return invokeTauri("desktop_task_queue_query", { taskId: taskId });
+      },
+      resume: function () {
+        return invokeTauri("desktop_task_queue_resume", {});
+      },
+      ffmpegProbe: function (path) {
+        return invokeTauri("desktop_ffmpeg_probe", { path: path });
+      },
+      composePreview: function (payload) {
+        return invokeTauri("desktop_ffmpeg_preview_compose", { payload: payload });
       },
     }),
   });
@@ -143,6 +179,84 @@ fn desktop_can_dispatch_compiled_job(payload: CompiledJobGateInput) -> DispatchG
     evaluate_dispatch_gate(&payload, false)
 }
 
+#[tauri::command]
+fn desktop_ai_refine_available() -> bool {
+    OsKeychainBackend::new()
+        .has_api_key(ai_refine::AI_REFINE_PROVIDER)
+        .unwrap_or(false)
+}
+
+/// Performs a controlled OpenAI-compatible refinement request using the OS-keychain-stored
+/// `ai_refine` key entirely inside Rust. The key is never returned to the WebView.
+#[tauri::command]
+async fn desktop_ai_refine_request(
+    payload: DesktopAiRefineRequest,
+) -> Result<DesktopAiRefineResult, DesktopAiRefineError> {
+    tauri::async_runtime::spawn_blocking(move || run_ai_refine_request(payload))
+        .await
+        .map_err(|e| DesktopAiRefineError {
+            code: "runtime_error".into(),
+            message: format!("Controlled AI request task failed: {e}"),
+        })?
+}
+
+#[tauri::command]
+fn desktop_task_queue_submit(
+    payload: TaskSubmitInput,
+    queue: State<'_, TaskQueueManager>,
+) -> Result<TaskSubmitResult, DesktopTaskError> {
+    queue.submit(&payload)
+}
+
+#[tauri::command]
+fn desktop_task_queue_cancel(
+    task_id: String,
+    queue: State<'_, TaskQueueManager>,
+) -> Result<TaskCancelResult, DesktopTaskError> {
+    queue.cancel(&task_id)
+}
+
+#[tauri::command]
+fn desktop_task_queue_query(
+    task_id: String,
+    queue: State<'_, TaskQueueManager>,
+) -> Result<TaskQueryResult, DesktopTaskError> {
+    queue.query(&task_id)
+}
+
+#[tauri::command]
+fn desktop_task_queue_resume(
+    queue: State<'_, TaskQueueManager>,
+) -> Result<TaskResumeResult, DesktopTaskError> {
+    queue.resume()
+}
+
+#[tauri::command]
+fn desktop_ffmpeg_probe(
+    path: String,
+    auth: State<'_, AuthorizedPathsState>,
+    preview: State<'_, PreviewSandbox>,
+) -> Result<FfmpegProbeResult, DesktopTaskError> {
+    let sandbox = preview.path()?;
+    ffmpeg_probe_with(&path, &sandbox, Some(&auth))
+}
+
+#[tauri::command]
+fn desktop_ffmpeg_preview_compose(
+    payload: FfmpegComposeInput,
+    auth: State<'_, AuthorizedPathsState>,
+    preview: State<'_, PreviewSandbox>,
+) -> Result<FfmpegComposeResult, DesktopTaskError> {
+    let sandbox = preview.path()?;
+    ffmpeg_preview_compose_with(
+        &payload,
+        &sandbox,
+        Some(&auth),
+        task_queue::resolve_ffmpeg_tool(),
+        None,
+    )
+}
+
 pub fn run() {
     let bridge_plugin = tauri::plugin::Builder::<tauri::Wry, ()>::new("zsx-desktop-bridge")
         .js_init_script(DESKTOP_BRIDGE_INIT_SCRIPT.to_string())
@@ -150,6 +264,8 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(AuthorizedPathsState::default())
+        .manage(TaskQueueManager::new())
+        .manage(PreviewSandbox::default())
         .plugin(bridge_plugin)
         .invoke_handler(tauri::generate_handler![
             desktop_shell_info,
@@ -161,6 +277,14 @@ pub fn run() {
             desktop_read_project_archive,
             desktop_write_project_archive,
             desktop_can_dispatch_compiled_job,
+            desktop_ai_refine_available,
+            desktop_ai_refine_request,
+            desktop_task_queue_submit,
+            desktop_task_queue_cancel,
+            desktop_task_queue_query,
+            desktop_task_queue_resume,
+            desktop_ffmpeg_probe,
+            desktop_ffmpeg_preview_compose,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ZhongShengXiang desktop shell");

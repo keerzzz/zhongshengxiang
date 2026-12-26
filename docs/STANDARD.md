@@ -1,6 +1,6 @@
 # zsx-spec 资产标准 v0.1（草案）
 
-> 目的：定义 zsx-spec 四层架构契约、D1–D4 数据字典、编译管线、防呆规则与词库合并规范。 ｜ 最后更新日期：2026-11-29
+> 目的：定义 zsx-spec 四层架构契约、D1–D4 数据字典、编译管线、防呆规则与词库合并规范。 ｜ 最后更新日期：2026-12-25
 
 > 融合两份调研：众生相自研词库（3,885 条元素 + 112 配方 + 10 模型归一化）与外部《AI 视频资产与提示词中台四层架构》报告（654 条精选基线词条 + 维度四元数据 + 编译防呆规则）。
 
@@ -89,3 +89,29 @@
 ## 7. 版本与治理
 - 标准本身 semver；破坏性变更走 RFC（`docs/rfcs/`）。
 - 模型档案每月复核，变更写入 CHANGELOG；退役模型保留为 `retired` 以兼容存量资产。
+
+## 8. 主体、表情与兼容性补充（A1–A6 闭环升级）
+
+- **主体身份与表情模式**：`ShotSubjectGroup` 新增可选 `expressionMode`（`inherit` / `override` / `clear` / `neutral`）。`inherit` 继承角色卡默认表情；`override` 只使用分组显式 `actionIds`；`clear` 移除该主体在本镜的默认表情且不输出替代词；`neutral` 输出明确中性且不叠加默认表情。未设置时按 `inherit` 兼容旧工程。扁平 `elements` 中与已归属主体表情重复的词条按主体来源解析，不做全局字符串删除。
+- **非人主体**：动物、植物、幻想生物、机器人、商品与拟人化主体不得默认套用成人年龄、人形骨架或人类皮肤纹理；无适用人形骨架时控制包明确降级（文字/参考图/轮廓），有意拟人化（如 `D1.ROLE.OBJECT.NATURE.sunflower`）保留并说明。跨物种动作推断只输出 `warnings`，不阻断。
+- **开放参数与未知字段**：`params` 为开放记录（`z.record(z.string(), z.unknown())`），其中的嵌套键不属于未知字段；`Project` 封闭领域对象的未知字段按稳定 ID 路径保留，未来信封字段（`format` / `formatVersion` / `schemaVersion`）原样保留，重排不串位、已删除字段不复活。
+- **词库与媒体来源**：`Project.lexiconRef` 记录工程原始要求词库（来源、版本、摘要、计数、模型档案版本、缺失项）；当前可用词库与实际编译来源单独记录，缺词保留 ID 与编译快照并显式告警。`Project.mediaManifest` 记录媒体槽位、来源、用途、版本、内容指纹（可解码时按字节 SHA-256）、授权状态与重连状态；`blob:`、本机绝对/相对路径、旧占位与签名/过期 URL 不可作为跨端可携带资产；清单不重复内嵌大内容。
+- **生成记录与润色采纳**：`Project.generationRecords` 保存不可变生成条件快照、批次、候选、采用/放弃/失败/重试原因与费用（已知/未知/多币种）；`Project.refineAdoptions` 保存润色基线、润色版本、差异、来源与确定性重编译结果。历史记录不因后续角色卡或草稿修改而改写。
+- **兼容与只读**：未知字段、旧版（0.0.x）与未来版本工程以只读兼容打开，不自动写入本地库；仅允许显式另存兼容副本或确认迁移后升级。重连/换图必须建立新引用版本并重核授权，不得沿用旧指纹或 `license_status=verified`。
+- **模型档案与回归**：凡涉及编译器、适配器或模型行为的改动，须同步更新 `docs/models/<model>.md`、对应回归样例与 `CHANGELOG.md`；10 个视频模型与 6 个图片模型的 Golden/适配回归与 16 模型 D4 隔离测试为合并门槛。
+
+## 9. Phase B（B1–B3）媒体入库、区域反推与工作流导入
+
+- **媒体资产槽位与入库（B1）**：`MediaAssetSlotSchema` 定义 `subject`/`action`/`environment`/`scene`/`prop`/`wardrobe`/`style`/`voice`/`reference`；`MediaIntakeOriginSchema` 定义 `file`/`paste`/`url`/`webpage`/`imported`/`generated`/`unknown`。`ReferenceAssetSchema` 新增可选 `slot`/`origin`/`detected_format`/`detected_width`/`detected_height`/`has_metadata`，`Project.mediaAssets` 保存工程级素材库；`mediaManifest` 条目新增可选 `relativeRef`/`assetSlot`/`origin`/`detectedFormat`/`width`/`height`/`hasMetadata`。入库前在本地检测 PNG/JPEG/GIF/WebP 格式、尺寸与已有元数据（不解码像素内容、不联网抓取）；同内容+槽位按 SHA-256 去重。外部直链、网页候选与签名 URL 必须显式授权且不自动抓取；过期、无权限、离线、格式不符、损坏与未授权均返回可诊断问题并保留手动本地选择回退。便携媒体包（`zsx-portable-media-pack`，schemaVersion `1.0.0`）内嵌 data URL 并按指纹校验后应用，超限条目跳过。
+- **区域反推与结构化差异（B2）**：`RefineAdoptionSchema` 新增可选 `structuredChanges`（字段、前后值、`add`/`remove`/`replace`、`pending`/`accepted`/`rejected`/`locked`、证据/推断/目标/区域关联）与 `regionAnalysis`（图像/视频、是否含元数据、归一化区域框、证据/推断/目标三列、时间码、来源）。原始记录证据、模型推断与用户目标分列；仅 `accepted` 条目按顺序应用到基线；`locked` 与 `rejected` 保持基线不变，`undo` 重置为 `pending`。模型输出仅为候选，采纳必须经 `@zsx/compiler` 确定性重编译与 D4 隔离校验；桌面端受控请求由 Rust 侧读取系统钥匙串并在内部使用，API Key 永不返回 WebView。
+- **语义图层与工作流导入（B3）**：`Shot.semanticLayers` 新增可选图层（`id`/`name`/`group`/`order`/`hidden`/`locked`/`layerKind`/`prompt` zh/en/`notes`/参考资产绑定），编译时按 `order` 稳定顺序进入自由文本，`hidden` 图层排除、`locked` 图层保留；`referenceUri` 缺少 `referenceAssetId` 产生 `SEMANTIC_LAYER_REFERENCE_UNBOUND` 告警。`Project.workflowImports` 记录导入工作流诊断：`format`/`formatVersion`/`toolName`/`toolVersion`、节点类型与固定节点版本、缺失节点、兼容性（`compatible`/`partial`/`incompatible`）、告警与丢失说明、`artifactKind`（纯文本/API 请求/原生工程/媒体/控制包/画布/可执行请求/ComfyUI 工作流）、`rawSha256`、`executionPolicy`（默认 `parse_only`，仅显式批准后为 `approved_contract_replay`）与结果回填关联（`generationRecordId`/`candidateId`/`resultBackfilledAt`）。导入只解析诊断，不自动执行；回填结果写入生成记录并记录丢失说明。
+
+## 10. Phase C（C1–C3）任务队列、短剧版本继承与多轨道时间基准
+
+- **统一任务状态机（C1/T16）**：`TaskStatusSchema` 定义 11 个生命周期状态：`submit_unknown`、`queued`、`accepted`、`running`、`cancel_pending`、`canceled`、`result_ready`、`download_failed`、`archived`、`failed`、`expired`；合法转换由 `TASK_TRANSITIONS` 与 `applyTaskTransition` 裁决（`canceled`/`archived`/`failed`/`expired` 为终态）。每次派发绑定不可变 `TaskDispatchBinding`（`idempotencyKey`、`requestFingerprint`、`prompt`、`params`、`budgetLimit`、`authorizationScope`）；`validateDispatchBinding` 默认拒绝付费/联网派发与空正文。`submit_unknown` 状态下禁止盲目重发，必须先按幂等键或已保存的 `remoteTaskId` 续查；单任务的 `billing.acceptedSubmissions` 只记录该任务是否被接受（0 或 1），绝不写入服务端全局递增序号，服务端级 `acceptedSubmissions` 按独立已接受远端任务数计算，重启恢复不会累加膨胀。取消转换由 `taskCanRequestCancel` / `TASK_TRANSITIONS` 约束，`result_ready` 与终态（`archived`/`failed`/`expired`/`canceled`）拒绝取消。重启续查（`resumeTasksAfterRestart`）按远端记录对账，不重复扣费。队列并发上限固定 `MAX_CONCURRENCY = 2`。日志与导出持久化前通过 `sanitizeTaskRecordForLog` 剥离签名 URL。
+- **本地预演合成与降级**：桌面端 Rust `task_queue.rs` 提供 `desktop_task_queue_submit/cancel/query/resume` 与 `desktop_ffmpeg_preview_compose`/`desktop_ffmpeg_probe` 命令。FFmpeg/ffprobe 以参数数组直接调用（不经 shell），并强制执行路径与沙箱授权红线（P1-1 整改）：输出路径默认必须直接位于受控预览沙箱目录 `<os-temp>/zsx-preview-sandbox<随机后缀>` 内（父目录 `canonicalize`、拒绝符号链接文件与符号链接父目录），或属于原生文件选择器已精确授权的文件路径（`AuthorizedPathsState`）；探测路径仅允许沙箱内媒体文件或经选择器精确授权的单个媒体文件。仅传文件名时由原生解析到本实例目录，不覆盖已有文件。媒体路径必须属于受控后缀（`.mp4/.webm/.mov/.mkv` 及常见音频后缀），严禁覆盖任意非媒体文件；同时严格校验时长（`0 < d ≤ 600s`）、尺寸（`16..4096`）与帧率（`0 < fps ≤ 120`）。二进制查找支持 `ZSX_FFMPEG_PATH`、`ZSX_FFPROBE_PATH`，`ffprobe` 缺省取 `ZSX_FFMPEG_PATH` 同目录的 `ffprobe`（不做字符串拼接）。合成后必须用 ffprobe 核查时长、宽高、帧率与音轨（`hasAudio`/`audioChannels`）。当系统缺失 `ffmpeg`/`ffprobe` 时返回 `degraded: true` 并保留原素材路径与离线交付清单，不伪造输出、不崩溃。未配置远端服务时，Web 端 `buildOfflineDeliveryManifest` 保留离线交付清单并支持手动外部结果回填（`applyExternalBackfill`）。
+- **短剧层级与资产版本（C2/T17）**：`Project.episodes`（`EpisodeSchema`）、`Shot.episodeId`、`NarrativeSceneGroup.episodeId` 构成「剧本 → 集（Episode）→ 叙事场（NarrativeSceneGroup）→ 镜头（Shot）」组织；物理地点独立存于 `Project.locations`（`PhysicalLocationSchema`），通过 `NarrativeSceneGroup.locationId` 关联，使多个叙事场可共享同一物理地点。剪辑时间线顺序由 `timeline.clips[].startSec` 决定；故事因果承接由 `storyOrder`（`linear`/`flashback`/`parallel`）与 `continuityFromSceneId` 显式指定，倒叙/并行场景可另选承接点且不改变时间线顺序。
+- **版本化资产与更新影响预览**：`Project.assetVersions`（`AssetVersionSchema`）为人物及非人主体、场景布局与环境（如 `environment.rainIntensity`）、服饰、道具、声音、风格提供不可变版本记录及起止状态（`startState`/`endState`）；`Project.assetDependencies` 记录逻辑依赖边，可导出独立清单 `buildAssetDependencyManifest`。镜头通过 `Shot.assetVersions`（assetId → versionId）绑定具体版本；编译合并版本元素时会剔除同一 `assetId` 其它旧版本携带的词条（即使它们残留在 `shot.elements`/`sceneSpec.elements` 中也不叠加），版本升级真正替换旧语义且不修改源 `project`/`shot` 数据；`Shot.assetStateOverrides` 记录单镜状态覆盖。更新共享资产前必须先调用 `previewAssetUpdateImpact` 预览受影响场次/镜头；`applyAssetVersionUpdate` 仅更新选定且未 `finalized` 的镜头，`finalized === true` 镜头永不静默改写。逻辑组件与依赖清单可按交换需要单独导出。
+- **视频反推与意图解耦（C3/T18）**：`Shot.videoAnalysis` 记录切点 `cutPoints`、关键帧 `keyframes`、源入出点 `sourceInSec`/`sourceOutSec`、人工补点 `manualSupplements` 与解码状态；解码失败时置 `decodeFailed: true`、`originalEditAborted: true`、`originalFileRetained: true`、`fallbackMode: 'manual_frame_pick'`，明确中止原视频编辑路径并保留原文件可回看。`VideoEditIntentSchema`（`Shot.videoIntent`）将 `keepOriginalClip`（保留原片）、`borrowMotion`（借动作）、`borrowCamera`（借运镜）、`changeStyle`（换风格）拆分为独立布尔项，禁止混为一谈。
+- **多轨道与共享媒体时间基准**：`TimelineTrackSchema.kind` 扩展支持 `clip`/`action`/`camera`/`audio`/`subtitle`（保留原 `video`/`control` 兼容）；`TimelineClipSchema` 新增可选 `inSec`/`outSec`/`speed`/`interpolation`/`volume`/`colorGrade` 及五类轨道索引。`Timeline.timebase`（`MediaTimebaseSchema`）与 `@zsx/spec` `resolveTimebase` 定义全端统一时间基准：默认 `fps = 24`，固定精度 `ticksPerSecond = fps * 1000`（tick = 1/(fps×1000) 秒，frame = 1/fps 秒），Web 与 Rust/桌面端使用同一换算与四舍五入规则。
+- **D4 严格隔离（Phase C 强制）**：上述时间基准、帧号、源入出点、速度、插值、音量、转场、调色、轨道索引以及 `keepOriginalClip` 等结构参数，仅在 `hasExplicitMediaTimingMetadata` 为真时由 `buildShotCompileInput` 写入 `CompileInput.mediaTiming` 并合入 `params`，绝不进入 `prompt` 或 `negative`；资产版本中的 `layer === 'spec'` 词条不会被当作元素注入正文。未启用 C3 元数据的旧工程保持原有 `params` 形状与单镜/序列一致性。

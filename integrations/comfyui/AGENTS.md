@@ -40,3 +40,7 @@ export interface ComfyNodeSpec {
 ## 6. 待办（v0.2）
 - [ ] 在 `integrations/python` 就绪后实现上述 4 个 ComfyUI 自定义节点。
 - [ ] 提供 2 套示例 ComfyUI Workflow JSON（文生视频 & 首尾帧 + 控制图工作流）。
+
+## 7. Phase B 工作流导入诊断（v0.2-alpha 已交付）
+- 新增离线只读 `workflow_diagnostics.py`：`detect_artifact_kind` 区分纯文本、API 请求、原生工程、媒体包、ComfyUI 控制包、画布、可执行请求与 ComfyUI 工作流；`diagnose_workflow_text`/`diagnose_workflow_file` 返回固定工具/节点版本、缺失节点、兼容性、告警与丢失说明，`executionPolicy` 恒为 `parse_only`，不执行任何工作流。
+- 固定夹具：`workflows/t2v-precompiled-workflow.json`、`workflows/flf2v-control-pack-workflow.json` 与缺失节点夹具 `workflows/missing-node-diagnostics-workflow.json`；测试位于 `tests/test_nodes.py`。

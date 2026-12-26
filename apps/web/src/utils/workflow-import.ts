@@ -1,0 +1,513 @@
+import {
+  ProjectSchema,
+  sha256Hex,
+  utf8ByteLength,
+  type GenerationCandidate,
+  type Project,
+  type WorkflowImportRecord,
+} from "@zsx/spec";
+import {
+  addManualGenerationCandidate,
+  createOrReuseGenerationRecord,
+  startGenerationBatch,
+  type ManualCandidateStatus,
+} from "./generation-records.js";
+
+export type ArtifactKind = NonNullable<WorkflowImportRecord["artifactKind"]>;
+
+export const ARTIFACT_KINDS: readonly ArtifactKind[] = [
+  "plain_text",
+  "api_request",
+  "native_project",
+  "media",
+  "comfyui_control_pack",
+  "canvas",
+  "executable_request",
+  "comfyui_workflow",
+  "unknown",
+];
+
+export const ARTIFACT_PURPOSE_LABELS: Record<ArtifactKind, { readonly zh: string; readonly en: string }> = {
+  plain_text: { zh: "纯文本提示词", en: "Plain text prompt" },
+  api_request: { zh: "API 请求", en: "API request" },
+  native_project: { zh: "原生工程", en: "Native project" },
+  media: { zh: "媒体文件", en: "Media file" },
+  comfyui_control_pack: { zh: "ComfyUI 控制包", en: "ComfyUI control pack" },
+  canvas: { zh: "画布", en: "Canvas" },
+  executable_request: { zh: "可执行请求", en: "Executable request" },
+  comfyui_workflow: { zh: "ComfyUI 工作流", en: "ComfyUI workflow" },
+  unknown: { zh: "未知类型", en: "Unknown" },
+};
+
+export const KNOWN_TOOL_VERSIONS = {
+  comfyui: "0.3.40",
+  zsxComfyuiNodes: "0.2.0-alpha",
+} as const;
+
+/** Fixed tool/node version registry used for deterministic compatibility diagnostics. */
+export const FIXED_NODE_VERSIONS: Readonly<Record<string, string>> = {
+  ZSXElementSelector: "0.2.0-alpha",
+  ZSXRecipeLoader: "0.2.0-alpha",
+  ZSXPromptCompiler: "0.2.0-alpha",
+  ZSXControlPackLoader: "0.2.0-alpha",
+  KSampler: "1.0.0",
+  CLIPTextEncode: "1.0.0",
+  VAEDecode: "1.0.0",
+  EmptyLatentImage: "1.0.0",
+  SaveAnimatedWEBP: "1.0.0",
+  CheckpointLoaderSimple: "1.0.0",
+  LoadImage: "1.0.0",
+  LoadImageMask: "1.0.0",
+  ImageScale: "1.0.0",
+  ControlNetApplyAdvanced: "1.0.0",
+};
+
+/** Detects what an imported artifact actually is by structure, never by filename alone. */
+export function detectArtifactKind(rawText: string, _options: { readonly fileName?: string | undefined } = {}): ArtifactKind {
+  const trimmed = rawText.trim();
+  if (!trimmed) return "unknown";
+  if (/^data:(?:image|video|audio)\//i.test(trimmed)) return "media";
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed) as unknown;
+  } catch {
+    if (trimmed.startsWith("[") || trimmed.startsWith("{")) return "unknown";
+    return "plain_text";
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return "unknown";
+  const obj = parsed as Record<string, unknown>;
+  const version = obj["version"];
+  if (typeof obj["schemaVersion"] === "string" && typeof obj["kind"] === "string" && obj["kind"].startsWith("zsx-portable-media-pack")) {
+    return "media";
+  }
+  if (obj["kind"] === "zsx-portable-media-pack") return "media";
+  // Exported ComfyUI control pack: schemaVersion + projectId + shots[].assets.manifest
+  if (
+    typeof obj["schemaVersion"] === "string" &&
+    typeof obj["projectId"] === "string" &&
+    Array.isArray(obj["shots"]) &&
+    (obj["shots"] as unknown[]).some(
+      (s) => s !== null && typeof s === "object" && (s as Record<string, unknown>)["assets"] !== undefined,
+    )
+  ) {
+    return "comfyui_control_pack";
+  }
+  if (typeof obj["id"] === "string" && obj["characters"] !== undefined && obj["shots"] !== undefined && obj["timeline"] !== undefined) {
+    return "native_project";
+  }
+  if (typeof obj["id"] === "string" && obj["nodes"] !== undefined && Array.isArray(obj["nodes"])) {
+    const nodes = obj["nodes"] as unknown[];
+    const nodeTypes = nodes
+      .filter((n): n is Record<string, unknown> => n !== null && typeof n === "object")
+      .map((n) => n["type"])
+      .filter((t): t is string => typeof t === "string");
+    if (nodeTypes.some((t) => t.startsWith("ZSX"))) return "comfyui_workflow";
+    if (nodeTypes.length > 0 && typeof obj["description"] === "string" && nodes.length >= 3) {
+      return "comfyui_workflow";
+    }
+    return "unknown";
+  }
+  if (Array.isArray(obj["nodes"]) && Array.isArray(obj["edges"]) && obj["version"] !== undefined) {
+    return "canvas";
+  }
+  if (obj["assets"] !== undefined && Array.isArray(obj["assets"]) && obj["edges"] !== undefined) {
+    return "canvas";
+  }
+  if (obj["prompt"] !== undefined && (obj["input_mode"] !== undefined || obj["params"] !== undefined || obj["targetModel"] !== undefined)) {
+    return "api_request";
+  }
+  if (obj["workflow"] !== undefined || obj["prompt_graph"] !== undefined) return "executable_request";
+  if (obj["controlPack"] !== undefined || obj["control_pack"] !== undefined) return "comfyui_control_pack";
+  if (typeof obj["kind"] === "string" && (obj["kind"] === "zsx-control-pack" || obj["kind"] === "control-pack")) {
+    return "comfyui_control_pack";
+  }
+  if (typeof version === "string" && obj["id"] !== undefined && obj["nodes"] !== undefined) return "comfyui_workflow";
+  return "unknown";
+}
+
+export interface WorkflowNodeInput {
+  readonly id: string | number;
+  readonly type: string;
+  readonly inputs?: Readonly<Record<string, unknown>> | undefined;
+  readonly mode?: number | undefined;
+  readonly widgets_values?: unknown;
+}
+
+export function extractWorkflowNodes(raw: unknown): WorkflowNodeInput[] {
+  if (raw === null || typeof raw !== "object") return [];
+  const obj = raw as Record<string, unknown>;
+  const nodes = Array.isArray(obj["nodes"]) ? obj["nodes"] : [];
+  const out: WorkflowNodeInput[] = [];
+  for (const node of nodes) {
+    if (node === null || typeof node !== "object") continue;
+    const n = node as Record<string, unknown>;
+    if (typeof n["type"] !== "string") continue;
+    out.push({
+      id: typeof n["id"] === "number" || typeof n["id"] === "string" ? n["id"] : out.length + 1,
+      type: n["type"],
+      ...(n["inputs"] !== null && typeof n["inputs"] === "object" && !Array.isArray(n["inputs"])
+        ? { inputs: n["inputs"] as Record<string, unknown> }
+        : {}),
+      ...(typeof n["mode"] === "number" ? { mode: n["mode"] } : {}),
+      ...(n["widgets_values"] !== undefined ? { widgets_values: n["widgets_values"] } : {}),
+    });
+  }
+  return out;
+}
+
+export interface WorkflowDiagnostics {
+  readonly format: WorkflowImportRecord["format"];
+  readonly formatVersion?: string | undefined;
+  readonly toolName?: string | undefined;
+  readonly toolVersion?: string | undefined;
+  readonly nodeTypes: string[];
+  readonly nodeVersions: Record<string, string>;
+  readonly missingNodeTypes: string[];
+  readonly compatibility: WorkflowImportRecord["compatibility"];
+  readonly warnings: string[];
+  readonly lossNotes: string[];
+  readonly artifactKind: ArtifactKind;
+}
+
+const UNSAFE_NODE_TYPES = new Set(["ExecutionBlocker", "ScriptExecutor", "CustomScript", "PythonScript", "ShellCommand", "HTTPRequest"]);
+
+/**
+ * Parses and diagnoses an imported workflow/artifact WITHOUT executing it.
+ * Always reports compatibility, node versions, missing node types and loss notes.
+ */
+export function diagnoseWorkflowImport(
+  rawText: string,
+  options: { readonly fileName?: string | undefined; readonly availableNodeTypes?: readonly string[] | undefined } = {},
+): WorkflowDiagnostics {
+  const artifactKind = detectArtifactKind(rawText, options);
+  const warnings: string[] = [];
+  const lossNotes: string[] = [];
+  const nodeTypes: string[] = [];
+  const nodeVersions: Record<string, string> = {};
+  const missingNodeTypes: string[] = [];
+  let format: WorkflowImportRecord["format"] = "unknown";
+  let formatVersion: string | undefined;
+  let toolName: string | undefined;
+  let toolVersion: string | undefined;
+
+  if (artifactKind === "native_project") {
+    format = "zsx";
+    lossNotes.push("Native project JSON imported as project data; no execution path.");
+    return {
+      format,
+      ...(formatVersion !== undefined ? { formatVersion } : {}),
+      ...(toolName !== undefined ? { toolName } : {}),
+      ...(toolVersion !== undefined ? { toolVersion } : {}),
+      nodeTypes,
+      nodeVersions,
+      missingNodeTypes,
+      compatibility: "compatible",
+      warnings,
+      lossNotes,
+      artifactKind,
+    };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText) as unknown;
+  } catch {
+    if (artifactKind === "plain_text") {
+      lossNotes.push("Plain text has no structured workflow metadata; it cannot be executed.");
+      return {
+        format: "unknown",
+        nodeTypes,
+        nodeVersions,
+        missingNodeTypes,
+        compatibility: "partial",
+        warnings,
+        lossNotes,
+        artifactKind,
+      };
+    }
+    return {
+      format: "unknown",
+      nodeTypes,
+      nodeVersions,
+      missingNodeTypes,
+      compatibility: "incompatible",
+      warnings: ["Input is not valid JSON."],
+      lossNotes,
+      artifactKind: "unknown",
+    };
+  }
+
+  if (artifactKind === "comfyui_workflow" || artifactKind === "comfyui_control_pack" || artifactKind === "executable_request" || artifactKind === "canvas" || artifactKind === "api_request" || artifactKind === "media") {
+    const obj = parsed !== null && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
+    if (typeof obj["version"] === "string") formatVersion = obj["version"];
+    else if (typeof obj["formatVersion"] === "string") formatVersion = obj["formatVersion"];
+    else if (artifactKind === "comfyui_control_pack" && typeof obj["schemaVersion"] === "string") formatVersion = obj["schemaVersion"];
+    if (typeof obj["tool"] === "string") toolName = obj["tool"];
+    if (typeof obj["toolName"] === "string") toolName = obj["toolName"];
+    if (typeof obj["toolVersion"] === "string") toolVersion = obj["toolVersion"];
+    if (artifactKind === "comfyui_workflow" || artifactKind === "executable_request" || artifactKind === "comfyui_control_pack") {
+      format = "comfyui";
+      toolName = toolName ?? "ComfyUI";
+      toolVersion = toolVersion ?? (formatVersion ?? "unknown");
+    } else if (artifactKind === "api_request") {
+      format = "zsx";
+      toolName = toolName ?? "zsx-compiler";
+    }
+    const nodes = extractWorkflowNodes(parsed);
+    const available = new Set(options.availableNodeTypes ?? Object.keys(FIXED_NODE_VERSIONS));
+    for (const node of nodes) {
+      if (!nodeTypes.includes(node.type)) nodeTypes.push(node.type);
+      if (nodeVersions[node.type] === undefined) {
+        nodeVersions[node.type] = FIXED_NODE_VERSIONS[node.type] ?? "unknown";
+      }
+      if (!available.has(node.type)) {
+        if (!missingNodeTypes.includes(node.type)) missingNodeTypes.push(node.type);
+      }
+      if (UNSAFE_NODE_TYPES.has(node.type)) {
+        warnings.push(`Node type ${node.type} is flagged as unsafe and will not be executed.`);
+      }
+    }
+    if (nodes.length === 0 && (artifactKind === "comfyui_workflow" || artifactKind === "executable_request")) {
+      lossNotes.push("No nodes were found; workflow structure could not be mapped.");
+    }
+    if (nodes.some((n) => n.inputs === undefined && n.widgets_values === undefined)) {
+      lossNotes.push("Some nodes have no declared inputs/widgets_values; those parameters are unknown.");
+    }
+    if (toolVersion !== undefined && toolVersion !== "unknown" && !/^\d/.test(toolVersion)) {
+      warnings.push(`Unrecognized tool version string: ${toolVersion}`);
+    }
+  } else {
+    lossNotes.push("Artifact kind could not be recognized; no node or parameter metadata was read.");
+  }
+
+  const compatibility: WorkflowImportRecord["compatibility"] =
+    missingNodeTypes.length > 0 || warnings.some((w) => w.includes("unsafe"))
+      ? "incompatible"
+      : lossNotes.length > 0
+        ? "partial"
+        : "compatible";
+
+  if (missingNodeTypes.length > 0) {
+    warnings.push(`Missing node types: ${missingNodeTypes.join(", ")}`);
+  }
+  if (artifactKind === "comfyui_control_pack") {
+    lossNotes.push("Control pack is a reference bundle only; importing it does not execute generation.");
+  }
+  if (artifactKind === "canvas") {
+    lossNotes.push("Canvas JSON is treated as canvas data, not an executable workflow.");
+  }
+  if (artifactKind === "api_request") {
+    lossNotes.push("API request JSON is a recorded request payload; it is never auto-dispatched on import.");
+  }
+  if (artifactKind === "media") {
+    lossNotes.push("Media pack contains binary data only; no workflow execution.");
+  }
+  if (artifactKind === "comfyui_workflow") {
+    lossNotes.push("Workflow is parsed and diagnosed only; execution requires explicit approval and a compatible runtime.");
+  }
+  if (artifactKind === "unknown") {
+    lossNotes.push("Unrecognized JSON structure; no fields were interpreted.");
+  }
+
+  return {
+    format,
+    ...(formatVersion !== undefined ? { formatVersion } : {}),
+    ...(toolName !== undefined ? { toolName } : {}),
+    ...(toolVersion !== undefined ? { toolVersion } : {}),
+    nodeTypes,
+    nodeVersions,
+    missingNodeTypes,
+    compatibility,
+    warnings,
+    lossNotes,
+    artifactKind,
+  };
+}
+
+export interface ImportWorkflowOptions {
+  readonly fileName?: string | undefined;
+  readonly importedAt?: string | undefined;
+  readonly availableNodeTypes?: readonly string[] | undefined;
+}
+
+/** Adds a diagnosed workflow import record to `Project.workflowImports` (never executes). */
+export function importWorkflowIntoProject(
+  project: Project,
+  rawText: string,
+  options: ImportWorkflowOptions = {},
+): { readonly project: Project; readonly record: WorkflowImportRecord; readonly duplicate: boolean } {
+  const rawSha256 = sha256Hex(rawText);
+  const existing = (project.workflowImports ?? []).find((item) => item.rawSha256 === rawSha256);
+  if (existing) {
+    return { project, record: existing, duplicate: true };
+  }
+  const diag = diagnoseWorkflowImport(rawText, options);
+  const id = `wf-${rawSha256.slice(0, 10)}`;
+  const record: WorkflowImportRecord = {
+    id,
+    name: options.fileName?.trim() || id,
+    format: diag.format,
+    ...(diag.formatVersion !== undefined ? { formatVersion: diag.formatVersion } : {}),
+    ...(diag.toolName !== undefined ? { toolName: diag.toolName } : {}),
+    ...(diag.toolVersion !== undefined ? { toolVersion: diag.toolVersion } : {}),
+    importedAt: options.importedAt ?? new Date().toISOString(),
+    executionPolicy: "parse_only",
+    compatibility: diag.compatibility,
+    artifactKind: diag.artifactKind,
+    rawSha256,
+    nodeTypes: diag.nodeTypes,
+    nodeVersions: diag.nodeVersions,
+    missingNodeTypes: diag.missingNodeTypes,
+    warnings: diag.warnings,
+    lossNotes: diag.lossNotes,
+  };
+  const next = ProjectSchema.parse({
+    ...project,
+    workflowImports: [...(project.workflowImports ?? []), record],
+  });
+  return { project: next, record, duplicate: false };
+}
+
+/** Records explicit user approval for a contract replay (does not execute anything). */
+export function approveWorkflowReplay(
+  project: Project,
+  workflowImportId: string,
+  approvedAt: string = new Date().toISOString(),
+): { readonly ok: boolean; readonly project: Project; readonly reason?: string | undefined } {
+  const imports = project.workflowImports ?? [];
+  const record = imports.find((item) => item.id === workflowImportId);
+  if (!record) {
+    return { ok: false, project, reason: "Workflow import not found." };
+  }
+  if (record.compatibility === "incompatible") {
+    return { ok: false, project, reason: "Incompatible workflow cannot be approved for replay." };
+  }
+  if (record.artifactKind !== "comfyui_workflow" && record.artifactKind !== "executable_request") {
+    return { ok: false, project, reason: "Only workflow/executable request artifacts support contract replay approval." };
+  }
+  const next = ProjectSchema.parse({
+    ...project,
+    workflowImports: imports.map((item) =>
+      item.id === workflowImportId
+        ? { ...item, executionPolicy: "approved_contract_replay", replayApprovedAt: approvedAt }
+        : item,
+    ),
+  });
+  return { ok: true, project: next };
+}
+
+export interface BackfillWorkflowResultOptions {
+  readonly workflowImportId: string;
+  readonly shotId: string;
+  readonly mediaUri: string;
+  readonly mediaKind?: GenerationCandidate["mediaKind"] | undefined;
+  readonly status?: ManualCandidateStatus | undefined;
+  readonly lossNote?: string | undefined;
+  readonly now?: string | undefined;
+  readonly candidateId?: string | undefined;
+}
+
+/**
+ * Backfills an externally executed workflow result into generation records, linking the
+ * candidate and workflow import record with an explicit loss note. Never re-executes.
+ */
+export function backfillWorkflowResult(
+  project: Project,
+  options: BackfillWorkflowResultOptions,
+): {
+  readonly ok: boolean;
+  readonly project: Project;
+  readonly recordId?: string | undefined;
+  readonly candidateId?: string | undefined;
+  readonly reason?: string | undefined;
+} {
+  const imports = project.workflowImports ?? [];
+  const importRecord = imports.find((item) => item.id === options.workflowImportId);
+  if (!importRecord) {
+    return { ok: false, project, reason: "Workflow import not found." };
+  }
+  const now = options.now ?? new Date().toISOString();
+  const shot = project.shots.find((item) => item.id === options.shotId);
+  if (!shot) {
+    return { ok: false, project, reason: "Shot not found." };
+  }
+  const targetModel = shot.targetModel ?? "kling";
+  const recordRes = createOrReuseGenerationRecord(project, {
+    project,
+    shot,
+    targetModel,
+    routedModel: targetModel,
+    inputMode: shot.specs?.input_mode ?? "t2v",
+    prompt: shot.freeText?.zh ?? shot.freeText?.en ?? "",
+    shotSnapshot: shot,
+    createdAt: now,
+  });
+  let working = startGenerationBatch(recordRes.project, recordRes.record.id, {
+    createdAt: now,
+    source: "import",
+    note: `workflow:${options.workflowImportId}`,
+  });
+  const latestBatchId =
+    working.generationRecords?.find((r) => r.id === recordRes.record.id)?.batches.at(-1)?.id;
+  const added = addManualGenerationCandidate(
+    working,
+    recordRes.record.id,
+    latestBatchId,
+    {
+      ...(options.candidateId !== undefined ? { id: options.candidateId } : {}),
+      mediaUri: options.mediaUri,
+      ...(options.mediaKind !== undefined ? { mediaKind: options.mediaKind } : {}),
+      status: options.status ?? "generated",
+      source: "import",
+      workflowImportId: options.workflowImportId,
+      ...(options.lossNote !== undefined ? { failureReason: options.lossNote } : {}),
+      createdAt: now,
+      updatedAt: now,
+    },
+    { now },
+  );
+  working = added.project;
+  const candidate = added.candidate;
+  const lossNotes = [...importRecord.lossNotes];
+  const lossNote =
+    options.lossNote ?? "External workflow replay: result media was backfilled manually; seed/params may be unknown.";
+  if (!lossNotes.includes(lossNote)) lossNotes.push(lossNote);
+  const nextProject = ProjectSchema.parse({
+    ...working,
+    workflowImports: (working.workflowImports ?? []).map((item) =>
+      item.id === options.workflowImportId
+        ? {
+            ...item,
+            resultBackfilledAt: now,
+            generationRecordId: recordRes.record.id,
+            candidateId: candidate.id,
+            lossNotes,
+          }
+        : item,
+    ),
+  });
+  return { ok: true, project: nextProject, recordId: recordRes.record.id, candidateId: candidate.id };
+}
+
+export function removeWorkflowImport(project: Project, workflowImportId: string): Project {
+  const imports = project.workflowImports ?? [];
+  if (!imports.some((item) => item.id === workflowImportId)) return project;
+  return ProjectSchema.parse({
+    ...project,
+    workflowImports: imports.filter((item) => item.id !== workflowImportId),
+  });
+}
+
+export function workflowImportSummary(record: WorkflowImportRecord): string {
+  const parts = [
+    record.format,
+    record.formatVersion ?? "unknown",
+    `${record.nodeTypes.length} node(s)`,
+    `${record.missingNodeTypes.length} missing`,
+  ];
+  return parts.join(" · ");
+}
+
+export function workflowImportSizeBytes(rawText: string): number {
+  return utf8ByteLength(rawText);
+}

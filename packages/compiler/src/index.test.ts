@@ -435,6 +435,74 @@ describe("@zsx/compiler 10-model Golden Regression (古镇雪夜橘猫)", () => 
     expect(res.warnings.some((w) => w.code === "R4_IP_STYLE_REWRITTEN")).toBe(true);
   });
 
+  it("compiles semantic layers in deterministic order, excludes hidden, keeps locked, and blocks D4 leaks in layer prompts", () => {
+    const layerRegistry = createLexiconRegistry({
+      elements: [
+        ...JSON.parse(readFileSync(GOLDEN_FIXTURE_PATH, "utf8")).elements,
+        makeTestElement({
+          id: "D1.ROLE.ANIMAL.cat_orange",
+          dimension: "D1",
+          field: "1.1_role",
+          name: { zh: "橘猫", en: "orange cat" },
+          prompt: { zh: "一只橘猫", en: "an orange cat" },
+        }),
+      ],
+      specs: JSON.parse(readFileSync(GOLDEN_FIXTURE_PATH, "utf8")).specs,
+      recipes: JSON.parse(readFileSync(GOLDEN_FIXTURE_PATH, "utf8")).recipes,
+      models: JSON.parse(readFileSync(GOLDEN_FIXTURE_PATH, "utf8")).models,
+    });
+    const baseProject = {
+      id: "PRJ.SEMANTIC.LAYERS",
+      name: "Semantic Layer Project",
+      version: "0.1.0",
+      characters: [],
+      scenes: [],
+      shots: [
+        {
+          id: "shot_layer",
+          name: "Layer Shot",
+          elements: ["D1.ROLE.ANIMAL.cat_orange"],
+          specs: { input_mode: "t2v", aspect_ratio: "16:9" },
+          durationSec: 5,
+          targetModel: "kling",
+          keyframes: [],
+          semanticLayers: [
+            { id: "layer-b", name: "Background", order: 2, layerKind: "background", prompt: { zh: "背景暖光", en: "warm background" } },
+            { id: "layer-a", name: "Subject", order: 0, layerKind: "subject", prompt: { zh: "主体橘猫", en: "orange subject" } },
+            { id: "layer-hidden", name: "Hidden", order: 1, hidden: true, layerKind: "prop", prompt: { zh: "隐藏道具", en: "hidden prop" } },
+            { id: "layer-locked", name: "Locked", order: 3, locked: true, layerKind: "style", prompt: { zh: "锁定风格", en: "locked style" } },
+          ],
+        },
+      ],
+      timeline: { fps: 24, aspectRatio: "16:9", clips: [{ shotId: "shot_layer", startSec: 0, durationSec: 5 }] },
+    } as Project;
+    const seq = compileProjectSequence(baseProject, layerRegistry, { language: "zh" });
+    const shot = seq.shots[0]!;
+    expect(shot.compileResult.blocked).toEqual([]);
+    const prompt = shot.compileResult.prompt;
+    expect(prompt).toContain("主体橘猫");
+    expect(prompt).toContain("背景暖光");
+    expect(prompt).toContain("锁定风格");
+    expect(prompt).not.toContain("隐藏道具");
+    expect(prompt.indexOf("主体橘猫")).toBeLessThan(prompt.indexOf("背景暖光"));
+    expect(prompt.indexOf("背景暖光")).toBeLessThan(prompt.indexOf("锁定风格"));
+
+    const leakProject: Project = {
+      ...baseProject,
+      shots: [
+        {
+          ...baseProject.shots[0]!,
+          semanticLayers: [
+            { id: "layer-leak", name: "Leak", order: 0, layerKind: "subject", prompt: { zh: "橘猫，16:9，1080p" } },
+          ],
+        },
+      ],
+    };
+    const leakSeq = compileProjectSequence(leakProject, layerRegistry, { language: "zh" });
+    expect(leakSeq.shots[0]?.compileResult.blocked.some((b) => b.ruleId === "D4_SPEC_IN_FREETEXT_FORBIDDEN")).toBe(true);
+    expect(leakSeq.shots[0]?.compileResult.prompt ?? "").not.toContain("16:9");
+  });
+
   it("joins multiple Chinese subjects with 、 in Kling Sequence of Events and omits empty Overall Settings / Audio", () => {
     const rawFixture = JSON.parse(readFileSync(GOLDEN_FIXTURE_PATH, "utf8")) as {
       elements: Element[];

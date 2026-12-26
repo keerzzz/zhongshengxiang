@@ -314,3 +314,65 @@ def test_fail_closed_probes_block_sampling_before_downstream_nodes(tmp_path: Pat
     remote_file.write_text(json.dumps(remote_bundle), encoding="utf-8")
     with pytest.raises(ValueError, match="Unsupported or disallowed URI scheme"):
         pack_loader.load_control_pack(str(remote_file), require_first_frame=True)
+
+def test_b3_workflow_diagnostics_fixed_versions_and_missing_nodes() -> None:
+    from comfyui.workflow_diagnostics import (
+        FIXED_NODE_VERSIONS,
+        KNOWN_TOOL_VERSIONS,
+        detect_artifact_kind,
+        diagnose_workflow_file,
+        diagnose_workflow_text,
+    )
+
+    assert KNOWN_TOOL_VERSIONS["comfyui"] == "0.3.40"
+    assert FIXED_NODE_VERSIONS["ZSXPromptCompiler"] == "0.2.0-alpha"
+
+    workflows_dir = COMFYUI_DIR / "workflows"
+    t2v = diagnose_workflow_file(workflows_dir / "t2v-precompiled-workflow.json")
+    assert t2v["artifactKind"] == "comfyui_workflow"
+    assert t2v["format"] == "comfyui"
+    assert t2v["formatVersion"] == "0.2.0-alpha"
+    assert t2v["toolName"] == "ComfyUI"
+    assert t2v["toolVersion"] == "0.2.0-alpha"
+    assert t2v["compatibility"] == "compatible"
+    assert t2v["executionPolicy"] == "parse_only"
+    assert t2v["nodeVersions"]["ZSXElementSelector"] == "0.2.0-alpha"
+    assert t2v["missingNodeTypes"] == []
+
+    flf2v = diagnose_workflow_file(workflows_dir / "flf2v-control-pack-workflow.json")
+    assert flf2v["artifactKind"] == "comfyui_workflow"
+    assert flf2v["compatibility"] == "compatible"
+
+    missing = diagnose_workflow_file(workflows_dir / "missing-node-diagnostics-workflow.json")
+    assert missing["compatibility"] == "incompatible"
+    assert missing["missingNodeTypes"] == ["NotInstalledCustomNode"]
+    assert any("Missing node types" in w for w in missing["warnings"])
+    assert missing["executionPolicy"] == "parse_only"
+    assert any("parsed and diagnosed only" in n for n in missing["lossNotes"])
+
+    unsafe = diagnose_workflow_text(
+        json.dumps(
+            {
+                "id": "wf-unsafe",
+                "version": "0.3.40",
+                "description": "unsafe",
+                "nodes": [
+                    {"id": 1, "type": "ZSXElementSelector", "inputs": {}},
+                    {"id": 2, "type": "ZSXPromptCompiler", "inputs": {}},
+                    {"id": 3, "type": "PythonScript", "inputs": {}},
+                ],
+            }
+        )
+    )
+    assert unsafe["compatibility"] == "incompatible"
+    assert any("unsafe" in w for w in unsafe["warnings"])
+
+    assert detect_artifact_kind("just a prompt") == "plain_text"
+    assert detect_artifact_kind(json.dumps({"prompt": "p", "input_mode": "t2v", "params": {}})) == "api_request"
+    assert detect_artifact_kind(json.dumps({"nodes": [], "edges": [], "version": "1"})) == "canvas"
+    assert detect_artifact_kind(json.dumps({"schemaVersion": "1.0.0", "projectId": "p", "shots": [{"assets": {}}]})) == "comfyui_control_pack"
+    assert detect_artifact_kind(json.dumps({"kind": "zsx-portable-media-pack", "entries": []})) == "media"
+    assert detect_artifact_kind(json.dumps({"workflow": {"nodes": []}})) == "executable_request"
+    plain = diagnose_workflow_text("just a prompt")
+    assert plain["compatibility"] == "partial"
+    assert plain["executionPolicy"] == "parse_only"

@@ -15,6 +15,15 @@ import type {
   Spec,
   TargetModelId,
 } from "@zsx/spec";
+import {
+  DEFAULT_MEDIA_FPS,
+  formatTimecodeFrames,
+  resolveTimebase,
+  secondsToFrames,
+  secondsToTicks,
+  type ResolvedTimebase,
+  type TimelineClip,
+} from "@zsx/spec";
 import { createCompiler } from "./compile.js";
 import {
   EMPTY_ASSET_SELECTION_STATE,
@@ -23,6 +32,7 @@ import {
   type AssetSelectionState,
 } from "./pipeline/cardinality.js";
 import { expandRecipes } from "./pipeline/expand-recipes.js";
+import { isExpressionElementId } from "./pipeline/subject-consistency.js";
 import type { CompileInput, CompileResult, CompileWarning, SubjectGroupInput } from "./types.js";
 
 /**
@@ -87,6 +97,10 @@ export interface BuiltShotCompileInput {
   readonly dialogue: DialogueLine[];
   readonly elementIds: string[];
   readonly effectiveSubjectGroups: SubjectGroupInput[];
+  readonly suppressedExpressionIds: string[];
+  readonly elementSources: Readonly<Record<string, "project" | "pack" | "shot" | "scene" | "canvas">>;
+  /** B3: semantic layer ids whose referenceUri has no bound referenceAssetId. */
+  readonly semanticLayerWarnings?: string[] | undefined;
 }
 
 export interface ResolvedEffectiveShotAspectRatio {
@@ -132,6 +146,8 @@ export interface CompiledSequenceShot {
   readonly controlPack?: ShotControlPackRef;
   readonly dialogue: DialogueLine[];
   readonly compileResult: CompileResult;
+  /** C3/T18: timeline/source media alignment shared by Web and Desktop. */
+  readonly mediaTiming?: ShotMediaTiming | undefined;
 }
 
 export interface ProjectSequenceDiagnostics {
@@ -152,6 +168,8 @@ export interface ProjectSequenceCompileResult {
   readonly projectName: string;
   readonly shots: CompiledSequenceShot[];
   readonly diagnostics: ProjectSequenceDiagnostics;
+  /** C3/T18: resolved shared timebase used for all timeline math in this compile. */
+  readonly timebase?: ResolvedTimebase | undefined;
 }
 
 export interface ProductionManifestShot {
@@ -206,6 +224,142 @@ interface AlignedShotClip {
   readonly durationSec: number;
   readonly transitionIn?: string;
   readonly transitionOut?: string;
+  readonly inSec?: number | undefined;
+  readonly outSec?: number | undefined;
+  readonly speed?: number | undefined;
+  readonly interpolation?: TimelineClip["interpolation"] | undefined;
+  readonly volume?: number | undefined;
+  readonly colorGrade?: string | undefined;
+  readonly trackIndex?: number | undefined;
+  readonly clipTrackIndex?: number | undefined;
+  readonly actionTrackIndex?: number | undefined;
+  readonly cameraTrackIndex?: number | undefined;
+  readonly audioTrackIndex?: number | undefined;
+  readonly subtitleTrackIndex?: number | undefined;
+}
+
+/** C3: resolved media timing for one compiled shot. */
+export interface ShotMediaTiming {
+  readonly fps: number;
+  readonly timebase: ResolvedTimebase;
+  readonly timelineStartSec: number;
+  readonly timelineEndSec: number;
+  readonly timelineDurationSec: number;
+  readonly timelineStartFrame: number;
+  readonly timelineEndFrame: number;
+  readonly timelineStartTicks: number;
+  readonly timelineEndTicks: number;
+  readonly startTimecode: string;
+  readonly endTimecode: string;
+  readonly sourceInSec: number;
+  readonly sourceOutSec: number;
+  readonly sourceInFrame: number;
+  readonly sourceOutFrame: number;
+  readonly speed: number;
+  readonly interpolation?: string | undefined;
+  readonly volume?: number | undefined;
+  readonly colorGrade?: string | undefined;
+  readonly trackIndex?: number | undefined;
+  readonly clipTrackIndex?: number | undefined;
+  readonly actionTrackIndex?: number | undefined;
+  readonly cameraTrackIndex?: number | undefined;
+  readonly audioTrackIndex?: number | undefined;
+  readonly subtitleTrackIndex?: number | undefined;
+  readonly transitionIn?: string | undefined;
+  readonly transitionOut?: string | undefined;
+  readonly cutPoints: readonly number[];
+  readonly keyframes: readonly { readonly timeSec: number; readonly frame: number; readonly source: "auto" | "manual" }[];
+  readonly manualSupplements: readonly number[];
+  readonly keepOriginalClip?: boolean | undefined;
+  readonly borrowMotion?: boolean | undefined;
+  readonly borrowCamera?: boolean | undefined;
+  readonly changeStyle?: boolean | undefined;
+}
+
+const DEFAULT_TRACK_INDICES: Readonly<Record<"clip" | "action" | "camera" | "audio" | "subtitle", number>> = {
+  clip: 0,
+  action: 1,
+  camera: 2,
+  audio: 3,
+  subtitle: 4,
+};
+
+/** Resolves the effective project media timebase (explicit timebase, fps, default 24fps). */
+export function resolveProjectTimebase(project: Pick<Project, "timeline">): ResolvedTimebase {
+  return resolveTimebase({
+    fps: project.timeline.timebase?.fps ?? project.timeline.fps ?? DEFAULT_MEDIA_FPS,
+    ...(project.timeline.timebase !== undefined ? { timebase: project.timeline.timebase } : {}),
+  });
+}
+
+/** Builds deterministic timing metadata for one shot from its aligned clip. */
+export function buildShotMediaTiming(
+  clip: AlignedShotClip,
+  timebase: ResolvedTimebase,
+): ShotMediaTiming {
+  const speed = clip.speed !== undefined && clip.speed > 0 ? clip.speed : 1;
+  const sourceInSec = clip.inSec ?? 0;
+  const rawOut = clip.outSec ?? sourceInSec + clip.durationSec * speed;
+  const sourceOutSec = Math.max(sourceInSec, rawOut);
+  const timelineStartFrame = secondsToFrames(clip.startSec, timebase);
+  const timelineEndFrame = secondsToFrames(clip.endSec, timebase);
+  const timelineStartTicks = secondsToTicks(clip.startSec, timebase);
+  const timelineEndTicks = secondsToTicks(clip.endSec, timebase);
+  const cutPoints = [...(clip.shot.videoAnalysis?.cutPoints ?? [])];
+  const keyframes = [
+    ...(clip.shot.videoAnalysis?.keyframes ?? []).map((kf) => ({
+      timeSec: kf.timeSec,
+      frame: secondsToFrames(kf.timeSec, timebase),
+      source: kf.source,
+    })),
+    ...(clip.shot.keyframes ?? [])
+      .filter((kf) => !(clip.shot.videoAnalysis?.keyframes ?? []).some((v) => v.timeSec === kf.timeSec))
+      .map((kf) => ({
+        timeSec: kf.timeSec,
+        frame: secondsToFrames(kf.timeSec, timebase),
+        source: "auto" as const,
+      })),
+  ];
+  return {
+    fps: timebase.fps,
+    timebase,
+    timelineStartSec: clip.startSec,
+    timelineEndSec: clip.endSec,
+    timelineDurationSec: clip.durationSec,
+    timelineStartFrame,
+    timelineEndFrame,
+    timelineStartTicks,
+    timelineEndTicks,
+    startTimecode: formatTimecodeFrames(timelineStartFrame, timebase),
+    endTimecode: formatTimecodeFrames(timelineEndFrame, timebase),
+    sourceInSec,
+    sourceOutSec,
+    sourceInFrame: secondsToFrames(sourceInSec, timebase),
+    sourceOutFrame: secondsToFrames(sourceOutSec, timebase),
+    speed,
+    ...(clip.interpolation !== undefined ? { interpolation: clip.interpolation } : {}),
+    ...(clip.volume !== undefined ? { volume: clip.volume } : {}),
+    ...(clip.colorGrade !== undefined ? { colorGrade: clip.colorGrade } : {}),
+    ...(clip.trackIndex !== undefined ? { trackIndex: clip.trackIndex } : {}),
+    ...(clip.clipTrackIndex !== undefined ? { clipTrackIndex: clip.clipTrackIndex } : {}),
+    ...(clip.actionTrackIndex !== undefined ? { actionTrackIndex: clip.actionTrackIndex } : {}),
+    ...(clip.cameraTrackIndex !== undefined ? { cameraTrackIndex: clip.cameraTrackIndex } : {}),
+    ...(clip.audioTrackIndex !== undefined ? { audioTrackIndex: clip.audioTrackIndex } : {}),
+    ...(clip.subtitleTrackIndex !== undefined ? { subtitleTrackIndex: clip.subtitleTrackIndex } : {}),
+    ...(clip.transitionIn !== undefined ? { transitionIn: clip.transitionIn } : {}),
+    ...(clip.transitionOut !== undefined ? { transitionOut: clip.transitionOut } : {}),
+    cutPoints,
+    keyframes,
+    manualSupplements: [...(clip.shot.videoAnalysis?.manualSupplements ?? [])],
+    ...(clip.shot.videoIntent
+      ? {
+          keepOriginalClip: clip.shot.videoIntent.keepOriginalClip,
+          borrowMotion: clip.shot.videoIntent.borrowMotion,
+          borrowCamera: clip.shot.videoIntent.borrowCamera,
+          changeStyle: clip.shot.videoIntent.changeStyle,
+        }
+      : {}),
+  };
 }
 
 function roundSec(value: number): number {
@@ -258,6 +412,18 @@ function alignTimelineShots(project: Project): AlignedShotClip[] {
         endSec: roundSec(clip.startSec + durationSec),
         ...(clip.transitionIn !== undefined ? { transitionIn: clip.transitionIn } : {}),
         ...(clip.transitionOut !== undefined ? { transitionOut: clip.transitionOut } : {}),
+        ...(clip.inSec !== undefined ? { inSec: clip.inSec } : {}),
+        ...(clip.outSec !== undefined ? { outSec: clip.outSec } : {}),
+        ...(clip.speed !== undefined ? { speed: clip.speed } : {}),
+        ...(clip.interpolation !== undefined ? { interpolation: clip.interpolation } : {}),
+        ...(clip.volume !== undefined ? { volume: clip.volume } : {}),
+        ...(clip.colorGrade !== undefined ? { colorGrade: clip.colorGrade } : {}),
+        ...(clip.trackIndex !== undefined ? { trackIndex: clip.trackIndex } : {}),
+        ...(clip.clipTrackIndex !== undefined ? { clipTrackIndex: clip.clipTrackIndex } : {}),
+        ...(clip.actionTrackIndex !== undefined ? { actionTrackIndex: clip.actionTrackIndex } : {}),
+        ...(clip.cameraTrackIndex !== undefined ? { cameraTrackIndex: clip.cameraTrackIndex } : {}),
+        ...(clip.audioTrackIndex !== undefined ? { audioTrackIndex: clip.audioTrackIndex } : {}),
+        ...(clip.subtitleTrackIndex !== undefined ? { subtitleTrackIndex: clip.subtitleTrackIndex } : {}),
       });
     }
     return aligned;
@@ -646,19 +812,42 @@ export function buildShotCompileInput(
   const effectiveDurationSec =
     options?.alignedDurationSec ?? timelineClip?.durationSec ?? shot.durationSec;
 
-  const { specs, inputMode } = resolveEffectiveShotSpecs(project, shot, effectiveDurationSec);
+  const { specs, inputMode: baseInputMode } = resolveEffectiveShotSpecs(project, shot, effectiveDurationSec);
   const targetModel = (shot.targetModel ??
     options?.defaultTargetModel ??
     (specs.model_compatibility?.primary_routed_model as TargetModelId | undefined) ??
     "kling") as TargetModelId;
   const modelVersion = options?.modelVersions?.[targetModel];
+  const incomingEdges = allEdges.filter((edge) => edge.target === shot.id);
+  // R07: determine recipe-locked effective input_mode BEFORE filtering canvas ports so a
+  // recipe FORCE_LOCK (e.g. RCP.009 locking t2v -> i2v) preserves first_frame / ref_image edges.
+  const preRecipeIds: string[] = [];
+  if (shot.recipeId) {
+    pushUnique(preRecipeIds, [shot.recipeId]);
+  }
+  for (const edge of incomingEdges) {
+    const asset = assetsById.get(edge.source);
+    if (asset?.recipeId) {
+      pushUnique(preRecipeIds, [asset.recipeId]);
+    }
+  }
+  const inputMode: InputMode =
+    preRecipeIds.length > 0
+      ? (expandRecipes(
+          { elementIds: [], recipeIds: preRecipeIds, specs, targetModel },
+          registry,
+        ).specs.input_mode ?? baseInputMode)
+      : baseInputMode;
 
   const elementIds: string[] = [];
   const packDerivedSubjectGroups: SubjectGroupInput[] = [];
+  const packExpressionEntries: Array<{ rawId: string; canonicalId: string; packId: string }> = [];
+  const elementSources: Record<string, "project" | "pack" | "shot" | "scene" | "canvas"> = {};
   const recipeIds: string[] = [];
   const references: CanonicalReference[] = [];
   const freeTextPartsZh: string[] = [];
   const freeTextPartsEn: string[] = [];
+  const semanticLayerWarnings: string[] = [];
   const continuityDependencies: string[] = [];
   const shotUnresolvedUris: string[] = [];
   let firstFrameShotHint: string | undefined;
@@ -676,6 +865,15 @@ export function buildShotCompileInput(
       return;
     }
     appliedCharacterIds.add(charPack.id);
+    for (const packElementId of charPack.elements) {
+      const canonical = registry.getElement(packElementId)?.id ?? packElementId;
+      if (canonical.startsWith("D1.ACT.EXPR.")) {
+        packExpressionEntries.push({ rawId: packElementId, canonicalId: canonical, packId: charPack.id });
+      }
+      if (elementSources[packElementId] === undefined) {
+        elementSources[packElementId] = "pack";
+      }
+    }
     pushUnique(elementIds, charPack.elements);
     if (charPack.defaultVoiceId) {
       pushUnique(elementIds, [charPack.defaultVoiceId]);
@@ -706,6 +904,11 @@ export function buildShotCompileInput(
     pushUnique(elementIds, sceneSpec.elements);
   };
 
+  for (const styleId of project.styleBibleIds ?? []) {
+    if (elementSources[styleId] === undefined) {
+      elementSources[styleId] = "project";
+    }
+  }
   pushUnique(elementIds, project.styleBibleIds);
   for (const charId of shot.characterPackIds ?? []) {
     const charPack = charactersById.get(charId);
@@ -719,6 +922,25 @@ export function buildShotCompileInput(
       applySceneSpec(sceneSpec);
     }
   }
+  // A pinned asset replaces its other versions. Preserve shared elements from every
+  // selected version and defer removal until canvas sources have also been collected.
+  const versions = project.assetVersions ?? [];
+  const byVersionId = new Map(versions.map((version) => [version.id, version]));
+  const boundAssetIds = new Set<string>();
+  const selectedElements = new Set<string>();
+  for (const [assetId, versionId] of Object.entries(shot.assetVersions ?? {})) {
+    const version = byVersionId.get(versionId);
+    if (version?.assetId !== assetId) continue;
+    boundAssetIds.add(assetId);
+    for (const id of version.elements) {
+      selectedElements.add(id);
+      if (elementSources[id] === undefined) elementSources[id] = "shot";
+    }
+    pushUnique(elementIds, version.elements);
+  }
+  for (const shotElementId of shot.elements) {
+    elementSources[shotElementId] = "shot";
+  }
   pushUnique(elementIds, shot.elements);
   if (shot.recipeId) {
     pushUnique(recipeIds, [shot.recipeId]);
@@ -729,9 +951,44 @@ export function buildShotCompileInput(
   if (shot.freeText?.en?.trim()) {
     freeTextPartsEn.push(shot.freeText.en.trim());
   }
+  // C3/T18: decoupled video edit intent. Only semantic intent text enters the prompt;
+  // keep-original / source in-out / speed / ratio / fps stay in structured params below.
+  if (shot.videoIntent) {
+    const vi = shot.videoIntent;
+    if (vi.borrowMotion && vi.motionNote?.trim()) {
+      freeTextPartsZh.push(vi.motionNote.trim());
+      freeTextPartsEn.push(vi.motionNote.trim());
+    }
+    if (vi.borrowCamera && vi.cameraNote?.trim()) {
+      freeTextPartsZh.push(vi.cameraNote.trim());
+      freeTextPartsEn.push(vi.cameraNote.trim());
+    }
+    if (vi.changeStyle && vi.targetStyleNote?.trim()) {
+      freeTextPartsZh.push(vi.targetStyleNote.trim());
+      freeTextPartsEn.push(vi.targetStyleNote.trim());
+    }
+  }
+  // B3: layered semantic prompts. Hidden layers are excluded; locked layers remain
+  // included (lock protects from edits, not from compilation). Order is deterministic.
+  const orderedSemanticLayers = (shot.semanticLayers ?? [])
+    .map((layer, index) => ({ layer, index }))
+    .filter(({ layer }) => layer.hidden !== true)
+    .sort((a, b) => (a.layer.order - b.layer.order) || (a.index - b.index));
+  for (const { layer } of orderedSemanticLayers) {
+    const zh = layer.prompt?.zh?.trim();
+    const en = layer.prompt?.en?.trim();
+    if (layer.referenceUri && !layer.referenceAssetId) {
+      semanticLayerWarnings.push(layer.id);
+    }
+    if (zh) {
+      freeTextPartsZh.push(zh);
+    }
+    if (en) {
+      freeTextPartsEn.push(en);
+    }
+  }
 
   // 2. Canvas bindings targeting this shot
-  const incomingEdges = allEdges.filter((edge) => edge.target === shot.id);
   for (const edge of incomingEdges) {
     const asset = assetsById.get(edge.source);
     if (asset) {
@@ -832,6 +1089,23 @@ export function buildShotCompileInput(
     }
   }
 
+  if (boundAssetIds.size > 0) {
+    const superseded = new Set<string>();
+    for (const version of versions) {
+      if (!boundAssetIds.has(version.assetId)) continue;
+      for (const id of version.elements) {
+        if (!selectedElements.has(id)) superseded.add(id);
+      }
+    }
+    for (let i = elementIds.length - 1; i >= 0; i -= 1) {
+      const id = elementIds[i]!;
+      if (superseded.has(id)) {
+        elementIds.splice(i, 1);
+        delete elementSources[id];
+      }
+    }
+  }
+
   const dialogue = shot.dialogue ?? [];
   const canonicalOverrides: Partial<CanonicalPrompt> = {};
   if (dialogue.length > 0) {
@@ -858,10 +1132,106 @@ export function buildShotCompileInput(
       r.role === "element",
   );
 
-  const effectiveSubjectGroups: SubjectGroupInput[] =
+  let effectiveSubjectGroups: SubjectGroupInput[] =
     shot.subjectGroups && shot.subjectGroups.length > 0
       ? shot.subjectGroups
       : packDerivedSubjectGroups;
+  const suppressedExpressionIds: string[] = [];
+
+  // A3: Explicit per-shot expression semantics (inherit/override/clear/neutral).
+  // Inherit materializes pack default expressions onto that group; every pack default
+  // expression is then removed from the flat element list so clear/neutral/override
+  // groups never receive it and inherit groups render it exactly once.
+  const hasExplicitExpressionSemantics = Boolean(
+    shot.subjectGroups && shot.subjectGroups.some((g) => g.expressionMode !== undefined),
+  );
+  if (hasExplicitExpressionSemantics) {
+    const explicitShotElements = new Set(shot.elements);
+    const packIdByActorId = new Map<string, string>();
+    for (const sb of shot.stageBlocking ?? []) {
+      if (sb.actorId && sb.characterPackId && charactersById.has(sb.characterPackId)) {
+        packIdByActorId.set(sb.actorId, sb.characterPackId);
+      }
+    }
+    const resolveGroupPackId = (g: SubjectGroupInput): string | undefined =>
+      g.characterPackId ??
+      (g.actorId !== undefined ? packIdByActorId.get(g.actorId) : undefined) ??
+      (g.actorId !== undefined && charactersById.has(g.actorId) ? g.actorId : undefined) ??
+      (charactersById.has(g.id) ? g.id : undefined);
+    effectiveSubjectGroups = effectiveSubjectGroups.map((g) => {
+      const mode = g.expressionMode ?? "inherit";
+      if (mode !== "inherit") return g;
+      const packId = resolveGroupPackId(g);
+      const pack = packId ? charactersById.get(packId) : undefined;
+      if (!pack) return g;
+      const inherited = pack.elements.filter((elId) => isExpressionElementId(elId));
+      if (inherited.length === 0) return g;
+      const existing = new Set(g.actionIds ?? []);
+      const merged = [...(g.actionIds ?? []), ...inherited.filter((id) => !existing.has(id))];
+      return { ...g, actionIds: merged };
+    });
+    const referencedPackIds = new Set<string>();
+    for (const g of effectiveSubjectGroups) {
+      const packId = resolveGroupPackId(g);
+      if (packId && charactersById.has(packId)) referencedPackIds.add(packId);
+    }
+    // Also strip flat-selected expression elements (e.g. Workbench selected woman + smile_soft and
+    // then set the group to clear/neutral): they are owned by the group expression mode now.
+    const stripFlatExpression = (rawId: string): void => {
+      if (!isExpressionElementId(rawId)) return;
+      const canonical = registry.getElement(rawId)?.id ?? rawId;
+      const idx = elementIds.findIndex(
+        (candidate) => (registry.getElement(candidate)?.id ?? candidate) === canonical,
+      );
+      if (idx >= 0) {
+        elementIds.splice(idx, 1);
+        if (!suppressedExpressionIds.includes(canonical)) suppressedExpressionIds.push(canonical);
+      }
+    };
+    for (const rawId of shot.elements) {
+      if (!isExpressionElementId(rawId)) continue;
+      const canonical = registry.getElement(rawId)?.id ?? rawId;
+      // 1) If a group already lists this expression explicitly, drop the flat duplicate.
+      const alreadyOwned = effectiveSubjectGroups.some((g) =>
+        (g.actionIds ?? []).some(
+          (aid) => (registry.getElement(aid)?.id ?? aid) === canonical,
+        ),
+      );
+      if (alreadyOwned) {
+        stripFlatExpression(rawId);
+        continue;
+      }
+      // 2) Flat expressions still apply to inherit groups (they keep the shot-wide smile);
+      //    when every group is clear/neutral/override they are suppressed entirely.
+      const inheritGroups = effectiveSubjectGroups.filter(
+        (g) => (g.expressionMode ?? "inherit") === "inherit",
+      );
+      if (inheritGroups.length > 0) {
+        effectiveSubjectGroups = effectiveSubjectGroups.map((g) =>
+          (g.expressionMode ?? "inherit") === "inherit" && !(g.actionIds ?? []).includes(rawId)
+            ? { ...g, actionIds: [...(g.actionIds ?? []), rawId] }
+            : g,
+        );
+      }
+      stripFlatExpression(rawId);
+    }
+    for (const packId of referencedPackIds) {
+      const pack = charactersById.get(packId);
+      if (!pack) continue;
+      for (const elId of pack.elements) {
+        if (!isExpressionElementId(elId)) continue;
+        if (explicitShotElements.has(elId)) continue;
+        const canonical = registry.getElement(elId)?.id ?? elId;
+        const idx = elementIds.findIndex(
+          (candidate) => (registry.getElement(candidate)?.id ?? candidate) === canonical,
+        );
+        if (idx >= 0) {
+          elementIds.splice(idx, 1);
+          if (!suppressedExpressionIds.includes(canonical)) suppressedExpressionIds.push(canonical);
+        }
+      }
+    }
+  }
 
   const compileInput: CompileInput = {
     elementIds,
@@ -874,6 +1244,9 @@ export function buildShotCompileInput(
     targetModel,
     ...(modelVersion !== undefined ? { modelVersion } : {}),
     ...(Object.keys(canonicalOverrides).length > 0 ? { canonicalOverrides } : {}),
+    ...(hasExplicitMediaTimingMetadata(project, shot)
+      ? { mediaTiming: resolveShotMediaTimingParams(project, shot, { alignedDurationSec: effectiveDurationSec }) }
+      : {}),
     ...(firstFrameShotHint !== undefined ? { firstFrameShotHint } : {}),
     ...(hasReferenceAssets ? { hasReferenceAssets: true } : {}),
     ...(options?.language !== undefined ? { language: options.language } : {}),
@@ -891,7 +1264,132 @@ export function buildShotCompileInput(
     dialogue,
     elementIds,
     effectiveSubjectGroups,
+    suppressedExpressionIds,
+    elementSources,
+    ...(semanticLayerWarnings.length > 0 ? { semanticLayerWarnings } : {}),
   };
+}
+
+/**
+ * C3/T18: enriches a compiled shot's D4 params with aligned timeline/source timing,
+ * multi-track placement and the shared timebase. These values are structured D4 params
+ * and are NEVER written into prompt or negative text.
+ */
+export function applyMediaTimingToCompileResult(
+  compileResult: CompileResult,
+  timing: ShotMediaTiming,
+): CompileResult {
+  if (compileResult.blocked.length > 0) {
+    return compileResult;
+  }
+  return { ...compileResult, params: mediaTimingToParams(timing, compileResult.params) };
+}
+
+/**
+ * True when the project/shot carries explicit C3 media timing or timebase metadata.
+ * Legacy projects without C3 metadata keep their historical `params` shape unchanged
+ * so pre-existing single-shot vs sequence parity and adapter bindings stay untouched.
+ */
+export function hasExplicitMediaTimingMetadata(project: Pick<Project, "timeline">, shot: Shot): boolean {
+  if (project.timeline.timebase !== undefined || project.timeline.resolution !== undefined) {
+    return true;
+  }
+  if (shot.videoAnalysis !== undefined || shot.videoIntent !== undefined) {
+    return true;
+  }
+  const tracks = project.timeline.tracks ?? [];
+  if (tracks.some((t) => t.kind === "clip" || t.kind === "action" || t.kind === "camera")) {
+    return true;
+  }
+  return project.timeline.clips.some(
+    (c) =>
+      c.shotId === shot.id &&
+      (c.inSec !== undefined ||
+        c.outSec !== undefined ||
+        c.speed !== undefined ||
+        c.interpolation !== undefined ||
+        c.volume !== undefined ||
+        c.colorGrade !== undefined ||
+        c.clipTrackIndex !== undefined ||
+        c.actionTrackIndex !== undefined ||
+        c.cameraTrackIndex !== undefined ||
+        c.audioTrackIndex !== undefined ||
+        c.subtitleTrackIndex !== undefined),
+  );
+}
+
+/** Maps ShotMediaTiming into D4 structured params (never prompt text). */
+export function mediaTimingToParams(
+  timing: ShotMediaTiming,
+  baseParams: Record<string, unknown> = {},
+): Record<string, unknown> {
+  const params: Record<string, unknown> = {
+    ...baseParams,
+    ...(timing.keepOriginalClip !== undefined ? { keep_original_clip: timing.keepOriginalClip } : {}),
+    ...(timing.borrowMotion !== undefined ? { borrow_motion: timing.borrowMotion } : {}),
+    ...(timing.borrowCamera !== undefined ? { borrow_camera: timing.borrowCamera } : {}),
+    ...(timing.changeStyle !== undefined ? { change_style: timing.changeStyle } : {}),
+    timebase: timing.timebase,
+    timeline_start_sec: timing.timelineStartSec,
+    timeline_end_sec: timing.timelineEndSec,
+    timeline_start_frame: timing.timelineStartFrame,
+    timeline_end_frame: timing.timelineEndFrame,
+    timeline_start_ticks: timing.timelineStartTicks,
+    timeline_end_ticks: timing.timelineEndTicks,
+    source_in_sec: timing.sourceInSec,
+    source_out_sec: timing.sourceOutSec,
+    source_in_frame: timing.sourceInFrame,
+    source_out_frame: timing.sourceOutFrame,
+    speed: timing.speed,
+    interpolation: timing.interpolation ?? "linear",
+    volume: timing.volume ?? 1,
+    transition_in: timing.transitionIn ?? null,
+    transition_out: timing.transitionOut ?? null,
+    color_grade: timing.colorGrade ?? "none",
+    clip_track_index: timing.clipTrackIndex ?? timing.trackIndex ?? DEFAULT_TRACK_INDICES.clip,
+    action_track_index: timing.actionTrackIndex ?? DEFAULT_TRACK_INDICES.action,
+    camera_track_index: timing.cameraTrackIndex ?? DEFAULT_TRACK_INDICES.camera,
+    audio_track_index: timing.audioTrackIndex ?? DEFAULT_TRACK_INDICES.audio,
+    subtitle_track_index: timing.subtitleTrackIndex ?? DEFAULT_TRACK_INDICES.subtitle,
+  };
+  return params;
+}
+
+/**
+ * Resolves media timing params for a single shot from `project.timeline` (and `shot` itself),
+ * using the exact same logic as `compileProjectSequence` so S2 single-shot compile, S4 sequence
+ * compile and MCP `CompileInput` produce identical structured D4 params.
+ */
+export function resolveShotMediaTimingParams(
+  project: Pick<Project, "timeline">,
+  shot: Shot,
+  options?: { readonly alignedDurationSec?: number | undefined },
+): Record<string, unknown> {
+  const timebase = resolveProjectTimebase(project);
+  const clip = project.timeline.clips.find((c) => c.shotId === shot.id);
+  const durationSec = options?.alignedDurationSec ?? clip?.durationSec ?? shot.durationSec;
+  const startSec = clip?.startSec ?? 0;
+  const aligned: AlignedShotClip = {
+    shot,
+    startSec,
+    durationSec,
+    endSec: roundSec(startSec + durationSec),
+    ...(clip?.transitionIn !== undefined ? { transitionIn: clip.transitionIn } : {}),
+    ...(clip?.transitionOut !== undefined ? { transitionOut: clip.transitionOut } : {}),
+    ...(clip?.inSec !== undefined ? { inSec: clip.inSec } : {}),
+    ...(clip?.outSec !== undefined ? { outSec: clip.outSec } : {}),
+    ...(clip?.speed !== undefined ? { speed: clip.speed } : {}),
+    ...(clip?.interpolation !== undefined ? { interpolation: clip.interpolation } : {}),
+    ...(clip?.volume !== undefined ? { volume: clip.volume } : {}),
+    ...(clip?.colorGrade !== undefined ? { colorGrade: clip.colorGrade } : {}),
+    ...(clip?.trackIndex !== undefined ? { trackIndex: clip.trackIndex } : {}),
+    ...(clip?.clipTrackIndex !== undefined ? { clipTrackIndex: clip.clipTrackIndex } : {}),
+    ...(clip?.actionTrackIndex !== undefined ? { actionTrackIndex: clip.actionTrackIndex } : {}),
+    ...(clip?.cameraTrackIndex !== undefined ? { cameraTrackIndex: clip.cameraTrackIndex } : {}),
+    ...(clip?.audioTrackIndex !== undefined ? { audioTrackIndex: clip.audioTrackIndex } : {}),
+    ...(clip?.subtitleTrackIndex !== undefined ? { subtitleTrackIndex: clip.subtitleTrackIndex } : {}),
+  };
+  return mediaTimingToParams(buildShotMediaTiming(aligned, timebase));
 }
 
 /**
@@ -936,6 +1434,7 @@ export function compileProjectSequence(
   const projectName = resolveBilingualLabel(project.name, project.id, preferEn);
 
   const alignedClips = alignTimelineShots(project);
+  const timebase = resolveProjectTimebase(project);
   const compiledShots: CompiledSequenceShot[] = [];
   const compiledShotsById = new Map<string, CompiledSequenceShot>();
   const unresolvedReferenceUris: string[] = [];
@@ -971,9 +1470,21 @@ export function compileProjectSequence(
     pushUnique(unresolvedReferenceUris, shotUnresolvedUris);
 
     const rawCompileResult = compiler.compile(built.compileInput);
+    const timing = buildShotMediaTiming(clip, timebase);
 
     const extraWarnings: CompileWarning[] = [
       ...(options?.spatialWarningsByShotId?.[shot.id] ?? []),
+      ...((built.semanticLayerWarnings ?? []).length > 0
+        ? [
+            {
+              code: "SEMANTIC_LAYER_REFERENCE_UNBOUND",
+              message: preferEn
+                ? `Semantic layer(s) in shot "${shot.id}" reference media without a bound asset id: ${(built.semanticLayerWarnings ?? []).join(", ")}.`
+                : `镜头「${shot.id}」的语义图层引用了媒体但未绑定资产 ID：${(built.semanticLayerWarnings ?? []).join("、")}。`,
+              field: "semanticLayers",
+            },
+          ]
+        : []),
       ...(shotUnresolvedUris.length > 0
         ? [
             {
@@ -1014,6 +1525,11 @@ export function compileProjectSequence(
     const completeness = evaluateShotCompleteness(elementIds, dialogue, specs, registry);
     const shotName = resolveBilingualLabel(shot.name, shot.id, preferEn);
 
+    const effectiveInputMode =
+      (typeof compileResult.lockedSlots?.["input_mode"] === "string"
+        ? (compileResult.lockedSlots["input_mode"] as InputMode)
+        : undefined) ?? inputMode;
+
     const compiledShot: CompiledSequenceShot = {
       shotId: shot.id,
       index,
@@ -1025,7 +1541,7 @@ export function compileProjectSequence(
       ...(transitionOut !== undefined ? { transitionOut } : {}),
       targetModel: compileResult.model,
       ...(modelVersion !== undefined ? { modelVersion } : {}),
-      inputMode,
+      inputMode: effectiveInputMode,
       ...(effectiveAspectRatio !== undefined ? { aspectRatio: effectiveAspectRatio } : {}),
       completeness,
       references,
@@ -1033,6 +1549,7 @@ export function compileProjectSequence(
       ...(shot.controlPack !== undefined ? { controlPack: shot.controlPack } : {}),
       dialogue,
       compileResult,
+      mediaTiming: timing,
     };
     compiledShots.push(compiledShot);
     compiledShotsById.set(shot.id, compiledShot);
@@ -1054,6 +1571,7 @@ export function compileProjectSequence(
     projectId: project.id,
     projectName,
     shots: compiledShots,
+    timebase,
     diagnostics: {
       totalDurationSec,
       shotCount,

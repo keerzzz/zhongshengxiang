@@ -10,6 +10,7 @@ export {
   type NativeDialogProps,
 } from "./components/NativeDialog.js";
 export { SupportLevelDot, type SupportLevelDotProps } from "./components/SupportLevelDot.js";
+export { TaskStatusBadge, type TaskStatusBadgeProps } from "./components/TaskStatusBadge.js";
 export {
   SupportMatrixBadge,
   type SupportMatrixBadgeProps,
