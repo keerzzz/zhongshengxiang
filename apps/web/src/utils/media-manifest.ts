@@ -39,7 +39,7 @@ import {
 } from "@zsx/spec";
 
 export type MediaKind = ProjectMediaManifestEntry["mediaKind"];
-import { detectImageMetadataFromUri } from "./media-intake.js";
+import { detectImageMetadataFromUri, localImageRetakeMediaIds, preservesRetakeMedia } from "./media-intake.js";
 export type MediaSource = NonNullable<ProjectMediaManifestEntry["source"]>;
 export type MediaLicenseStatus = NonNullable<ProjectMediaManifestEntry["licenseStatus"]>;
 export type MediaRelinkStatus = NonNullable<ProjectMediaManifestEntry["relinkStatus"]>;
@@ -697,6 +697,9 @@ function applyValidatedMediaUpdate(
       reason:
         "generation record history is immutable; relink or derive a new shot instead of rewriting recorded media",
     };
+  }
+  if (!preservesRetakeMedia(localImageRetakeMediaIds(project.shots), slot, validation.sha256, validation.dataUrl)) {
+    return { ok: false, reason: "image retake history requires the original media bytes" };
   }
   const copy = deepCloneProject(project);
   const target = resolveProjectMediaPath(copy, slot.path);

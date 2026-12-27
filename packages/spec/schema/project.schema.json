@@ -2951,6 +2951,109 @@
               "additionalProperties": false
             }
           },
+          "localImageRetakes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "createdAt": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "sourceAssetId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "baseImageAssetId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "overlayAssetId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "maskAssetId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "outputAssetId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "parentRetakeId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "x": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "y": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "opacity": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "blendMode": {
+                  "type": "string",
+                  "enum": [
+                    "normal",
+                    "multiply",
+                    "screen"
+                  ]
+                },
+                "maskChannel": {
+                  "type": "string",
+                  "const": "alpha"
+                },
+                "colorSpace": {
+                  "type": "string",
+                  "const": "srgb-encoded-8bit"
+                },
+                "processingAuthorizationConfirmed": {
+                  "type": "boolean",
+                  "const": true
+                }
+              },
+              "required": [
+                "id",
+                "createdAt",
+                "sourceAssetId",
+                "baseImageAssetId",
+                "overlayAssetId",
+                "maskAssetId",
+                "outputAssetId",
+                "x",
+                "y",
+                "opacity",
+                "blendMode",
+                "maskChannel",
+                "colorSpace",
+                "processingAuthorizationConfirmed"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "activeLocalImageRetakes": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "minLength": 1
+            },
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
           "derivedFromGeneration": {
             "type": "object",
             "properties": {
@@ -7191,6 +7294,109 @@
                         "specs"
                       ],
                       "additionalProperties": false
+                    }
+                  },
+                  "localImageRetakes": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "createdAt": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "sourceAssetId": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "baseImageAssetId": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "overlayAssetId": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "maskAssetId": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "outputAssetId": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "parentRetakeId": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "x": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "y": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "opacity": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "blendMode": {
+                          "type": "string",
+                          "enum": [
+                            "normal",
+                            "multiply",
+                            "screen"
+                          ]
+                        },
+                        "maskChannel": {
+                          "type": "string",
+                          "const": "alpha"
+                        },
+                        "colorSpace": {
+                          "type": "string",
+                          "const": "srgb-encoded-8bit"
+                        },
+                        "processingAuthorizationConfirmed": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "createdAt",
+                        "sourceAssetId",
+                        "baseImageAssetId",
+                        "overlayAssetId",
+                        "maskAssetId",
+                        "outputAssetId",
+                        "x",
+                        "y",
+                        "opacity",
+                        "blendMode",
+                        "maskChannel",
+                        "colorSpace",
+                        "processingAuthorizationConfirmed"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "activeLocalImageRetakes": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "additionalProperties": {
+                      "type": "string",
+                      "minLength": 1
                     }
                   },
                   "derivedFromGeneration": {

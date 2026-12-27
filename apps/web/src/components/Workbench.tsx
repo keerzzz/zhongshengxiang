@@ -3200,6 +3200,7 @@ function WorkbenchInner({
               key={studioResetNonce}
               hideToolbar
               hydrationRevision={studioHydrationRevision}
+              preservedUnknown={preservedUnknownRef.current}
               stageMode={studioStageMode}
               onStageModeChange={handleStudioStageModeChange}
               locale={locale}

@@ -24,6 +24,7 @@ import {
   SemanticIdSchema,
   SemverSchema,
   ShotControlPackRefSchema,
+  ShotLocalImageRetakeSchema,
   ShotRetakeSnapshotSchema,
   ShotSchema,
   ShotSubjectGroupSchema,
@@ -1182,6 +1183,36 @@ describe("@zsx/spec RFC-0001 closed-loop project schema extensions", () => {
   });
 });
 
+
+describe("D2/T20 local image retake schema", () => {
+  it("accepts explicit media lineage and rejects invalid alpha, opacity, and processing authorization", () => {
+    const record = {
+      id: "retake-1",
+      createdAt: "2026-12-26T00:00:00.000Z",
+      sourceAssetId: "base-image",
+      baseImageAssetId: "base-image",
+      overlayAssetId: "overlay-image",
+      maskAssetId: "alpha-mask",
+      outputAssetId: "composite-image",
+      x: -2,
+      y: 3,
+      opacity: 0.5,
+      blendMode: "screen" as const,
+      maskChannel: "alpha" as const,
+      colorSpace: "srgb-encoded-8bit" as const,
+      processingAuthorizationConfirmed: true as const,
+    };
+    expect(ShotLocalImageRetakeSchema.parse(record)).toEqual(record);
+    expect(ShotLocalImageRetakeSchema.safeParse({ ...record, opacity: 1.1 }).success).toBe(false);
+    expect(ShotLocalImageRetakeSchema.safeParse({ ...record, maskChannel: "red" }).success).toBe(
+      false,
+    );
+    expect(
+      ShotLocalImageRetakeSchema.safeParse({ ...record, processingAuthorizationConfirmed: false })
+        .success,
+    ).toBe(false);
+  });
+});
 
 it("locates VRM and reference slots without interpreting prompt text or fetching assets", () => {
   const vrm = { ageStage: "adult", heightMeters: 1.65, vrmUrl: "file:///actor.vrm" };

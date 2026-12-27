@@ -172,6 +172,7 @@ import { validateRefImageFile, verifyDecodableImageFile } from "./RefImageUpload
 import { getDesktopPlatformBridge } from "../utils/platform-bridge.js";
 import { SemanticLayerEditor, WorkflowImportDialog } from "./SemanticWorkflowPanels.js";
 import { EpisodicAssetPanel, VideoReversePanel } from "./EpisodicVideoPanels.js";
+import { LocalImageRetakePanel } from "./LocalImageRetakePanel.js";
 import { OfflineDispatchPanel } from "./OfflineDispatchPanel.js";
 import { TaskQueuePanel } from "./TaskQueuePanel.js";
 import { ShotDirectorControls, type ShotSpecsPatch } from "./ShotDirectorControls.js";
@@ -205,6 +206,7 @@ export interface StudioViewProps {
   readonly registry?: LexiconRegistry | undefined;
   readonly project?: Project | undefined;
   readonly hydrationRevision?: number | undefined;
+  readonly preservedUnknown?: Readonly<Record<string, unknown>> | undefined;
   readonly onProjectChange?: ((next: Project) => void) | undefined;
   readonly selectedShotId?: string | null | undefined;
   readonly onSelectShot?: ((shotId: string | null) => void) | undefined;
@@ -808,6 +810,7 @@ export function StudioView({
   registry: providedRegistry,
   project: controlledProject,
   hydrationRevision = 0,
+  preservedUnknown,
   onProjectChange,
   selectedShotId: controlledSelectedShotId,
   onSelectShot,
@@ -5748,6 +5751,16 @@ export function StudioView({
               {selectedShot && (
                 <VideoReversePanel
                   key={`${project.id}:${selectedShot.id}`}
+                  locale={locale}
+                  project={project}
+                  shot={selectedShot}
+                  onProjectChange={(updater) => updateProject(updater)}
+                />
+              )}
+              {selectedShot && (
+                <LocalImageRetakePanel
+                  preservedUnknown={preservedUnknown}
+                  key={`local-retake:${project.id}:${selectedShot.id}`}
                   locale={locale}
                   project={project}
                   shot={selectedShot}
