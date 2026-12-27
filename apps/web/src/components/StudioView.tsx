@@ -1325,9 +1325,9 @@ export function StudioView({
   }, [activeModelVersions]);
 
   const compileStudioShot = useCallback(
-    (shot: Shot) => compileShotWithSpatial(compiler, project, shot, registry, {
-      sharedCanvasAssets: sharedCanvasAssetsForCompiler,
-      canvasEdges,
+    (shot: Shot, source = project, bindings?: CanvasBindings) => compileShotWithSpatial(compiler, source, shot, registry, {
+      sharedCanvasAssets: bindings?.assets ?? sharedCanvasAssetsForCompiler,
+      canvasEdges: bindings?.edges ?? canvasEdges,
       modelVersions: effectiveModelVersions,
       language: locale === "zh-CN" ? "zh" : "en",
     }),
@@ -1348,13 +1348,20 @@ export function StudioView({
 
   // Intermediate targets can render a rounded duration. Check the effective request
   // only on edits that would write that duration back, including after a reload.
-  const hasBlockedPixVerseFastRequest = useCallback(() => {
-    if (!selectedShot || !fastTiming) return false;
-    const result = rawCompileResult?.model === "pixverse"
+  const hasBlockedPixVerseFastRequest = useCallback((change?: {
+    shot: Shot;
+    source: Project;
+    bindings: CanvasBindings;
+  }) => {
+    const shot = change?.shot ?? selectedShot;
+    if (!shot) return false;
+    const timing = change ? resolveEffectiveShotSpecs(change.source, shot).specs.duration_and_fps : effectiveTiming;
+    if (timing?.speed_mode !== "fast") return false;
+    const result = !change && rawCompileResult?.model === "pixverse"
       ? rawCompileResult
-      : compileStudioShot({ ...selectedShot, targetModel: "pixverse" }).result;
+      : compileStudioShot({ ...shot, targetModel: "pixverse" }, change?.source, change?.bindings).result;
     return result.blocked.some((issue) => issue.ruleId === "PIXVERSE_FAST_MODE_INVALID");
-  }, [compileStudioShot, fastTiming, rawCompileResult, selectedShot]);
+  }, [compileStudioShot, effectiveTiming, rawCompileResult, selectedShot]);
 
   const { shotReadinessById, shotThumbnailsById, timelineClips } = useMemo(() => {
     const clips: TimelineClip[] = [];
@@ -1563,6 +1570,10 @@ export function StudioView({
             model,
             getDurationOptions(shot, model, prev, nextAssets, nextEdges),
           );
+          // A shared edge can affect unselected shots with different inherited timing.
+          if (clamped.durationSec !== shot.durationSec && hasBlockedPixVerseFastRequest({
+            shot: syncedShotBase, source: prev, bindings: nextBindings,
+          })) return syncedShotBase;
           if (shot.id === selectedShotId) {
             nextSelectedWarnings.push(...clamped.warnings);
           }
@@ -1583,7 +1594,7 @@ export function StudioView({
         setDurationWarnings([]);
       }
     },
-    [canvasEdges, getDurationOptions, selectedShotId, timelineClips, updateProject],
+    [canvasEdges, getDurationOptions, hasBlockedPixVerseFastRequest, selectedShotId, timelineClips, updateProject],
   );
 
   const handleSharedAssetsChange = useCallback(

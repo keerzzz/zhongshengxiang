@@ -145,7 +145,13 @@ function shot(id: string, durationSec: number) {
   };
 }
 
-async function openProject(page: Page, shots: unknown[], clips: unknown[], defaultSpecs?: unknown) {
+async function openProject(
+  page: Page,
+  shots: unknown[],
+  clips: unknown[],
+  defaultSpecs?: unknown,
+  canvasBindings?: unknown,
+) {
   const project = {
     id: "duration-test",
     name: { zh: "浅滩", en: "Shallows" },
@@ -155,6 +161,7 @@ async function openProject(page: Page, shots: unknown[], clips: unknown[], defau
     shots,
     timeline: { fps: 24, clips },
     defaultSpecs,
+    canvasBindings,
   };
   await page.getByTestId("topbar-import-project-input").setInputFiles({
     name: "duration-test.zsx.json",
@@ -162,6 +169,21 @@ async function openProject(page: Page, shots: unknown[], clips: unknown[], defau
     buffer: Buffer.from(JSON.stringify(project)),
   });
   await expect(page.getByTestId("studio-view")).toBeVisible();
+}
+
+const blue =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgcPgPAAGDAUDj26nXAAAAAElFTkSuQmCC";
+async function bindBlueFrame(page: Page) {
+  const [chooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    page.getByTestId("studio-bind-first-frame-btn").click(),
+  ]);
+  await chooser.setFiles({
+    name: "blue.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(blue, "base64"),
+  });
+  await expect(page.getByTestId("studio-linked-assets")).toContainText("blue");
 }
 
 test("switching to Pika updates the matching duration and keeps a reversed finalized placement intact", async ({
@@ -196,18 +218,7 @@ test("switching to Pika updates the matching duration and keeps a reversed final
   await expect(page.locator('[data-warning-code="R8_DURATION_CLAMPED"]').first()).toBeVisible();
   await page.getByTestId("studio-d4-mode").click();
   await page.getByRole("option", { name: /图生视频|I2V/i }).click();
-  const [chooser] = await Promise.all([
-    page.waitForEvent("filechooser"),
-    page.getByTestId("studio-bind-first-frame-btn").click(),
-  ]);
-  const blue =
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgcPgPAAGDAUDj26nXAAAAAElFTkSuQmCC";
-  await chooser.setFiles({
-    name: "blue.png",
-    mimeType: "image/png",
-    buffer: Buffer.from(blue, "base64"),
-  });
-  await expect(page.getByTestId("studio-linked-assets")).toContainText("blue");
+  await bindBlueFrame(page);
   await page.locator('[data-model-id="pixverse"]').click();
   await expect(page.getByTestId("preflight-model")).toHaveText("pixverse@V6");
   await page.locator('[data-model-id="pika"]').click();
@@ -588,4 +599,111 @@ test("a retired primary uses the routed PixVerse version for preflight and timel
       params: { duration: 6, model: "v6" },
     },
   ]);
+});
+
+const timing = { duration_sec: 5.1, fps: 24, speed_mode: "fast" };
+const frame = {
+  id: "frame",
+  kind: "image",
+  label: "previous",
+  imageUri: "data:image/png;base64," + blue,
+};
+function frameEdge(target: string) {
+  return { id: "edge-" + target, source: frame.id, target, portType: "first_frame" };
+}
+
+for (const action of ["bind", "replace", "unlink"]) {
+  test(
+    "fast timing survives first frame " + action + " across an intermediate model",
+    async ({ page }) => {
+      const inherited = action === "replace";
+      const durationSec = inherited ? 1 : 5.1;
+      const edit = {
+        ...shot("edit", durationSec),
+        keyframes: [{ timeSec: 0.125 }],
+        specs: {
+          input_mode: "i2v",
+          resolution_and_quality: { resolution: "720p" },
+          ...(!inherited && { duration_and_fps: timing }),
+        },
+      };
+      const clips = [{ shotId: "edit", startSec: 1, durationSec, volume: 0.6 }];
+      await openProject(
+        page,
+        [edit],
+        clips,
+        inherited ? { duration_and_fps: timing } : undefined,
+        action === "bind" ? undefined : { assets: [frame], edges: [frameEdge("edit")] },
+      );
+      const copy = page.getByTestId("copy-params-btn");
+      await expect(copy).toBeDisabled();
+      await page.locator('[data-model-id="kling"]').click();
+      if (action === "unlink") {
+        await page.getByTestId("unlink-edge-edge-edit").click();
+      } else {
+        await bindBlueFrame(page);
+      }
+      await page.getByTestId("studio-save-project-btn").click();
+      await expect(page.getByTestId("studio-save-toast")).toBeVisible();
+      await page.reload();
+      await expect(page.locator('[data-model-id="kling"]')).toHaveAttribute("aria-pressed", "true");
+      await page.locator('[data-model-id="pixverse"]').click();
+      await expect(copy).toBeDisabled();
+      await page.getByTestId("view-tab-export").click();
+      const archive = await download(page, "archive");
+      const edges = archive.canvasBindings.edges;
+      if (action === "unlink") expect(edges).toEqual([]);
+      else {
+        expect(edges).toMatchObject([{ target: "edit", portType: "first_frame" }]);
+        expect(archive.canvasBindings.assets).toContainEqual(
+          expect.objectContaining({ id: edges[0].source, label: "blue" }),
+        );
+      }
+      expect(archive.shots[0]).toMatchObject(edit);
+      expect(archive.shots[0].specs.duration_and_fps).toEqual(inherited ? undefined : timing);
+      if (inherited) expect(archive.defaultSpecs.duration_and_fps).toEqual(timing);
+      expect(archive.timeline.clips).toEqual(clips);
+      await expect(page.getByTestId("export-download-manifest")).toBeDisabled();
+    },
+  );
+}
+
+test("removing a shared frame respects each unselected shot's effective timing", async ({
+  page,
+}) => {
+  const fast = {
+    ...shot("fast", 1),
+    targetModel: "kling",
+    specs: { input_mode: "i2v" },
+    keyframes: [{ timeSec: 0.125 }],
+  };
+  const ordinary = {
+    ...fast,
+    id: "ordinary",
+    specs: { input_mode: "i2v", duration_and_fps: { duration_sec: 1, speed_mode: "std" } },
+  };
+  const old = { ...ordinary, id: "old", finalized: true };
+  const shots = [ordinary, fast, old];
+  const clips = shots.map(({ id }, index) => ({
+    shotId: id,
+    startSec: 10 - index * 2,
+    durationSec: 1,
+  }));
+  await openProject(
+    page,
+    shots,
+    clips,
+    { duration_and_fps: timing },
+    { assets: [frame], edges: shots.map(({ id }) => frameEdge(id)) },
+  );
+  await page.getByTestId("asset-node-frame").click();
+  await page.getByTestId("studio-delete-asset-btn").click();
+  await page.getByTestId("view-tab-export").click();
+  const archive = await download(page, "archive");
+  expect(archive.canvasBindings.edges).toEqual([]);
+  expect(archive.shots[0].durationSec).toBe(3);
+  expect(archive.shots[1]).toMatchObject(fast);
+  expect(archive.shots[1].specs.duration_and_fps).toBeUndefined();
+  expect(archive.shots[2]).toMatchObject(old);
+  expect(archive.timeline.clips).toEqual(clips);
 });
