@@ -77,6 +77,28 @@ function getBilingualName(
   return locale === "en-US" ? name.en : name.zh;
 }
 
+/** Listing assets must never fetch a reference. Keep the original URI for editing and export. */
+function ProjectAssetPreview({ uri, name, testId }: {
+  uri: string | undefined;
+  name: string;
+  testId: string;
+}) {
+  const [failedUri, setFailedUri] = useState<string>();
+  const src = uri?.trim();
+  if (!src || !/^data:image\/[a-z0-9.+-]+[;,]/i.test(src) || failedUri === src) {
+    return <ImageIcon className="h-5 w-5 text-[var(--zsx-text-muted)]" aria-hidden="true" />;
+  }
+  return (
+    <img
+      src={src}
+      alt={name}
+      data-testid={testId}
+      className="h-full w-full object-cover"
+      onError={() => setFailedUri(src)}
+    />
+  );
+}
+
 /**
  * Dedicated "My Project Assets" tab view separating project-level packs
  * (CharacterPacks, SceneSpecs, Style Bible, plus clearly labeled browser-local collections)
@@ -224,19 +246,11 @@ export function ProjectAssetsView({
                   <div className="flex flex-col gap-2.5">
                     <div className="flex items-start gap-3">
                       <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-muted)]">
-                        {refUri ? (
-                          <img
-                            src={refUri}
-                            alt={charName}
-                            data-testid={`project-char-img-${char.id}`}
-                            className="h-full w-full object-cover"
-                          />
-                        ) : (
-                          <ImageIcon
-                            className="h-5 w-5 text-[var(--zsx-text-muted)]"
-                            aria-hidden="true"
-                          />
-                        )}
+                        <ProjectAssetPreview
+                          uri={refUri}
+                          name={charName}
+                          testId={`project-char-img-${char.id}`}
+                        />
                       </div>
                       <div className="flex min-w-0 flex-1 flex-col gap-1">
                         <h3 className="truncate text-sm font-semibold text-[var(--zsx-text-primary)]">
@@ -374,19 +388,11 @@ export function ProjectAssetsView({
                   <div className="flex flex-col gap-2.5">
                     <div className="flex items-start gap-3">
                       <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-muted)]">
-                        {refUri ? (
-                          <img
-                            src={refUri}
-                            alt={sceneName}
-                            data-testid={`project-scene-img-${scene.id}`}
-                            className="h-full w-full object-cover"
-                          />
-                        ) : (
-                          <ImageIcon
-                            className="h-5 w-5 text-[var(--zsx-text-muted)]"
-                            aria-hidden="true"
-                          />
-                        )}
+                        <ProjectAssetPreview
+                          uri={refUri}
+                          name={sceneName}
+                          testId={`project-scene-img-${scene.id}`}
+                        />
                       </div>
                       <div className="flex min-w-0 flex-1 flex-col gap-1">
                         <h3 className="truncate text-sm font-semibold text-[var(--zsx-text-primary)]">

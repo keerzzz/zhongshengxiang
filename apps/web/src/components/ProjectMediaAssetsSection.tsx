@@ -8,7 +8,7 @@ import {
   evaluateExternalMediaLink,
   evaluateLocalMediaIntake,
   extractWebpageImageCandidates,
-  localImageRetakeMediaIds,
+  retakeMediaIndex,
   removeProjectMediaAsset,
   updateProjectMediaAsset,
   type MediaIntakeCandidate,
@@ -99,7 +99,7 @@ export function ProjectMediaAssetsSection({
   const [busy, setBusy] = useState(false);
 
   const assets = project.mediaAssets ?? [];
-  const retakeIds = useMemo(() => localImageRetakeMediaIds(project.shots), [project.shots]);
+  const retakeIds = useMemo(() => retakeMediaIndex(project).byId, [project.shots, project.timeline.clips]);
   const webpageCandidates = useMemo(
     () => (webpageDraft.trim() ? extractWebpageImageCandidates(webpageDraft, urlDraft || undefined) : []),
     [urlDraft, webpageDraft],
@@ -411,14 +411,14 @@ export function ProjectMediaAssetsSection({
                 <div className="flex min-w-[180px] flex-1 flex-col gap-0.5">
                   <span className="zsx-mono truncate text-[var(--zsx-text-primary)]">{asset.id}</span>
                   <span className="text-[var(--zsx-text-muted)]">
-                    {asset.detected_format ?? "?"} · {asset.detected_width ?? "?"}x{asset.detected_height ?? "?"} · {" "}
+                    {asset.detected_format ?? asset.mime_type ?? "?"} · {asset.detected_width ?? "?"}x{asset.detected_height ?? "?"} · {" "}
                     {asset.has_metadata ? (isEn ? "has metadata" : "含元数据") : isEn ? "no metadata" : "无元数据"} · {asset.origin ?? "unknown"}
                   </span>
                   <span className="text-[var(--zsx-text-muted)]">
                     {isEn ? "purpose" : "用途"}: {asset.purpose ?? slotValue} · {isEn ? "source" : "来源"}: {asset.source ?? "unknown"}
                   </span>
                   {retakeIds.has(asset.id) && (
-                    <span>{isEn ? "Used by image retake history. Cannot remove." : "图片返修历史正在使用此素材，无法移除。"}</span>
+                    <span>{isEn ? "Used by retake history. Cannot remove." : "返修历史正在使用此素材，无法移除。"}</span>
                   )}
                 </div>
                 <Select value={slotValue} onValueChange={(v) => updateAsset(asset.id, { slot: v as never, purpose: v })}>

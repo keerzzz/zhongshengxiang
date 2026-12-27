@@ -405,7 +405,7 @@ export function mediaAssetFromCandidate(
   const id = options.id ?? `media-${candidate.assetSlot}-${(candidate.sha256 ?? sha256Hex(candidate.uri)).slice(0, 12)}`;
   return {
     id,
-    kind: "image",
+    kind: candidate.mimeType === "video/mp4" ? "video" : "image",
     uri: candidate.uri,
     role: "other",
     ...(candidate.licenseStatus === "verified" ? { license_verified: true } : {}),
@@ -469,35 +469,87 @@ export function updateProjectMediaAsset(
   });
 }
 
-/** A version, including an inactive one, must be replayable after reopening. */
-export function localImageRetakeMediaIds(shots: Project["shots"]): Set<string> {
-  const ids = new Set<string>();
-  for (const shot of shots) {
-    for (const record of shot.localImageRetakes ?? []) {
-      ids.add(record.sourceAssetId);
-      ids.add(record.baseImageAssetId);
-      ids.add(record.overlayAssetId);
-      ids.add(record.maskAssetId);
-      ids.add(record.outputAssetId);
+/** Keep all claims. Conflicts block restoration, but each hash still carries restrictions. */
+export function retakeMediaIndex(project: Project) {
+  const byId = new Map<string, { image: boolean; videoHashes: Set<string> }>();
+  const derived = new Map<string, Set<string>>();
+  function record(id: string, sha256?: string) {
+    const claim = byId.get(id) ?? { image: false, videoHashes: new Set<string>() };
+    if (sha256 === undefined) claim.image = true;
+    else claim.videoHashes.add(sha256);
+    byId.set(id, claim);
+  }
+  for (const { localVideoRetake: history } of project.timeline.clips) {
+    if (!history) continue;
+    record(history.sourceAssetId, history.sourceSha256);
+    for (const { replacementAssetId, outputAssetId, receipt } of history.versions) {
+      record(replacementAssetId, receipt.replacementSha256);
+      record(outputAssetId, receipt.outputSha256);
+      for (const hash of [receipt.baseSha256, receipt.replacementSha256]) {
+        const children = derived.get(hash) ?? new Set<string>();
+        children.add(receipt.outputSha256);
+        derived.set(hash, children);
+      }
     }
   }
-  return ids;
+  for (const shot of project.shots) {
+    for (const edit of shot.localImageRetakes ?? []) {
+      record(edit.sourceAssetId);
+      record(edit.baseImageAssetId);
+      record(edit.overlayAssetId);
+      record(edit.maskAssetId);
+      record(edit.outputAssetId);
+    }
+  }
+  return { byId, derived };
 }
 
-/** A pack's own digest cannot authorize replacing media in the receiving project's history. */
+/** Only the receiving history can authorize restoration, even if the manifest was rebuilt. */
+export function retakeMediaRequirement(index: ReturnType<typeof retakeMediaIndex>, slot: ProjectMediaSlot) {
+  if (slot.ownerKind !== "project_media_asset") return undefined;
+  const claim = index.byId.get(slot.ownerId);
+  if (!claim) return undefined;
+  if (claim.image && !claim.videoHashes.size) {
+    const sha256 = contentSha256OfDataUrl(slot.uri) ?? slot.declaredSha256?.toLowerCase();
+    return { mime: "image/png", sha256 };
+  }
+  if (claim.image || claim.videoHashes.size !== 1 || slot.mediaKind !== "video") return "conflict";
+  return { mime: "video/mp4", sha256: claim.videoHashes.values().next().value };
+}
+
 export function preservesRetakeMedia(
-  ids: ReadonlySet<string>,
-  slot: ProjectMediaSlot,
+  required: ReturnType<typeof retakeMediaRequirement>,
   incomingSha: string | undefined,
   dataUrl: string,
 ): boolean {
-  if (slot.ownerKind !== "project_media_asset" || !ids.has(slot.ownerId)) return true;
-  const original = contentSha256OfDataUrl(slot.uri) ?? slot.declaredSha256?.toLowerCase();
-  return dataUrl.startsWith("data:image/png;base64,") && original !== undefined && incomingSha === original;
+  if (!required) return true;
+  return required !== "conflict" && required.sha256 !== undefined &&
+    required.sha256 === incomingSha && dataUrl.startsWith("data:" + required.mime + ";base64,");
+}
+
+/** The caller has already copied the project and matched the bytes against the history. */
+export function restoreVideoMetadata(copy: Project, slot: ProjectMediaSlot, sha256: string, sizeBytes: number) {
+  const asset = copy.mediaAssets![slot.ownerIndex]!;
+  asset.sha256 = sha256;
+  asset.size_bytes = sizeBytes;
+  asset.mime_type = "video/mp4";
+  asset.source = "embedded";
+  delete asset.missing_reason;
+  const entry = copy.mediaManifest?.find(item => item.id === slot.id);
+  if (entry) {
+    entry.sha256 = sha256;
+    entry.sizeBytes = sizeBytes;
+    entry.mimeType = "video/mp4";
+    entry.source = "embedded";
+    entry.licenseStatus = slot.licenseStatus;
+    entry.relinkStatus = "relinked";
+    delete entry.missingReason;
+    delete entry.uri;
+  }
 }
 
 export function removeProjectMediaAsset(project: Project, assetId: string): Project {
-  if (localImageRetakeMediaIds(project.shots).has(assetId)) return project;
+  if (retakeMediaIndex(project).byId.has(assetId)) return project;
   const assets = project.mediaAssets ?? [];
   if (!assets.some((asset) => asset.id === assetId)) return project;
   return ProjectSchema.parse({
@@ -748,7 +800,7 @@ export interface PortablePackApplyResult {
 /** Applies embedded entries from a portable media pack to matching slots (by id + sha256). */
 export function applyPortableMediaPack(project: Project, pack: PortableMediaPack): PortablePackApplyResult {
   let working = project;
-  const retakeIds = localImageRetakeMediaIds(project.shots);
+  const index = retakeMediaIndex(project);
   const applied: string[] = [];
   const skipped: string[] = [];
   for (const entry of pack.entries) {
@@ -762,8 +814,10 @@ export function applyPortableMediaPack(project: Project, pack: PortableMediaPack
       continue;
     }
     const actualSha = contentSha256OfDataUrl(entry.dataUrl);
-    const expected = entry.sha256 ?? (slot.uri ? contentSha256OfDataUrl(slot.uri) : undefined);
-    if ((expected && actualSha !== expected) || !preservesRetakeMedia(retakeIds, slot, actualSha, entry.dataUrl)) {
+    const required = retakeMediaRequirement(index, slot);
+    const video = required && required !== "conflict" && required.mime === "video/mp4";
+    const expected = entry.sha256 ?? (video ? required.sha256 : contentSha256OfDataUrl(slot.uri));
+    if ((expected && actualSha !== expected) || !preservesRetakeMedia(required, actualSha, entry.dataUrl)) {
       skipped.push(entry.slotId);
       continue;
     }
@@ -775,6 +829,14 @@ export function applyPortableMediaPack(project: Project, pack: PortableMediaPack
     if (!updated) {
       skipped.push(entry.slotId);
       continue;
+    }
+    if (video) {
+      const decoded = decodeDataUrlBytes(entry.dataUrl);
+      if (!decoded || !actualSha || decoded.bytes.length > MAX_LOCAL_MEDIA_FILE_BYTES) {
+        skipped.push(entry.slotId);
+        continue;
+      }
+      restoreVideoMetadata(updated, slot, actualSha, decoded.bytes.length);
     }
     working = updated;
     applied.push(entry.slotId);

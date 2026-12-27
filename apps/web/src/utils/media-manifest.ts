@@ -38,8 +38,16 @@ import {
   type ResolvedMediaFingerprint,
 } from "@zsx/spec";
 
+import {
+  detectImageMetadataFromUri,
+  MAX_LOCAL_MEDIA_FILE_BYTES,
+  preservesRetakeMedia,
+  restoreVideoMetadata,
+  retakeMediaIndex,
+  retakeMediaRequirement,
+} from "./media-intake.js";
+
 export type MediaKind = ProjectMediaManifestEntry["mediaKind"];
-import { detectImageMetadataFromUri, localImageRetakeMediaIds, preservesRetakeMedia } from "./media-intake.js";
 export type MediaSource = NonNullable<ProjectMediaManifestEntry["source"]>;
 export type MediaLicenseStatus = NonNullable<ProjectMediaManifestEntry["licenseStatus"]>;
 export type MediaRelinkStatus = NonNullable<ProjectMediaManifestEntry["relinkStatus"]>;
@@ -680,13 +688,12 @@ const REF_OWNER_KINDS = new Set([
   "generation_reference",
 ]);
 
-function applyValidatedMediaUpdate(
+async function updateMediaWithFile(
   project: Project,
   entry: ProjectMediaManifestEntry,
-  validation: ValidatedRelinkFile,
+  candidate: RelinkCandidate,
   options: MediaValidationOptions,
-  mode: "relink" | "replace",
-): RelinkResult {
+): Promise<RelinkResult> {
   const slot = findProjectMediaSlot(project, entry.id);
   if (!slot) {
     return { ok: false, reason: "media slot not found in project" };
@@ -698,8 +705,19 @@ function applyValidatedMediaUpdate(
         "generation record history is immutable; relink or derive a new shot instead of rewriting recorded media",
     };
   }
-  if (!preservesRetakeMedia(localImageRetakeMediaIds(project.shots), slot, validation.sha256, validation.dataUrl)) {
-    return { ok: false, reason: "image retake history requires the original media bytes" };
+  const required = retakeMediaRequirement(retakeMediaIndex(project), slot);
+  if (required === "conflict") return { ok: false, reason: "conflicting retake history" };
+  const video = required?.mime === "video/mp4";
+  if (video && candidate.bytes.byteLength > MAX_LOCAL_MEDIA_FILE_BYTES) {
+    return { ok: false, reason: "video exceeds 5 MiB" };
+  }
+  // A freshly rebuilt manifest fingerprints the damaged bytes, not the original file.
+  const validation = await validateRelinkMediaFile(
+    video && required.sha256 ? { ...entry, sha256: required.sha256 } : entry, candidate, options,
+  );
+  if (!validation.ok) return validation;
+  if (!preservesRetakeMedia(required, validation.sha256, validation.dataUrl)) {
+    return { ok: false, reason: "retake history requires the original media bytes" };
   }
   const copy = deepCloneProject(project);
   const target = resolveProjectMediaPath(copy, slot.path);
@@ -715,7 +733,9 @@ function applyValidatedMediaUpdate(
   } else {
     target.parent[String(target.key)] = validation.dataUrl;
   }
-  if (REF_OWNER_KINDS.has(slot.ownerKind)) {
+  if (video) {
+    restoreVideoMetadata(copy, slot, validation.sha256, validation.sizeBytes);
+  } else if (REF_OWNER_KINDS.has(slot.ownerKind)) {
     applyUriToRefMetadata(slot.ownerKind, target.parent as MutableRecord, {
       uri: validation.dataUrl,
       sha256: validation.sha256,
@@ -741,7 +761,7 @@ function applyValidatedMediaUpdate(
     sha256: validation.sha256,
     sizeBytes: validation.sizeBytes,
     mimeType: validation.mimeType,
-    licenseStatus: "unknown",
+    licenseStatus: video ? slot.licenseStatus : "unknown",
     relinkStatus: "relinked",
   };
   delete updatedEntry.uri;
@@ -757,7 +777,6 @@ function applyValidatedMediaUpdate(
     entry: updatedEntry,
     ...(previousSha !== undefined ? { previousSha256: previousSha } : {}),
     ...(previousVersion !== undefined ? { previousVersion } : {}),
-    ...(mode === "replace" ? {} : {}),
   };
 }
 
@@ -771,11 +790,7 @@ export async function relinkProjectMediaWithFile(
   candidate: RelinkCandidate,
   options: MediaValidationOptions = {},
 ): Promise<RelinkResult> {
-  const validation = await validateRelinkMediaFile(entry, candidate, options);
-  if (!validation.ok) {
-    return { ok: false, reason: validation.reason };
-  }
-  return applyValidatedMediaUpdate(project, entry, validation, options, "relink");
+  return updateMediaWithFile(project, entry, candidate, options);
 }
 
 /**
@@ -788,14 +803,7 @@ export async function replaceProjectMediaWithFile(
   candidate: RelinkCandidate,
   options: MediaValidationOptions = {},
 ): Promise<RelinkResult> {
-  const validation = await validateRelinkMediaFile(entry, candidate, {
-    ...options,
-    allowContentMismatch: true,
-  });
-  if (!validation.ok) {
-    return { ok: false, reason: validation.reason };
-  }
-  return applyValidatedMediaUpdate(project, entry, validation, options, "replace");
+  return updateMediaWithFile(project, entry, candidate, { ...options, allowContentMismatch: true });
 }
 
 export function countNonPortableProjectMedia(project: Project): number {
