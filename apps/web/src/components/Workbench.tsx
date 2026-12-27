@@ -688,13 +688,14 @@ function WorkbenchInner({
     return () => window.removeEventListener("popstate", handlePopState);
   }, []);
 
+  // Each durable write returns a fresh result even when the success text stays the same.
   useEffect(() => {
     if (!studioSaveToast) {
       return;
     }
     const timer = window.setTimeout(() => setStudioSaveToast(null), 2400);
     return () => window.clearTimeout(timer);
-  }, [studioSaveToast]);
+  }, [studioSaveToast, persistStatus]);
 
   useEffect(() => {
     if (!studioImportError) {
@@ -969,6 +970,7 @@ function WorkbenchInner({
         }
       } else {
         setPersistStatus(null);
+        setStudioSaveToast(null);
         setHasUnsavedChanges(true);
       }
     },
