@@ -28,6 +28,7 @@ import {
 import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Locale } from "../i18n.js";
+import { triggerFileDownload } from "../utils/download.js";
 import {
   auditProjectPortableMedia,
   getDesktopPlatformBridge,
@@ -162,33 +163,7 @@ function buildComfyUiControlPackBundle(
   };
 }
 
-/**
- * Delay before revoking object URLs created for anchor-triggered downloads.
- * Revoking synchronously right after `anchor.click()` races with Chromium /
- * WebKit / Firefox asynchronous download streams and aborts larger blobs with
- * `interrupted`.
- */
-export const BLOB_REVOKE_DELAY_MS = 60_000;
-
-export function triggerFileDownload(filename: string, content: string, mimeType: string): void {
-  if (typeof document === "undefined" || typeof URL === "undefined" || !URL.createObjectURL) {
-    return;
-  }
-  const blob = new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.style.display = "none";
-  document.body.appendChild(anchor);
-  anchor.click();
-  document.body.removeChild(anchor);
-  if (typeof URL.revokeObjectURL === "function") {
-    globalThis.setTimeout(() => {
-      URL.revokeObjectURL(url);
-    }, BLOB_REVOKE_DELAY_MS);
-  }
-}
+export { BLOB_REVOKE_DELAY_MS, triggerFileDownload } from "../utils/download.js";
 
 function sanitizeFilenameSlug(raw: string): string {
   const cleaned = raw
@@ -939,12 +914,12 @@ export function ExportView({
         </div>
 
         {/* R12: separate row so the primary deliverables layout stays stable */}
-        {/* B1: portable media pack embeds local images with fingerprint verification */}
+        {/* B1: embedded media with fingerprint verification */}
         <div className="flex flex-wrap items-center gap-2 border-t border-[var(--zsx-border-subtle)] pt-2">
           <span className="text-[11px] text-[var(--zsx-text-secondary)]">
             {locale === "en-US"
-              ? "Portable media pack embeds local images with fingerprint verification for cross-device handoff."
-              : "便携媒体包内嵌本地图片并校验指纹，用于跨设备交接。"}
+              ? "Portable media packs include local images and retake videos. Only matching files can restore retake history."
+              : "便携媒体包内嵌本地图片和返修视频。恢复返修历史时只接受摘要匹配的原文件。"}
           </span>
           <Button
             size="sm"

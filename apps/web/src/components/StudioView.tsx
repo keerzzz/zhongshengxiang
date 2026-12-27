@@ -173,6 +173,7 @@ import { getDesktopPlatformBridge } from "../utils/platform-bridge.js";
 import { SemanticLayerEditor, WorkflowImportDialog } from "./SemanticWorkflowPanels.js";
 import { EpisodicAssetPanel, VideoReversePanel } from "./EpisodicVideoPanels.js";
 import { LocalImageRetakePanel } from "./LocalImageRetakePanel.js";
+import { LocalVideoRetakePanel } from "./LocalVideoRetakePanel.js";
 import { OfflineDispatchPanel } from "./OfflineDispatchPanel.js";
 import { TaskQueuePanel } from "./TaskQueuePanel.js";
 import { ShotDirectorControls, type ShotSpecsPatch } from "./ShotDirectorControls.js";
@@ -851,22 +852,16 @@ export function StudioView({
   const lastEmittedBindingsRef = useRef<CanvasBindings | undefined>(project.canvasBindings);
 
   const updateProject = useCallback(
-    (updater: Project | ((prev: Project) => Project)) => {
-      if (controlledProject !== undefined) {
-        const next =
-          typeof updater === "function" ? updater(controlledProject) : updater;
-        const aligned = alignProjectTimeline(next);
-        lastEmittedBindingsRef.current = aligned.canvasBindings;
-        onProjectChange?.(aligned);
-      } else {
-        setInternalProject((prev) => {
-          const next = typeof updater === "function" ? updater(prev) : updater;
-          const aligned = alignProjectTimeline(next);
-          lastEmittedBindingsRef.current = aligned.canvasBindings;
-          onProjectChange?.(aligned);
-          return aligned;
-        });
-      }
+    (updater: Project | ((prev: Project) => Project), placements: "align" | "preserve" = "align") => {
+      const apply = (prev: Project) => {
+        const next = typeof updater === "function" ? updater(prev) : updater;
+        const result = placements === "preserve" ? next : alignProjectTimeline(next);
+        lastEmittedBindingsRef.current = result.canvasBindings;
+        onProjectChange?.(result);
+        return result;
+      };
+      if (controlledProject !== undefined) apply(controlledProject);
+      else setInternalProject(apply);
     },
     [controlledProject, onProjectChange],
   );
@@ -3159,7 +3154,8 @@ export function StudioView({
   const handleSaveProject = useCallback(async () => {
     setIsSaving(true);
     try {
-      const aligned = alignProjectTimeline(project);
+      // Saving an imported timeline is not an instruction to reorder it by storyboard.
+      const aligned = project.timeline.clips.length ? project : alignProjectTimeline(project);
       const storeWithStatus = projectStore as LocalProjectStore & {
         saveProjectWithStatus?: (p: Project) => Promise<{
           ok: boolean;
@@ -5755,6 +5751,16 @@ export function StudioView({
                   project={project}
                   shot={selectedShot}
                   onProjectChange={(updater) => updateProject(updater)}
+                />
+              )}
+              {selectedShot && (
+                <LocalVideoRetakePanel
+                  key={JSON.stringify([project.id, selectedShot.id, hydrationRevision])}
+                  locale={locale}
+                  project={project}
+                  shotId={selectedShot.id}
+                  preservedUnknown={preservedUnknown}
+                  onProjectChange={(updater) => updateProject(updater, "preserve")}
                 />
               )}
               {selectedShot && (
