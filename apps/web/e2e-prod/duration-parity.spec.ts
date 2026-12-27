@@ -281,29 +281,89 @@ for (const { kind, clips } of [
   });
 }
 
-test("an inherited generation duration leaves a different placement length intact", async ({
-  page,
-}) => {
-  const clips = [{ shotId: "edit", durationSec: 1, startSec: 0 }];
-  await openProject(page, [{ ...shot("edit", 1), specs: {} }], clips, shot("default", 7).specs);
+for (const keepOriginalClip of [true, false]) {
+  const intent = keepOriginalClip ? "keep-original protects" : "motion borrowing alone updates";
+  test(intent + " the clip duration and implicit out point", async ({ page }) => {
+    const videoIntent = { keepOriginalClip, borrowMotion: !keepOriginalClip };
+    const clip = { shotId: "edit", durationSec: 1, startSec: 1, volume: 0.6 };
+    await openProject(page, [{ ...shot("edit", 1), videoIntent }], [clip]);
+    await page.locator('[data-model-id="pika"]').click();
+    await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText("5s");
+    await page.getByTestId("timeline-expand-toggle").click();
+    await page.getByTestId("resize-inc-edit").click();
+    await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText("6s");
+    await page.getByTestId("view-tab-export").click();
+    const durationSec = keepOriginalClip ? 1 : 6;
+    expect((await download(page, "archive")).timeline.clips).toEqual([{ ...clip, durationSec }]);
+    expect((await download(page, "manifest")).shots).toMatchObject([
+      {
+        durationSec,
+        endSec: 1 + durationSec,
+        params: {
+          duration: 6,
+          keep_original_clip: keepOriginalClip,
+          borrow_motion: !keepOriginalClip,
+          source_out_sec: durationSec,
+          source_out_frame: 24 * durationSec,
+        },
+      },
+    ]);
+  });
+}
+
+test("keeping an implicit clip also preserves the next shot's start", async ({ page }) => {
+  const edit = { ...shot("edit", 1), videoIntent: { keepOriginalClip: true } };
+  await openProject(page, [edit, shot("next", 4)], []);
   await page.locator('[data-model-id="pika"]').click();
-  await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText("7s");
   await page.getByTestId("view-tab-export").click();
-  expect((await download(page, "archive")).timeline.clips).toEqual(clips);
   expect((await download(page, "manifest")).shots).toMatchObject([
-    { durationSec: 1, params: { duration: 7 } },
+    { shotId: "edit", durationSec: 1, params: { duration: 5, source_out_sec: 1 } },
+    { shotId: "next", startSec: 1, durationSec: 4 },
   ]);
 });
+
+for (const [source, shotSec, clipSec, explicitSec, defaultSec, before, after] of [
+  ["project default", 1, 1, undefined, 7, 7, 7],
+  ["explicit spec", 1, 3, 9, 7, 9, 9],
+  ["longer placement", 1, 7, undefined, undefined, 7, 7],
+  ["shorter placement", 7, 1, undefined, undefined, 1, 5],
+] as const) {
+  test("switching to Pika respects the effective duration from the " + source, async ({ page }) => {
+    const clips = [{ shotId: "edit", durationSec: clipSec, startSec: 0 }];
+    const specs = explicitSec ? shot("edit", explicitSec).specs : {};
+    const defaults = defaultSec ? shot("default", defaultSec).specs : undefined;
+    await openProject(page, [{ ...shot("edit", shotSec), specs }], clips, defaults);
+    expect(JSON.parse(await page.getByTestId("compiled-params").innerText()).duration).toBe(before);
+    if (source === "longer placement") {
+      await page.getByTestId("studio-d4-mode").click();
+      await page.getByRole("option", { name: /图生视频|I2V/i }).click();
+      expect(JSON.parse(await page.getByTestId("compiled-params").innerText()).duration).toBe(
+        before,
+      );
+    }
+    await page.locator('[data-model-id="pika"]').click();
+    await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText(after + "s");
+    await page.getByTestId("view-tab-export").click();
+    const archive = await download(page, "archive");
+    expect(archive.timeline.clips).toEqual(clips);
+    expect(archive.shots[0].specs.duration_and_fps.duration_sec).toBe(after);
+    expect((await download(page, "manifest")).shots).toMatchObject([
+      { durationSec: clipSec, params: { duration: after } },
+    ]);
+  });
+}
 
 test("PixVerse fast keeps its blocked raw duration across mode and model controls", async ({
   page,
 }) => {
   const raw = { duration_sec: 5.1, speed_mode: "fast" };
+  const keyframes = [{ timeSec: 0.125 }];
   await openProject(
     page,
     [
       {
         ...shot("fast", 5.1),
+        keyframes,
         targetModel: "pika",
         specs: {
           input_mode: "t2v",
@@ -318,10 +378,16 @@ test("PixVerse fast keeps its blocked raw duration across mode and model control
   await expect(copy).toBeEnabled();
   await page.locator('[data-model-id="pixverse"]').click();
   await expect(copy).toBeDisabled();
-  await page.locator('[data-model-id="pika"]').click();
-  await expect(copy).toBeEnabled();
-  await page.locator('[data-model-id="pixverse"]').click();
-  await expect(copy).toBeDisabled();
+  for (const model of ["pika", "kling", "wan"]) {
+    await page.locator('[data-model-id="' + model + '"]').click();
+    await expect(copy).toBeEnabled();
+    await page.locator('[data-model-id="pixverse"]').click();
+    await expect(copy).toBeDisabled();
+    await expect(
+      page.locator('[data-blocked-rule="PIXVERSE_FAST_MODE_INVALID"]').first(),
+    ).toBeVisible();
+    await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText("5.1s");
+  }
   await page.locator('[data-model-id="pixverse"]').click();
   await page.getByTestId("studio-d4-mode").click();
   await page.getByRole("option", { name: /图生视频|I2V/i }).click();
@@ -331,8 +397,21 @@ test("PixVerse fast keeps its blocked raw duration across mode and model control
   await expect(page.getByTestId("export-download-manifest")).toBeDisabled();
   await expect(page.getByTestId("export-copy-batch-prompts")).toBeDisabled();
   const archive = await download(page, "archive");
-  expect(archive.shots[0]).toMatchObject({ durationSec: 5.1, specs: { duration_and_fps: raw } });
+  expect(archive.shots[0]).toMatchObject({
+    durationSec: 5.1,
+    keyframes,
+    specs: { duration_and_fps: raw },
+  });
+  expect(archive.timeline.clips[0].durationSec).toBe(5.1);
   expect(archive.generationRecords ?? []).toEqual([]);
+  await page.getByTestId("view-tab-studio").click();
+  await page.getByTestId("timeline-expand-toggle").click();
+  await page.getByTestId("resize-inc-fast").click();
+  await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText("6s");
+  await expect(copy).toBeDisabled();
+  await page.getByTestId("resize-dec-fast").click();
+  await expect(copy).toBeEnabled();
+  expect(JSON.parse(await page.getByTestId("compiled-params").innerText()).duration).toBe(5);
 });
 
 test("a retired primary uses the routed PixVerse version for preflight and timeline edits", async ({

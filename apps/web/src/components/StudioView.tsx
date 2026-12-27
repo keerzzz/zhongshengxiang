@@ -1967,19 +1967,18 @@ export function StudioView({
       if (!selectedShot) {
         return;
       }
+      if (isPixVerseOrPika(nextModel) && selectedShot.targetModel === nextModel) return;
       const candidate = { ...selectedShot, targetModel: nextModel };
+      // Leaving a blocked PixVerse request must not normalize it through the next model.
+      if (rawCompileResult?.blocked.some((issue) => issue.ruleId === "PIXVERSE_FAST_MODE_INVALID")) {
+        setDurationWarnings([]);
+        updateSelectedShot(() => candidate, "preserve");
+        return;
+      }
       let updated: Shot;
       if (isPixVerseOrPika(nextModel)) {
-        if (selectedShot.targetModel === nextModel) return;
-        // Switching away and back must not turn a rejected fast request into a valid one.
-        if (rawCompileResult?.blocked.some((issue) => issue.ruleId === "PIXVERSE_FAST_MODE_INVALID")) {
-          setDurationWarnings([]);
-          updateSelectedShot(() => candidate, "preserve");
-          return;
-        }
         // Validate the original D4 request first. A blocked fast request has no rendered duration.
         const { result } = compileShotWithSpatial(compiler, project, candidate, registry, {
-          alignedDurationSec: selectedShot.durationSec,
           sharedCanvasAssets: sharedCanvasAssetsForCompiler,
           canvasEdges,
           modelVersions: effectiveModelVersions,
@@ -2033,7 +2032,7 @@ export function StudioView({
       const nextSelectedWarnings: CompileWarning[] = [];
       updateSelectedShot((shot) => {
         const nextDurationAndFps = {
-          ...(shot.specs.duration_and_fps ?? (versioned ? project.defaultSpecs?.duration_and_fps : undefined) ??
+          ...(shot.specs.duration_and_fps ?? (versioned ? spatialCompileResult?.built.specs.duration_and_fps : undefined) ??
             { duration_sec: shot.durationSec }),
           ...(patch.fps !== undefined ? { fps: patch.fps } : {}),
           ...(patch.speed_mode !== undefined ? { speed_mode: patch.speed_mode } : {}),
@@ -2047,7 +2046,8 @@ export function StudioView({
           ...specsWithoutSeed,
           ...(patch.aspect_ratio !== undefined ? { aspect_ratio: patch.aspect_ratio } : {}),
           ...(patch.input_mode !== undefined ? { input_mode: patch.input_mode } : {}),
-          duration_and_fps: nextDurationAndFps,
+          ...(!versioned || patch.fps !== undefined || patch.speed_mode !== undefined
+            ? { duration_and_fps: nextDurationAndFps } : {}),
           ...(nextResolutionAndQuality !== undefined
             ? { resolution_and_quality: nextResolutionAndQuality }
             : {}),
@@ -2075,7 +2075,7 @@ export function StudioView({
         setDurationWarnings(nextSelectedWarnings);
       }
     },
-    [getDurationOptions, project.defaultSpecs, rawCompileResult, selectedShotModel, updateSelectedShot],
+    [getDurationOptions, rawCompileResult, selectedShotModel, spatialCompileResult, updateSelectedShot],
   );
 
   const handleUpdateDialogue = useCallback(

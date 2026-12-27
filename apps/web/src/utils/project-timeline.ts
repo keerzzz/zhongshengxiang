@@ -10,6 +10,10 @@ export function isPixVerseOrPika(model: TargetModelId): boolean {
 /** A generation edit can only follow through to an uncut, unique placement. */
 export function followShotDuration(project: Project, shot: Shot, durationSec: number): TimelineClip[] {
   const { clips } = project.timeline;
+  if (shot.videoIntent?.keepOriginalClip) {
+    // Capture implicit placements before the edited shot changes their length and start times.
+    return durationSec === shot.durationSec ? clips : resolveTimelineClips(project);
+  }
   const matches = clips.filter((clip) => clip.shotId === shot.id);
   const clip = matches[0];
   const generationSec = resolveEffectiveShotSpecs(project, shot).specs.duration_and_fps?.duration_sec;
