@@ -21,7 +21,7 @@
  *
  * Requirements: Linux + Xvfb, dbus-daemon, zenity, xclip, ImageMagick `import`,
  * gcc + libxdo-dev, dpkg-deb, xdpyinfo.
- * Usage: node scripts/a6-real-deb-smoke.mjs [--deb <path>] [--evidence <dir>] [--require-fresh-deb]
+ * Usage: node scripts/a6-real-deb-smoke.mjs [--deb <path>] [--evidence <dir>]
  */
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -1151,7 +1151,14 @@ export async function main(argv = process.argv.slice(2)) {
       if (!dialog) return { dialogShown: false };
       screenshot(label + "-open-dialog.png");
       await pressKey("Escape");
-      const closed = await waitForWindowGone(OPEN_DIALOG_TITLE, 10000);
+      // Zenity can expose its X11 title before it accepts the first key event.
+      // Retry only for this same dialog. Never send Escape to a replacement window.
+      let closed = await waitForWindowGone(OPEN_DIALOG_TITLE, 1000);
+      if (!closed && findWindowByTitle(listWindows(), OPEN_DIALOG_TITLE)?.id === dialog.id) {
+        log("open dialog still present, retrying Escape for " + dialog.id);
+        await pressKey("Escape");
+      }
+      if (!closed) closed = await waitForWindowGone(OPEN_DIALOG_TITLE, 9000);
       await delay(1500);
       screenshot(label + "-cancelled.png");
       return { dialogShown: true, dialogClosed: closed };
