@@ -1,6 +1,25 @@
-import type { Project, TimelineClip } from "@zsx/spec";
+import { resolveEffectiveShotSpecs } from "@zsx/compiler";
+import type { Project, Shot, TargetModelId, TimelineClip } from "@zsx/spec";
 
 export type StudioStageMode = "canvas2d" | "stage3d" | "split";
+
+export function isPixVerseOrPika(model: TargetModelId): boolean {
+  return model === "pixverse" || model === "pika";
+}
+
+/** A generation edit can only follow through to an uncut, unique placement. */
+export function followShotDuration(project: Project, shot: Shot, durationSec: number): TimelineClip[] {
+  const { clips } = project.timeline;
+  const matches = clips.filter((clip) => clip.shotId === shot.id);
+  const clip = matches[0];
+  const generationSec = resolveEffectiveShotSpecs(project, shot).specs.duration_and_fps?.duration_sec;
+  if (!clip || matches.length !== 1 || shot.finalized || clip.localVideoRetake ||
+      clip.durationSec !== shot.durationSec || clip.durationSec !== generationSec ||
+      clip.inSec !== undefined || clip.outSec !== undefined || (clip.speed ?? 1) !== 1) {
+    return clips;
+  }
+  return updateFirstTimelineClip(clips, shot.id, (current) => ({ ...current, durationSec }));
+}
 
 /** An empty timeline uses all shots in order, up to the first explicit edit. */
 export function resolveTimelineClips(project: Project): TimelineClip[] {
@@ -27,15 +46,17 @@ export function updateFirstTimelineClip(
  * Preserves explicit clip positions (`startSec`), source in/out, speed, interpolation,
  * volume, transitions, colorGrade, track indices and timeline timebase/resolution for
  * normal edits. Only a one-to-one shot order defines a sequential re-layout.
+ * Appending a shot to an explicit timeline leaves all previous placements in place.
  */
-export function alignProjectTimeline(project: Project): Project {
+export function alignProjectTimeline(project: Project, mode: "align" | "append" = "align"): Project {
   const existingByShotId = new Map(project.timeline.clips.map((c) => [c.shotId, c]));
   const shotIndexById = new Map(project.shots.map((s, idx) => [s.id, idx]));
-  if (existingByShotId.size < project.timeline.clips.length) {
-    // Repeated shots have no unique position in the storyboard. Keep their explicit layout.
+  const append = mode === "append" && project.timeline.clips.length > 0;
+  if (append || existingByShotId.size < project.timeline.clips.length) {
+    // Appending and repeated shots both preserve the existing layout, including reversed order.
     const clips = project.timeline.clips.filter((c) => shotIndexById.has(c.shotId));
     let end = clips.reduce((max, c) => Math.max(max, c.startSec + c.durationSec), 0);
-    for (const shot of project.shots) {
+    for (const shot of append ? project.shots.slice(-1) : project.shots) {
       if (existingByShotId.has(shot.id)) continue;
       clips.push({ shotId: shot.id, startSec: end, durationSec: shot.durationSec, trackIndex: 0 });
       end += shot.durationSec;

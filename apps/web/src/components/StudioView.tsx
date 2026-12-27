@@ -127,7 +127,7 @@ import {
   createLocalProjectStore,
 } from "../store/local-project-store.js";
 import { stripLeakedD4Tokens } from "../utils/ai-refine-client.js";
-import { alignProjectTimeline, resolveTimelineClips, updateFirstTimelineClip, type StudioStageMode } from "../utils/project-timeline.js";
+import { alignProjectTimeline, followShotDuration, resolveTimelineClips, updateFirstTimelineClip, isPixVerseOrPika, type StudioStageMode } from "../utils/project-timeline.js";
 import { isUsableImageUri, resolveShotCompileBindings } from "../utils/resolve-shot-assets.js";
 import { compileShotWithSpatial } from "../utils/shot-spatial-compile.js";
 import {
@@ -142,6 +142,7 @@ import {
   analyzeModePreflight,
   resolvePreflightActions,
   resolvePreflightCapabilities,
+  resolvePreflightVersion,
   type ModePreflightResult,
 } from "../utils/mode-preflight.js";
 import {
@@ -255,6 +256,22 @@ function resolveTargetModel(shot: Shot): TargetModelId {
     return primary as TargetModelId;
   }
   return "kling";
+}
+
+function withShotDuration(shot: Shot, durationSec: number, model: TargetModelId): Shot {
+  return {
+    ...shot,
+    durationSec,
+    specs: {
+      ...shot.specs,
+      duration_and_fps: { ...shot.specs.duration_and_fps, duration_sec: durationSec },
+    },
+    keyframes: shot.keyframes.map((kf) =>
+      isPixVerseOrPika(model) && kf.timeSec >= 0 && kf.timeSec <= durationSec
+        ? kf
+        : { ...kf, timeSec: clampKeyframeOffset(kf.timeSec, durationSec) },
+    ),
+  };
 }
 
 const DURATION_WARNING_ZH_RULES: ReadonlyArray<
@@ -957,7 +974,7 @@ export function StudioView({
       updateProject((prev) => ({
         ...prev,
         canvasBindings: nextBindings,
-      }));
+      }), "preserve");
     },
     [updateProject],
   );
@@ -1147,35 +1164,6 @@ export function StudioView({
     [activeModelVersions, canvasEdges, locale, project, registry, sharedAssets],
   );
 
-  const timelineClips: TimelineClip[] = useMemo(
-    () =>
-      project.shots.map((shot) => {
-        const model = resolveTargetModel(shot);
-        const options = getDurationOptions(shot, model);
-        const rule = getDurationRuleForModel(model, options);
-        return {
-          shotId: shot.id,
-          title: getShotTitle(shot, locale),
-          targetModel: model,
-          durationSec: shot.durationSec,
-          ...(rule.kind === "discrete"
-            ? { allowedDurations: [...rule.allowedDurations] }
-            : {
-                minDurationSec: rule.minDurationSec,
-                maxDurationSec: rule.maxDurationSec,
-              }),
-          ...options,
-          keyframes: shot.keyframes.map(toTimelineKeyframe),
-        };
-      }),
-    [getDurationOptions, locale, project.shots],
-  );
-
-  const totalDurationSec = useMemo(
-    () => getTotalDurationSec(timelineClips),
-    [timelineClips],
-  );
-
   const handleTimelineSyncTime = useCallback(
     (nextSec: number) => {
       playheadRef.current = nextSec;
@@ -1358,7 +1346,8 @@ export function StudioView({
   ]);
   const rawCompileResult = spatialCompileResult?.result ?? null;
 
-  const { shotReadinessById, shotThumbnailsById } = useMemo(() => {
+  const { shotReadinessById, shotThumbnailsById, timelineClips } = useMemo(() => {
+    const clips: TimelineClip[] = [];
     const readinessMap: Record<string, ShotReadinessStatus> = {};
     const thumbMap: Record<string, ShotThumbnailInfo> = {};
     for (const shot of project.shots) {
@@ -1393,12 +1382,34 @@ export function StudioView({
         !shot.controlPack?.lastFrameUri;
       const missingFrame = missingFirstFrame || missingLastFrame;
 
-      const compiled = compileShotWithSpatial(compiler, project, shot, registry, {
+      const { result: compiled, built } = compileShotWithSpatial(compiler, project, shot, registry, {
         sharedCanvasAssets: sharedCanvasAssetsForCompiler,
         canvasEdges,
         modelVersions: effectiveModelVersions,
         language: locale === "zh-CN" ? "zh" : "en",
-      }).result;
+      });
+
+      // Reuse the route and bindings already compiled for this shot, including lifecycle fallback.
+      const requested = resolveTargetModel(shot);
+      const versioned = isPixVerseOrPika(compiled.model) || isPixVerseOrPika(requested);
+      const model = versioned ? compiled.model : requested;
+      const options = {
+        modelVersion: versioned ? resolvePreflightVersion(registry, model, built.modelVersion) : activeModelVersions[model],
+        inputMode: bindings.effectiveInputMode,
+        hasReferenceAssets: bindings.hasReferenceAssets,
+      };
+      const rule = getDurationRuleForModel(model, options);
+      clips.push({
+        shotId: shot.id,
+        title: getShotTitle(shot, locale),
+        targetModel: model,
+        durationSec: shot.durationSec,
+        ...(rule.kind === "discrete"
+          ? { allowedDurations: [...rule.allowedDurations] }
+          : { minDurationSec: rule.minDurationSec, maxDurationSec: rule.maxDurationSec }),
+        ...options,
+        keyframes: shot.keyframes.map(toTimelineKeyframe),
+      });
 
       if (compiled.blocked.length > 0) {
         readinessMap[shot.id] = "blocked";
@@ -1410,8 +1421,9 @@ export function StudioView({
         readinessMap[shot.id] = "ready";
       }
     }
-    return { shotReadinessById: readinessMap, shotThumbnailsById: thumbMap };
+    return { shotReadinessById: readinessMap, shotThumbnailsById: thumbMap, timelineClips: clips };
   }, [
+    activeModelVersions,
     canvasEdges,
     compiler,
     effectiveModelVersions,
@@ -1421,6 +1433,8 @@ export function StudioView({
     sharedAssets,
     sharedCanvasAssetsForCompiler,
   ]);
+
+  const totalDurationSec = useMemo(() => getTotalDurationSec(timelineClips), [timelineClips]);
 
   const localizedDurationWarnings = useMemo(
     () => durationWarnings.map((w) => localizeDurationWarning(w, locale)),
@@ -1458,14 +1472,14 @@ export function StudioView({
   const recipes = useMemo(() => registry.listRecipes(), [registry]);
 
   const updateSelectedShot = useCallback(
-    (updater: (shot: Shot) => Shot) => {
+    (updater: (shot: Shot) => Shot, placements: "align" | "preserve" = "align") => {
       if (!selectedShotId) {
         return;
       }
       updateProject((prev) => ({
         ...prev,
         shots: prev.shots.map((shot) => (shot.id === selectedShotId ? updater(shot) : shot)),
-      }));
+      }), placements);
     },
     [selectedShotId, updateProject],
   );
@@ -1499,10 +1513,22 @@ export function StudioView({
     (nextAssets: readonly SharedCanvasAsset[], nextEdges: readonly CanvasEdgeRecord[]) => {
       const nextSelectedWarnings: CompileWarning[] = [];
       const nextBindings = toCanvasBindings(nextAssets, nextEdges);
+      const changedTargets = new Set<string>();
+      const previous = new Map(canvasEdges.map((edge) => [edge.id, edge]));
+      for (const edge of nextEdges) {
+        const old = previous.get(edge.id);
+        if (old?.source !== edge.source || old.target !== edge.target || old.portType !== edge.portType) {
+          changedTargets.add(edge.target);
+          if (old) changedTargets.add(old.target);
+        }
+        previous.delete(edge.id);
+      }
+      for (const removed of previous.values()) changedTargets.add(removed.target);
       updateProject((prev) => {
         const charIdSet = new Set(prev.characters.map((c) => c.id));
         const sceneIdSet = new Set(prev.scenes.map((s) => s.id));
         const nextShots = prev.shots.map((shot) => {
+          if (!changedTargets.has(shot.id) || shot.finalized) return shot;
           const linkedCharIds = nextEdges
             .filter(
               (e) =>
@@ -1512,7 +1538,16 @@ export function StudioView({
           const linkedSceneEdge = nextEdges.find(
             (e) => e.target === shot.id && e.portType === "world" && sceneIdSet.has(e.source),
           );
-          const model = resolveTargetModel(shot);
+          const { sceneSpecId: _prevSceneId, ...shotWithoutScene } = shot;
+          const syncedShotBase: Shot = {
+            ...shotWithoutScene,
+            characterPackIds: linkedCharIds,
+            ...(linkedSceneEdge ? { sceneSpecId: linkedSceneEdge.source } : {}),
+          };
+
+          // Binding a reference cannot change these models' duration or clear a fast block.
+          const model = timelineClips.find((clip) => clip.shotId === shot.id)?.targetModel ?? resolveTargetModel(shot);
+          if (isPixVerseOrPika(model)) return syncedShotBase;
           const clamped = clampClipDuration(
             shot.durationSec,
             model,
@@ -1522,45 +1557,23 @@ export function StudioView({
             nextSelectedWarnings.push(...clamped.warnings);
           }
 
-          const { sceneSpecId: _prevSceneId, ...shotWithoutScene } = shot;
-          const syncedShotBase: Shot = {
-            ...shotWithoutScene,
-            characterPackIds: linkedCharIds,
-            ...(linkedSceneEdge ? { sceneSpecId: linkedSceneEdge.source } : {}),
-          };
-
-          if (clamped.durationSec === shot.durationSec) {
-            return syncedShotBase;
-          }
-          return {
-            ...syncedShotBase,
-            durationSec: clamped.durationSec,
-            specs: {
-              ...syncedShotBase.specs,
-              duration_and_fps: {
-                ...syncedShotBase.specs.duration_and_fps,
-                duration_sec: clamped.durationSec,
-              },
-            },
-            keyframes: syncedShotBase.keyframes.map((kf) => ({
-              ...kf,
-              timeSec: clampKeyframeOffset(kf.timeSec, clamped.durationSec),
-            })),
-          };
+          return clamped.durationSec === shot.durationSec
+            ? syncedShotBase
+            : withShotDuration(syncedShotBase, clamped.durationSec, model);
         });
         return {
           ...prev,
           shots: nextShots,
           canvasBindings: nextBindings,
         };
-      });
+      }, "preserve");
       if (nextSelectedWarnings.length > 0) {
         setDurationWarnings(nextSelectedWarnings);
       } else {
         setDurationWarnings([]);
       }
     },
-    [getDurationOptions, selectedShotId, updateProject],
+    [canvasEdges, getDurationOptions, selectedShotId, timelineClips, updateProject],
   );
 
   const handleSharedAssetsChange = useCallback(
@@ -1954,30 +1967,47 @@ export function StudioView({
       if (!selectedShot) {
         return;
       }
-      const clamped = clampClipDuration(
-        selectedShot.durationSec,
-        nextModel,
-        getDurationOptions(selectedShot, nextModel),
-      );
-      setDurationWarnings(clamped.warnings);
-      updateSelectedShot((shot) => ({
-        ...shot,
-        targetModel: nextModel,
-        durationSec: clamped.durationSec,
-        specs: {
-          ...shot.specs,
-          duration_and_fps: {
-            ...shot.specs.duration_and_fps,
-            duration_sec: clamped.durationSec,
-          },
+      const candidate = { ...selectedShot, targetModel: nextModel };
+      let updated: Shot;
+      if (isPixVerseOrPika(nextModel)) {
+        if (selectedShot.targetModel === nextModel) return;
+        // Switching away and back must not turn a rejected fast request into a valid one.
+        if (rawCompileResult?.blocked.some((issue) => issue.ruleId === "PIXVERSE_FAST_MODE_INVALID")) {
+          setDurationWarnings([]);
+          updateSelectedShot(() => candidate, "preserve");
+          return;
+        }
+        // Validate the original D4 request first. A blocked fast request has no rendered duration.
+        const { result } = compileShotWithSpatial(compiler, project, candidate, registry, {
+          alignedDurationSec: selectedShot.durationSec,
+          sharedCanvasAssets: sharedCanvasAssetsForCompiler,
+          canvasEdges,
+          modelVersions: effectiveModelVersions,
+          language: locale === "zh-CN" ? "zh" : "en",
+        });
+        setDurationWarnings(result.warnings.filter((warning) => warning.code === "R8_DURATION_CLAMPED"));
+        const duration = result.params["duration"];
+        updated = typeof duration === "number" ? withShotDuration(candidate, duration, result.model) : candidate;
+      } else {
+        const clamped = clampClipDuration(selectedShot.durationSec, nextModel, getDurationOptions(selectedShot, nextModel));
+        setDurationWarnings(clamped.warnings);
+        updated = withShotDuration(candidate, clamped.durationSec, nextModel);
+      }
+      if (!isPixVerseOrPika(nextModel) && !isPixVerseOrPika(rawCompileResult?.model ?? selectedShotModel)) {
+        updateSelectedShot(() => updated);
+        return;
+      }
+      updateProject((prev) => ({
+        ...prev,
+        shots: prev.shots.map((shot) => shot.id === selectedShot.id ? updated : shot),
+        timeline: {
+          ...prev.timeline,
+          clips: followShotDuration(prev, selectedShot, updated.durationSec),
         },
-        keyframes: shot.keyframes.map((kf) => ({
-          ...kf,
-          timeSec: clampKeyframeOffset(kf.timeSec, clamped.durationSec),
-        })),
-      }));
+      }), "preserve");
     },
-    [getDurationOptions, selectedShot, updateSelectedShot],
+    [canvasEdges, compiler, effectiveModelVersions, getDurationOptions, locale, project, rawCompileResult, registry,
+      selectedShot, selectedShotModel, sharedCanvasAssetsForCompiler, updateProject, updateSelectedShot],
   );
 
   const handleShotRecipeChange = useCallback(
@@ -1999,10 +2029,12 @@ export function StudioView({
 
   const handleShotSpecsPatch = useCallback(
     (patch: ShotSpecsPatch) => {
+      const versioned = isPixVerseOrPika(rawCompileResult?.model ?? selectedShotModel);
       const nextSelectedWarnings: CompileWarning[] = [];
       updateSelectedShot((shot) => {
         const nextDurationAndFps = {
-          ...(shot.specs.duration_and_fps ?? { duration_sec: shot.durationSec }),
+          ...(shot.specs.duration_and_fps ?? (versioned ? project.defaultSpecs?.duration_and_fps : undefined) ??
+            { duration_sec: shot.durationSec }),
           ...(patch.fps !== undefined ? { fps: patch.fps } : {}),
           ...(patch.speed_mode !== undefined ? { speed_mode: patch.speed_mode } : {}),
         };
@@ -2031,37 +2063,19 @@ export function StudioView({
           ...shot,
           specs: nextSpecs,
         };
-        if (patch.input_mode !== undefined) {
+        if (patch.input_mode !== undefined && !versioned) {
           const model = resolveTargetModel(candidateShot);
-          const clamped = clampClipDuration(
-            candidateShot.durationSec,
-            model,
-            getDurationOptions(candidateShot, model),
-          );
+          const clamped = clampClipDuration(candidateShot.durationSec, model, getDurationOptions(candidateShot, model));
           nextSelectedWarnings.push(...clamped.warnings);
-          return {
-            ...candidateShot,
-            durationSec: clamped.durationSec,
-            specs: {
-              ...nextSpecs,
-              duration_and_fps: {
-                ...nextDurationAndFps,
-                duration_sec: clamped.durationSec,
-              },
-            },
-            keyframes: candidateShot.keyframes.map((kf) => ({
-              ...kf,
-              timeSec: clampKeyframeOffset(kf.timeSec, clamped.durationSec),
-            })),
-          };
+          return withShotDuration(candidateShot, clamped.durationSec, model);
         }
         return candidateShot;
-      });
+      }, versioned ? "preserve" : "align");
       if (patch.input_mode !== undefined) {
         setDurationWarnings(nextSelectedWarnings);
       }
     },
-    [getDurationOptions, updateSelectedShot],
+    [getDurationOptions, project.defaultSpecs, rawCompileResult, selectedShotModel, updateSelectedShot],
   );
 
   const handleUpdateDialogue = useCallback(
@@ -2314,34 +2328,19 @@ export function StudioView({
       }
       const clamped = clampClipDuration(nextDurationSec, target.targetModel, target);
       setDurationWarnings(clamped.warnings);
-      updateProject((prev) => ({
-        ...prev,
-        timeline: {
-          ...prev.timeline,
-          clips: updateFirstTimelineClip(prev.timeline.clips, shotId, (clip) => ({
-            ...clip, durationSec: clamped.durationSec,
-          })),
-        },
-        shots: prev.shots.map((shot) =>
-          shot.id === shotId
-            ? {
-                ...shot,
-                durationSec: clamped.durationSec,
-                specs: {
-                  ...shot.specs,
-                  duration_and_fps: {
-                    ...shot.specs.duration_and_fps,
-                    duration_sec: clamped.durationSec,
-                  },
-                },
-                keyframes: shot.keyframes.map((kf) => ({
-                  ...kf,
-                  timeSec: clampKeyframeOffset(kf.timeSec, clamped.durationSec),
-                })),
-              }
-            : shot,
-        ),
-      }));
+      const versioned = isPixVerseOrPika(target.targetModel);
+      updateProject((prev) => {
+        const shot = prev.shots.find((item) => item.id === shotId);
+        if (!shot) return prev;
+        const clips = versioned
+          ? followShotDuration(prev, shot, clamped.durationSec)
+          : updateFirstTimelineClip(prev.timeline.clips, shotId, (clip) => ({ ...clip, durationSec: clamped.durationSec }));
+        return {
+          ...prev,
+          timeline: { ...prev.timeline, clips },
+          shots: prev.shots.map((item) => item === shot ? withShotDuration(item, clamped.durationSec, target.targetModel) : item),
+        };
+      }, versioned ? "preserve" : "align");
     },
     [timelineClips, updateProject],
   );
@@ -3530,13 +3529,14 @@ export function StudioView({
     if (!selectedShot || !selectedShotEffectiveSpecs || !resolvedBindings || !effectiveCompileResult) {
       return null;
     }
+    const built = isPixVerseOrPika(effectiveCompileResult.model) ? spatialCompileResult?.built : undefined;
     return analyzeModePreflight({
       registry,
       elementIds: selectedShot.elements,
       ...(selectedShot.recipeId ? { recipeIds: [selectedShot.recipeId] } : {}),
-      specs: selectedShotEffectiveSpecs.specs,
-      targetModel: selectedShotModel,
-      ...(selectedShotVersion !== undefined ? { modelVersion: selectedShotVersion } : {}),
+      specs: built?.specs ?? selectedShotEffectiveSpecs.specs,
+      targetModel: built?.targetModel ?? selectedShotModel,
+      modelVersion: built ? built.modelVersion : selectedShotVersion,
       mode: currentStudioMode,
       requestedMode: (selectedShot.specs.input_mode as InputMode | undefined) ?? selectedShotEffectiveSpecs.inputMode,
       compileResult: effectiveCompileResult,

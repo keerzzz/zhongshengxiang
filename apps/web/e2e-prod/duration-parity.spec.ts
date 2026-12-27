@@ -1,0 +1,378 @@
+import { readFileSync } from "node:fs";
+import { expect, test, type Page } from "@playwright/test";
+
+test.use({ serviceWorkers: "block" });
+
+test.beforeEach(async ({ page, baseURL }) => {
+  page.on("pageerror", (error) => {
+    throw error;
+  });
+  await page.context().route("**/*", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (
+      url.origin !== new URL(baseURL!).origin ||
+      request.method() !== "GET" ||
+      url.pathname.startsWith("/api/")
+    ) {
+      await route.abort();
+      throw new Error("Unexpected request to " + url.origin);
+    }
+    await route.continue();
+  });
+  await page.goto("/", { waitUntil: "networkidle" });
+});
+
+async function download(page: Page, kind: "manifest" | "archive") {
+  const [file] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByTestId("export-download-" + kind).click(),
+  ]);
+  return JSON.parse(readFileSync(await file.path(), "utf8"));
+}
+
+for (const model of ["pixverse", "pika"]) {
+  test(
+    model + " duration presets, studio edit and downloaded manifest agree after reopening",
+    async ({ page }) => {
+      await page.getByRole("button", { name: /一键试用「古镇雪夜橘猫」/ }).click();
+      await page.locator('[data-model-id="' + model + '"]').click();
+      await page.getByTestId("d4-collapsible-trigger").click();
+      const slider = page.locator("#zsx-d4-duration");
+      const min = model === "pixverse" ? 1 : 5;
+      await expect(slider).toHaveAttribute("min", String(min));
+      await expect(slider).toHaveAttribute("max", "15");
+      await expect(page.getByRole("button", { name: "4s", exact: true })).toHaveCount(
+        model === "pika" ? 0 : 1,
+      );
+      await page.getByRole("button", { name: "6s", exact: true }).click();
+      await expect(slider).toHaveValue("6");
+      const params = page.getByTestId("compiled-params");
+      for (const [key, value] of [
+        ["End", 15],
+        ["Home", min],
+      ] as const) {
+        await slider.press(key);
+        await expect(slider).toHaveValue(String(value));
+        expect(JSON.parse(await params.innerText()).duration).toBe(value);
+      }
+      if (model === "pixverse") {
+        await page.locator('[data-model-id="pika"]').click();
+        await expect(slider).toHaveValue("5");
+        await expect(page.getByTestId("d4-collapsible-trigger")).toContainText("5s");
+        await expect(
+          page.locator('[data-warning-code="R8_DURATION_CLAMPED"]').first(),
+        ).toBeVisible();
+        await page.locator('[data-model-id="pixverse"]').click();
+        await expect(slider).toHaveValue("1");
+      }
+      await slider.fill("7");
+      await expect(params).toContainText('"duration": 7');
+      await page.getByTestId("send-to-studio-btn").click();
+      const badge = page.getByTestId("studio-shot-duration-badge");
+      await expect(badge).toHaveText("7s");
+      await page.getByTestId("timeline-expand-toggle").click();
+      await page.locator('[data-testid^="resize-inc-"]').first().click();
+      await expect(badge).toHaveText("8s");
+      await page.locator('[data-testid^="resize-dec-"]').first().click();
+      await expect(badge).toHaveText("7s");
+      await expect(page.getByTestId("offline-dispatch")).toHaveCount(0);
+      await page.getByTestId("studio-save-project-btn").click();
+      await expect(page.getByTestId("studio-save-toast")).toBeVisible();
+      await page.reload();
+      await expect(badge).toHaveText("7s");
+      const prompt = await page.getByTestId("compiled-prompt").innerText();
+      expect(prompt.length).toBeGreaterThan(10);
+      expect(prompt).not.toMatch(/duration|7\s*(?:s|秒)|9:16|fps/i);
+      const compiled = JSON.parse(await params.innerText());
+      expect(compiled.duration).toBe(7);
+      await page.getByTestId("view-tab-export").click();
+      const manifest = await download(page, "manifest");
+      expect(manifest.shots).toMatchObject([
+        { targetModel: model, durationSec: 7, prompt, params: compiled },
+      ]);
+      expect(manifest.shots[0].params).toEqual(compiled);
+      const archive = await download(page, "archive");
+      expect(archive.shots).toMatchObject([
+        { durationSec: 7, specs: { duration_and_fps: { duration_sec: 7 } } },
+      ]);
+      expect(archive.timeline.clips).toMatchObject([{ durationSec: 7 }]);
+    },
+  );
+}
+
+test("blocked requests cannot create a shot, then multi-subject binding uses the compiled duration", async ({
+  page,
+}) => {
+  const selectElement = async (id: string) => {
+    await page.locator("#zsx-element-search").fill(id);
+    await page.locator('[data-element-id="' + id + '"] button[aria-pressed]').click();
+  };
+  await page.locator('[data-model-id="pixverse"]').click();
+  await page.getByTestId("d4-collapsible-trigger").click();
+  await page.locator("#zsx-d4-duration").fill("1");
+  await selectElement("D3.LIGHT.SUN.noon_hard");
+  await selectElement("D3.LIGHT.NIGHT.cool_moonlight");
+  const send = page.getByTestId("send-to-studio-btn");
+  await expect(send).toBeDisabled();
+  await page.locator('[data-model-id="pika"]').click();
+  await expect(send).toBeDisabled();
+  await page.getByRole("button", { name: /一键解除冲突/ }).click();
+  await selectElement("D1.ROLE.HUMAN.GENDER.man");
+  await page.getByTestId("add-new-subject-btn").click();
+  await selectElement("D1.ROLE.HUMAN.GENDER.man");
+  await send.click();
+  await page.getByTestId("multi-subject-auto-bind-btn").click();
+  await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText("5s");
+  await page.getByTestId("view-tab-export").click();
+  const archive = await download(page, "archive");
+  expect(archive.shots).toMatchObject([
+    { durationSec: 5, specs: { duration_and_fps: { duration_sec: 5 } } },
+  ]);
+  expect(archive.shots[0].characterPackIds).toHaveLength(2);
+  expect(archive.timeline.clips).toMatchObject([{ durationSec: 5 }]);
+});
+
+function shot(id: string, durationSec: number) {
+  return {
+    id,
+    targetModel: "pixverse",
+    durationSec,
+    elements: [],
+    keyframes: [],
+    freeText: { zh: "小船驶过浅滩", en: "A boat crosses the shallows" },
+    specs: { input_mode: "t2v", duration_and_fps: { duration_sec: durationSec, fps: 24 } },
+  };
+}
+
+async function openProject(page: Page, shots: unknown[], clips: unknown[], defaultSpecs?: unknown) {
+  const project = {
+    id: "duration-test",
+    name: { zh: "浅滩", en: "Shallows" },
+    version: "0.1.0",
+    characters: [],
+    scenes: [],
+    shots,
+    timeline: { fps: 24, clips },
+    defaultSpecs,
+  };
+  await page.getByTestId("topbar-import-project-input").setInputFiles({
+    name: "duration-test.zsx.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(project)),
+  });
+  await expect(page.getByTestId("studio-view")).toBeVisible();
+}
+
+test("switching to Pika updates the matching duration and keeps a reversed finalized placement intact", async ({
+  page,
+}) => {
+  const edit = { ...shot("edit", 1), keyframes: [{ timeSec: 0.125, promptNote: "ripple" }] };
+  const old = {
+    ...shot("old", 2.5),
+    targetModel: "pika",
+    finalized: true,
+    retakes: [
+      {
+        id: "take",
+        label: "Take",
+        createdAt: "2026-12-22",
+        elements: [],
+        specs: shot("old", 8).specs,
+      },
+    ],
+  };
+  const archived = {
+    shotId: "old",
+    durationSec: 2.5,
+    startSec: 12,
+    volume: 0.6,
+    inSec: 2,
+    outSec: 4.5,
+  };
+  await openProject(page, [edit, old], [archived, { shotId: "edit", durationSec: 1, startSec: 2 }]);
+  await page.locator('[data-model-id="pika"]').click();
+  await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText("5s");
+  await expect(page.locator('[data-warning-code="R8_DURATION_CLAMPED"]').first()).toBeVisible();
+  await page.getByTestId("studio-d4-mode").click();
+  await page.getByRole("option", { name: /图生视频|I2V/i }).click();
+  const [chooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    page.getByTestId("studio-bind-first-frame-btn").click(),
+  ]);
+  const blue =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgcPgPAAGDAUDj26nXAAAAAElFTkSuQmCC";
+  await chooser.setFiles({
+    name: "blue.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(blue, "base64"),
+  });
+  await expect(page.getByTestId("studio-linked-assets")).toContainText("blue");
+  await page.locator('[data-model-id="pixverse"]').click();
+  await expect(page.getByTestId("preflight-model")).toHaveText("pixverse@V6");
+  await page.locator('[data-model-id="pika"]').click();
+  await expect(page.getByTestId("preflight-model")).toHaveText("pika@H3-Flex");
+  await page.getByTestId("studio-save-project-btn").click();
+  await expect(page.getByTestId("studio-save-toast")).toBeVisible();
+  await page.reload();
+  await expect(page.getByTestId("studio-linked-assets")).toContainText("blue");
+  await page.getByTestId("view-tab-export").click();
+  const archive = await download(page, "archive");
+  expect.soft(archive.shots).toMatchObject([
+    {
+      keyframes: edit.keyframes,
+      durationSec: 5,
+      specs: { duration_and_fps: { duration_sec: 5 } },
+    },
+    old,
+  ]);
+  expect
+    .soft(archive.timeline.clips)
+    .toEqual([archived, { shotId: "edit", durationSec: 5, startSec: 2 }]);
+  const manifest = await download(page, "manifest");
+  expect(manifest.shots).toContainEqual(
+    expect.objectContaining({
+      shotId: "edit",
+      durationSec: 5,
+      startSec: 2,
+      targetModel: "pika",
+      params: expect.objectContaining({ duration: 5 }),
+      references: expect.arrayContaining([expect.objectContaining({ role: "first_frame" })]),
+    }),
+  );
+  await page.getByTestId("view-tab-library").click();
+  await page.getByTestId("compiler-freetext-input").fill("小船靠岸");
+  await page.locator('[data-model-id="pixverse"]').click();
+  await page.getByTestId("send-to-studio-btn").click();
+  await expect(page.getByTestId("studio-view")).toBeVisible();
+  await page.getByTestId("view-tab-export").click();
+  const appended = await download(page, "archive");
+  expect(appended.timeline.clips.slice(0, 2)).toEqual(archive.timeline.clips);
+  expect(appended.timeline.clips[2].startSec).toBe(14.5);
+});
+
+const shortened = { shotId: "edit", durationSec: 2, startSec: 8 };
+const trimmed = { ...shortened, speed: 0.5, inSec: 4, outSec: 5 };
+for (const { kind, clips } of [
+  { kind: "a different clip duration", clips: [shortened] },
+  { kind: "an explicit trim", clips: [trimmed] },
+  {
+    kind: "multiple placements",
+    clips: [{ shotId: "edit", durationSec: 1, startSec: 3 }, trimmed],
+  },
+]) {
+  test("model and duration changes preserve " + kind, async ({ page }) => {
+    await openProject(page, [shot("edit", 1)], clips);
+    await page.locator('[data-model-id="pika"]').click();
+    await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText("5s");
+    await page.getByTestId("timeline-expand-toggle").click();
+    await page.getByTestId("resize-inc-edit").click();
+    await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText("6s");
+    await page.getByTestId("view-tab-export").click();
+    expect((await download(page, "archive")).timeline.clips).toEqual(clips);
+    const manifest = await download(page, "manifest");
+    expect(manifest.shots).toMatchObject(
+      clips.map(({ startSec, durationSec }) => ({
+        startSec,
+        durationSec,
+        params: { duration: 6 },
+      })),
+    );
+  });
+}
+
+test("an inherited generation duration leaves a different placement length intact", async ({
+  page,
+}) => {
+  const clips = [{ shotId: "edit", durationSec: 1, startSec: 0 }];
+  await openProject(page, [{ ...shot("edit", 1), specs: {} }], clips, shot("default", 7).specs);
+  await page.locator('[data-model-id="pika"]').click();
+  await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText("7s");
+  await page.getByTestId("view-tab-export").click();
+  expect((await download(page, "archive")).timeline.clips).toEqual(clips);
+  expect((await download(page, "manifest")).shots).toMatchObject([
+    { durationSec: 1, params: { duration: 7 } },
+  ]);
+});
+
+test("PixVerse fast keeps its blocked raw duration across mode and model controls", async ({
+  page,
+}) => {
+  const raw = { duration_sec: 5.1, speed_mode: "fast" };
+  await openProject(
+    page,
+    [
+      {
+        ...shot("fast", 5.1),
+        targetModel: "pika",
+        specs: {
+          input_mode: "t2v",
+          duration_and_fps: raw,
+          resolution_and_quality: { resolution: "720p" },
+        },
+      },
+    ],
+    [{ shotId: "fast", startSec: 0, durationSec: 5.1 }],
+  );
+  const copy = page.getByTestId("copy-params-btn");
+  await expect(copy).toBeEnabled();
+  await page.locator('[data-model-id="pixverse"]').click();
+  await expect(copy).toBeDisabled();
+  await page.locator('[data-model-id="pika"]').click();
+  await expect(copy).toBeEnabled();
+  await page.locator('[data-model-id="pixverse"]').click();
+  await expect(copy).toBeDisabled();
+  await page.locator('[data-model-id="pixverse"]').click();
+  await page.getByTestId("studio-d4-mode").click();
+  await page.getByRole("option", { name: /图生视频|I2V/i }).click();
+  await expect(copy).toBeDisabled();
+  await expect(page.getByTestId("offline-dispatch")).toHaveCount(0);
+  await page.getByTestId("view-tab-export").click();
+  await expect(page.getByTestId("export-download-manifest")).toBeDisabled();
+  await expect(page.getByTestId("export-copy-batch-prompts")).toBeDisabled();
+  const archive = await download(page, "archive");
+  expect(archive.shots[0]).toMatchObject({ durationSec: 5.1, specs: { duration_and_fps: raw } });
+  expect(archive.generationRecords ?? []).toEqual([]);
+});
+
+test("a retired primary uses the routed PixVerse version for preflight and timeline edits", async ({
+  page,
+}) => {
+  const source = { ...shot("fallback", 7), keyframes: [{ timeSec: 0.125 }, { timeSec: 6.75 }] };
+  await openProject(
+    page,
+    [
+      {
+        ...source,
+        targetModel: undefined,
+        specs: {
+          ...source.specs,
+          model_compatibility: {
+            primary_routed_model: "sora_2",
+            compatible_models: ["pixverse"],
+            retired_fallback_map: { sora_2: "pixverse" },
+          },
+        },
+      },
+    ],
+    [{ shotId: "fallback", startSec: 0, durationSec: 7 }],
+  );
+  await page.getByTestId("timeline-expand-toggle").click();
+  await expect(page.getByTestId("timeline-clip-fallback")).toContainText("1-15s");
+  await expect(page.getByTestId("preflight-model")).toHaveText("pixverse@V6");
+  await page.getByTestId("resize-dec-fallback").click();
+  await page.getByTestId("view-tab-export").click();
+  expect((await download(page, "archive")).shots[0].keyframes).toEqual([
+    { timeSec: 0.125 },
+    { timeSec: 6 },
+  ]);
+  const manifest = await download(page, "manifest");
+  expect(manifest.shots).toMatchObject([
+    {
+      targetModel: "pixverse",
+      routedFromModel: "sora_2",
+      durationSec: 6,
+      params: { duration: 6, model: "v6" },
+    },
+  ]);
+});

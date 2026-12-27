@@ -40,6 +40,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { MODEL_CATALOG } from "../data/starter-lexicon.js";
 import type { Locale } from "../i18n.js";
+import { isPixVerseOrPika } from "../utils/project-timeline.js";
 import {
   getElementAssetRole,
   isEnsembleInteractionElement,
@@ -251,10 +252,20 @@ export function CompilerPanel({
   const isD4Open = d4Open || Boolean(lockedAspect || lockedInputMode);
   const currentAspect = lockedAspect ?? specs?.aspect_ratio ?? "16:9";
   const currentMode = (lockedInputMode as InputMode | undefined) ?? specs?.input_mode ?? "t2v";
-  const currentDuration = specs?.duration_and_fps?.duration_sec ?? 5;
-  const wanRule = targetModel === "wan"
-    ? getDurationRuleForModel(targetModel, { modelVersion: effectiveVersion, inputMode: currentMode })
+  const durationModel = compileResult.model;
+  const versionedDuration = isPixVerseOrPika(durationModel);
+  const durationRule = versionedDuration || durationModel === "wan"
+    ? getDurationRuleForModel(durationModel, { modelVersion: modelVersion ?? effectiveVersion, inputMode: currentMode })
     : undefined;
+  const minDuration = durationRule?.kind === "range" ? durationRule.minDurationSec : 3;
+  const maxDuration = durationRule?.kind === "range" ? durationRule.maxDurationSec : 15;
+  const presets = versionedDuration && durationRule?.kind === "discrete"
+    ? durationRule.allowedDurations
+    : [4, 5, 6, 8, 10].filter((sec) => sec >= minDuration && sec <= maxDuration);
+  // Keep the original request for R8 warnings and fast validation until the user edits it.
+  const currentDuration = versionedDuration && typeof compileResult.params["duration"] === "number"
+    ? compileResult.params["duration"]
+    : specs?.duration_and_fps?.duration_sec ?? 5;
   const isCommercial = specs?.rights_and_compliance?.commercial_license_tier === "commercial";
   const lockDetails = [
     lockedAspect ? t("lockedSlotAspect", { value: lockedAspect }) : "",
@@ -977,15 +988,15 @@ export function CompilerPanel({
                 <input
                   id="zsx-d4-duration"
                   type="range"
-                  min={wanRule?.kind === "range" ? wanRule.minDurationSec : 3}
-                  max={15}
+                  min={minDuration}
+                  max={maxDuration}
                   step={1}
                   value={currentDuration}
                   onChange={(e) => updateDuration(Number(e.target.value))}
                   className="w-full accent-[var(--zsx-accent)]"
                 />
                 <div className="flex justify-between gap-1">
-                  {[4, 5, 6, 8, 10].map((presetSec) => (
+                  {presets.map((presetSec) => (
                     <Button
                       key={presetSec}
                       variant={currentDuration === presetSec ? "default" : "outline"}

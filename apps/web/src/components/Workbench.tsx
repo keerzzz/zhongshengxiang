@@ -131,7 +131,7 @@ import {
   saveCustomCategories,
   type CustomCategory,
 } from "../utils/custom-categories.js";
-import { alignProjectTimeline, type StudioStageMode } from "../utils/project-timeline.js";
+import { alignProjectTimeline, isPixVerseOrPika, type StudioStageMode } from "../utils/project-timeline.js";
 import { computeLibraryFacets, type LibraryScope } from "../utils/taxonomy.js";
 import {
   readUserSettings,
@@ -2104,6 +2104,23 @@ function WorkbenchInner({
     }
   };
 
+  const useCompiledDuration = isPixVerseOrPika(compileResult.model);
+  const newShotDuration = () => {
+    if (useCompiledDuration && typeof compileResult.params["duration"] === "number") {
+      return compileResult.params["duration"];
+    }
+    const requestedDuration = specs.duration_and_fps?.duration_sec ?? 5;
+    const hasRef =
+      specs.input_mode === "i2v" ||
+      specs.input_mode === "flf2v" ||
+      specs.input_mode === "r2v";
+    return clampClipDuration(requestedDuration, targetModel, {
+      modelVersion: activeModelVersion,
+      inputMode: specs.input_mode,
+      hasReferenceAssets: hasRef,
+    }).durationSec;
+  };
+
   const executeFlatSendToNewShot = () => {
     const shouldReplaceUntouchedDemo =
       projectOriginRef.current === "untouched_demo" &&
@@ -2113,16 +2130,7 @@ function WorkbenchInner({
     projectModifiedRef.current = true;
     projectOriginRef.current = "persisted";
     setHasEngagedStudio(true);
-    const requestedDuration = specs.duration_and_fps?.duration_sec ?? 5;
-    const hasRef =
-      specs.input_mode === "i2v" ||
-      specs.input_mode === "flf2v" ||
-      specs.input_mode === "r2v";
-    const clamped = clampClipDuration(requestedDuration, targetModel, {
-      modelVersion: activeModelVersion,
-      inputMode: specs.input_mode,
-      hasReferenceAssets: hasRef,
-    });
+    const durationSec = newShotDuration();
 
     const validElements = selectedElementIds.filter((id): id is ElementId =>
       /^(D1|D2|D3|SND)\./.test(id),
@@ -2186,13 +2194,13 @@ function WorkbenchInner({
         ...(specs.aspect_ratio !== undefined ? { aspect_ratio: specs.aspect_ratio } : {}),
         duration_and_fps: {
           ...specs.duration_and_fps,
-          duration_sec: clamped.durationSec,
+          duration_sec: durationSec,
         },
         ...(specs.rights_and_compliance !== undefined
           ? { rights_and_compliance: specs.rights_and_compliance }
           : {}),
       },
-      durationSec: clamped.durationSec,
+      durationSec,
       targetModel,
       keyframes: [],
     });
@@ -2240,7 +2248,7 @@ function WorkbenchInner({
     const nextProject = alignProjectTimeline({
       ...prev,
       shots: [...prev.shots, newShot],
-    });
+    }, useCompiledDuration ? "append" : "align");
     studioProjectRef.current = nextProject;
     setStudioProject(nextProject);
     setStudioSelectedShotId(newShot.id);
@@ -2261,16 +2269,7 @@ function WorkbenchInner({
     projectOriginRef.current = "persisted";
     setHasEngagedStudio(true);
 
-    const requestedDuration = specs.duration_and_fps?.duration_sec ?? 5;
-    const hasRef =
-      specs.input_mode === "i2v" ||
-      specs.input_mode === "flf2v" ||
-      specs.input_mode === "r2v";
-    const clamped = clampClipDuration(requestedDuration, targetModel, {
-      modelVersion: activeModelVersion,
-      inputMode: specs.input_mode,
-      hasReferenceAssets: hasRef,
-    });
+    const durationSec = newShotDuration();
     const primaryRecipeId = activeRecipeIds.find((id): id is RecipeId =>
       id.startsWith("RCP."),
     );
@@ -2342,13 +2341,13 @@ function WorkbenchInner({
         ...(specs.aspect_ratio !== undefined ? { aspect_ratio: specs.aspect_ratio } : {}),
         duration_and_fps: {
           ...specs.duration_and_fps,
-          duration_sec: clamped.durationSec,
+          duration_sec: durationSec,
         },
         ...(specs.rights_and_compliance !== undefined
           ? { rights_and_compliance: specs.rights_and_compliance }
           : {}),
       },
-      durationSec: clamped.durationSec,
+      durationSec,
       targetModel,
       keyframes: [],
     });
@@ -2424,7 +2423,7 @@ function WorkbenchInner({
         assets: [...bindings.assets, ...newAssets],
         edges: [...bindings.edges, ...newEdges],
       },
-    });
+    }, useCompiledDuration ? "append" : "align");
     studioProjectRef.current = nextProject;
     setStudioProject(nextProject);
     setStudioSelectedShotId(newShot.id);
@@ -3161,6 +3160,7 @@ function WorkbenchInner({
                   variant="secondary"
                   size="md"
                   data-testid="send-to-studio-btn"
+                  disabled={useCompiledDuration && compileResult.blocked.length > 0}
                   onClick={handleSendToNewShot}
                   className="w-full border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)] font-semibold hover:bg-[var(--zsx-accent)] hover:text-[var(--zsx-accent-fg)]"
                 >
