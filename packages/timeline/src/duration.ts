@@ -2,6 +2,7 @@ import {
   WAN_TEXT_VIDEO,
   clampDurationDiscrete,
   clampDurationRange,
+  getVersionedDurationRule,
   type CompileWarning,
   type TargetModelId,
 } from "@zsx/compiler";
@@ -72,20 +73,8 @@ export const MODEL_DURATION_RULES: Record<TargetModelId, ModelDurationRule> = {
     allowedDurations: [5, 10],
     defaultDurationSec: 5,
   },
-  pixverse: {
-    kind: "discrete",
-    model: "pixverse",
-    modality: "video",
-    allowedDurations: [5, 8],
-    defaultDurationSec: 5,
-  },
-  pika: {
-    kind: "discrete",
-    model: "pika",
-    modality: "video",
-    allowedDurations: [5, 10],
-    defaultDurationSec: 5,
-  },
+  pixverse: getVersionedDurationRule("pixverse"),
+  pika: getVersionedDurationRule("pika"),
 
   // Video continuous range models
   kling: {
@@ -176,6 +165,9 @@ export function getDurationRuleForModel(
   model: TargetModelId,
   options?: DurationClampOptions,
 ): ModelDurationRule {
+  if ((model === "pixverse" || model === "pika") && options?.modelVersion !== undefined) {
+    return getVersionedDurationRule(model, options.modelVersion);
+  }
   if (
     model === "wan" && options?.modelVersion === WAN_TEXT_VIDEO &&
     (options.inputMode ?? "t2v") === "t2v" && !options.hasReferenceAssets

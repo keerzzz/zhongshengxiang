@@ -665,6 +665,68 @@ describe("@zsx/compiler 10-model Golden Regression (古镇雪夜橘猫)", () => 
     expect(res.warnings.some((w) => w.code === "PIXVERSE_V6_NEGATIVE_TO_POSITIVE")).toBe(true);
   });
 
+  it("uses final PixVerse and Pika version gates for R8 after fallback, including references", () => {
+    for (const [model, version, seconds, expected] of [
+      ["pixverse", undefined, 1, 1], ["pixverse", "v6-MAX", 15.6, 15], ["pixverse", "c1", 6.5, 7],
+      ["pixverse", "V5.6", 9, 10], ["pixverse", "V4.5", 6.5, 8], ["pixverse", "unknown", 9, 10],
+      ["pika", undefined, 4, 5], ["pika", "H3-Flex", 7, 7], ["pika", "Pika-2.5", 7.5, 10],
+      ["pika", "2_5", 7, 5], ["pika", "Pikaframes", 14.5, 15], ["pika", "unknown", 7, 7],
+    ] as const) {
+      const result = compiler.compile({
+        elementIds: GOLDEN_CAT_ELEMENTS,
+        targetModel: "sora_2",
+        ...(version === undefined ? {} : { modelVersion: version }),
+        specs: makeBaseSpec({
+          input_mode: "i2v",
+          model_compatibility: {
+            primary_routed_model: model, compatible_models: [model], retired_fallback_map: { sora_2: model },
+          },
+          duration_and_fps: { duration_sec: seconds, fps: 24 },
+        }),
+        canonicalOverrides: { references: [{ role: "reference_image", uri: "asset://fixture/lantern" }] },
+        hasReferenceAssets: true,
+      });
+      expect(result).toMatchObject({ model, routedFromModel: "sora_2", params: { duration: expected }, blocked: [] });
+      expect(result.warnings.some((w) => w.code === "R8_DURATION_CLAMPED")).toBe(seconds !== expected);
+      expect(result.prompt).not.toMatch(/duration_sec|24 *fps|1080p|9:16/i);
+    }
+  });
+
+  it("honors the routed profile default unless an explicit version overrides it", () => {
+    const profile = registry.getModelProfile("kling")!;
+    for (const [model, legacyVersion, override] of [["pika", "2.5", "H3-Flex"], ["pixverse", "V5.6", "V6"]] as const) {
+      const local = createCompiler(createLexiconRegistry({
+        elements: [], specs: [], recipes: [],
+        models: [{ ...profile, id: model, versions: [{ version: legacyVersion, lifecycle: "active", isDefault: true }] }],
+      }));
+      const input = {
+        elementIds: [], targetModel: model,
+        specs: makeBaseSpec({ duration_and_fps: { duration_sec: 9 } }),
+      };
+      expect(local.compile(input).params["duration"]).toBe(10);
+      expect(local.compile({ ...input, modelVersion: override }).params["duration"]).toBe(9);
+    }
+  });
+
+  it("checks the raw PixVerse fast duration before rounding or tier selection", () => {
+    for (const version of ["V6", "V5.6"]) {
+      for (const [seconds, resolution, blocked] of [[5, "720p", false], [5.1, "720p", true], [5, "1080p", true]] as const) {
+        const result = compiler.compile({
+          elementIds: GOLDEN_CAT_ELEMENTS,
+          targetModel: "pixverse",
+          modelVersion: version,
+          specs: makeBaseSpec({
+            duration_and_fps: { duration_sec: seconds, speed_mode: "fast" },
+            resolution_and_quality: { resolution },
+          }),
+        });
+        expect(result.blocked.some((issue) => issue.ruleId === "PIXVERSE_FAST_MODE_INVALID")).toBe(blocked);
+        if (blocked) expect(result).toMatchObject({ prompt: "", params: {} });
+        else expect(result.params["duration"]).toBe(5);
+      }
+    }
+  });
+
   it("compiles Veo 3.1 clamping 5s -> 6s, colon dialogue without quotes, and negativePrompt field", () => {
     const res = compiler.compile({
       elementIds: GOLDEN_CAT_ELEMENTS,

@@ -54,6 +54,7 @@ export {
   clampAspectRatio,
   clampDurationDiscrete,
   clampDurationRange,
+  getVersionedDurationRule,
   collectNormalizedSlots,
   composeSubjectIdentity,
   enforceLengthBudget,

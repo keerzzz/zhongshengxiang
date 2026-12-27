@@ -663,6 +663,11 @@ function resolveMeasured(
   };
 }
 
+export function resolvePreflightVersion(registry: LexiconRegistry, model: TargetModelId, requested?: string): string {
+  return requested ?? registry.getModelProfile(model)?.versions.find((v) => v.isDefault)?.version ??
+    getModelAdapter(model).defaultVersion;
+}
+
 /**
  * Analyzes one shot/task preflight without mutating caller input or triggering side effects.
  */
@@ -677,15 +682,10 @@ export function analyzeModePreflight(input: AnalyzeModePreflightInput): ModePref
     input_mode: mode,
   } as Spec;
   let compiled: CompileResult;
-  let effectiveVersion: string;
   if (input.compileResult) {
     // R07: reuse the authoritative compile result the user actually sees (same final route,
     // prompt, params, warnings and blocked list) instead of running a divergent second compile.
     compiled = input.compileResult;
-    effectiveVersion =
-      input.modelVersion ??
-      input.registry.getModelProfile(compiled.model)?.versions.find((v) => v.isDefault)?.version ??
-      getModelAdapter(compiled.model).defaultVersion;
   } else {
     const compiler = createCompiler(input.registry);
     const compileInput = {
@@ -716,11 +716,8 @@ export function analyzeModePreflight(input: AnalyzeModePreflightInput): ModePref
           : {}),
     } as Parameters<ReturnType<typeof createCompiler>["compile"]>[0];
     compiled = compiler.compile(compileInput);
-    effectiveVersion =
-      input.modelVersion ??
-      input.registry.getModelProfile(compiled.model)?.versions.find((v) => v.isDefault)?.version ??
-      getModelAdapter(compiled.model).defaultVersion;
   }
+  const effectiveVersion = resolvePreflightVersion(input.registry, compiled.model, input.modelVersion);
   const profile = input.registry.getModelProfile(compiled.model);
   const compileStatus: "compiled" | "blocked" = compiled.blocked.length > 0 ? "blocked" : "compiled";
   const warnings = [...compiled.warnings];

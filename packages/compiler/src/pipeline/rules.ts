@@ -9,6 +9,7 @@ import type {
   RoutedContext,
   TargetModelId,
 } from "../types.js";
+import { resolveIgnoredParams } from "./route.js";
 import { isHumanAgeElement, isHumanRoleTraitElement } from "./cardinality.js";
 import { buildElementTextBag, pickMsg, pushUniqueWarning, resolveMessageLanguage } from "./helpers.js";
 import {
@@ -749,6 +750,33 @@ export function clampDurationDiscrete(
     field: "specs.duration_and_fps.duration_sec",
   });
   return best;
+}
+
+function routedDurationRule(model: "pixverse" | "pika", ignoredParams: readonly string[]) {
+  const base = { model, modality: "video", defaultDurationSec: 5 } as const;
+  if (model === "pixverse") {
+    return ignoredParams.includes("negative_prompt")
+      ? { ...base, kind: "range", minDurationSec: 1, maxDurationSec: 15 } as const
+      : { ...base, kind: "discrete", allowedDurations: [5, 8, 10] } as const;
+  }
+  return ignoredParams.includes("audio")
+    ? { ...base, kind: "discrete", allowedDurations: [5, 10] } as const
+    : { ...base, kind: "range", minDurationSec: 5, maxDurationSec: 15 } as const;
+}
+
+/** For editors with the final model and version. An omitted version uses the built-in default. */
+export function getVersionedDurationRule(model: "pixverse" | "pika", modelVersion?: string) {
+  return routedDurationRule(model, resolveIgnoredParams(model, modelVersion));
+}
+
+export function clampVersionedDuration(
+  model: "pixverse" | "pika", ctx: RoutedContext, warnings: CompileWarning[], msgLang: PromptLanguage,
+): number {
+  const rule = routedDurationRule(model, ctx.ignoredParams);
+  const seconds = ctx.specs.duration_and_fps?.duration_sec;
+  return rule.kind === "discrete"
+    ? clampDurationDiscrete(seconds, rule.allowedDurations, rule.defaultDurationSec, warnings, model, msgLang)
+    : clampDurationRange(seconds, rule.minDurationSec, rule.maxDurationSec, rule.defaultDurationSec, warnings, model, msgLang);
 }
 
 export interface AspectClampResult {

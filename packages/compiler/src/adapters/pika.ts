@@ -1,7 +1,6 @@
 import {
   clampAspectRatio,
-  clampDurationDiscrete,
-  clampDurationRange,
+  clampVersionedDuration,
   collectNormalizedSlots,
   resolvePromptLanguage,
 } from "../pipeline/rules.js";
@@ -39,9 +38,7 @@ export const pikaAdapter: ModelAdapter = {
       warnings,
     );
 
-    const duration = isPika25
-      ? clampDurationDiscrete(ctx.specs.duration_and_fps?.duration_sec, [5, 10], 5, warnings, "pika", msgLang)
-      : clampDurationRange(ctx.specs.duration_and_fps?.duration_sec, 5, 15, 5, warnings, "pika", msgLang);
+    const duration = clampVersionedDuration("pika", ctx, warnings, msgLang);
 
     const ratioClamp = clampAspectRatio(
       ctx.specs.aspect_ratio,

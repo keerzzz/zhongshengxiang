@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Workbench, createDefaultStudioProject } from "./index.js";
+import { Workbench, createDefaultStudioProject, createLocalProjectStore } from "./index.js";
 
 class MockResizeObserver implements ResizeObserver {
   observe(): void {}
@@ -40,10 +40,52 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
 describe("A1 reliable save feedback in Workbench UI", () => {
+  it("keeps repeated save feedback visible for 2400 ms after the latest durable save", async () => {
+    render(<Workbench skipAutoFetch initialView="studio" />);
+    const save = await screen.findByTestId("studio-save-project-btn");
+    const id = createDefaultStudioProject().id;
+    vi.useFakeTimers();
+    await act(async () => {
+      fireEvent.click(save);
+    });
+    const message = screen.getByTestId("studio-save-toast").textContent;
+    const revision = createLocalProjectStore().getProjectRevision(id);
+    expect(revision).toBeGreaterThan(0);
+
+    await act(() => vi.advanceTimersByTimeAsync(1550));
+    await act(async () => {
+      fireEvent.click(save);
+    });
+    expect(createLocalProjectStore().getProjectRevision(id)).toBeGreaterThan(revision);
+    await act(() => vi.advanceTimersByTimeAsync(2399));
+    expect(screen.getByTestId("studio-save-toast").textContent).toBe(message);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(screen.queryByTestId("studio-save-toast")).toBeNull();
+  });
+
+  it("clears an active success message immediately when the next save fails", async () => {
+    render(<Workbench skipAutoFetch initialView="studio" />);
+    const save = await screen.findByTestId("studio-save-project-btn");
+    vi.useFakeTimers();
+    await act(async () => {
+      fireEvent.click(save);
+    });
+    expect(screen.getByTestId("studio-save-toast")).toBeTruthy();
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("quota", "QuotaExceededError");
+    });
+    await act(async () => {
+      fireEvent.click(save);
+    });
+    expect(screen.getByTestId("studio-persist-memory-warning")).toBeTruthy();
+    expect(screen.queryByTestId("studio-save-toast")).toBeNull();
+  });
+
   it("shows memory-only warning instead of reliable-save toast when storage quota fails, with retry and backup actions", async () => {
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new DOMException("quota", "QuotaExceededError");
@@ -72,16 +114,23 @@ describe("A1 reliable save feedback in Workbench UI", () => {
     expect(screen.getByTestId("studio-project-compatibility").textContent).toContain("未知字段");
   });
 
-  it("opens a future-version project read-only without replacing the current project or reporting reliable save", async () => {
-    render(<Workbench skipAutoFetch initialView="library" />);
-    const base = createDefaultStudioProject();
-    const raw = { ...base, version: "99.0.0", futureProjectData: { nested: true } };
-    const input = screen.getByTestId("topbar-import-project-input") as HTMLInputElement;
-    const file = new File([JSON.stringify(raw)], "future-version.zsx.json", { type: "application/json" });
-    Object.defineProperty(file, "text", { value: () => Promise.resolve(JSON.stringify(raw)) });
-    fireEvent.change(input, { target: { files: [file] } });
-    await waitFor(() => expect(screen.getByTestId("studio-project-compatibility")).toBeTruthy(), { timeout: 5000 });
-    expect(screen.getByTestId("studio-project-compatibility").textContent).toContain("较新版本");
-    expect(screen.queryByTestId("studio-save-toast")).toBeNull();
-  });
+  it.each(["library", "studio"] as const)(
+    "opens a future-version project read-only from %s without reporting reliable save",
+    async (initialView) => {
+      render(<Workbench skipAutoFetch initialView={initialView} />);
+      if (initialView === "studio") {
+        fireEvent.click(await screen.findByTestId("studio-save-project-btn"));
+        await screen.findByTestId("studio-save-toast");
+      }
+      const base = createDefaultStudioProject();
+      const raw = { ...base, version: "99.0.0", futureProjectData: { nested: true } };
+      const input = screen.getByTestId("topbar-import-project-input") as HTMLInputElement;
+      const file = new File([JSON.stringify(raw)], "future-version.zsx.json", { type: "application/json" });
+      Object.defineProperty(file, "text", { value: () => Promise.resolve(JSON.stringify(raw)) });
+      fireEvent.change(input, { target: { files: [file] } });
+      await waitFor(() => expect(screen.getByTestId("studio-project-compatibility")).toBeTruthy(), { timeout: 5000 });
+      expect(screen.getByTestId("studio-project-compatibility").textContent).toContain("较新版本");
+      expect(screen.queryByTestId("studio-save-toast")).toBeNull();
+    },
+  );
 });

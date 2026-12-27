@@ -107,6 +107,21 @@ export const VERSION_GATES: Partial<Record<TargetModelId, readonly VersionGateCo
   ],
 };
 
+export function resolveIgnoredParams(model: TargetModelId, modelVersion = DEFAULT_MODEL_VERSIONS[model]): string[] {
+  const gates = VERSION_GATES[model] ?? [];
+  const ignoredParams: string[] = [];
+  for (const gate of gates) {
+    if (gate.versionPattern.test(modelVersion)) {
+      for (const field of gate.ignores) {
+        if (!ignoredParams.includes(field)) {
+          ignoredParams.push(field);
+        }
+      }
+    }
+  }
+  return ignoredParams;
+}
+
 export function isActiveTargetModel(id: string): id is TargetModelId {
   return ACTIVE_TARGET_MODELS.has(id as TargetModelId);
 }
@@ -237,18 +252,6 @@ export function routeModel(
     profile?.versions.find((v) => v.isDefault)?.version ??
     DEFAULT_MODEL_VERSIONS[model];
 
-  const gates = VERSION_GATES[model] ?? [];
-  const ignoredParams: string[] = [];
-  for (const gate of gates) {
-    if (gate.versionPattern.test(modelVersion)) {
-      for (const field of gate.ignores) {
-        if (!ignoredParams.includes(field)) {
-          ignoredParams.push(field);
-        }
-      }
-    }
-  }
-
   const supportSummary: Record<string, SupportLevel> = {};
   for (const el of ctx.elements) {
     const level = el.support?.[model] ?? "prompt";
@@ -261,7 +264,7 @@ export function routeModel(
     model,
     ...(routedFromModel !== undefined ? { routedFromModel } : {}),
     modelVersion,
-    ignoredParams,
+    ignoredParams: resolveIgnoredParams(model, modelVersion),
     ...(profile !== undefined ? { profile } : {}),
     supportSummary,
   };
