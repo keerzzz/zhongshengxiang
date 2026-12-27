@@ -38,6 +38,30 @@ describe("@zsx/timeline duration clamping & store", () => {
     expect(getDefaultClipDuration("qwen_image")).toBe(3);
   });
 
+  it("matches PixVerse and Pika version gates with or without references", () => {
+    for (const [model, versions, expected] of [
+      ["pixverse", [undefined, "V6", "v6-MAX", "c1", "v60"], [1, 7, 7, 8, 9, 15]],
+      ["pixverse", ["V5.6", "V5", "V4.5", "unknown"], [5, 8, 8, 8, 10, 10]],
+      ["pika", [undefined, "H3-Flex", "Pikaframes", "Pikascenes", "2.2", "unknown"], [5, 7, 7, 8, 9, 15]],
+      ["pika", ["Pika-2.5", "2.5", "2_5"], [5, 5, 5, 10, 10, 10]],
+    ] as const) {
+      for (const modelVersion of versions) {
+        for (const hasReferenceAssets of [true, false]) {
+          const options = { modelVersion, hasReferenceAssets, inputMode: hasReferenceAssets ? "i2v" : "t2v" } as const;
+          expect([0.3, 6.5, 7, 7.5, 9, 16].map((sec) => clampClipDuration(sec, model, options).durationSec)).toEqual(expected);
+        }
+      }
+    }
+    const store = createTimelineStore({ clips: [makeClip({ targetModel: "pixverse", durationSec: 1 })] });
+    expect(store.getState().clips[0]?.durationSec).toBe(1);
+    store.getState().changeClipModel("shot-1", "pika");
+    expect(store.getState().clips[0]?.durationSec).toBe(5);
+    store.getState().resizeClip("shot-1", 7);
+    expect(store.getState().clips[0]?.durationSec).toBe(7);
+    store.getState().changeClipModel("shot-1", "pika", { modelVersion: "2.5" });
+    expect(store.getState().clips[0]?.durationSec).toBe(5);
+  });
+
   it("keeps all integer seconds for the explicit Wan text snapshot and preserves legacy tiers", () => {
     const snapshot = { modelVersion: WAN_TEXT_VIDEO, inputMode: "t2v" } as const;
     for (let seconds = 2; seconds <= 15; seconds += 1) {

@@ -1,6 +1,6 @@
 # 模型档案：Pika（Pika H3 Flex / Pika 2.5 / Pikaffects）
 
-> 目的：记录 Pika H3 Flex、Pika 2.5 与 Pikaffects 的分立音画行结构、版本音频门控及配方 `pikaffect` 原生特效绑定规则。 ｜ 最后更新日期：2026-12-25
+> 目的：记录 Pika H3 Flex、Pika 2.5 与 Pikaffects 的分立音画行结构、版本音频门控及配方 `pikaffect` 原生特效绑定规则。 ｜ 最后更新日期：2026-12-27
 
 - **模型键名**：`pika`
 - **默认版本代号**：`H3-Flex`（兼容 `Pika-2.5`、`Pikaffects`、`Pikaframes`、`Pikascenes`）
@@ -29,6 +29,7 @@
 ## 4. 原生参数与配方 `pikaffect` 绑定（规则 R8）
 
 - **`duration`**：`H3-Flex` 支持 `5–15` 秒；`Pika-2.5` 为离散 `5` / `10` 秒。
+- **时间轴与编译一致性**按最终路由版本复用音频门控。`Pika-2.5`、`2.5` 和 `2_5` 取最近的 5 或 10 秒，7.5 秒选 10 秒。默认 `H3-Flex` 与未命中该门控的版本（含 `Pikaframes`、`Pikascenes`）沿用 5–15 秒整数范围。参考素材不改变这条规则。旧版及未知版本的运营商支持情况待验证。
 - **`resolution`**：`480p` / `1080p` / `4k`；支持 `seed`、首尾关键帧与多素材参考（`@Image1` / `@Video1` / `@Audio1`）。
 - **配方 `pikaffect` 原生绑定**：
   - 当展开的配方（如 `RCP.009` / `RCP.squish_it` 万物捏捏乐、压扁、蛋糕化、充气等）在 `native_templates.pika`（或 `templateId`）中定义了原生特效标识时，适配器将其结构化映射至 `params.pikaffect`（如 `"Squish"` / `"Crush"` / `"Cake-ify"`）。

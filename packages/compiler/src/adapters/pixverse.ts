@@ -1,7 +1,6 @@
 import {
   clampAspectRatio,
-  clampDurationDiscrete,
-  clampDurationRange,
+  clampVersionedDuration,
   collectNormalizedSlots,
   resolvePromptLanguage,
 } from "../pipeline/rules.js";
@@ -99,16 +98,7 @@ export const pixverseAdapter: ModelAdapter = {
       });
     }
 
-    const duration = ignoresNegative
-      ? clampDurationRange(ctx.specs.duration_and_fps?.duration_sec, 1, 15, 5, warnings, "pixverse", msgLang)
-      : clampDurationDiscrete(
-          ctx.specs.duration_and_fps?.duration_sec,
-          [5, 8, 10],
-          5,
-          warnings,
-          "pixverse",
-          msgLang,
-        );
+    const duration = clampVersionedDuration("pixverse", ctx, warnings, msgLang);
 
     const ratioClamp = clampAspectRatio(
       ctx.specs.aspect_ratio,
