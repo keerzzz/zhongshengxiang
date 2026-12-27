@@ -318,5 +318,13 @@ test.describe("D2/T20 production local image retake", () => {
     });
     await expect(page.getByTestId("local-retake-notice")).toContainText("PNG");
     await expect(page.getByTestId("local-retake-preview-btn")).toBeDisabled();
+
+    await page.getByTestId("local-retake-overlay-file").setInputFiles({
+      name: "oversized.png",
+      mimeType: "image/png",
+      buffer: Buffer.alloc(5 * 1024 * 1024 + 1),
+    });
+    await expect(page.getByTestId("local-retake-notice")).toContainText("5 MiB");
+    await expect(page.getByTestId("local-retake-preview-btn")).toBeDisabled();
   });
 });

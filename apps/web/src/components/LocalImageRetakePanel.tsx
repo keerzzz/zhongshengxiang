@@ -17,7 +17,7 @@ import {
   type LocalImageRetakeSettings,
   type RgbaImage,
 } from "../utils/image-retake.js";
-import { detectImageMetadataFromBytes } from "../utils/media-intake.js";
+import { detectImageMetadataFromBytes, MAX_LOCAL_MEDIA_FILE_BYTES } from "../utils/media-intake.js";
 
 interface LocalImageRetakePanelProps {
   readonly locale: Locale;
@@ -287,6 +287,12 @@ export function LocalImageRetakePanel({
 
   const updateFile = async (file: File | undefined, setValue: (value: string) => void) => {
     if (!file) return;
+    if (file.size > MAX_LOCAL_MEDIA_FILE_BYTES) {
+      setNotice(
+        isEn ? "The file exceeds the 5 MiB local image limit." : "文件超过本地图片 5 MiB 限制。",
+      );
+      return;
+    }
     if (file.type !== "image/png") {
       setNotice(isEn ? "Choose a local PNG file." : "请选择本地 PNG 文件。");
       return;

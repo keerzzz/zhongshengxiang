@@ -341,6 +341,8 @@ export function evaluateExternalMediaLink(input: {
 }
 
 /** Evaluates a local/pasted data URL file into a mapped project media candidate. */
+export const MAX_LOCAL_MEDIA_FILE_BYTES = 5 * 1024 * 1024;
+
 export function evaluateLocalMediaIntake(input: {
   readonly uri: string;
   readonly mimeType: string;
@@ -351,7 +353,7 @@ export function evaluateLocalMediaIntake(input: {
   readonly expectedMimeType?: string | undefined;
   readonly maxBytes?: number | undefined;
 }): MediaIntakeEvaluation {
-  const maxBytes = input.maxBytes ?? 5 * 1024 * 1024;
+  const maxBytes = input.maxBytes ?? MAX_LOCAL_MEDIA_FILE_BYTES;
   const mime = input.mimeType.toLowerCase();
   if (!["image/png", "image/jpeg", "image/webp", "image/gif"].includes(mime)) {
     return { ok: false, issue: { code: "unsupported_type", message: "Unsupported media type.", manualFallbackRequired: true } };
