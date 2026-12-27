@@ -8,6 +8,23 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
+test("Web builds never share local lexicon artifacts through Turbo", () => {
+  const result = spawnSync(
+    process.execPath,
+    ["node_modules/turbo/bin/turbo", "run", "build", "--filter=@zsx/web", "--dry=json"],
+    { cwd: root, encoding: "utf8" },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  const { tasks } = JSON.parse(result.stdout);
+  const web = tasks.find((task) => task.taskId === "@zsx/web#build");
+  assert.equal(web.resolvedTaskDefinition.cache, false);
+  assert.ok(web.dependencies.includes("@zsx/compiler#build"));
+  assert.equal(
+    tasks.find((task) => task.taskId === "@zsx/compiler#build").resolvedTaskDefinition.cache,
+    true,
+  );
+});
+
 test("real extension and path filters enforce layer and AST rules", (t) => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "zsx-rule-files-"));
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
