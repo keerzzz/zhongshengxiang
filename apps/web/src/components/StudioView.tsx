@@ -206,6 +206,7 @@ export interface StudioViewProps {
   readonly registry?: LexiconRegistry | undefined;
   readonly project?: Project | undefined;
   readonly hydrationRevision?: number | undefined;
+  readonly preservedUnknown?: Readonly<Record<string, unknown>> | undefined;
   readonly onProjectChange?: ((next: Project) => void) | undefined;
   readonly selectedShotId?: string | null | undefined;
   readonly onSelectShot?: ((shotId: string | null) => void) | undefined;
@@ -809,6 +810,7 @@ export function StudioView({
   registry: providedRegistry,
   project: controlledProject,
   hydrationRevision = 0,
+  preservedUnknown,
   onProjectChange,
   selectedShotId: controlledSelectedShotId,
   onSelectShot,
@@ -5757,6 +5759,7 @@ export function StudioView({
               )}
               {selectedShot && (
                 <LocalImageRetakePanel
+                  preservedUnknown={preservedUnknown}
                   key={`local-retake:${project.id}:${selectedShot.id}`}
                   locale={locale}
                   project={project}

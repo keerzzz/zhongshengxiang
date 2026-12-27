@@ -8,6 +8,7 @@ import {
   evaluateExternalMediaLink,
   evaluateLocalMediaIntake,
   extractWebpageImageCandidates,
+  localImageRetakeMediaIds,
   removeProjectMediaAsset,
   updateProjectMediaAsset,
   type MediaIntakeCandidate,
@@ -98,6 +99,7 @@ export function ProjectMediaAssetsSection({
   const [busy, setBusy] = useState(false);
 
   const assets = project.mediaAssets ?? [];
+  const retakeIds = useMemo(() => localImageRetakeMediaIds(project.shots), [project.shots]);
   const webpageCandidates = useMemo(
     () => (webpageDraft.trim() ? extractWebpageImageCandidates(webpageDraft, urlDraft || undefined) : []),
     [urlDraft, webpageDraft],
@@ -415,6 +417,9 @@ export function ProjectMediaAssetsSection({
                   <span className="text-[var(--zsx-text-muted)]">
                     {isEn ? "purpose" : "用途"}: {asset.purpose ?? slotValue} · {isEn ? "source" : "来源"}: {asset.source ?? "unknown"}
                   </span>
+                  {retakeIds.has(asset.id) && (
+                    <span>{isEn ? "Used by image retake history. Cannot remove." : "图片返修历史正在使用此素材，无法移除。"}</span>
+                  )}
                 </div>
                 <Select value={slotValue} onValueChange={(v) => updateAsset(asset.id, { slot: v as never, purpose: v })}>
                   <SelectTrigger data-testid={`project-media-slot-${asset.id}`} className="h-7 w-24 text-[11px]">
@@ -449,6 +454,7 @@ export function ProjectMediaAssetsSection({
                   size="xs"
                   data-testid={`project-media-remove-${asset.id}`}
                   aria-label={isEn ? "Remove media asset" : "移除媒体素材"}
+                  disabled={retakeIds.has(asset.id)}
                   onClick={() => removeAsset(asset.id)}
                 >
                   <Trash2 className="h-3 w-3" aria-hidden="true" />

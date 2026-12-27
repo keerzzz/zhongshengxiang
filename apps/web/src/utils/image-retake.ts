@@ -1,10 +1,7 @@
 import {
-  MAX_PROJECT_ARCHIVE_BYTES,
-  ProjectSchema,
   contentSha256OfDataUrl,
   decodeDataUrlBytes,
   sha256HexFromBytes,
-  utf8ByteLength,
   type Project,
   type ReferenceAsset,
   type Shot,
@@ -16,6 +13,7 @@ import {
   evaluateLocalMediaIntake,
   MAX_LOCAL_MEDIA_FILE_BYTES,
 } from "./media-intake.js";
+import { ProjectArchiveError, serializeProjectArchive } from "./platform-bridge.js";
 
 export interface RgbaImage {
   readonly width: number;
@@ -147,11 +145,25 @@ export function compositeMaskedRgba(
   return { width: base.width, height: base.height, data };
 }
 
-function currentShot(project: Project, shotId: string): Shot {
-  const shot = project.shots.find((item) => item.id === shotId);
+function currentShot(project: Project, shotId: string, mode: "read" | "edit"): Shot {
+  const matches = project.shots.filter((item) => item.id === shotId);
+  const [shot] = matches;
   if (!shot) throw new ImageRetakeError("shot_missing");
-  if (shot.finalized) throw new ImageRetakeError("shot_finalized");
+  if (matches.length !== 1) throw new ImageRetakeError("invalid_project");
+  if (mode === "edit" && shot.finalized) throw new ImageRetakeError("shot_finalized");
   return shot;
+}
+
+function assertRetakeExportable(project: Project): void {
+  try {
+    // The platform validates the project and measures the formatted UTF-8 archive.
+    serializeProjectArchive(project);
+  } catch (error) {
+    if (error instanceof ProjectArchiveError && error.code === "too_large") {
+      throw new ImageRetakeError("project_too_large");
+    }
+    throw error;
+  }
 }
 
 /** Shared preflight for imported media, selected files and local WebGL decoding. */
@@ -171,13 +183,47 @@ export function localRetakePngBytes(uri: string): Uint8Array | undefined {
 }
 
 function restrictedPngDigests(project: Project): Set<string> {
-  const digests = new Set<string>();
-  for (const asset of project.mediaAssets ?? []) {
-    if (asset.license_status !== "restricted") continue;
+  const restricted = new Set<string>();
+  const assets = project.mediaAssets ?? [];
+  if (!assets.some((asset) => asset.license_status === "restricted")) return restricted;
+
+  // Trace by content across shots and B1 slots. Hash each referenced asset only once.
+  const records = project.shots.flatMap((shot) => shot.localImageRetakes ?? []);
+  const inputs = records.map((record) => [
+    record.sourceAssetId,
+    record.baseImageAssetId,
+    record.overlayAssetId,
+    record.maskAssetId,
+  ]);
+  const referenced = new Set(inputs.flat());
+  for (const record of records) referenced.add(record.outputAssetId);
+  const hashes = new Map<string, string>();
+  for (const asset of assets) {
+    if (asset.license_status !== "restricted" && !referenced.has(asset.id)) continue;
     const digest = contentSha256OfDataUrl(asset.uri) ?? asset.sha256?.toLowerCase();
-    if (digest) digests.add(digest);
+    if (!digest) continue;
+    hashes.set(asset.id, digest);
+    if (asset.license_status === "restricted") restricted.add(digest);
   }
-  return digests;
+  const outputs = new Map<string, Set<string>>();
+  records.forEach((record, index) => {
+    const output = hashes.get(record.outputAssetId);
+    const sources = new Set(inputs[index]!.map((id) => hashes.get(id)));
+    // B1 may reuse the original for a pixel-identical output. An invalid edit
+    // cannot revoke independent access to the unchanged source on undo.
+    if (!output || sources.has(output)) return;
+    for (const source of sources) {
+      if (!source) continue;
+      const children = outputs.get(source) ?? new Set<string>();
+      children.add(output);
+      outputs.set(source, children);
+    }
+  });
+  // Set iteration visits newly added digests once, even with cycles or reversed shots.
+  for (const digest of restricted) {
+    for (const output of outputs.get(digest) ?? []) restricted.add(output);
+  }
+  return restricted;
 }
 
 /** A new upload cannot override a restriction by using a different media slot. */
@@ -197,6 +243,12 @@ function resolveRetakeBase(
 ) {
   const history = new Map(shot.localImageRetakes?.map((record) => [record.id, record]));
   const assets = new Map(project.mediaAssets?.map((asset) => [asset.id, asset]));
+  if (
+    history.size !== (shot.localImageRetakes?.length ?? 0) ||
+    assets.size !== (project.mediaAssets?.length ?? 0)
+  ) {
+    throw new ImageRetakeError("invalid_project");
+  }
   const baseId = retakeId ? history.get(retakeId)?.outputAssetId : sourceAssetId;
   const required = new Set([sourceAssetId]);
   let id = retakeId;
@@ -313,11 +365,12 @@ export function resolveShotLocalImageRetakeUri(
   sourceAsset: ReferenceAsset,
 ): string {
   try {
+    const current = currentShot(project, shot.id, "read");
     return resolveRetakeBase(
       project,
-      shot,
+      current,
       sourceAsset.id,
-      shot.activeLocalImageRetakes?.[sourceAsset.id],
+      current.activeLocalImageRetakes?.[sourceAsset.id],
     ).base.uri;
   } catch (error) {
     if (error instanceof ImageRetakeError) return "";
@@ -339,7 +392,7 @@ export function createLocalImageRetake(input: {
   | { readonly ok: true; readonly project: Project; readonly retake: ShotLocalImageRetake }
   | { readonly ok: false; readonly code: ImageRetakeErrorCode } {
   try {
-    const shot = currentShot(input.project, input.shotId);
+    const shot = currentShot(input.project, input.shotId, "edit");
     if (!input.processingAuthorizationConfirmed)
       throw new ImageRetakeError("authorization_required");
     const { sourceAssetId } = input;
@@ -409,12 +462,8 @@ export function createLocalImageRetake(input: {
           : item,
       ),
     };
-    if (utf8ByteLength(JSON.stringify(nextProject)) > MAX_PROJECT_ARCHIVE_BYTES) {
-      throw new ImageRetakeError("project_too_large");
-    }
-    const parsed = ProjectSchema.safeParse(nextProject);
-    if (!parsed.success) throw new ImageRetakeError("invalid_project");
-    return { ok: true, project: parsed.data, retake };
+    assertRetakeExportable(nextProject);
+    return { ok: true, project: nextProject, retake };
   } catch (error) {
     return {
       ok: false,
@@ -433,7 +482,7 @@ export function selectShotLocalImageRetake(input: {
   | { readonly ok: true; readonly project: Project }
   | { readonly ok: false; readonly code: ImageRetakeErrorCode } {
   try {
-    const shot = currentShot(input.project, input.shotId);
+    const shot = currentShot(input.project, input.shotId, "edit");
     resolveRetakeBase(input.project, shot, input.sourceAssetId, input.retakeId ?? undefined);
     const project: Project = {
       ...input.project,
@@ -445,9 +494,8 @@ export function selectShotLocalImageRetake(input: {
         return { ...item, activeLocalImageRetakes };
       }),
     };
-    const parsed = ProjectSchema.safeParse(project);
-    if (!parsed.success) throw new ImageRetakeError("invalid_project");
-    return { ok: true, project: parsed.data };
+    assertRetakeExportable(project);
+    return { ok: true, project };
   } catch (error) {
     return {
       ok: false,

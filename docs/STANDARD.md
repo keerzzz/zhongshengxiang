@@ -106,6 +106,8 @@
 - **区域反推与结构化差异（B2）**：`RefineAdoptionSchema` 新增可选 `structuredChanges`（字段、前后值、`add`/`remove`/`replace`、`pending`/`accepted`/`rejected`/`locked`、证据/推断/目标/区域关联）与 `regionAnalysis`（图像/视频、是否含元数据、归一化区域框、证据/推断/目标三列、时间码、来源）。原始记录证据、模型推断与用户目标分列；仅 `accepted` 条目按顺序应用到基线；`locked` 与 `rejected` 保持基线不变，`undo` 重置为 `pending`。模型输出仅为候选，采纳必须经 `@zsx/compiler` 确定性重编译与 D4 隔离校验；桌面端受控请求由 Rust 侧读取系统钥匙串并在内部使用，API Key 永不返回 WebView。
 - **语义图层与工作流导入（B3）**：`Shot.semanticLayers` 新增可选图层（`id`/`name`/`group`/`order`/`hidden`/`locked`/`layerKind`/`prompt` zh/en/`notes`/参考资产绑定），编译时按 `order` 稳定顺序进入自由文本，`hidden` 图层排除、`locked` 图层保留；`referenceUri` 缺少 `referenceAssetId` 产生 `SEMANTIC_LAYER_REFERENCE_UNBOUND` 告警。`Project.workflowImports` 记录导入工作流诊断：`format`/`formatVersion`/`toolName`/`toolVersion`、节点类型与固定节点版本、缺失节点、兼容性（`compatible`/`partial`/`incompatible`）、告警与丢失说明、`artifactKind`（纯文本/API 请求/原生工程/媒体/控制包/画布/可执行请求/ComfyUI 工作流）、`rawSha256`、`executionPolicy`（默认 `parse_only`，仅显式批准后为 `approved_contract_replay`）与结果回填关联（`generationRecordId`/`candidateId`/`resultBackfilledAt`）。导入只解析诊断，不自动执行；回填结果写入生成记录并记录丢失说明。
 - **图片局部返修（D2/T20 离线路径）**：`Shot.localImageRetakes` 保存不可变的局部合成记录，含原底图、实际合成底图（可能是上一返修输出）、替换图、alpha 蒙版和输出的 `Project.mediaAssets` ID、父返修记录、位置、透明度、混合模式、处理授权确认及固定的蒙版通道/颜色通道语义；`Shot.activeLocalImageRetakes` 保存每个底图当前采用的返修记录，撤回到原图时删除对应绑定。图片 URI、字节 SHA-256、入库来源和许可状态均由 B1 `Project.mediaAssets` 保存，不放入 `AssetVersion`。相同字节且相同槽位按 B1 规则复用已有媒体记录，返修 lineage 可引用该记录；`origin` 仍表示媒体入库来源。处理授权确认不表示获得素材许可，`restricted` 许可状态不能由该确认覆盖。返修只在本地执行，不能表示模型生成。定版镜头禁止新增或切换返修绑定，旁镜数据保持不变。
+  - 返修历史引用的五种媒体均不能删除或覆盖。重连和便携包只能按接收工程的内容指纹补回原文件。受限输入的派生结果不能跨镜头、跨槽位或经重复导入继续使用，仍可撤回到独立获准的原图。
+  - 当前支持本地 8 位 PNG。WebGL 2 无法读取原始像素时停止合成。保存或切换版本前按实际备份格式计入时间线、媒体清单和保留字段，超出 25 MiB 时保留原工程。
 
 ## 10. Phase C（C1–C3）任务队列、短剧版本继承与多轨道时间基准
 

@@ -2,6 +2,7 @@ import { createLexiconRegistry } from "@zsx/lexicon";
 import type { Project } from "@zsx/spec";
 import { describe, expect, it } from "vitest";
 import { STARTER_LEXICON_BUNDLE } from "./data/starter-lexicon.js";
+import { buildProjectMediaManifest, replaceProjectMediaWithFile } from "./utils/media-manifest.js";
 import { createDefaultStudioProject } from "./store/local-project-store.js";
 import {
   addProjectMediaAsset,
@@ -13,6 +14,7 @@ import {
   evaluateLocalMediaIntake,
   extractWebpageImageCandidates,
   parsePortableMediaPack,
+  removeProjectMediaAsset,
   updateProjectMediaAsset,
 } from "./utils/media-intake.js";
 import {
@@ -231,6 +233,47 @@ describe("B1/T13 media intake", () => {
       "https://example.com/c.png",
     ]);
     expect(candidates.every((c) => c.requiresAuthorization)).toBe(true);
+  });
+
+  it("keeps every image retake input and output intact on delete, relink and portable pack import", async () => {
+    const project = createDefaultStudioProject();
+    const protectedIds = ["source", "base", "overlay", "mask", "output"];
+    project.mediaAssets = [...protectedIds, "unused"].map((id) => ({ id, kind: "image", uri: TINY_PNG_URI }));
+    project.shots[0]!.finalized = true;
+    project.shots[0]!.localImageRetakes = [{
+      id: "retake", createdAt: "2026-12-26T00:00:00.000Z", sourceAssetId: "source", baseImageAssetId: "base",
+      overlayAssetId: "overlay", maskAssetId: "mask", outputAssetId: "output", x: 0, y: 0, opacity: 1,
+      blendMode: "normal", maskChannel: "alpha", colorSpace: "srgb-encoded-8bit", processingAuthorizationConfirmed: true,
+    }];
+    for (const id of protectedIds) expect(removeProjectMediaAsset(project, id)).toBe(project);
+    expect(removeProjectMediaAsset(project, "unused").mediaAssets).toHaveLength(5);
+    const bytes = makePngWithTextChunk();
+    const other = { ...project, mediaAssets: project.mediaAssets.map((asset) => ({
+      ...asset, uri: "data:image/png;base64," + btoa(String.fromCharCode(...bytes)),
+    })) };
+    const manifest = await buildProjectMediaManifest(other);
+    const { pack } = buildPortableMediaPack(other, manifest);
+    const applied = applyPortableMediaPack(project, pack);
+    expect(applied.skippedSlotIds).toHaveLength(5);
+    expect(applied.appliedSlotIds).toHaveLength(1);
+    expect(applied.project.mediaAssets?.slice(0,5)).toEqual(project.mediaAssets.slice(0,5));
+    const original = await buildProjectMediaManifest(project);
+    const output = original.find((entry) => entry.ownerId === "output")!;
+    const replaced = await replaceProjectMediaWithFile(project, output, {name: "new.png", mimeType: "image/png", bytes});
+    expect(replaced.ok).toBe(false);
+    const restored = await replaceProjectMediaWithFile(project, output, {name: "same.png", mimeType: "image/png", bytes: bytesFromBase64(TINY_PNG_BASE64)});
+    expect(restored.ok).toBe(true);
+    const mislabeled = await replaceProjectMediaWithFile(project, output, {
+      name: "same.jpg", mimeType: "image/jpeg", bytes: bytesFromBase64(TINY_PNG_BASE64),
+    });
+    expect(mislabeled.ok).toBe(false);
+    const samePack = buildPortableMediaPack(project, [output]).pack;
+    const missing = structuredClone(project);
+    const asset = missing.mediaAssets!.find((item) => item.id === "output")!;
+    asset.uri = "file:///missing.png";
+    expect(applyPortableMediaPack(missing, samePack).skippedSlotIds).toEqual([output.id]);
+    asset.sha256 = output.sha256!;
+    expect(applyPortableMediaPack(missing, samePack).project.mediaAssets?.[4]?.uri).toBe(TINY_PNG_URI);
   });
 
   it("builds/parses/applies portable media pack and rejects sha mismatch", () => {

@@ -1,6 +1,6 @@
 import { type Project, type ReferenceAsset, type Shot } from "@zsx/spec";
 import { Badge, Button } from "@zsx/ui";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Locale } from "../i18n.js";
 import {
   compositeMaskedRgba,
@@ -14,8 +14,12 @@ import {
 } from "../utils/image-retake.js";
 import { decodeRetakePngs, encodeRetakePng, readPngDataUrl } from "../utils/image-retake-png.js";
 import { MAX_LOCAL_MEDIA_FILE_BYTES } from "../utils/media-intake.js";
+import { prepareProjectArchive } from "../utils/media-manifest.js";
+import { ProjectArchiveError, serializeProjectArchive } from "../utils/platform-bridge.js";
+import { alignProjectTimeline } from "../utils/project-timeline.js";
 
 interface LocalImageRetakePanelProps {
+  readonly preservedUnknown?: Readonly<Record<string, unknown>> | undefined;
   readonly locale: Locale;
   readonly project: Project;
   readonly shot: Shot;
@@ -46,6 +50,7 @@ export function LocalImageRetakePanel({
   locale,
   project,
   shot,
+  preservedUnknown,
   onProjectChange,
 }: LocalImageRetakePanelProps) {
   const isEn = locale === "en-US";
@@ -58,7 +63,7 @@ export function LocalImageRetakePanel({
   const [previewUri, setPreviewUri] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const previewRequestIdRef = useRef(0);
+  const requestIdRef = useRef(0);
   const fileReads = useRef({ overlay: 0, mask: 0 });
 
   useEffect(() => {
@@ -70,7 +75,7 @@ export function LocalImageRetakePanel({
   const activeId = source ? shot.activeLocalImageRetakes?.[source.id] : undefined;
   const baseUri = useMemo(
     () => (source ? resolveShotLocalImageRetakeUri(project, shot, source) : ""),
-    [project.mediaAssets, shot, source],
+    [project.mediaAssets, project.shots, shot, source],
   );
   const restrictedInput = useMemo(
     () =>
@@ -78,14 +83,14 @@ export function LocalImageRetakePanel({
         (overlayUri && isRestrictedLocalPng(project, overlayUri)) ||
         (maskUri && isRestrictedLocalPng(project, maskUri)),
       ),
-    [project.mediaAssets, overlayUri, maskUri],
+    [project.mediaAssets, project.shots, overlayUri, maskUri],
   );
   useEffect(() => {
     setPreviewUri(null);
     setBusy(false);
     setAuthorized(false);
     return () => {
-      previewRequestIdRef.current += 1;
+      requestIdRef.current += 1;
     };
   }, [
     source?.id,
@@ -106,14 +111,14 @@ export function LocalImageRetakePanel({
 
   const runPreview = async () => {
     if (!canPreview) return;
-    const requestId = ++previewRequestIdRef.current;
+    const requestId = ++requestIdRef.current;
     setBusy(true);
     setNotice(null);
     try {
       const { base, overlay, mask } = await decodeRetakePngs(baseUri, overlayUri, maskUri);
-      if (requestId !== previewRequestIdRef.current) return;
+      if (requestId !== requestIdRef.current) return;
       const result = await encodeRetakePng(compositeMaskedRgba(base, overlay, mask, settings));
-      if (requestId !== previewRequestIdRef.current) return;
+      if (requestId !== requestIdRef.current) return;
       setPreviewUri(result);
       setNotice(
         isEn
@@ -121,7 +126,7 @@ export function LocalImageRetakePanel({
           : "本地合成预览已生成，未发起模型请求。",
       );
     } catch (error) {
-      if (requestId !== previewRequestIdRef.current) return;
+      if (requestId !== requestIdRef.current) return;
       setPreviewUri(null);
       const reason = error instanceof Error ? error.message : "";
       if (reason === "webgl_unavailable" || reason === "pixel_read_failed") {
@@ -146,7 +151,51 @@ export function LocalImageRetakePanel({
         );
       }
     } finally {
-      if (requestId === previewRequestIdRef.current) setBusy(false);
+      if (requestId === requestIdRef.current) setBusy(false);
+    }
+  };
+
+  // A project change invalidates any pending archive check, even for a same-ID restore.
+  useLayoutEffect(() => {
+    setBusy(false);
+    return () => {
+      requestIdRef.current += 1;
+    };
+  }, [project, preservedUnknown]);
+
+  const applyRetake = async (next: Project, success: string) => {
+    const requestId = ++requestIdRef.current;
+    setBusy(true);
+    setNotice(null);
+    try {
+      // Include the generated manifest and any fields preserved for a newer editor.
+      const prepared = await prepareProjectArchive(alignProjectTimeline(next), { mode: "backup" });
+      if (requestId !== requestIdRef.current) return;
+      if (preservedUnknown) {
+        serializeProjectArchive(prepared.project, preservedUnknown);
+      } else if (!prepared.budget.withinLimit) {
+        throw new ProjectArchiveError("Archive too large", {
+          code: "too_large",
+          rawBytes: prepared.budget.bytes,
+        });
+      }
+      onProjectChange((prev) => (prev === project ? next : prev));
+      setPreviewUri(null);
+      setNotice(success);
+    } catch (error) {
+      if (requestId !== requestIdRef.current) return;
+      const tooLarge = error instanceof ProjectArchiveError && error.code === "too_large";
+      setNotice(
+        tooLarge
+          ? isEn
+            ? "The project backup would exceed 25 MiB."
+            : "工程备份将超过 25 MiB，未保存更改。"
+          : isEn
+            ? "Cannot prepare the project backup. Changes were not saved."
+            : "无法创建工程备份，未保存更改。",
+      );
+    } finally {
+      if (requestId === requestIdRef.current) setBusy(false);
     }
   };
 
@@ -167,9 +216,10 @@ export function LocalImageRetakePanel({
       setNotice(isEn ? `Save rejected: ${result.code}.` : `保存被拒绝：${result.code}`);
       return;
     }
-    onProjectChange(() => result.project);
-    setPreviewUri(null);
-    setNotice(isEn ? "Saved as a local retake version." : "已保存为本地返修版本。");
+    void applyRetake(
+      result.project,
+      isEn ? "Saved as a local retake version." : "已保存为本地返修版本。",
+    );
   };
 
   const selectHistory = (retakeId: string | null) => {
@@ -186,9 +236,10 @@ export function LocalImageRetakePanel({
       );
       return;
     }
-    onProjectChange(() => result.project);
-    setPreviewUri(null);
-    setNotice(isEn ? "Active local version changed." : "当前本地返修版本已切换。");
+    void applyRetake(
+      result.project,
+      isEn ? "Active local version changed." : "当前本地返修版本已切换。",
+    );
   };
 
   const updateFile = async (file: File | undefined, slot: "overlay" | "mask") => {
@@ -452,7 +503,7 @@ export function LocalImageRetakePanel({
           <Button
             variant="outline"
             size="xs"
-            disabled={shot.finalized || isRestricted(source) || !activeId}
+            disabled={busy || shot.finalized || isRestricted(source) || !activeId}
             data-testid="local-retake-undo-btn"
             onClick={() => selectHistory(null)}
           >
@@ -463,7 +514,7 @@ export function LocalImageRetakePanel({
               key={retake.id}
               variant="outline"
               size="xs"
-              disabled={shot.finalized || isRestricted(source) || activeId === retake.id}
+              disabled={busy || shot.finalized || isRestricted(source) || activeId === retake.id}
               data-testid={`local-retake-version-${retake.id}`}
               onClick={() => selectHistory(retake.id)}
             >

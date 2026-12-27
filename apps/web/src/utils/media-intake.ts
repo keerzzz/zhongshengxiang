@@ -10,6 +10,7 @@ import {
   type MediaIntakeOrigin,
   type Project,
   type ProjectMediaManifestEntry,
+  type ProjectMediaSlot,
   type ReferenceAsset,
 } from "@zsx/spec";
 
@@ -468,7 +469,35 @@ export function updateProjectMediaAsset(
   });
 }
 
+/** A version, including an inactive one, must be replayable after reopening. */
+export function localImageRetakeMediaIds(shots: Project["shots"]): Set<string> {
+  const ids = new Set<string>();
+  for (const shot of shots) {
+    for (const record of shot.localImageRetakes ?? []) {
+      ids.add(record.sourceAssetId);
+      ids.add(record.baseImageAssetId);
+      ids.add(record.overlayAssetId);
+      ids.add(record.maskAssetId);
+      ids.add(record.outputAssetId);
+    }
+  }
+  return ids;
+}
+
+/** A pack's own digest cannot authorize replacing media in the receiving project's history. */
+export function preservesRetakeMedia(
+  ids: ReadonlySet<string>,
+  slot: ProjectMediaSlot,
+  incomingSha: string | undefined,
+  dataUrl: string,
+): boolean {
+  if (slot.ownerKind !== "project_media_asset" || !ids.has(slot.ownerId)) return true;
+  const original = contentSha256OfDataUrl(slot.uri) ?? slot.declaredSha256?.toLowerCase();
+  return dataUrl.startsWith("data:image/png;base64,") && original !== undefined && incomingSha === original;
+}
+
 export function removeProjectMediaAsset(project: Project, assetId: string): Project {
+  if (localImageRetakeMediaIds(project.shots).has(assetId)) return project;
   const assets = project.mediaAssets ?? [];
   if (!assets.some((asset) => asset.id === assetId)) return project;
   return ProjectSchema.parse({
@@ -719,6 +748,7 @@ export interface PortablePackApplyResult {
 /** Applies embedded entries from a portable media pack to matching slots (by id + sha256). */
 export function applyPortableMediaPack(project: Project, pack: PortableMediaPack): PortablePackApplyResult {
   let working = project;
+  const retakeIds = localImageRetakeMediaIds(project.shots);
   const applied: string[] = [];
   const skipped: string[] = [];
   for (const entry of pack.entries) {
@@ -733,7 +763,7 @@ export function applyPortableMediaPack(project: Project, pack: PortableMediaPack
     }
     const actualSha = contentSha256OfDataUrl(entry.dataUrl);
     const expected = entry.sha256 ?? (slot.uri ? contentSha256OfDataUrl(slot.uri) : undefined);
-    if (expected && actualSha !== expected) {
+    if ((expected && actualSha !== expected) || !preservesRetakeMedia(retakeIds, slot, actualSha, entry.dataUrl)) {
       skipped.push(entry.slotId);
       continue;
     }

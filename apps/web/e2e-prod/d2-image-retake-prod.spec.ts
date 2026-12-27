@@ -413,6 +413,65 @@ test.describe("D2/T20 production local image retake", () => {
     );
   });
 
+  test("protects finalized retake dependencies and blocks cross-shot use after license revocation", async ({
+    page,
+  }) => {
+    const project = syntheticD2Project();
+    const source = project.mediaAssets![0]!;
+    const output = encodeRgbaPng(1, 1, [18, 23, 92, 255]);
+    project.mediaAssets!.push(
+      { ...source, id: "overlay", uri: "data:image/png;base64," + REPLACEMENT_PNG },
+      { ...source, id: "mask", uri: "data:image/png;base64," + MASK_PNG },
+      { ...source, id: "output", uri: "data:image/png;base64," + output },
+    );
+    const finalized = project.shots[1]!;
+    finalized.localImageRetakes = [
+      {
+        id: "first",
+        createdAt: "2026-12-26T00:00:00.000Z",
+        sourceAssetId: source.id,
+        baseImageAssetId: source.id,
+        overlayAssetId: "overlay",
+        maskAssetId: "mask",
+        outputAssetId: "output",
+        x: 0,
+        y: 0,
+        opacity: 1,
+        blendMode: "normal",
+        maskChannel: "alpha",
+        colorSpace: "srgb-encoded-8bit",
+        processingAuthorizationConfirmed: true,
+      },
+    ];
+    finalized.activeLocalImageRetakes = { [source.id]: "first" };
+    await page.goto("/");
+    await importProject(page, project);
+    await page.getByTestId("view-tab-library").click();
+    await page.getByTestId("l0-tab-PROJECT").click();
+    for (const id of [source.id, "overlay", "mask", "output"]) {
+      await expect(page.getByTestId("project-media-remove-" + id)).toBeDisabled();
+    }
+    await page.getByTestId("project-media-license-overlay").click();
+    await page.getByRole("option", { name: "restricted", exact: true }).click();
+    await expect(page.getByTestId("project-media-license-overlay")).toContainText("restricted");
+    await page.getByTestId("view-tab-studio").click();
+    await page.getByTestId("local-retake-source-select").selectOption("output");
+    await expect(page.getByTestId("local-retake-unavailable")).toBeVisible();
+    await expect(page.getByTestId("local-retake-active-image")).toHaveCount(0);
+    await page.getByTestId("local-retake-source-select").selectOption(source.id);
+    await page
+      .getByTestId("local-retake-overlay-file")
+      .setInputFiles(imageFile("output.png", output));
+    await page.getByTestId("local-retake-mask-file").setInputFiles(imageFile("mask.png", MASK_PNG));
+    await expect(page.getByTestId("local-retake-restricted-input")).toBeVisible();
+    await expect(page.getByTestId("local-retake-preview-btn")).toBeDisabled();
+    await page.getByTestId("view-tab-export").click();
+    const saved = await downloadProject(page);
+    expect(saved.shots[0].localImageRetakes).toBeUndefined();
+    expect(saved.shots[1].localImageRetakes).toEqual(finalized.localImageRetakes);
+    expect(saved.shots[1].finalized).toBe(true);
+  });
+
   test("rejects a restricted base and corrupt local PNG bytes", async ({ page }) => {
     const project = syntheticD2Project();
     project.id = "d2-restricted-and-corrupt-project";

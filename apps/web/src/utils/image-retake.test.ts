@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { deflateSync } from "node:zlib";
-import { contentSha256OfDataUrl, type Project } from "@zsx/spec";
+import { MAX_PROJECT_ARCHIVE_BYTES, contentSha256OfDataUrl, type Project } from "@zsx/spec";
+import { serializeProjectArchive } from "./platform-bridge.js";
 import { createDefaultStudioProject } from "../store/local-project-store.js";
 import {
   ImageRetakeError,
@@ -226,12 +227,18 @@ describe("D2/T20 local retake project lineage", () => {
     };
   }
 
-  function saveVersion(project: Project, outputPngDataUrl = PNG_C) {
+  function saveVersion(
+    project: Project,
+    outputPngDataUrl = PNG_C,
+    shotId = project.shots[0]!.id,
+    sourceAssetId = "synthetic-base",
+    overlayPngDataUrl = PNG_B,
+  ) {
     return createLocalImageRetake({
       project,
-      shotId: project.shots[0]!.id,
-      sourceAssetId: "synthetic-base",
-      overlayPngDataUrl: PNG_B,
+      shotId,
+      sourceAssetId,
+      overlayPngDataUrl,
       maskPngDataUrl: syntheticPng(0, 0, 0, 128),
       outputPngDataUrl,
       settings: { x: 0, y: 0, opacity: 1, blendMode: "normal" },
@@ -406,6 +413,110 @@ describe("D2/T20 local retake project lineage", () => {
     expect(isRestrictedLocalPng(project, PNG_C)).toBe(false);
     expect(saveVersion(project)).toEqual({ ok: false, code: "input_restricted" });
   });
+
+  it("propagates revoked inputs across shots, slots and transitive outputs in any order", () => {
+    const first = savedVersion();
+    const secondPng = syntheticPng(96, 2, 25, 225);
+    const project = first.project;
+    const secondSource = {
+      ...project.mediaAssets!.find((asset) => asset.id === first.retake.outputAssetId)!,
+      id: "copied-to-style",
+      slot: "style" as const,
+    };
+    project.mediaAssets!.push(secondSource);
+    const second = saveVersion(project, secondPng, project.shots[1]!.id, secondSource.id, PNG_A);
+    if (!second.ok) throw new Error(second.code);
+    const revoked = second.project;
+    revoked.shots[0]!.finalized = true;
+    revoked.shots.reverse();
+    const fresh = revoked.shots[0]!;
+    const original = revoked.mediaAssets![0]!;
+    revoked.mediaAssets!.find((asset) => asset.id === first.retake.overlayAssetId)!.license_status =
+      "restricted";
+    const snapshot = structuredClone(revoked);
+    for (const [id, png] of [
+      [first.retake.outputAssetId, PNG_C],
+      [second.retake.outputAssetId, secondPng],
+    ] as const) {
+      const output = revoked.mediaAssets!.find((asset) => asset.id === id)!;
+      expect(isRestrictedLocalPng(revoked, png)).toBe(true);
+      expect(resolveShotLocalImageRetakeUri(revoked, fresh, output)).toBe("");
+      expect(saveVersion(revoked, PNG_A, fresh.id, id, PNG_A)).toEqual({
+        ok: false,
+        code: "source_restricted",
+      });
+      expect(saveVersion(revoked, PNG_A, fresh.id, original.id, png)).toEqual({
+        ok: false,
+        code: "input_restricted",
+      });
+      expect(saveVersion(revoked, png, fresh.id, original.id, PNG_A)).toEqual({
+        ok: false,
+        code: "input_restricted",
+      });
+    }
+    expect(isRestrictedLocalPng(revoked, PNG_A)).toBe(false);
+    expect(revoked).toEqual(snapshot);
+  });
+
+  it("permits explicit undo when B1 deduplicated an unchanged output against the original", () => {
+    const source = projectWithSyntheticSource();
+    source.mediaAssets![0]!.sha256 = contentSha256OfDataUrl(PNG_A);
+    const { project, retake } = savedVersion(source, PNG_A);
+    expect(retake.outputAssetId).toBe(retake.sourceAssetId);
+    project.mediaAssets!.find((asset) => asset.id === retake.maskAssetId)!.license_status =
+      "restricted";
+    expect(isRestrictedLocalPng(project, PNG_A)).toBe(false);
+    expect(selectVersion(project, retake.id).ok).toBe(false);
+    const undone = selectVersion(project, null);
+    if (!undone.ok) throw new Error(undone.code);
+    expect(
+      resolveShotLocalImageRetakeUri(
+        undone.project,
+        undone.project.shots[0]!,
+        undone.project.mediaAssets![0]!,
+      ),
+    ).toBe(PNG_A);
+  });
+
+  it.each(["shot", "media", "retake"])(
+    "rejects ambiguous %s IDs before resolving or writing a version",
+    (kind) => {
+      const { project, retake } = savedVersion();
+      const shot = project.shots[0]!;
+      const source = project.mediaAssets![0]!;
+      if (kind === "shot") project.shots.push({ ...shot, finalized: true });
+      if (kind === "media") project.mediaAssets!.push({ ...source, uri: PNG_C });
+      if (kind === "retake") shot.localImageRetakes!.push({ ...retake, outputAssetId: source.id });
+      const snapshot = structuredClone(project);
+      expect(resolveShotLocalImageRetakeUri(project, shot, source)).toBe("");
+      expect(saveVersion(project)).toEqual({ ok: false, code: "invalid_project" });
+      expect(selectVersion(project, retake.id)).toEqual({ ok: false, code: "invalid_project" });
+      expect(project).toEqual(snapshot);
+    },
+  );
+
+  it("uses the actual UTF-8 archive limit for saves and version selection, including equality", () => {
+    const source = projectWithSyntheticSource();
+    source.name = "临界大小";
+    const { project, retake } = savedVersion(source);
+    source.name += "x".repeat(
+      MAX_PROJECT_ARCHIVE_BYTES - Buffer.byteLength(serializeProjectArchive(project)),
+    );
+    const exact = savedVersion(source);
+    expect(Buffer.byteLength(serializeProjectArchive(exact.project))).toBe(
+      MAX_PROJECT_ARCHIVE_BYTES,
+    );
+    source.name += "x";
+    const rejected = saveVersion(source);
+    expect(rejected.ok ? "accepted" : rejected.code).toBe("project_too_large");
+    expect(source.mediaAssets).toHaveLength(1);
+    const undone = selectVersion(exact.project, null);
+    if (!undone.ok) throw new Error(undone.code);
+    undone.project.name = source.name;
+    const selected = selectVersion(undone.project, retake.id);
+    expect(selected.ok ? "accepted" : selected.code).toBe("project_too_large");
+    expect(undone.project.shots[0]!.activeLocalImageRetakes).toEqual({});
+  }, 30000);
 
   it("records local files and output through B1, keeps processing authorization separate from license, and supports persistent undo and redo", () => {
     const project = projectWithSyntheticSource();
