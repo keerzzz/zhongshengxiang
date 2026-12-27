@@ -414,6 +414,140 @@ test("PixVerse fast keeps its blocked raw duration across mode and model control
   expect(JSON.parse(await page.getByTestId("compiled-params").innerText()).duration).toBe(5);
 });
 
+test("valid PixVerse fast still aligns the shot to its explicit generation duration", async ({
+  page,
+}) => {
+  const timing = { duration_sec: 5, speed_mode: "fast" };
+  const edit = {
+    ...shot("edit", 1),
+    targetModel: "kling",
+    specs: {
+      input_mode: "t2v",
+      duration_and_fps: timing,
+      resolution_and_quality: { resolution: "720p" },
+    },
+  };
+  await openProject(page, [edit], [trimmed]);
+  for (const model of ["pika", "pixverse"]) {
+    await page.locator('[data-model-id="' + model + '"]').click();
+    await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText("5s");
+    await expect(page.getByTestId("copy-params-btn")).toBeEnabled();
+  }
+  await page.getByTestId("view-tab-export").click();
+  const archive = await download(page, "archive");
+  expect(archive.timeline.clips).toEqual([trimmed]);
+  expect(archive.shots[0].specs.duration_and_fps).toEqual(timing);
+  expect((await download(page, "manifest")).shots[0].params.duration).toBe(5);
+});
+
+test("advanced edits preserve inherited fast timing until an explicit speed change", async ({
+  page,
+}) => {
+  const timing = { duration_sec: 5.1, speed_mode: "fast", fps: 25 };
+  const edit = {
+    ...shot("edit", 5),
+    specs: { input_mode: "t2v", resolution_and_quality: { resolution: "720p" } },
+  };
+  const clips = [{ shotId: "edit", durationSec: 5, startSec: 1 }];
+  await openProject(page, [edit], clips, { duration_and_fps: timing });
+  await page.locator('[data-model-id="kling"]').click();
+  await page.getByTestId("studio-d4-advanced-toggle").click();
+  const speed = page.getByTestId("studio-d4-speed");
+  const fps = page.getByTestId("studio-d4-fps");
+  expect.soft(await speed.innerText()).toBe("fast");
+  expect.soft(await fps.innerText()).toBe("25 fps");
+  await page.getByTestId("studio-d4-aspect").click();
+  await page.getByRole("option", { name: "9:16", exact: true }).click();
+  await page.getByTestId("studio-d4-seed").fill("1234");
+  await fps.click();
+  await page.getByRole("option", { name: "30 fps", exact: true }).click();
+  await page.locator('[data-model-id="pixverse"]').click();
+  await expect(page.getByTestId("copy-params-btn")).toBeDisabled();
+  await speed.click();
+  await page.getByRole("option", { name: "std", exact: true }).click();
+  await expect(page.getByTestId("copy-params-btn")).toBeEnabled();
+  await page.getByTestId("view-tab-export").click();
+  const archive = await download(page, "archive");
+  expect(archive.defaultSpecs.duration_and_fps).toEqual(timing);
+  expect(archive.timeline.clips).toEqual(clips);
+  expect(archive.shots[0].specs).toMatchObject({
+    seed: 1234,
+    aspect_ratio: "9:16",
+    duration_and_fps: { duration_sec: 5.1, fps: 30, speed_mode: "std" },
+  });
+});
+
+for (const inherited of [false, true]) {
+  test(
+    "PixVerse fast survives multiple hops with " +
+      (inherited ? "inherited" : "explicit") +
+      " timing",
+    async ({ page }) => {
+      const timing = { duration_sec: 5.1, speed_mode: "fast", fps: 24 };
+      const durationSec = inherited ? 2 : 5.1;
+      const keyframes = [{ timeSec: 0.125 }];
+      const old = { ...shot("old", 5), finalized: true };
+      const clips = [
+        { ...trimmed, shotId: "old" },
+        { shotId: "edit", startSec: 1, durationSec, volume: 0.6 },
+      ];
+      await openProject(
+        page,
+        [
+          {
+            ...shot("edit", durationSec),
+            keyframes,
+            specs: {
+              input_mode: "t2v",
+              resolution_and_quality: { resolution: "720p" },
+              ...(!inherited && { duration_and_fps: timing }),
+            },
+          },
+          old,
+        ],
+        clips,
+        inherited ? { duration_and_fps: timing } : undefined,
+      );
+      const copy = page.getByTestId("copy-params-btn");
+      await expect(copy).toBeDisabled();
+      await page.locator('[data-model-id="kling"]').click();
+      await expect(copy).toBeEnabled();
+      await page.getByTestId("studio-save-project-btn").click();
+      await expect(page.getByTestId("studio-save-toast")).toBeVisible();
+      await page.reload();
+      await expect(page.locator('[data-model-id="kling"]')).toHaveAttribute("aria-pressed", "true");
+      if (inherited) {
+        await page.getByTestId("studio-d4-mode").click();
+        await page.getByRole("option", { name: /图生视频|I2V/i }).click();
+      } else {
+        await page.locator('[data-model-id="kling"]').click();
+        await page.locator('[data-model-id="wan"]').click();
+      }
+      await page.locator('[data-model-id="pika"]').click();
+      await page.locator('[data-model-id="kling"]').click();
+      await page.locator('[data-model-id="pixverse"]').click();
+      await expect(copy).toBeDisabled();
+      await page.getByTestId("view-tab-export").click();
+      const archive = await download(page, "archive");
+      expect(archive.shots).toMatchObject([
+        { durationSec, keyframes, specs: { input_mode: inherited ? "i2v" : "t2v" } },
+        old,
+      ]);
+      expect(archive.timeline.clips).toEqual(clips);
+      expect(archive.shots[0].specs.duration_and_fps).toEqual(inherited ? undefined : timing);
+      if (inherited) expect(archive.defaultSpecs.duration_and_fps).toEqual(timing);
+      await expect(page.getByTestId("export-download-manifest")).toBeDisabled();
+      await page.getByTestId("view-tab-studio").click();
+      await page.getByTestId("studio-d4-advanced-toggle").click();
+      await page.getByTestId("studio-d4-speed").click();
+      await page.getByRole("option", { name: "pro", exact: true }).click();
+      await expect(copy).toBeEnabled();
+      await page.getByTestId("view-tab-export").click();
+      expect((await download(page, "manifest")).shots[0].params.duration).toBe(5);
+    },
+  );
+}
+
 test("a retired primary uses the routed PixVerse version for preflight and timeline edits", async ({
   page,
 }) => {

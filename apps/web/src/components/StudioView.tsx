@@ -1324,27 +1324,37 @@ export function StudioView({
     return merged;
   }, [activeModelVersions]);
 
-  const spatialCompileResult = useMemo(() => {
-    if (!selectedShot) {
-      return null;
-    }
-    return compileShotWithSpatial(compiler, project, selectedShot, registry, {
+  const compileStudioShot = useCallback(
+    (shot: Shot) => compileShotWithSpatial(compiler, project, shot, registry, {
       sharedCanvasAssets: sharedCanvasAssetsForCompiler,
       canvasEdges,
       modelVersions: effectiveModelVersions,
       language: locale === "zh-CN" ? "zh" : "en",
-    });
-  }, [
-    canvasEdges,
-    compiler,
-    effectiveModelVersions,
-    locale,
-    project,
-    registry,
-    selectedShot,
-    sharedCanvasAssetsForCompiler,
-  ]);
+    }),
+    [canvasEdges, compiler, effectiveModelVersions, locale, project, registry, sharedCanvasAssetsForCompiler],
+  );
+  const spatialCompileResult = useMemo(
+    () => selectedShot ? compileStudioShot(selectedShot) : null,
+    [compileStudioShot, selectedShot],
+  );
   const rawCompileResult = spatialCompileResult?.result ?? null;
+
+  const effectiveTiming = spatialCompileResult?.built.specs.duration_and_fps;
+  const fastTiming = effectiveTiming?.speed_mode === "fast" ? effectiveTiming : undefined;
+  // Show inherited timing in both drawers without creating a shot override.
+  const fastDirectorShot = selectedShot && fastTiming
+    ? { ...selectedShot, specs: { ...selectedShot.specs, duration_and_fps: fastTiming } }
+    : null;
+
+  // Intermediate targets can render a rounded duration. Check the effective request
+  // only on edits that would write that duration back, including after a reload.
+  const hasBlockedPixVerseFastRequest = useCallback(() => {
+    if (!selectedShot || !fastTiming) return false;
+    const result = rawCompileResult?.model === "pixverse"
+      ? rawCompileResult
+      : compileStudioShot({ ...selectedShot, targetModel: "pixverse" }).result;
+    return result.blocked.some((issue) => issue.ruleId === "PIXVERSE_FAST_MODE_INVALID");
+  }, [compileStudioShot, fastTiming, rawCompileResult, selectedShot]);
 
   const { shotReadinessById, shotThumbnailsById, timelineClips } = useMemo(() => {
     const clips: TimelineClip[] = [];
@@ -1969,8 +1979,7 @@ export function StudioView({
       }
       if (isPixVerseOrPika(nextModel) && selectedShot.targetModel === nextModel) return;
       const candidate = { ...selectedShot, targetModel: nextModel };
-      // Leaving a blocked PixVerse request must not normalize it through the next model.
-      if (rawCompileResult?.blocked.some((issue) => issue.ruleId === "PIXVERSE_FAST_MODE_INVALID")) {
+      if (nextModel !== "pixverse" && hasBlockedPixVerseFastRequest()) {
         setDurationWarnings([]);
         updateSelectedShot(() => candidate, "preserve");
         return;
@@ -1978,12 +1987,7 @@ export function StudioView({
       let updated: Shot;
       if (isPixVerseOrPika(nextModel)) {
         // Validate the original D4 request first. A blocked fast request has no rendered duration.
-        const { result } = compileShotWithSpatial(compiler, project, candidate, registry, {
-          sharedCanvasAssets: sharedCanvasAssetsForCompiler,
-          canvasEdges,
-          modelVersions: effectiveModelVersions,
-          language: locale === "zh-CN" ? "zh" : "en",
-        });
+        const { result } = compileStudioShot(candidate);
         setDurationWarnings(result.warnings.filter((warning) => warning.code === "R8_DURATION_CLAMPED"));
         const duration = result.params["duration"];
         updated = typeof duration === "number" ? withShotDuration(candidate, duration, result.model) : candidate;
@@ -2005,8 +2009,8 @@ export function StudioView({
         },
       }), "preserve");
     },
-    [canvasEdges, compiler, effectiveModelVersions, getDurationOptions, locale, project, rawCompileResult, registry,
-      selectedShot, selectedShotModel, sharedCanvasAssetsForCompiler, updateProject, updateSelectedShot],
+    [compileStudioShot, getDurationOptions, hasBlockedPixVerseFastRequest, rawCompileResult,
+      selectedShot, selectedShotModel, updateProject, updateSelectedShot],
   );
 
   const handleShotRecipeChange = useCallback(
@@ -2028,11 +2032,12 @@ export function StudioView({
 
   const handleShotSpecsPatch = useCallback(
     (patch: ShotSpecsPatch) => {
-      const versioned = isPixVerseOrPika(rawCompileResult?.model ?? selectedShotModel);
+      const preserveTiming = isPixVerseOrPika(rawCompileResult?.model ?? selectedShotModel) ||
+        (patch.input_mode !== undefined ? hasBlockedPixVerseFastRequest() : fastTiming !== undefined);
       const nextSelectedWarnings: CompileWarning[] = [];
       updateSelectedShot((shot) => {
         const nextDurationAndFps = {
-          ...(shot.specs.duration_and_fps ?? (versioned ? spatialCompileResult?.built.specs.duration_and_fps : undefined) ??
+          ...(fastTiming ?? shot.specs.duration_and_fps ?? (preserveTiming ? effectiveTiming : undefined) ??
             { duration_sec: shot.durationSec }),
           ...(patch.fps !== undefined ? { fps: patch.fps } : {}),
           ...(patch.speed_mode !== undefined ? { speed_mode: patch.speed_mode } : {}),
@@ -2046,7 +2051,7 @@ export function StudioView({
           ...specsWithoutSeed,
           ...(patch.aspect_ratio !== undefined ? { aspect_ratio: patch.aspect_ratio } : {}),
           ...(patch.input_mode !== undefined ? { input_mode: patch.input_mode } : {}),
-          ...(!versioned || patch.fps !== undefined || patch.speed_mode !== undefined
+          ...(!preserveTiming || patch.fps !== undefined || patch.speed_mode !== undefined
             ? { duration_and_fps: nextDurationAndFps } : {}),
           ...(nextResolutionAndQuality !== undefined
             ? { resolution_and_quality: nextResolutionAndQuality }
@@ -2063,19 +2068,19 @@ export function StudioView({
           ...shot,
           specs: nextSpecs,
         };
-        if (patch.input_mode !== undefined && !versioned) {
+        if (patch.input_mode !== undefined && !preserveTiming) {
           const model = resolveTargetModel(candidateShot);
           const clamped = clampClipDuration(candidateShot.durationSec, model, getDurationOptions(candidateShot, model));
           nextSelectedWarnings.push(...clamped.warnings);
           return withShotDuration(candidateShot, clamped.durationSec, model);
         }
         return candidateShot;
-      }, versioned ? "preserve" : "align");
+      }, preserveTiming ? "preserve" : "align");
       if (patch.input_mode !== undefined) {
         setDurationWarnings(nextSelectedWarnings);
       }
     },
-    [getDurationOptions, rawCompileResult, selectedShotModel, spatialCompileResult, updateSelectedShot],
+    [effectiveTiming, fastTiming, getDurationOptions, hasBlockedPixVerseFastRequest, rawCompileResult, selectedShotModel, updateSelectedShot],
   );
 
   const handleUpdateDialogue = useCallback(
@@ -5117,7 +5122,7 @@ export function StudioView({
 
               <div className="p-3 pt-0">
                 <ShotDirectorControls
-                  shot={selectedShot}
+                  shot={fastDirectorShot ?? selectedShot}
                   currentMode={currentStudioMode}
                   linkedAssets={resolvedBindings?.linkedAssets ?? []}
                   canInheritPrevFrame={selectedShotIndex > 0}
@@ -6065,7 +6070,7 @@ export function StudioView({
 
       <ShotFocusDialog
         open={Boolean(focusedShotId && selectedShot && focusedShotId === selectedShot.id)}
-        shot={selectedShot}
+        shot={fastDirectorShot ?? selectedShot}
         locale={locale}
         registry={registry}
         targetModel={selectedShotModel}
