@@ -1,10 +1,4 @@
-import {
-  contentSha256OfDataUrl,
-  decodeDataUrlBytes,
-  type Project,
-  type ReferenceAsset,
-  type Shot,
-} from "@zsx/spec";
+import { type Project, type ReferenceAsset, type Shot } from "@zsx/spec";
 import { Badge, Button } from "@zsx/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Locale } from "../i18n.js";
@@ -15,9 +9,11 @@ import {
   resolveShotLocalImageRetakeUri,
   selectShotLocalImageRetake,
   type LocalImageRetakeSettings,
-  type RgbaImage,
+  isRestrictedLocalPng,
+  localRetakePngBytes,
 } from "../utils/image-retake.js";
-import { detectImageMetadataFromBytes, MAX_LOCAL_MEDIA_FILE_BYTES } from "../utils/media-intake.js";
+import { decodeRetakePngs, encodeRetakePng, readPngDataUrl } from "../utils/image-retake-png.js";
+import { MAX_LOCAL_MEDIA_FILE_BYTES } from "../utils/media-intake.js";
 
 interface LocalImageRetakePanelProps {
   readonly locale: Locale;
@@ -30,83 +26,6 @@ const DEFAULT_SETTINGS: LocalImageRetakeSettings = { x: 0, y: 0, opacity: 1, ble
 
 function isRetakeBlendMode(value: string): value is LocalImageRetakeSettings["blendMode"] {
   return value === "normal" || value === "multiply" || value === "screen";
-}
-
-interface PreviewInputs {
-  readonly shotId: string;
-  readonly sourceAssetId: string;
-  readonly baseUri: string;
-  readonly overlayUri: string;
-  readonly maskUri: string;
-  readonly settings: LocalImageRetakeSettings;
-  readonly restricted: boolean;
-  readonly finalized: boolean;
-}
-
-function samePreviewInputs(left: PreviewInputs, right: PreviewInputs): boolean {
-  return (
-    left.shotId === right.shotId &&
-    left.sourceAssetId === right.sourceAssetId &&
-    left.baseUri === right.baseUri &&
-    left.overlayUri === right.overlayUri &&
-    left.maskUri === right.maskUri &&
-    left.settings.x === right.settings.x &&
-    left.settings.y === right.settings.y &&
-    left.settings.opacity === right.settings.opacity &&
-    left.settings.blendMode === right.settings.blendMode &&
-    left.restricted === right.restricted &&
-    left.finalized === right.finalized
-  );
-}
-
-async function decodePngDataUrl(uri: string): Promise<RgbaImage> {
-  const response = await fetch(uri);
-  const blob = await response.blob();
-  if (blob.type !== "image/png") throw new Error("Only local PNG input is accepted.");
-  const bitmap = await createImageBitmap(blob, {
-    colorSpaceConversion: "none",
-    premultiplyAlpha: "none",
-  });
-  try {
-    const canvas = document.createElement("canvas");
-    canvas.width = bitmap.width;
-    canvas.height = bitmap.height;
-    const context = canvas.getContext("2d", { willReadFrequently: true, colorSpace: "srgb" });
-    if (!context) throw new Error("2D image processing is unavailable.");
-    context.drawImage(bitmap, 0, 0);
-    const pixels = context.getImageData(0, 0, bitmap.width, bitmap.height, { colorSpace: "srgb" });
-    return { width: pixels.width, height: pixels.height, data: pixels.data };
-  } finally {
-    bitmap.close();
-  }
-}
-
-function encodePngDataUrl(image: RgbaImage): string {
-  const canvas = document.createElement("canvas");
-  canvas.width = image.width;
-  canvas.height = image.height;
-  const context = canvas.getContext("2d", { colorSpace: "srgb" });
-  if (!context) throw new Error("2D image processing is unavailable.");
-  context.putImageData(
-    new ImageData(new Uint8ClampedArray(image.data), image.width, image.height, {
-      colorSpace: "srgb",
-    }),
-    0,
-    0,
-  );
-  return canvas.toDataURL("image/png");
-}
-
-function readFileAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () =>
-      typeof reader.result === "string"
-        ? resolve(reader.result)
-        : reject(new Error("Unable to read local PNG."));
-    reader.onerror = () => reject(new Error("Unable to read local PNG."));
-    reader.readAsDataURL(file);
-  });
 }
 
 function imageSources(project: Project): ReferenceAsset[] {
@@ -140,6 +59,7 @@ export function LocalImageRetakePanel({
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const previewRequestIdRef = useRef(0);
+  const fileReads = useRef({ overlay: 0, mask: 0 });
 
   useEffect(() => {
     if (!sources.some((asset) => asset.id === sourceAssetId))
@@ -147,105 +67,91 @@ export function LocalImageRetakePanel({
   }, [sourceAssetId, sources]);
 
   const source = sources.find((asset) => asset.id === sourceAssetId);
-  const baseUri = source ? resolveShotLocalImageRetakeUri(project, shot, source) : "";
-  const previewInputs: PreviewInputs = {
-    shotId: shot.id,
-    sourceAssetId: source?.id ?? "",
-    baseUri,
-    overlayUri,
-    maskUri,
-    settings,
-    restricted: isRestricted(source),
-    finalized: shot.finalized === true,
-  };
-  const previewInputsRef = useRef(previewInputs);
-  previewInputsRef.current = previewInputs;
-
+  const activeId = source ? shot.activeLocalImageRetakes?.[source.id] : undefined;
+  const baseUri = useMemo(
+    () => (source ? resolveShotLocalImageRetakeUri(project, shot, source) : ""),
+    [project.mediaAssets, shot, source],
+  );
+  const restrictedInput = useMemo(
+    () =>
+      Boolean(
+        (overlayUri && isRestrictedLocalPng(project, overlayUri)) ||
+        (maskUri && isRestrictedLocalPng(project, maskUri)),
+      ),
+    [project.mediaAssets, overlayUri, maskUri],
+  );
   useEffect(() => {
-    previewRequestIdRef.current += 1;
     setPreviewUri(null);
     setBusy(false);
     setAuthorized(false);
+    return () => {
+      previewRequestIdRef.current += 1;
+    };
   }, [
+    source?.id,
+    source?.license_status,
+    activeId,
     baseUri,
     maskUri,
     overlayUri,
-    settings.blendMode,
-    settings.opacity,
-    settings.x,
-    settings.y,
+    settings,
     shot.finalized,
-    shot.id,
-    source?.id,
-    source?.license_status,
+    restrictedInput,
   ]);
 
-  useEffect(
-    () => () => {
-      previewRequestIdRef.current += 1;
-    },
-    [],
-  );
-
   const history = source ? listShotLocalImageRetakes(project, shot.id, source.id) : [];
-  const activeId = source ? shot.activeLocalImageRetakes?.[source.id] : undefined;
   const canPreview = Boolean(
-    baseUri && !isRestricted(source) && overlayUri && maskUri && !shot.finalized && !busy,
+    baseUri && !restrictedInput && overlayUri && maskUri && !shot.finalized && !busy,
   );
 
   const runPreview = async () => {
-    const inputs = previewInputsRef.current;
-    if (
-      !inputs.sourceAssetId ||
-      !inputs.baseUri ||
-      !inputs.overlayUri ||
-      !inputs.maskUri ||
-      inputs.restricted ||
-      inputs.finalized
-    )
-      return;
+    if (!canPreview) return;
     const requestId = ++previewRequestIdRef.current;
     setBusy(true);
     setNotice(null);
     try {
-      const [base, overlay, mask] = await Promise.all([
-        decodePngDataUrl(inputs.baseUri),
-        decodePngDataUrl(inputs.overlayUri),
-        decodePngDataUrl(inputs.maskUri),
-      ]);
-      const result = compositeMaskedRgba(base, overlay, mask, inputs.settings);
-      if (
-        requestId !== previewRequestIdRef.current ||
-        !samePreviewInputs(inputs, previewInputsRef.current)
-      )
-        return;
-      setPreviewUri(encodePngDataUrl(result));
+      const { base, overlay, mask } = await decodeRetakePngs(baseUri, overlayUri, maskUri);
+      if (requestId !== previewRequestIdRef.current) return;
+      const result = await encodeRetakePng(compositeMaskedRgba(base, overlay, mask, settings));
+      if (requestId !== previewRequestIdRef.current) return;
+      setPreviewUri(result);
       setNotice(
         isEn
           ? "Local composite preview ready. No model request was made."
           : "本地合成预览已生成，未发起模型请求。",
       );
     } catch (error) {
-      if (
-        requestId !== previewRequestIdRef.current ||
-        !samePreviewInputs(inputs, previewInputsRef.current)
-      )
-        return;
+      if (requestId !== previewRequestIdRef.current) return;
       setPreviewUri(null);
-      setNotice(
-        error instanceof Error
-          ? error.message
-          : isEn
-            ? "Local composite failed."
-            : "本地合成失败。",
-      );
+      const reason = error instanceof Error ? error.message : "";
+      if (reason === "webgl_unavailable" || reason === "pixel_read_failed") {
+        setNotice(
+          isEn
+            ? "WebGL 2 cannot read the original pixels. Local retouching is unavailable."
+            : "WebGL 2 无法读取原始像素，当前无法进行本地返修。",
+        );
+      } else if (reason === "output_size") {
+        setNotice(
+          isEn ? "The composite exceeds the 5 MiB image limit." : "合成图片超过 5 MiB 限制。",
+        );
+      } else if (reason === "mask_size_mismatch") {
+        setNotice(
+          isEn ? "The replacement and mask must be the same size." : "替换图与蒙版的宽高必须一致。",
+        );
+      } else {
+        setNotice(
+          isEn
+            ? "Cannot composite. Check the 8-bit PNG inputs, position and opacity."
+            : "无法合成，请检查是否为 8 位 PNG，并核对位置与透明度。",
+        );
+      }
     } finally {
       if (requestId === previewRequestIdRef.current) setBusy(false);
     }
   };
 
   const saveRetake = () => {
-    if (!source || !overlayUri || !maskUri || !previewUri || !authorized) return;
+    if (!source || !canPreview || !previewUri || !authorized) return;
     const result = createLocalImageRetake({
       project,
       shotId: shot.id,
@@ -285,7 +191,13 @@ export function LocalImageRetakePanel({
     setNotice(isEn ? "Active local version changed." : "当前本地返修版本已切换。");
   };
 
-  const updateFile = async (file: File | undefined, setValue: (value: string) => void) => {
+  const updateFile = async (file: File | undefined, slot: "overlay" | "mask") => {
+    const requestId = ++fileReads.current[slot];
+    const setValue = slot === "overlay" ? setOverlayUri : setMaskUri;
+    setValue("");
+    setPreviewUri(null);
+    setAuthorized(false);
+    setNotice(null);
     if (!file) return;
     if (file.size > MAX_LOCAL_MEDIA_FILE_BYTES) {
       setNotice(
@@ -298,37 +210,14 @@ export function LocalImageRetakePanel({
       return;
     }
     try {
-      const dataUrl = await readFileAsDataUrl(file);
-      const decoded = decodeDataUrlBytes(dataUrl);
-      const metadata = decoded ? detectImageMetadataFromBytes(decoded.bytes) : undefined;
-      if (
-        !decoded ||
-        decoded.mimeType !== "image/png" ||
-        metadata?.format !== "png" ||
-        !metadata.width ||
-        !metadata.height
-      ) {
-        throw new Error(
-          isEn ? "The selected file is not a decodable PNG." : "所选文件不是可识别的 PNG。",
-        );
+      const dataUrl = await readPngDataUrl(file);
+      if (requestId !== fileReads.current[slot]) return;
+      if (!localRetakePngBytes(dataUrl)) {
+        throw new Error(isEn ? "Choose an 8-bit PNG." : "请选择可识别的 8 位 PNG。");
       }
-      const sha256 = contentSha256OfDataUrl(dataUrl);
-      const knownRestricted = project.mediaAssets?.some(
-        (asset) =>
-          asset.sha256 === sha256 &&
-          (asset.slot ?? "reference") === "reference" &&
-          asset.license_status === "restricted",
-      );
-      if (knownRestricted)
-        throw new Error(
-          isEn
-            ? "This file matches restricted project media."
-            : "该文件与工程内受限素材相同，不能处理。",
-        );
       setValue(dataUrl);
-      setPreviewUri(null);
-      setNotice(null);
     } catch (error) {
+      if (requestId !== fileReads.current[slot]) return;
       setNotice(
         error instanceof Error
           ? error.message
@@ -357,8 +246,8 @@ export function LocalImageRetakePanel({
       </div>
       <p className="text-[var(--zsx-text-secondary)]">
         {isEn
-          ? "This path composites local PNG bytes. It does not call an image model."
-          : "此路径只合成本地 PNG，不调用图片模型。"}
+          ? "This path uses WebGL 2 to composite local 8-bit PNGs. It does not call an image model."
+          : "本地返修使用 WebGL 2 读取 8 位 PNG，不调用图片模型。"}
       </p>
       {shot.finalized && (
         <p role="status" data-testid="local-retake-finalized">
@@ -372,6 +261,20 @@ export function LocalImageRetakePanel({
           {isEn
             ? "This source is marked restricted. The local processing authorization checkbox cannot override that restriction."
             : "此底图标记为受限素材。本地处理授权确认不能覆盖该限制。"}
+        </p>
+      )}
+      {source && !isRestricted(source) && !baseUri && (
+        <p role="alert" data-testid="local-retake-unavailable">
+          {isEn
+            ? "The base or its history has missing, restricted or non-local PNG media. Choose another version or source."
+            : "底图或历史版本含缺失、受限或非本地 PNG 素材，请切换版本或底图。"}
+        </p>
+      )}
+      {restrictedInput && (
+        <p role="alert" data-testid="local-retake-restricted-input">
+          {isEn
+            ? "The selected file matches restricted project media."
+            : "所选文件与工程内受限素材相同，不能处理。"}
         </p>
       )}
       <label className="flex flex-col gap-1">
@@ -394,6 +297,22 @@ export function LocalImageRetakePanel({
           ))}
         </select>
       </label>
+      {baseUri && (
+        <img
+          data-testid="local-retake-active-image"
+          src={baseUri}
+          alt={
+            activeId
+              ? isEn
+                ? "Active local retake"
+                : "当前返修版本"
+              : isEn
+                ? "Original base"
+                : "原始底图"
+          }
+          className="max-h-40 max-w-full self-start rounded border border-[var(--zsx-border-subtle)]"
+        />
+      )}
       {sources.length === 0 && (
         <p>
           {isEn
@@ -409,7 +328,7 @@ export function LocalImageRetakePanel({
             type="file"
             accept="image/png"
             disabled={shot.finalized || sources.length === 0 || busy}
-            onChange={(event) => void updateFile(event.target.files?.[0], setOverlayUri)}
+            onChange={(event) => void updateFile(event.target.files?.[0], "overlay")}
           />
         </label>
         <label className="flex flex-col gap-1">
@@ -419,7 +338,7 @@ export function LocalImageRetakePanel({
             type="file"
             accept="image/png"
             disabled={shot.finalized || sources.length === 0 || busy}
-            onChange={(event) => void updateFile(event.target.files?.[0], setMaskUri)}
+            onChange={(event) => void updateFile(event.target.files?.[0], "mask")}
           />
         </label>
       </div>
@@ -490,7 +409,7 @@ export function LocalImageRetakePanel({
           data-testid="local-retake-authorization"
           type="checkbox"
           checked={authorized}
-          disabled={shot.finalized}
+          disabled={!canPreview || !previewUri}
           onChange={(event) => setAuthorized(event.target.checked)}
         />
         <span>
@@ -513,7 +432,7 @@ export function LocalImageRetakePanel({
           variant="default"
           size="xs"
           data-testid="local-retake-save-btn"
-          disabled={!previewUri || !authorized || shot.finalized || busy}
+          disabled={!canPreview || !previewUri || !authorized}
           onClick={saveRetake}
         >
           {isEn ? "Save retake version" : "保存返修版本"}
@@ -527,7 +446,7 @@ export function LocalImageRetakePanel({
           className="max-h-40 max-w-full self-start rounded border border-[var(--zsx-border-subtle)]"
         />
       )}
-      {history.length > 0 && (
+      {(history.length > 0 || activeId) && (
         <div data-testid="local-retake-history" className="flex flex-col gap-1">
           <span>{isEn ? "Saved local versions" : "已保存的本地版本"}</span>
           <Button

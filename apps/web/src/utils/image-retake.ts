@@ -3,13 +3,19 @@ import {
   ProjectSchema,
   contentSha256OfDataUrl,
   decodeDataUrlBytes,
+  sha256HexFromBytes,
   utf8ByteLength,
   type Project,
   type ReferenceAsset,
   type Shot,
   type ShotLocalImageRetake,
 } from "@zsx/spec";
-import { addProjectMediaAsset, evaluateLocalMediaIntake } from "./media-intake.js";
+import {
+  addProjectMediaAsset,
+  detectImageMetadataFromBytes,
+  evaluateLocalMediaIntake,
+  MAX_LOCAL_MEDIA_FILE_BYTES,
+} from "./media-intake.js";
 
 export interface RgbaImage {
   readonly width: number;
@@ -24,11 +30,6 @@ export interface LocalImageRetakeSettings {
   readonly y: number;
   readonly opacity: number;
   readonly blendMode: RetakeBlendMode;
-}
-
-export interface LocalImageRetakeDigests {
-  readonly overlaySha256?: string | undefined;
-  readonly maskSha256?: string | undefined;
 }
 
 export type ImageRetakeErrorCode =
@@ -153,9 +154,80 @@ function currentShot(project: Project, shotId: string): Shot {
   return shot;
 }
 
-function localPngBytes(uri: string | undefined): Uint8Array | undefined {
+/** Shared preflight for imported media, selected files and local WebGL decoding. */
+export function localRetakePngBytes(uri: string): Uint8Array | undefined {
   const decoded = decodeDataUrlBytes(uri);
-  return decoded?.mimeType === "image/png" ? decoded.bytes : undefined;
+  if (
+    !decoded ||
+    decoded.mimeType !== "image/png" ||
+    decoded.bytes.length > MAX_LOCAL_MEDIA_FILE_BYTES
+  )
+    return undefined;
+  const { bytes } = decoded;
+  const metadata = detectImageMetadataFromBytes(bytes);
+  return metadata.format === "png" && metadata.width && metadata.height && bytes[24] === 8
+    ? bytes
+    : undefined;
+}
+
+function restrictedPngDigests(project: Project): Set<string> {
+  const digests = new Set<string>();
+  for (const asset of project.mediaAssets ?? []) {
+    if (asset.license_status !== "restricted") continue;
+    const digest = contentSha256OfDataUrl(asset.uri) ?? asset.sha256?.toLowerCase();
+    if (digest) digests.add(digest);
+  }
+  return digests;
+}
+
+/** A new upload cannot override a restriction by using a different media slot. */
+export function isRestrictedLocalPng(project: Project, uri: string): boolean {
+  const restricted = restrictedPngDigests(project);
+  if (!restricted.size) return false;
+  const digest = contentSha256OfDataUrl(uri);
+  return digest !== undefined && restricted.has(digest);
+}
+
+/** Only follow the selected branch. A broken version must never prevent undo to a valid source. */
+function resolveRetakeBase(
+  project: Project,
+  shot: Shot,
+  sourceAssetId: string,
+  retakeId: string | undefined,
+) {
+  const history = new Map(shot.localImageRetakes?.map((record) => [record.id, record]));
+  const assets = new Map(project.mediaAssets?.map((asset) => [asset.id, asset]));
+  const baseId = retakeId ? history.get(retakeId)?.outputAssetId : sourceAssetId;
+  const required = new Set([sourceAssetId]);
+  let id = retakeId;
+  while (id) {
+    const record = history.get(id);
+    if (!record || record.sourceAssetId !== sourceAssetId)
+      throw new ImageRetakeError("record_missing");
+    history.delete(id); // Also rejects cycles in imported records.
+    id = record.parentRetakeId;
+    if (record.baseImageAssetId !== (id ? history.get(id)?.outputAssetId : sourceAssetId)) {
+      throw new ImageRetakeError("record_missing");
+    }
+    required.add(record.overlayAssetId);
+    required.add(record.maskAssetId);
+    required.add(record.outputAssetId);
+  }
+  const restricted = restrictedPngDigests(project);
+  const lineage = Array.from(required, (assetId) => {
+    const asset = assets.get(assetId);
+    if (!asset) throw new ImageRetakeError("source_missing");
+    if (asset.license_status === "restricted") throw new ImageRetakeError("source_restricted");
+    const bytes = localRetakePngBytes(asset.uri);
+    if (asset.kind !== "image" || !bytes) throw new ImageRetakeError("source_not_local_png");
+    if (restricted.size && restricted.has(sha256HexFromBytes(bytes))) {
+      throw new ImageRetakeError("source_restricted");
+    }
+    return asset;
+  });
+  const base = baseId && assets.get(baseId);
+  if (!base) throw new ImageRetakeError("source_missing");
+  return { base, lineage, restricted };
 }
 
 function licenseStatus(
@@ -175,18 +247,27 @@ function combinedLicenseStatus(
   return "unknown";
 }
 
+// Imported versions may be sparse, and a B1 asset can move to a different slot.
+function unusedId(preferred: string, records: readonly { id: string }[]): string {
+  const ids = new Set(records.map((record) => record.id));
+  let id = preferred;
+  for (let suffix = 2; ids.has(id); suffix += 1) id = preferred + ":" + suffix;
+  return id;
+}
+
 function addLocalPng(
   project: Project,
+  restricted: ReadonlySet<string>,
   input: {
     readonly uri: string;
     readonly id: string;
-    readonly purpose: string;
     readonly origin: "file" | "unknown";
     readonly licenseStatus: "unknown" | "verified" | "unverified" | "restricted";
   },
 ): { readonly project: Project; readonly asset: ReferenceAsset } {
-  const bytes = localPngBytes(input.uri);
-  if (!bytes) throw new ImageRetakeError("input_not_local_png");
+  const bytes = localRetakePngBytes(input.uri);
+  const invalidCode = input.origin === "file" ? "input_not_local_png" : "output_not_local_png";
+  if (!bytes) throw new ImageRetakeError(invalidCode);
   const evaluated = evaluateLocalMediaIntake({
     uri: input.uri,
     mimeType: "image/png",
@@ -195,11 +276,23 @@ function addLocalPng(
     origin: input.origin,
     assetSlot: "reference",
     licenseStatus: input.licenseStatus,
-    maxBytes: 5 * 1024 * 1024,
   });
-  if (!evaluated.ok || !evaluated.candidate) throw new ImageRetakeError("input_not_local_png");
-  const added = addProjectMediaAsset(project, evaluated.candidate, { id: input.id, version: "v1" });
-  if (added.asset.license_status === "restricted") throw new ImageRetakeError("input_restricted");
+  const candidate = evaluated.candidate;
+  if (!evaluated.ok || !candidate?.sha256) throw new ImageRetakeError(invalidCode);
+  if (restricted.has(candidate.sha256)) throw new ImageRetakeError("input_restricted");
+  const id = input.origin === "file" ? `${input.id}:${candidate.sha256}` : input.id;
+  const added = addProjectMediaAsset(project, candidate, {
+    id: unusedId(id, project.mediaAssets ?? []),
+    version: "v1",
+  });
+  // B1 can also match a remote or relinked asset by its declared digest.
+  if (added.asset.kind !== "image") throw new ImageRetakeError(invalidCode);
+  if (added.asset.uri !== input.uri) {
+    const existing = localRetakePngBytes(added.asset.uri);
+    if (!existing || sha256HexFromBytes(existing) !== candidate.sha256) {
+      throw new ImageRetakeError(invalidCode);
+    }
+  }
   return { project: added.project, asset: added.asset };
 }
 
@@ -210,7 +303,6 @@ export function listShotLocalImageRetakes(
 ): ShotLocalImageRetake[] {
   return (project.shots.find((shot) => shot.id === shotId)?.localImageRetakes ?? [])
     .filter((retake) => retake.sourceAssetId === sourceAssetId)
-    .slice()
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
 }
 
@@ -220,14 +312,17 @@ export function resolveShotLocalImageRetakeUri(
   shot: Shot,
   sourceAsset: ReferenceAsset,
 ): string {
-  const activeId = shot.activeLocalImageRetakes?.[sourceAsset.id];
-  const active = shot.localImageRetakes?.find(
-    (retake) => retake.id === activeId && retake.sourceAssetId === sourceAsset.id,
-  );
-  return active
-    ? (project.mediaAssets?.find((asset) => asset.id === active.outputAssetId)?.uri ??
-        sourceAsset.uri)
-    : sourceAsset.uri;
+  try {
+    return resolveRetakeBase(
+      project,
+      shot,
+      sourceAsset.id,
+      shot.activeLocalImageRetakes?.[sourceAsset.id],
+    ).base.uri;
+  } catch (error) {
+    if (error instanceof ImageRetakeError) return "";
+    throw error;
+  }
 }
 
 export function createLocalImageRetake(input: {
@@ -247,55 +342,49 @@ export function createLocalImageRetake(input: {
     const shot = currentShot(input.project, input.shotId);
     if (!input.processingAuthorizationConfirmed)
       throw new ImageRetakeError("authorization_required");
-    const sourceAsset = input.project.mediaAssets?.find(
-      (asset) => asset.id === input.sourceAssetId,
+    const { sourceAssetId } = input;
+    const previousRetakeId = shot.activeLocalImageRetakes?.[sourceAssetId];
+    const { base, lineage, restricted } = resolveRetakeBase(
+      input.project,
+      shot,
+      sourceAssetId,
+      previousRetakeId,
     );
-    if (!sourceAsset) throw new ImageRetakeError("source_missing");
-    if (sourceAsset.license_status === "restricted")
-      throw new ImageRetakeError("source_restricted");
-    if (sourceAsset.kind !== "image" || !localPngBytes(sourceAsset.uri)) {
-      throw new ImageRetakeError("source_not_local_png");
-    }
-    if (!localPngBytes(input.outputPngDataUrl)) throw new ImageRetakeError("output_not_local_png");
-
-    const previousRetakeId = shot.activeLocalImageRetakes?.[sourceAsset.id];
     let project = input.project;
-    const overlayResult = addLocalPng(project, {
+    const overlayResult = addLocalPng(project, restricted, {
       uri: input.overlayPngDataUrl,
-      id: `d2-overlay:${encodeURIComponent(shot.id)}:${contentSha256OfDataUrl(input.overlayPngDataUrl) ?? "unknown"}`,
-      purpose: "D2 local retouch overlay",
+      id: `d2-overlay:${encodeURIComponent(shot.id)}`,
       origin: "file",
       licenseStatus: "unknown",
     });
     project = overlayResult.project;
-    const maskResult = addLocalPng(project, {
+    const maskResult = addLocalPng(project, restricted, {
       uri: input.maskPngDataUrl,
-      id: `d2-mask:${encodeURIComponent(shot.id)}:${contentSha256OfDataUrl(input.maskPngDataUrl) ?? "unknown"}`,
-      purpose: "D2 local retouch alpha mask",
+      id: `d2-mask:${encodeURIComponent(shot.id)}`,
       origin: "file",
       licenseStatus: "unknown",
     });
     project = maskResult.project;
 
     const history = shot.localImageRetakes ?? [];
-    const ordinal = history.filter((retake) => retake.sourceAssetId === sourceAsset.id).length + 1;
-    const id = `d2-retake:${encodeURIComponent(shot.id)}:${encodeURIComponent(sourceAsset.id)}:${ordinal}`;
-    const outputResult = addLocalPng(project, {
+    const ordinal = history.filter((retake) => retake.sourceAssetId === sourceAssetId).length + 1;
+    const id = unusedId(
+      `d2-retake:${encodeURIComponent(shot.id)}:${encodeURIComponent(sourceAssetId)}:${ordinal}`,
+      history,
+    );
+    const outputResult = addLocalPng(project, restricted, {
       uri: input.outputPngDataUrl,
       id: `${id}:output`,
-      purpose: `D2 local image retake for ${shot.id}`,
       origin: "unknown",
-      licenseStatus: combinedLicenseStatus([sourceAsset, overlayResult.asset, maskResult.asset]),
+      licenseStatus: combinedLicenseStatus([...lineage, overlayResult.asset, maskResult.asset]),
     });
     project = outputResult.project;
 
     const retake: ShotLocalImageRetake = {
       id,
       createdAt: input.createdAt,
-      sourceAssetId: sourceAsset.id,
-      baseImageAssetId:
-        shot.localImageRetakes?.find((retake) => retake.id === previousRetakeId)?.outputAssetId ??
-        sourceAsset.id,
+      sourceAssetId,
+      baseImageAssetId: base.id,
       overlayAssetId: overlayResult.asset.id,
       maskAssetId: maskResult.asset.id,
       outputAssetId: outputResult.asset.id,
@@ -314,7 +403,7 @@ export function createLocalImageRetake(input: {
               localImageRetakes: [...(item.localImageRetakes ?? []), retake],
               activeLocalImageRetakes: {
                 ...item.activeLocalImageRetakes,
-                [sourceAsset.id]: retake.id,
+                [sourceAssetId]: retake.id,
               },
             }
           : item,
@@ -345,11 +434,7 @@ export function selectShotLocalImageRetake(input: {
   | { readonly ok: false; readonly code: ImageRetakeErrorCode } {
   try {
     const shot = currentShot(input.project, input.shotId);
-    if (input.retakeId !== null) {
-      const target = shot.localImageRetakes?.find((retake) => retake.id === input.retakeId);
-      if (!target || target.sourceAssetId !== input.sourceAssetId)
-        throw new ImageRetakeError("record_missing");
-    }
+    resolveRetakeBase(input.project, shot, input.sourceAssetId, input.retakeId ?? undefined);
     const project: Project = {
       ...input.project,
       shots: input.project.shots.map((item) => {

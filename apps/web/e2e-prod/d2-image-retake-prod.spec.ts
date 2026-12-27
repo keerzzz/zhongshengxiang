@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { deflateSync } from "node:zlib";
+import { deflateSync, inflateSync } from "node:zlib";
 import { expect, test, type Page } from "@playwright/test";
 import { ProjectSchema } from "@zsx/spec";
 import { buildT17UmbrellaProject } from "../../../scripts/c-phase-c-fixtures.mjs";
@@ -45,15 +45,12 @@ function encodeRgbaPng(width: number, height: number, rgba: readonly number[]): 
   ]).toString("base64");
 }
 
-const BASE_PNG = encodeRgbaPng(
-  4,
-  3,
-  [
-    13, 37, 71, 255, 64, 29, 121, 128, 7, 203, 19, 64, 200, 11, 96, 255, 21, 91, 142, 255, 222, 51,
-    31, 200, 18, 119, 209, 128, 94, 46, 177, 255, 33, 77, 191, 0, 140, 30, 90, 255, 210, 230, 10,
-    64, 49, 118, 68, 255,
-  ],
-);
+const BASE_RGBA = [
+  13, 37, 71, 0, 64, 29, 121, 128, 7, 203, 19, 64, 200, 11, 96, 255, 21, 91, 142, 255, 222, 51, 31,
+  200, 18, 119, 209, 128, 94, 46, 177, 255, 33, 77, 191, 0, 140, 30, 90, 255, 210, 230, 10, 64, 49,
+  118, 68, 255,
+];
+const BASE_PNG = encodeRgbaPng(4, 3, BASE_RGBA);
 const REPLACEMENT_PNG = encodeRgbaPng(
   2,
   2,
@@ -64,6 +61,41 @@ const MASK_PNG = encodeRgbaPng(
   2,
   [0, 0, 0, 255, 255, 255, 255, 0, 30, 50, 70, 128, 120, 140, 160, 255],
 );
+// Read the exported file itself. A 2D canvas rounds both images through premultiplied alpha.
+function readExportedRgba(uri: string) {
+  const bytes = Buffer.from(uri.slice(uri.indexOf(",") + 1), "base64");
+  const width = bytes.readUInt32BE(16);
+  const height = bytes.readUInt32BE(20);
+  expect([...bytes.subarray(24, 29)]).toEqual([8, 6, 0, 0, 0]);
+  const chunks: Buffer[] = [];
+  for (let i = 8; i < bytes.length;) {
+    const size = bytes.readUInt32BE(i);
+    if (bytes.toString("ascii", i + 4, i + 8) === "IDAT")
+      chunks.push(bytes.subarray(i + 8, i + 8 + size));
+    i += size + 12;
+  }
+  const scanlines = inflateSync(Buffer.concat(chunks));
+  const stride = width * 4 + 1;
+  expect(scanlines.length).toBe(height * stride);
+  const rgba: number[] = [];
+  for (let i = 0; i < scanlines.length; i += stride) {
+    const filter = scanlines[i]!;
+    expect(filter).toBeLessThanOrEqual(4);
+    for (let j = 1; j < stride; j++) {
+      const left = j > 4 ? rgba[rgba.length - 4]! : 0;
+      const up = rgba[rgba.length - width * 4] ?? 0;
+      const corner = j > 4 ? (rgba[rgba.length - width * 4 - 4] ?? 0) : 0;
+      const pa = Math.abs(up - corner);
+      const pb = Math.abs(left - corner);
+      const pc = Math.abs(left + up - 2 * corner);
+      const paeth = pa <= pb && pa <= pc ? left : pb <= pc ? up : corner;
+      const predictor = [0, left, up, Math.floor((left + up) / 2), paeth][filter]!;
+      rgba.push((scanlines[i + j]! + predictor) & 255);
+    }
+  }
+  return { width, height, rgba };
+}
+
 const MASK_ALPHA = [255, 0, 128, 255] as const;
 
 function imageFile(name: string, base64: string) {
@@ -181,6 +213,16 @@ test.describe("D2/T20 production local image retake", () => {
 
     await page.reload();
     await expect(page.getByTestId("studio-view")).toBeVisible();
+    const activeImage = page.getByTestId("local-retake-active-image");
+    const version = page.locator('[data-testid^="local-retake-version-"]').first();
+    await expect(version).toBeDisabled();
+    const savedVersion = await activeImage.getAttribute("src");
+    expect(savedVersion).toBeTruthy();
+    await page.getByTestId("local-retake-undo-btn").click();
+    await expect(activeImage).toHaveAttribute("src", "data:image/png;base64," + BASE_PNG);
+    await expect(version).toBeEnabled();
+    await version.click();
+    await expect(activeImage).toHaveAttribute("src", savedVersion!);
     await page.getByTestId("view-tab-export").click();
     const reopened = await downloadProject(page);
     const editedShot = reopened.shots.find((shot: { id: string }) => shot.id === "shot-1");
@@ -206,35 +248,13 @@ test.describe("D2/T20 production local image retake", () => {
       (asset: { id: string }) => asset.id === editedShot.localImageRetakes[0].outputAssetId,
     );
     expect(savedBase?.uri).toMatch(/^data:image\/png;base64,/);
+    expect(savedOutput.uri).toBe(savedVersion);
     expect(savedOutput?.uri).toMatch(/^data:image\/png;base64,/);
-    const decoded = await page.evaluate(
-      async ({ baseUri, outputUri }) => {
-        const decode = async (uri: string) => {
-          const response = await fetch(uri);
-          const bitmap = await createImageBitmap(await response.blob(), {
-            colorSpaceConversion: "none",
-            premultiplyAlpha: "none",
-          });
-          try {
-            const canvas = document.createElement("canvas");
-            canvas.width = bitmap.width;
-            canvas.height = bitmap.height;
-            const context = canvas.getContext("2d", { colorSpace: "srgb" });
-            if (!context) throw new Error("No 2D canvas context");
-            context.drawImage(bitmap, 0, 0);
-            const { data } = context.getImageData(0, 0, bitmap.width, bitmap.height, {
-              colorSpace: "srgb",
-            });
-            return { width: bitmap.width, height: bitmap.height, rgba: Array.from(data) };
-          } finally {
-            bitmap.close();
-          }
-        };
-        const [base, output] = await Promise.all([decode(baseUri), decode(outputUri)]);
-        return { base, output };
-      },
-      { baseUri: savedBase!.uri, outputUri: savedOutput!.uri },
-    );
+    expect(savedBase.uri).toBe("data:image/png;base64," + BASE_PNG);
+    const decoded = {
+      base: { width: 4, height: 3, rgba: BASE_RGBA },
+      output: readExportedRgba(savedOutput.uri),
+    };
     expect(decoded.output.width).toBe(decoded.base.width);
     expect(decoded.output.height).toBe(decoded.base.height);
     const overlayWidth = 2;
@@ -257,7 +277,7 @@ test.describe("D2/T20 production local image retake", () => {
         }
       }
     }
-    expect(unchangedPixels).toBeGreaterThan(0);
+    expect(unchangedPixels).toBe(9);
     expect(changedPixels).toBe(3);
     expect(finalizedNeighbor.finalized).toBe(true);
     expect(finalizedNeighbor.localImageRetakes ?? []).toEqual([]);
@@ -274,6 +294,123 @@ test.describe("D2/T20 production local image retake", () => {
     });
     expect(modelRequests).toEqual([]);
     expect(errors).toEqual([]);
+  });
+
+  test("invalidates an authorized preview on invalid, cleared and out-of-order file selections", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await importProject(page, syntheticD2Project());
+    const overlay = page.getByTestId("local-retake-overlay-file");
+    const mask = page.getByTestId("local-retake-mask-file");
+    const preview = page.getByTestId("local-retake-preview-btn");
+    const authorization = page.getByTestId("local-retake-authorization");
+    const save = page.getByTestId("local-retake-save-btn");
+    await mask.setInputFiles(imageFile("mask.png", MASK_PNG));
+    await overlay.setInputFiles(imageFile("replacement.png", REPLACEMENT_PNG));
+    await preview.click();
+    await expect(page.getByTestId("local-retake-preview")).toBeVisible();
+    await authorization.check();
+    await expect(save).toBeEnabled();
+    await overlay.setInputFiles(imageFile("corrupt.png", "AAAA"));
+    await expect(page.getByTestId("local-retake-notice")).toContainText("PNG");
+    await expect(save).toBeDisabled();
+    await expect(authorization).not.toBeChecked();
+    await expect(page.getByTestId("local-retake-preview")).toHaveCount(0);
+    await expect(preview).toBeDisabled();
+    await page.evaluate(() => {
+      window.FileReader = class extends FileReader {
+        override readAsDataURL(blob: Blob) {
+          if (blob instanceof File && blob.name === "slow.png") {
+            window.addEventListener(
+              "read-old-file",
+              () => {
+                this.addEventListener("loadend", () => {
+                  document.body.dataset.oldFileRead = "done";
+                });
+                super.readAsDataURL(blob);
+              },
+              { once: true },
+            );
+          } else super.readAsDataURL(blob);
+        }
+      };
+    });
+    await overlay.setInputFiles(imageFile("slow.png", REPLACEMENT_PNG));
+    await overlay.setInputFiles(imageFile("still-corrupt.png", "AAAA"));
+    await page.evaluate(() => window.dispatchEvent(new Event("read-old-file")));
+    await expect(page.locator("body")).toHaveAttribute("data-old-file-read", "done");
+    await expect(preview).toBeDisabled();
+    await overlay.setInputFiles(imageFile("replacement.png", REPLACEMENT_PNG));
+    await expect(preview).toBeEnabled();
+    await mask.setInputFiles([]);
+    await expect(preview).toBeDisabled();
+  });
+
+  test("does not load a remote historical output and can undo a broken binding", async ({
+    page,
+  }) => {
+    const project = syntheticD2Project();
+    const id = "d2-synthetic-base";
+    const shot = project.shots[0]!;
+    shot.localImageRetakes = [
+      {
+        id: "external-retake",
+        createdAt: "2026-12-26T00:00:00.000Z",
+        sourceAssetId: id,
+        baseImageAssetId: id,
+        overlayAssetId: id,
+        maskAssetId: id,
+        outputAssetId: "external",
+        x: 0,
+        y: 0,
+        opacity: 1,
+        blendMode: "normal",
+        maskChannel: "alpha",
+        colorSpace: "srgb-encoded-8bit",
+        processingAuthorizationConfirmed: true,
+      },
+    ];
+    shot.activeLocalImageRetakes = { [id]: "external-retake" };
+    project.mediaAssets!.push({
+      id: "external",
+      kind: "image",
+      uri: "https://example.invalid/retake.png",
+      origin: "url",
+    });
+    const requests: string[] = [];
+    await page.route("https://example.invalid/**", async (route) => {
+      requests.push(route.request().url());
+      await route.abort();
+    });
+    await page.goto("/");
+    await importProject(page, project);
+    await expect(page.getByTestId("local-retake-unavailable")).toBeVisible();
+    await expect(page.getByTestId("local-retake-active-image")).toHaveCount(0);
+    await page.getByTestId("local-retake-mask-file").setInputFiles(imageFile("mask.png", MASK_PNG));
+    await page
+      .getByTestId("local-retake-overlay-file")
+      .setInputFiles(imageFile("overlay.png", REPLACEMENT_PNG));
+    await expect(page.getByTestId("local-retake-preview-btn")).toBeDisabled();
+    await page.getByTestId("local-retake-undo-btn").click();
+    await expect(page.getByTestId("local-retake-preview-btn")).toBeEnabled();
+    await page.getByTestId("local-retake-version-external-retake").click();
+    await expect(page.getByTestId("local-retake-notice")).toContainText("source_not_local_png");
+    await expect(page.getByTestId("local-retake-active-image")).toHaveAttribute(
+      "src",
+      "data:image/png;base64," + BASE_PNG,
+    );
+    expect(requests).toEqual([]);
+    project.id = "d2-orphan-binding";
+    delete shot.localImageRetakes;
+    await importProject(page, project);
+    await expect(page.getByTestId("local-retake-unavailable")).toBeVisible();
+    await page.getByTestId("local-retake-undo-btn").click();
+    await expect(page.getByTestId("local-retake-unavailable")).toHaveCount(0);
+    await expect(page.getByTestId("local-retake-active-image")).toHaveAttribute(
+      "src",
+      "data:image/png;base64," + BASE_PNG,
+    );
   });
 
   test("rejects a restricted base and corrupt local PNG bytes", async ({ page }) => {

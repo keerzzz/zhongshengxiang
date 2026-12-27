@@ -340,9 +340,9 @@ export function evaluateExternalMediaLink(input: {
   };
 }
 
-/** Evaluates a local/pasted data URL file into a mapped project media candidate. */
 export const MAX_LOCAL_MEDIA_FILE_BYTES = 5 * 1024 * 1024;
 
+/** Evaluates a local/pasted data URL file into a mapped project media candidate. */
 export function evaluateLocalMediaIntake(input: {
   readonly uri: string;
   readonly mimeType: string;

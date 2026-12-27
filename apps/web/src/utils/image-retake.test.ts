@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { deflateSync } from "node:zlib";
+import { contentSha256OfDataUrl, type Project } from "@zsx/spec";
 import { createDefaultStudioProject } from "../store/local-project-store.js";
 import {
   ImageRetakeError,
   compositeMaskedRgba,
   createLocalImageRetake,
+  isRestrictedLocalPng,
   listShotLocalImageRetakes,
   resolveShotLocalImageRetakeUri,
   selectShotLocalImageRetake,
@@ -26,7 +28,13 @@ function crc32(bytes: Uint8Array): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-function syntheticPng(red: number, green: number, blue: number, alpha: number): string {
+function syntheticPng(
+  red: number,
+  green: number,
+  blue: number,
+  alpha: number,
+  depth: 8 | 16 = 8,
+): string {
   const chunk = (type: string, payload: Uint8Array) => {
     const typeBytes = Buffer.from(type, "ascii");
     const body = Buffer.concat([typeBytes, Buffer.from(payload)]);
@@ -39,11 +47,13 @@ function syntheticPng(red: number, green: number, blue: number, alpha: number): 
   const header = Buffer.alloc(13);
   header.writeUInt32BE(1, 0);
   header.writeUInt32BE(1, 4);
-  header.set([8, 6, 0, 0, 0], 8);
+  header.set([depth, 6, 0, 0, 0], 8);
+  const pixel = [red, green, blue, alpha];
+  const bytes = depth === 8 ? pixel : pixel.flatMap((channel) => [channel, channel]);
   const png = Buffer.concat([
     Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
     chunk("IHDR", header),
-    chunk("IDAT", deflateSync(Buffer.from([0, red, green, blue, alpha]))),
+    chunk("IDAT", deflateSync(Buffer.from([0, ...bytes]))),
     chunk("IEND", Buffer.alloc(0)),
   ]);
   return `data:image/png;base64,${png.toString("base64")}`;
@@ -196,7 +206,7 @@ describe("D2/T20 local RGBA compositing", () => {
 });
 
 describe("D2/T20 local retake project lineage", () => {
-  function projectWithSyntheticSource() {
+  function projectWithSyntheticSource(): Project {
     const base = createDefaultStudioProject();
     return {
       ...base,
@@ -215,6 +225,187 @@ describe("D2/T20 local retake project lineage", () => {
       ],
     };
   }
+
+  function saveVersion(project: Project, outputPngDataUrl = PNG_C) {
+    return createLocalImageRetake({
+      project,
+      shotId: project.shots[0]!.id,
+      sourceAssetId: "synthetic-base",
+      overlayPngDataUrl: PNG_B,
+      maskPngDataUrl: syntheticPng(0, 0, 0, 128),
+      outputPngDataUrl,
+      settings: { x: 0, y: 0, opacity: 1, blendMode: "normal" },
+      processingAuthorizationConfirmed: true,
+      createdAt: "2026-12-26T00:00:00.000Z",
+    });
+  }
+
+  function savedVersion(project = projectWithSyntheticSource(), output = PNG_C) {
+    const result = saveVersion(project, output);
+    if (!result.ok) throw new Error(result.code);
+    return result;
+  }
+
+  function selectVersion(project: Project, retakeId: string | null) {
+    return selectShotLocalImageRetake({
+      project,
+      shotId: project.shots[0]!.id,
+      sourceAssetId: "synthetic-base",
+      retakeId,
+    });
+  }
+
+  it.each(["missing", "restricted", "remote", "invalid PNG", "wrong type", "16-bit"])(
+    "rejects an active output (%s) without silently substituting the original, but permits undo",
+    (problem) => {
+      const { project, retake } = savedVersion();
+      const source = project.mediaAssets![0]!;
+      const output = project.mediaAssets!.find((asset) => asset.id === retake.outputAssetId)!;
+      if (problem === "restricted") output.license_status = "restricted";
+      if (problem === "missing")
+        project.mediaAssets = project.mediaAssets!.filter((asset) => asset !== output);
+      if (problem === "remote") output.uri = "https://example.invalid/retake.png";
+      if (problem === "invalid PNG") output.uri = "data:image/png;base64,YWJj";
+      if (problem === "wrong type") output.kind = "video";
+      if (problem === "16-bit") output.uri = syntheticPng(67, 82, 71, 255, 16);
+      const snapshot = structuredClone(project);
+      expect(resolveShotLocalImageRetakeUri(project, project.shots[0]!, source)).toBe("");
+      expect(saveVersion(project).ok).toBe(false);
+      expect(selectVersion(project, retake.id).ok).toBe(false);
+      expect(project).toEqual(snapshot);
+      const undone = selectVersion(project, null);
+      if (!undone.ok) throw new Error(undone.code);
+      expect(resolveShotLocalImageRetakeUri(undone.project, undone.project.shots[0]!, source)).toBe(
+        PNG_A,
+      );
+      expect(selectVersion(undone.project, retake.id).ok).toBe(false);
+      expect(undone.project.shots[0]!.localImageRetakes).toEqual([retake]);
+    },
+  );
+
+  it.each(["missing", "restricted", "remote"])(
+    "does not use a stale snapshot of a %s source",
+    (problem) => {
+      const { project, retake } = savedVersion();
+      const source = { ...project.mediaAssets![0]! };
+      if (problem === "restricted") project.mediaAssets![0]!.license_status = "restricted";
+      if (problem === "missing") project.mediaAssets!.shift();
+      if (problem === "remote") project.mediaAssets![0]!.uri = "https://example.invalid/source.png";
+      expect(resolveShotLocalImageRetakeUri(project, project.shots[0]!, source)).toBe("");
+      expect(saveVersion(project).ok).toBe(false);
+      expect(selectVersion(project, retake.id).ok).toBe(false);
+      expect(selectVersion(project, null).ok).toBe(false);
+    },
+  );
+
+  it("inherits the actual base license and rejects revoked or inconsistent ancestor records", () => {
+    const first = savedVersion();
+    first.project.mediaAssets!.find(
+      (asset) => asset.id === first.retake.outputAssetId,
+    )!.license_status = "unverified";
+    const { project, retake } = savedVersion(first.project, syntheticPng(12, 45, 80, 255));
+    expect(retake.parentRetakeId).toBe(first.retake.id);
+    expect(retake.baseImageAssetId).toBe(first.retake.outputAssetId);
+    expect(
+      project.mediaAssets!.find((asset) => asset.id === retake.outputAssetId)!.license_status,
+    ).toBe("unverified");
+    const shot = project.shots[0]!;
+    const source = project.mediaAssets![0]!;
+    const parent = shot.localImageRetakes![0]!;
+    const child = shot.localImageRetakes![1]!;
+    const base = project.mediaAssets!.find((asset) => asset.id === child.baseImageAssetId)!;
+    expect(resolveShotLocalImageRetakeUri(project, shot, source)).toBe(
+      syntheticPng(12, 45, 80, 255),
+    );
+    base.license_status = "restricted";
+    expect(resolveShotLocalImageRetakeUri(project, shot, source)).toBe("");
+    expect(selectVersion(project, child.id).ok).toBe(false);
+    expect(saveVersion(project).ok).toBe(false);
+    base.license_status = "unverified";
+    child.baseImageAssetId = source.id;
+    expect(selectVersion(project, child.id).ok).toBe(false);
+    child.baseImageAssetId = parent.outputAssetId;
+    parent.parentRetakeId = child.id;
+    parent.baseImageAssetId = child.outputAssetId;
+    expect(selectVersion(project, child.id).ok).toBe(false);
+    expect(selectVersion(project, null).ok).toBe(true);
+  });
+
+  it("rejects a dangling or cross-source active pointer and can reset it", () => {
+    const { project, retake } = savedVersion();
+    const shot = project.shots[0]!;
+    const source = project.mediaAssets![0]!;
+    shot.activeLocalImageRetakes![source.id] = "missing";
+    expect(resolveShotLocalImageRetakeUri(project, shot, source)).toBe("");
+    expect(saveVersion(project)).toEqual({ ok: false, code: "record_missing" });
+    shot.activeLocalImageRetakes![source.id] = retake.id;
+    shot.localImageRetakes![0]!.sourceAssetId = "different";
+    expect(resolveShotLocalImageRetakeUri(project, shot, source)).toBe("");
+    expect(saveVersion(project)).toEqual({ ok: false, code: "record_missing" });
+    expect(selectVersion(project, null).ok).toBe(true);
+  });
+
+  it("does not reuse remote media based on declared digest or reimport restricted bytes in another slot", () => {
+    const project = projectWithSyntheticSource();
+    const asset = project.mediaAssets![0]!;
+    project.mediaAssets!.push({
+      ...asset,
+      id: "remote",
+      uri: "https://example.invalid/other.png",
+      sha256: contentSha256OfDataUrl(PNG_B),
+    });
+    expect(saveVersion(project).ok).toBe(false);
+    project.mediaAssets!.pop();
+    project.mediaAssets!.push({
+      ...asset,
+      id: "restricted",
+      uri: PNG_B,
+      slot: "style",
+      license_status: "restricted",
+    });
+    expect(saveVersion(project)).toEqual({ ok: false, code: "input_restricted" });
+  });
+
+  it("keeps B1 records distinct if the original replacement moves to another slot", () => {
+    const first = savedVersion();
+    first.project.mediaAssets!.find((asset) => asset.id === first.retake.overlayAssetId)!.slot =
+      "style";
+    const { project, retake } = savedVersion(first.project);
+    expect(retake.overlayAssetId).not.toBe(first.retake.overlayAssetId);
+    expect(project.mediaAssets!.find((asset) => asset.id === retake.overlayAssetId)?.slot).toBe(
+      "reference",
+    );
+    expect(
+      project.mediaAssets!.find((asset) => asset.id === first.retake.overlayAssetId)?.slot,
+    ).toBe("style");
+  });
+
+  it("preserves sparse imported version IDs and their parent references", () => {
+    const first = savedVersion();
+    const shot = first.project.shots[0]!;
+    const importedId = first.retake.id.replace(/:1$/, ":2");
+    shot.localImageRetakes![0]!.id = importedId;
+    shot.activeLocalImageRetakes![first.retake.sourceAssetId] = importedId;
+    const { project, retake } = savedVersion(first.project, syntheticPng(1, 2, 3, 255));
+    expect(retake.id).not.toBe(importedId);
+    expect(retake.parentRetakeId).toBe(importedId);
+    expect(selectVersion(project, importedId).ok).toBe(true);
+    expect(selectVersion(project, retake.id).ok).toBe(true);
+  });
+
+  it("applies restrictions across upload slots even when the same PNG has a different data URL", () => {
+    const project = projectWithSyntheticSource();
+    project.mediaAssets!.push({
+      ...project.mediaAssets![0]!,
+      id: "restricted-style",
+      slot: "style",
+      license_status: "restricted",
+      uri: PNG_B.replace(";base64,", ";charset=binary;base64,"),
+    });
+    expect(isRestrictedLocalPng(project, PNG_B)).toBe(true);
+    expect(isRestrictedLocalPng(project, PNG_C)).toBe(false);
+    expect(saveVersion(project)).toEqual({ ok: false, code: "input_restricted" });
+  });
 
   it("records local files and output through B1, keeps processing authorization separate from license, and supports persistent undo and redo", () => {
     const project = projectWithSyntheticSource();
