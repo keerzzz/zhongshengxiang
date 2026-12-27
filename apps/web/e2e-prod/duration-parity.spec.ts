@@ -1,9 +1,14 @@
 import { readFileSync } from "node:fs";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test as base, type Page } from "@playwright/test";
+import { createCompiler } from "@zsx/compiler";
+import { createLexiconRegistry, type LexiconBundleInput } from "@zsx/lexicon";
+import { STARTER_LEXICON_BUNDLE } from "../src/data/starter-lexicon.js";
+
+const test = base.extend<{ openAtStart: boolean }>({ openAtStart: true });
 
 test.use({ serviceWorkers: "block" });
 
-test.beforeEach(async ({ page, baseURL }) => {
+test.beforeEach(async ({ page, baseURL, openAtStart }) => {
   page.on("pageerror", (error) => {
     throw error;
   });
@@ -20,7 +25,7 @@ test.beforeEach(async ({ page, baseURL }) => {
     }
     await route.continue();
   });
-  await page.goto("/", { waitUntil: "networkidle" });
+  if (openAtStart) await page.goto("/", { waitUntil: "networkidle" });
 });
 
 async function download(page: Page, kind: "manifest" | "archive") {
@@ -186,9 +191,127 @@ async function bindBlueFrame(page: Page) {
   await expect(page.getByTestId("studio-linked-assets")).toContainText("blue");
 }
 
-test("switching to Pika updates the matching duration and keeps a reversed finalized placement intact", async ({
-  page,
-}) => {
+const sources = ["production", "starter", "combined", "unmarked"] as const;
+type Source = (typeof sources)[number];
+
+const defaults = {
+  pixverse: "pixverse@V6",
+  pika: "pika@H3-Flex",
+  pixverseModel: "v6",
+  pikaModel: "pika-h3-flex",
+};
+
+async function openProfile(page: Page, source: Source) {
+  const endpoint = "/__zsx_local_lexicon.json";
+  if (source === "starter") {
+    await page.route(endpoint, (route) =>
+      route.request().method() === "GET"
+        ? route.fulfill({ status: 404, body: "" })
+        : route.fallback(),
+    );
+  } else if (source !== "production") {
+    const models = STARTER_LEXICON_BUNDLE.models.map((model) => {
+      if (model.id !== "pixverse" && model.id !== "pika") return model;
+      const pix = model.id === "pixverse";
+      // The first entry must never win by position, even without a marked default.
+      const versions: typeof model.versions = [
+        { version: pix ? "V5.6" : "2.5", lifecycle: "active" },
+      ];
+      if (source === "combined") {
+        versions.push({
+          version: pix ? "Fixture V6-max / C1 / V6" : "Fixture H3 Flex",
+          lifecycle: "active",
+          isDefault: true,
+        });
+      }
+      return { ...model, versions };
+    });
+    const json = { source: "local", bundle: { ...STARTER_LEXICON_BUNDLE, models } };
+    await page.route(endpoint, (route) =>
+      route.request().method() === "GET" ? route.fulfill({ json }) : route.fallback(),
+    );
+  }
+  const [response] = await Promise.all([
+    page.waitForResponse(endpoint),
+    page.goto("/", { waitUntil: "networkidle" }),
+  ]);
+  if (source === "starter" || (source === "production" && response.status() === 404)) {
+    expect(response.status()).toBe(404);
+    await expect(page.getByText("公开基础词库 · 37", { exact: true })).toBeVisible();
+    return defaults;
+  }
+  expect(response.status()).toBe(200);
+  const { bundle }: { bundle: LexiconBundleInput } = await response.json();
+  await expect(
+    page.getByText("本地全量词库 · " + bundle.elements.length, { exact: true }),
+  ).toBeVisible();
+  if (source === "unmarked") {
+    expect(bundle.models.find((model) => model.id === "pixverse")?.versions).toEqual([
+      { version: "V5.6", lifecycle: "active" },
+    ]);
+    expect(bundle.models.find((model) => model.id === "pika")?.versions).toEqual([
+      { version: "2.5", lifecycle: "active" },
+    ]);
+    return defaults;
+  }
+  if (source === "combined") {
+    return {
+      pixverse: "pixverse@Fixture V6-max / C1 / V6",
+      pika: "pika@Fixture H3 Flex",
+      pixverseModel: "v6-max",
+      pikaModel: "pika-h3-flex",
+    };
+  }
+
+  // Compare the actual static profiles with an explicit, direct compile outside Studio.
+  const compiler = createCompiler(createLexiconRegistry(STARTER_LEXICON_BUNDLE));
+  function expected(model: "pixverse" | "pika", fallback: string) {
+    const profile = bundle.models.find((entry) => entry.id === model);
+    expect(profile).toBeDefined();
+    const version = profile?.versions.find((entry) => entry.isDefault)?.version ?? fallback;
+    const result = compiler.compile({
+      targetModel: model,
+      modelVersion: version,
+      elementIds: [],
+      specs: {
+        id: "SPC.TEST.duration",
+        layer: "spec",
+        prompt_injection_allowed: false,
+        input_mode: "t2v",
+      },
+    });
+    expect(result.blocked).toEqual([]);
+    const id = result.params["model"];
+    if (typeof id !== "string" || !id) throw new Error("Missing compiled model for " + model);
+    return { label: model + "@" + version, id };
+  }
+  const pixverse = expected("pixverse", "V6");
+  const pika = expected("pika", "H3-Flex");
+  return {
+    pixverse: pixverse.label,
+    pika: pika.label,
+    pixverseModel: pixverse.id,
+    pikaModel: pika.id,
+  };
+}
+
+for (const source of sources) {
+  test.describe(source, () => {
+    test.use({ openAtStart: false });
+    test("switching to Pika updates the matching duration and keeps a reversed finalized placement intact", async ({
+      page,
+    }) => {
+      await checkSwitch(page, await openProfile(page, source));
+    });
+    test("a retired primary uses the routed PixVerse version for preflight and timeline edits", async ({
+      page,
+    }) => {
+      await checkFallback(page, await openProfile(page, source));
+    });
+  });
+}
+
+async function checkSwitch(page: Page, profile: typeof defaults) {
   const edit = { ...shot("edit", 1), keyframes: [{ timeSec: 0.125, promptNote: "ripple" }] };
   const old = {
     ...shot("old", 2.5),
@@ -220,9 +343,9 @@ test("switching to Pika updates the matching duration and keeps a reversed final
   await page.getByRole("option", { name: /图生视频|I2V/i }).click();
   await bindBlueFrame(page);
   await page.locator('[data-model-id="pixverse"]').click();
-  await expect(page.getByTestId("preflight-model")).toHaveText("pixverse@V6");
+  await expect(page.getByTestId("preflight-model")).toHaveText(profile.pixverse);
   await page.locator('[data-model-id="pika"]').click();
-  await expect(page.getByTestId("preflight-model")).toHaveText("pika@H3-Flex");
+  await expect(page.getByTestId("preflight-model")).toHaveText(profile.pika);
   await page.getByTestId("studio-save-project-btn").click();
   await expect(page.getByTestId("studio-save-toast")).toBeVisible();
   await page.reload();
@@ -247,7 +370,7 @@ test("switching to Pika updates the matching duration and keeps a reversed final
       durationSec: 5,
       startSec: 2,
       targetModel: "pika",
-      params: expect.objectContaining({ duration: 5 }),
+      params: expect.objectContaining({ duration: 5, model: profile.pikaModel }),
       references: expect.arrayContaining([expect.objectContaining({ role: "first_frame" })]),
     }),
   );
@@ -260,7 +383,7 @@ test("switching to Pika updates the matching duration and keeps a reversed final
   const appended = await download(page, "archive");
   expect(appended.timeline.clips.slice(0, 2)).toEqual(archive.timeline.clips);
   expect(appended.timeline.clips[2].startSec).toBe(14.5);
-});
+}
 
 const shortened = { shotId: "edit", durationSec: 2, startSec: 8 };
 const trimmed = { ...shortened, speed: 0.5, inSec: 4, outSec: 5 };
@@ -559,9 +682,7 @@ for (const inherited of [false, true]) {
   );
 }
 
-test("a retired primary uses the routed PixVerse version for preflight and timeline edits", async ({
-  page,
-}) => {
+async function checkFallback(page: Page, profile: typeof defaults) {
   const source = { ...shot("fallback", 7), keyframes: [{ timeSec: 0.125 }, { timeSec: 6.75 }] };
   await openProject(
     page,
@@ -583,23 +704,23 @@ test("a retired primary uses the routed PixVerse version for preflight and timel
   );
   await page.getByTestId("timeline-expand-toggle").click();
   await expect(page.getByTestId("timeline-clip-fallback")).toContainText("1-15s");
-  await expect(page.getByTestId("preflight-model")).toHaveText("pixverse@V6");
+  await expect(page.getByTestId("preflight-model")).toHaveText(profile.pixverse);
   await page.getByTestId("resize-dec-fallback").click();
   await page.getByTestId("view-tab-export").click();
-  expect((await download(page, "archive")).shots[0].keyframes).toEqual([
-    { timeSec: 0.125 },
-    { timeSec: 6 },
-  ]);
+  const archive = await download(page, "archive");
+  expect(archive.shots[0].keyframes).toEqual([{ timeSec: 0.125 }, { timeSec: 6 }]);
+  expect(archive.shots[0].durationSec).toBe(6);
+  expect(archive.timeline.clips).toEqual([{ shotId: "fallback", startSec: 0, durationSec: 6 }]);
   const manifest = await download(page, "manifest");
   expect(manifest.shots).toMatchObject([
     {
       targetModel: "pixverse",
       routedFromModel: "sora_2",
       durationSec: 6,
-      params: { duration: 6, model: "v6" },
+      params: { duration: 6, model: profile.pixverseModel },
     },
   ]);
-});
+}
 
 const timing = { duration_sec: 5.1, fps: 24, speed_mode: "fast" };
 const frame = {
