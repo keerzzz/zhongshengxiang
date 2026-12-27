@@ -885,6 +885,45 @@ export const SceneSpecSchema = z.object({
 });
 export type SceneSpec = z.infer<typeof SceneSpecSchema>;
 
+const videoDigest = z.string().regex(/^[0-9a-f]{64}$/);
+
+/** The offline tool reports decoded frame and audio comparisons. The receipt is not a signature. */
+export const VideoRetakeReceiptSchema = z.object({
+  format: z.literal("zsx-video-result-v1"),
+  jobSha256: videoDigest,
+  baseSha256: videoDigest,
+  replacementSha256: videoDigest,
+  outputSha256: videoDigest,
+  fps: z.union([z.literal(24), z.literal(25), z.literal(30)]),
+  ticksPerSecond: z.number().int().positive(),
+  width: z.number().int().min(16).max(1920),
+  height: z.number().int().min(16).max(1080),
+  frameCount: z.number().int().positive(),
+  startFrame: z.number().int().nonnegative(),
+  endFrame: z.number().int().positive(),
+  changedFrames: z.number().int().positive(),
+  audioPcmSha256: videoDigest.nullable(),
+}).refine((r) => r.changedFrames <= r.endFrame - r.startFrame &&
+  r.endFrame <= r.frameCount && r.frameCount <= 600 * r.fps);
+export type VideoRetakeReceipt = z.infer<typeof VideoRetakeReceiptSchema>;
+
+/** A placement owns its edits, even when other placements refer to the same shot. */
+export const LocalVideoRetakeSchema = z.object({
+  sourceAssetId: z.string().trim().min(1),
+  sourceSha256: videoDigest,
+  activeId: z.string().trim().min(1).optional(),
+  versions: z.array(z.object({
+    id: z.string().trim().min(1),
+    createdAt: z.string().trim().min(1),
+    parentId: z.string().trim().min(1).optional(),
+    replacementAssetId: z.string().trim().min(1),
+    outputAssetId: z.string().trim().min(1),
+    receipt: VideoRetakeReceiptSchema,
+    processingAuthorizationConfirmed: z.literal(true),
+  })).min(1),
+});
+export type LocalVideoRetake = z.infer<typeof LocalVideoRetakeSchema>;
+
 export const TimelineClipSchema = z.object({
   shotId: z.string().trim().min(1),
   startSec: z.number().nonnegative(),
@@ -907,6 +946,8 @@ export const TimelineClipSchema = z.object({
   cameraTrackIndex: z.number().int().nonnegative().optional(),
   audioTrackIndex: z.number().int().nonnegative().optional(),
   subtitleTrackIndex: z.number().int().nonnegative().optional(),
+  /** Source-frame ranges are zero-based and half-open. No activeId means the source. */
+  localVideoRetake: LocalVideoRetakeSchema.optional(),
 });
 export type TimelineClip = z.infer<typeof TimelineClipSchema>;
 

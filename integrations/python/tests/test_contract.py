@@ -327,3 +327,29 @@ def test_compile_prompt_via_explicit_mcp_stdio_provider_parity_and_guardrails() 
             },
             provider_command=provider_cmd,
         )
+
+
+def test_video_retake_belongs_to_one_placement_and_validates_receipt() -> None:
+    project = _valid_project()
+    digest = "a" * 64
+    receipt = {
+        "format": "zsx-video-result-v1", "jobSha256": digest, "baseSha256": digest,
+        "replacementSha256": digest, "outputSha256": digest, "fps": 24,
+        "ticksPerSecond": 1000, "width": 320, "height": 180, "frameCount": 120,
+        "startFrame": 119, "endFrame": 120, "changedFrames": 1, "audioPcmSha256": None,
+    }
+    version = {
+        "id": "v1", "createdAt": "2026-12-27", "replacementAssetId": "patch",
+        "outputAssetId": "out", "processingAuthorizationConfirmed": True, "receipt": receipt,
+    }
+    clips = project["timeline"]["clips"]
+    clips.append({**clips[0], "startSec": 5, "localVideoRetake": {
+        "sourceAssetId": "src", "sourceSha256": digest, "versions": [version], "activeId": "v1",
+    }})
+    assert validate_asset(project, "project")
+    for invalid in ({"fps": 60}, {"startFrame": -1}, {"jobSha256": "bad"}, {"changedFrames": 0}):
+        version["receipt"] = {**receipt, **invalid}
+        assert not validate_asset(project, "project")
+    version["receipt"] = receipt
+    version["processingAuthorizationConfirmed"] = False
+    assert not validate_asset(project, "project")

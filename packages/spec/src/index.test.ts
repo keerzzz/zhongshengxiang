@@ -35,6 +35,8 @@ import {
   StageBlockingActorSchema,
   SupportLevelSchema,
   TierSchema,
+  TimelineClipSchema,
+  VideoRetakeReceiptSchema,
   validateLayerIsolation,
   MAX_PROJECT_ARCHIVE_BYTES,
   inspectProjectCompatibility,
@@ -1412,4 +1414,26 @@ describe("project archive compatibility, unknown-field preservation and UTF-8 si
     expect(merged.shots[1]!.recipeId).toBeUndefined();
     expect(merged.futureRootData).toEqual({ keep: true });
   });
+});
+
+it("validates source frame ranges and the offline video receipt on one placement", () => {
+  const digest = "a".repeat(64);
+  const receipt = {
+    format: "zsx-video-result-v1", jobSha256: digest, baseSha256: digest,
+    replacementSha256: digest, outputSha256: digest, fps: 24, ticksPerSecond: 1000,
+    width: 320, height: 180, frameCount: 144, startFrame: 143, endFrame: 144,
+    changedFrames: 1, audioPcmSha256: null,
+  };
+  const clip = { shotId: "s", startSec: 0, durationSec: 6 };
+  expect(TimelineClipSchema.parse(clip)).toEqual(clip);
+  const edit = {
+    sourceAssetId: "src", sourceSha256: digest, activeId: "v1",
+    versions: [{ id: "v1", createdAt: "2026-12-27", replacementAssetId: "patch", outputAssetId: "out",
+      receipt, processingAuthorizationConfirmed: true }],
+  };
+  expect(TimelineClipSchema.parse({ ...clip, localVideoRetake: edit }).localVideoRetake).toEqual(edit);
+  for (const patch of [{ startFrame: 144 }, { endFrame: 145 }, { startFrame: 1.5 },
+    { fps: 29.97 }, { changedFrames: 0 }, { jobSha256: "bad" }, { audioPcmSha256: "" }]) {
+    expect(VideoRetakeReceiptSchema.safeParse({ ...receipt, ...patch }).success).toBe(false);
+  }
 });
