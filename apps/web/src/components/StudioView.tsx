@@ -128,7 +128,7 @@ import {
   createLocalProjectStore,
 } from "../store/local-project-store.js";
 import { stripLeakedD4Tokens } from "../utils/ai-refine-client.js";
-import { alignProjectTimeline, followShotDuration, resolveTimelineClips, updateFirstTimelineClip, isPixVerseOrPika, readCompiledDuration, type StudioStageMode } from "../utils/project-timeline.js";
+import { alignProjectTimeline, followShotDuration, resolveTimelineClips, updateFirstTimelineClip, isPixVerseOrPika, readCompiledDuration, usesCompiledDuration, type StudioStageMode } from "../utils/project-timeline.js";
 import { isUsableImageUri, resolveShotCompileBindings } from "../utils/resolve-shot-assets.js";
 import { compileShotWithSpatial } from "../utils/shot-spatial-compile.js";
 import {
@@ -258,7 +258,7 @@ function resolveTargetModel(shot: Shot): TargetModelId {
   return "kling";
 }
 
-function withShotDuration(shot: Shot, durationSec: number, model: TargetModelId): Shot {
+function withShotDuration(shot: Shot, durationSec: number, preserveKeyframes: boolean): Shot {
   return {
     ...shot,
     durationSec,
@@ -267,7 +267,7 @@ function withShotDuration(shot: Shot, durationSec: number, model: TargetModelId)
       duration_and_fps: { ...shot.specs.duration_and_fps, duration_sec: durationSec },
     },
     keyframes: shot.keyframes.map((kf) =>
-      hasVersionedDurationRule(model) && kf.timeSec >= 0 && kf.timeSec <= durationSec
+      preserveKeyframes && kf.timeSec >= 0 && kf.timeSec <= durationSec
         ? kf
         : { ...kf, timeSec: clampKeyframeOffset(kf.timeSec, durationSec) },
     ),
@@ -562,8 +562,10 @@ function hydrateSharedAssets(project: Project, locale: Locale): SharedCanvasAsse
     const charsById = new Map(project.characters.map((c) => [c.id, c]));
     const scenesById = new Map(project.scenes.map((s) => [s.id, s]));
     return project.canvasBindings.assets.map((asset, idx) => {
-      const linkedChar = charsById.get(asset.characterPackId ?? asset.id);
-      const linkedScene = scenesById.get(asset.sceneSpecId ?? asset.id);
+      const linkedChar = asset.kind === "asset" && !asset.sceneSpecId
+        ? charsById.get(asset.characterPackId ?? asset.id) : undefined;
+      const linkedScene = asset.kind === "asset" && !asset.characterPackId
+        ? scenesById.get(asset.sceneSpecId ?? asset.id) : undefined;
       const liveLabel = linkedChar
         ? locale === "en-US"
           ? linkedChar.name.en
@@ -1008,18 +1010,20 @@ export function StudioView({
     }
     setSharedAssets((prev) => {
       const nextDerived = deriveSharedAssets(project, locale);
-      const derivedIds = new Set(nextDerived.map((a) => a.id));
       const existingCharRefs = new Set(
         prev.map((a) => a.characterPackId).filter((id): id is string => Boolean(id)),
       );
       const existingSceneRefs = new Set(
         prev.map((a) => a.sceneSpecId).filter((id): id is string => Boolean(id)),
       );
-      const prevPosMap = new Map(prev.map((a) => [a.id, a.position]));
-      const syncedDerived = nextDerived
+      const prevById = new Map(prev.map((a) => [a.id, a]));
+      const candidates = nextDerived
         .filter((asset) => {
-          if (prevPosMap.has(asset.id)) {
-            return true;
+          const existing = prevById.get(asset.id);
+          if (existing) {
+            // A canvas image can share an ID with a pack without representing that pack.
+            return existing.kind === "asset" && existing.characterPackId === asset.characterPackId &&
+              existing.sceneSpecId === asset.sceneSpecId;
           }
           if (asset.characterPackId && existingCharRefs.has(asset.characterPackId)) {
             return false;
@@ -1028,11 +1032,20 @@ export function StudioView({
             return false;
           }
           return true;
-        })
+        });
+      // If deleting an image frees an ID claimed by both a character and a scene,
+      // neither can own that canvas node without an explicit binding.
+      const candidateCounts = new Map<string, number>();
+      for (const { id } of candidates) {
+        candidateCounts.set(id, (candidateCounts.get(id) ?? 0) + 1);
+      }
+      const syncedDerived = candidates
+        .filter((asset) => candidateCounts.get(asset.id) === 1)
         .map((asset) => ({
           ...asset,
-          position: prevPosMap.get(asset.id) ?? asset.position,
+          position: prevById.get(asset.id)?.position ?? asset.position,
         }));
+      const derivedIds = new Set(syncedDerived.map((a) => a.id));
       const customAssets = prev.filter((asset) => !derivedIds.has(asset.id));
       return [...syncedDerived, ...customAssets];
     });
@@ -1408,13 +1421,16 @@ export function StudioView({
 
       // Reuse the route and bindings already compiled for this shot, including lifecycle fallback.
       const requested = resolveTargetModel(shot);
-      const versioned = hasVersionedDurationRule(compiled.model) || isPixVerseOrPika(requested);
-      const model = versioned ? compiled.model : requested;
+      const routed = usesCompiledDuration(compiled.model) || isPixVerseOrPika(requested);
+      const model = routed ? compiled.model : requested;
       const options = {
-        modelVersion: versioned ? built.modelVersion : activeModelVersions[model],
-        fallbackModelVersion: versioned ? registry.getModelProfile(model)?.versions.find((version) => version.isDefault)?.version : undefined,
+        modelVersion: routed ? built.modelVersion : activeModelVersions[model],
+        fallbackModelVersion: routed ? registry.getModelProfile(model)?.versions.find((version) => version.isDefault)?.version : undefined,
         inputMode: bindings.effectiveInputMode,
-        hasReferenceAssets: bindings.hasReferenceAssets,
+        // Only the reference_image role in the actual Veo request locks its duration.
+        hasReferenceAssets: model === "veo"
+          ? built.references.some((ref) => ref.role === "reference_image")
+          : bindings.hasReferenceAssets,
       };
       const rule = getDurationRuleForModel(model, options);
       clips.push({
@@ -1528,45 +1544,87 @@ export function StudioView({
   );
 
   const syncShotDurationsForBindings = useCallback(
-    (nextAssets: readonly SharedCanvasAsset[], nextEdges: readonly CanvasEdgeRecord[]) => {
+    (
+      nextAssets: readonly SharedCanvasAsset[],
+      nextEdges: readonly CanvasEdgeRecord[],
+      { repairedImageId, deletedAsset }: { repairedImageId?: string; deletedAsset?: SharedCanvasAsset } = {},
+    ) => {
       const nextSelectedWarnings: CompileWarning[] = [];
       const nextBindings = toCanvasBindings(nextAssets, nextEdges);
-      const changedTargets = new Set<string>();
+      const changedEdges: CanvasEdgeRecord[] = [];
       const previous = new Map(canvasEdges.map((edge) => [edge.id, edge]));
       for (const edge of nextEdges) {
         const old = previous.get(edge.id);
+        if (edge.source === repairedImageId && edge.portType === "ref_image") changedEdges.push(edge);
         if (old?.source !== edge.source || old.target !== edge.target || old.portType !== edge.portType) {
-          changedTargets.add(edge.target);
-          if (old) changedTargets.add(old.target);
+          changedEdges.push(edge);
+          if (old) changedEdges.push(old);
         }
         previous.delete(edge.id);
       }
-      for (const removed of previous.values()) changedTargets.add(removed.target);
-      updateProject((prev) => {
+      for (const removed of previous.values()) changedEdges.push(removed);
+      const changedTargets = new Set(changedEdges.map((edge) => edge.target));
+      updateProject((current) => {
+        // In controlled Studio, two consecutive writes would both start from the old project.
+        const prev = { ...current };
+        // Only an explicit pack of the same kind and ID owns its project record.
+        if (deletedAsset?.kind === "asset") {
+          const { id, characterPackId, sceneSpecId } = deletedAsset;
+          if (characterPackId === id && !sceneSpecId) {
+            prev.characters = current.characters.filter((c) => c.id !== id);
+            prev.shots = current.shots.map((shot) => shot.characterPackIds?.includes(id)
+              ? { ...shot, characterPackIds: shot.characterPackIds.filter((packId) => packId !== id) }
+              : shot);
+          } else if (sceneSpecId === id && !characterPackId) {
+            prev.scenes = current.scenes.filter((s) => s.id !== id);
+            prev.shots = current.shots.map((shot) => {
+              if (shot.sceneSpecId !== id) return shot;
+              const { sceneSpecId: _removed, ...rest } = shot;
+              return rest;
+            });
+          }
+        }
         const charIdSet = new Set(prev.characters.map((c) => c.id));
         const sceneIdSet = new Set(prev.scenes.map((s) => s.id));
+        let clips = prev.timeline.clips;
         const nextShots = prev.shots.map((shot) => {
           if (!changedTargets.has(shot.id) || shot.finalized) return shot;
-          const linkedCharIds = nextEdges
-            .filter(
-              (e) =>
-                e.target === shot.id && e.portType === "subject" && charIdSet.has(e.source),
-            )
-            .map((e) => e.source);
-          const linkedSceneEdge = nextEdges.find(
-            (e) => e.target === shot.id && e.portType === "world" && sceneIdSet.has(e.source),
-          );
-          const { sceneSpecId: _prevSceneId, ...shotWithoutScene } = shot;
-          const syncedShotBase: Shot = {
-            ...shotWithoutScene,
-            characterPackIds: linkedCharIds,
-            ...(linkedSceneEdge ? { sceneSpecId: linkedSceneEdge.source } : {}),
-          };
-
           const clip = timelineClips.find((item) => item.shotId === shot.id);
           const model = clip?.targetModel ?? resolveTargetModel(shot);
+          if (repairedImageId && model !== "veo") return shot;
+          // Changing an image port must not clear unrelated direct character or scene bindings.
+          const syncedShotBase = { ...shot };
+          if (model !== "veo" || changedEdges.some((e) => e.target === shot.id && e.portType === "subject")) {
+            syncedShotBase.characterPackIds = nextEdges
+              .filter((e) => e.target === shot.id && e.portType === "subject" && charIdSet.has(e.source))
+              .map((e) => e.source);
+          }
+          if (model !== "veo" || changedEdges.some((e) => e.target === shot.id && e.portType === "world")) {
+            const linkedSceneEdge = nextEdges.find(
+              (e) => e.target === shot.id && e.portType === "world" && sceneIdSet.has(e.source),
+            );
+            if (linkedSceneEdge) syncedShotBase.sceneSpecId = linkedSceneEdge.source;
+            else delete syncedShotBase.sceneSpecId;
+          }
+
           // Binding a reference cannot change the PixVerse/Pika request or clear a fast block.
           if (isPixVerseOrPika(model)) return syncedShotBase;
+          if (model === "veo") {
+            // Only a new lock can change timing. Removing it leaves 8s a legal choice.
+            if (clip?.hasReferenceAssets) return syncedShotBase;
+            const { built, result } = compileStudioShot(syncedShotBase, prev, nextBindings);
+            if (!built.references.some((ref) => ref.role === "reference_image")) return syncedShotBase;
+            const duration = readCompiledDuration(result);
+            if (duration === undefined || (duration === shot.durationSec && duration === built.specs.duration_and_fps?.duration_sec) ||
+                hasBlockedPixVerseFastRequest({ shot: syncedShotBase, source: prev, bindings: nextBindings })) {
+              return syncedShotBase;
+            }
+            if (shot.id === selectedShotId) {
+              nextSelectedWarnings.push(...result.warnings.filter((warning) => warning.code === "R8_DURATION_CLAMPED"));
+            }
+            clips = followShotDuration({ ...prev, timeline: { ...prev.timeline, clips } }, shot, duration);
+            return withShotDuration(syncedShotBase, duration, true);
+          }
           const options = clip && hasVersionedDurationRule(model)
             ? clip
             : getDurationOptions(shot, model, prev, nextAssets, nextEdges);
@@ -1581,11 +1639,12 @@ export function StudioView({
 
           return clamped.durationSec === shot.durationSec
             ? syncedShotBase
-            : withShotDuration(syncedShotBase, clamped.durationSec, model);
+            : withShotDuration(syncedShotBase, clamped.durationSec, usesCompiledDuration(model));
         });
         return {
           ...prev,
           shots: nextShots,
+          timeline: { ...prev.timeline, clips },
           canvasBindings: nextBindings,
         };
       }, "preserve");
@@ -1595,7 +1654,7 @@ export function StudioView({
         setDurationWarnings([]);
       }
     },
-    [canvasEdges, getDurationOptions, hasBlockedPixVerseFastRequest, selectedShotId, timelineClips, updateProject],
+    [canvasEdges, compileStudioShot, getDurationOptions, hasBlockedPixVerseFastRequest, selectedShotId, timelineClips, updateProject],
   );
 
   const handleSharedAssetsChange = useCallback(
@@ -1989,7 +2048,7 @@ export function StudioView({
       if (!selectedShot) {
         return;
       }
-      if (hasVersionedDurationRule(nextModel) && selectedShot.targetModel === nextModel) return;
+      if (usesCompiledDuration(nextModel) && selectedShot.targetModel === nextModel) return;
       const candidate = { ...selectedShot, targetModel: nextModel };
       if (nextModel !== "pixverse" && hasBlockedPixVerseFastRequest()) {
         setDurationWarnings([]);
@@ -1998,18 +2057,21 @@ export function StudioView({
       }
       let updated: Shot;
       const { result } = compileStudioShot(candidate);
-      const hasCompiledRule = hasVersionedDurationRule(result.model);
+      const hasCompiledRule = usesCompiledDuration(result.model);
+      const previousModel = rawCompileResult?.model ?? selectedShotModel;
       if (hasCompiledRule || isPixVerseOrPika(nextModel)) {
         // Validate the original D4 request first. A blocked request has no rendered duration.
         setDurationWarnings(result.warnings.filter((warning) => warning.code === "R8_DURATION_CLAMPED"));
         const duration = readCompiledDuration(result);
-        updated = duration !== undefined && !selectedShot.finalized ? withShotDuration(candidate, duration, result.model) : candidate;
+        updated = duration !== undefined && !selectedShot.finalized ? withShotDuration(candidate, duration, true) : candidate;
       } else {
         const clamped = clampClipDuration(selectedShot.durationSec, nextModel, getDurationOptions(selectedShot, nextModel));
         setDurationWarnings(clamped.warnings);
-        updated = withShotDuration(candidate, clamped.durationSec, nextModel);
+        updated = previousModel === "veo" && selectedShot.finalized
+          ? candidate
+          : withShotDuration(candidate, clamped.durationSec, previousModel === "veo");
       }
-      if (!hasCompiledRule && !hasVersionedDurationRule(rawCompileResult?.model ?? selectedShotModel)) {
+      if (!hasCompiledRule && !usesCompiledDuration(previousModel)) {
         updateSelectedShot(() => updated);
         return;
       }
@@ -2045,7 +2107,7 @@ export function StudioView({
 
   const handleShotSpecsPatch = useCallback(
     (patch: ShotSpecsPatch) => {
-      const preserveTiming = hasVersionedDurationRule(rawCompileResult?.model ?? selectedShotModel) ||
+      const preserveTiming = usesCompiledDuration(rawCompileResult?.model ?? selectedShotModel) ||
         (patch.input_mode !== undefined ? hasBlockedPixVerseFastRequest() : fastTiming !== undefined);
       const nextSelectedWarnings: CompileWarning[] = [];
       updateSelectedShot((shot) => {
@@ -2085,7 +2147,7 @@ export function StudioView({
           const model = resolveTargetModel(candidateShot);
           const clamped = clampClipDuration(candidateShot.durationSec, model, getDurationOptions(candidateShot, model));
           nextSelectedWarnings.push(...clamped.warnings);
-          return withShotDuration(candidateShot, clamped.durationSec, model);
+          return withShotDuration(candidateShot, clamped.durationSec, usesCompiledDuration(model));
         }
         return candidateShot;
       }, preserveTiming ? "preserve" : "align");
@@ -2354,13 +2416,14 @@ export function StudioView({
         if (!shot) return prev;
         const clips = followsGeneration
           ? followShotDuration(prev, shot, clamped.durationSec)
-          : updateFirstTimelineClip(prev.timeline.clips, shotId, (clip) => ({ ...clip, durationSec: clamped.durationSec }));
+          : updateFirstTimelineClip(target.targetModel === "veo" ? resolveTimelineClips(prev) : prev.timeline.clips,
+              shotId, (clip) => ({ ...clip, durationSec: clamped.durationSec }));
         return {
           ...prev,
           timeline: { ...prev.timeline, clips },
-          shots: prev.shots.map((item) => item === shot ? withShotDuration(item, clamped.durationSec, target.targetModel) : item),
+          shots: prev.shots.map((item) => item === shot ? withShotDuration(item, clamped.durationSec, usesCompiledDuration(target.targetModel)) : item),
         };
-      }, followsGeneration ? "preserve" : "align");
+      }, followsGeneration || target.targetModel === "veo" ? "preserve" : "align");
     },
     [timelineClips, updateProject],
   );
@@ -3341,6 +3404,15 @@ export function StudioView({
       setSharedAssets(nextAssets);
       if (updatedAsset) {
         const nextAsset = updatedAsset;
+        if (nextAsset.kind === "image") {
+          const previousUri = sharedAssets.find((asset) => asset.id === assetId)?.imageUri;
+          if (isUsableImageUri(nextAsset.imageUri) && !isUsableImageUri(previousUri)) {
+            syncShotDurationsForBindings(nextAssets, canvasEdges, { repairedImageId: assetId });
+          } else {
+            syncCanvasBindingsToProject(nextAssets, canvasEdges);
+          }
+          return;
+        }
         const nextBindings = toCanvasBindings(nextAssets, canvasEdges);
         const isCharacter = project.characters.some((c) => c.id === assetId);
         const isScene = project.scenes.some((s) => s.id === assetId);
@@ -3396,7 +3468,7 @@ export function StudioView({
         }));
       }
     },
-    [canvasEdges, locale, project.characters, project.scenes, sharedAssets, updateProject],
+    [canvasEdges, locale, project.characters, project.scenes, sharedAssets, syncCanvasBindingsToProject, syncShotDurationsForBindings, updateProject],
   );
 
   const handleDeleteAsset = useCallback(
@@ -3405,37 +3477,17 @@ export function StudioView({
       const nextEdges = canvasEdges.filter((e) => e.source !== assetId);
       setSharedAssets(nextAssets);
       setCanvasEdges(nextEdges);
-      if (
-        project.characters.some((c) => c.id === assetId) ||
-        project.scenes.some((s) => s.id === assetId)
-      ) {
-        updateProject((prev) => ({
-          ...prev,
-          characters: prev.characters.filter((c) => c.id !== assetId),
-          scenes: prev.scenes.filter((s) => s.id !== assetId),
-          shots: prev.shots.map((s) =>
-            s.characterPackIds?.includes(assetId)
-              ? {
-                  ...s,
-                  characterPackIds: s.characterPackIds.filter((cid) => cid !== assetId),
-                }
-              : s,
-          ),
-        }));
-      }
-      syncShotDurationsForBindings(nextAssets, nextEdges);
+      const deletedAsset = sharedAssets.find((asset) => asset.id === assetId);
+      syncShotDurationsForBindings(nextAssets, nextEdges, deletedAsset ? { deletedAsset } : {});
       if (selectedAssetId === assetId) {
         setSelectedAssetId(null);
       }
     },
     [
       canvasEdges,
-      project.characters,
-      project.scenes,
       selectedAssetId,
       sharedAssets,
       syncShotDurationsForBindings,
-      updateProject,
     ],
   );
 
@@ -3531,7 +3583,7 @@ export function StudioView({
             (duration !== selectedShot.durationSec || duration !== effectiveTiming?.duration_sec)) {
           updateProject((prev) => ({
             ...prev,
-            shots: prev.shots.map((shot) => shot.id === selectedShot.id ? withShotDuration(shot, duration, result.model) : shot),
+            shots: prev.shots.map((shot) => shot.id === selectedShot.id ? withShotDuration(shot, duration, true) : shot),
             timeline: { ...prev.timeline, clips: followShotDuration(prev, selectedShot, duration) },
           }), "preserve");
         }
@@ -3568,7 +3620,7 @@ export function StudioView({
     if (!selectedShot || !selectedShotEffectiveSpecs || !resolvedBindings || !effectiveCompileResult) {
       return null;
     }
-    const built = hasVersionedDurationRule(effectiveCompileResult.model) ? spatialCompileResult?.built : undefined;
+    const built = usesCompiledDuration(effectiveCompileResult.model) ? spatialCompileResult?.built : undefined;
     return analyzeModePreflight({
       registry,
       elementIds: selectedShot.elements,

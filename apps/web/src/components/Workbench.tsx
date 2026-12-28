@@ -8,7 +8,7 @@ import {
   openProjectArchiveDetailed,
 } from "../utils/platform-bridge.js";
 import type { ProjectCompatibilityReport } from "@zsx/spec";
-import { createCompiler, hasVersionedDurationRule } from "@zsx/compiler";
+import { createCompiler } from "@zsx/compiler";
 import { createC2LexiconRegistry } from "../utils/episodic-assets.js";
 import { createLexiconRegistry, type LexiconBundleInput } from "@zsx/lexicon";
 import {
@@ -131,7 +131,7 @@ import {
   saveCustomCategories,
   type CustomCategory,
 } from "../utils/custom-categories.js";
-import { alignProjectTimeline, readCompiledDuration, type StudioStageMode } from "../utils/project-timeline.js";
+import { alignProjectTimeline, readCompiledDuration, usesCompiledDuration, type StudioStageMode } from "../utils/project-timeline.js";
 import { computeLibraryFacets, type LibraryScope } from "../utils/taxonomy.js";
 import {
   readUserSettings,
@@ -2106,7 +2106,7 @@ function WorkbenchInner({
     }
   };
 
-  const useCompiledDuration = hasVersionedDurationRule(compileResult.model);
+  const useCompiledDuration = usesCompiledDuration(compileResult.model);
   const newShotDuration = () => {
     const compiledDuration = readCompiledDuration(compileResult);
     if (compiledDuration !== undefined) return compiledDuration;

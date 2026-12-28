@@ -112,9 +112,11 @@ describe("A4 mode preflight: five modes, capabilities, destinations and gates", 
     expect(result.compiled.params["aspectRatio"]).toBe("9:16");
     expect(result.compiled.params["resolution"]).toBe("1080p");
     expect(result.compiled.params["seed"]).toBe(42);
+    expect(result.compiled.params["durationSeconds"]).toBe(6);
     const paramsDispositions = result.requirementDispositions.filter(
       (d) => d.destination === "params",
     );
+    expect(paramsDispositions.some((d) => d.label.includes("duration_and_fps"))).toBe(true);
     expect(paramsDispositions.some((d) => d.label.includes("画幅") || d.label.includes("aspect"))).toBe(true);
     expect(paramsDispositions.some((d) => d.label.includes("分辨率") || d.label.includes("resolution"))).toBe(true);
   });
