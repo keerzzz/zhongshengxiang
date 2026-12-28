@@ -31,7 +31,8 @@ describe("@zsx/timeline duration clamping & store", () => {
     expect(Object.keys(MODEL_DURATION_RULES)).toHaveLength(16);
     expect(getDefaultClipDuration("veo")).toBe(6);
     expect(getDefaultClipDuration("veo", { hasReferenceAssets: true })).toBe(8);
-    expect(getDefaultClipDuration("hailuo")).toBe(6);
+    expect(getDefaultClipDuration("hailuo")).toBe(5);
+    expect(getDefaultClipDuration("hailuo", { modelVersion: "2.3" })).toBe(6);
     expect(getDefaultClipDuration("luma")).toBe(5);
     expect(getDefaultClipDuration("kling")).toBe(5);
     expect(getDefaultClipDuration("midjourney")).toBe(3);
@@ -60,6 +61,42 @@ describe("@zsx/timeline duration clamping & store", () => {
     expect(store.getState().clips[0]?.durationSec).toBe(7);
     store.getState().changeClipModel("shot-1", "pika", { modelVersion: "2.5" });
     expect(store.getState().clips[0]?.durationSec).toBe(5);
+  });
+
+  it.each([
+    ["hailuo", "H3", 8, 8, false],
+    ["hailuo", "H3-Max", 4, 4, false],
+    ["hailuo", undefined, 8, 8, false],
+    ["hailuo", "unknown", 16, 15, true],
+    ["hailuo", "2.3", 8, 10, true],
+    ["hailuo", "MiniMax-Hailuo-2_3", 8, 10, true],
+    ["hailuo", "Hailuo-02", 5, 6, true],
+    ["hailuo", "Director", 6, 6, false],
+    ["seedance", undefined, 2, 4, true],
+    ["seedance", "2.5", 30, 30, false],
+    ["seedance", "2.0", 16, 15, true],
+    ["seedance", "seedance-2.0", 14.5, 15, true],
+    ["seedance", "seedance-1.5-pro", 3, 4, true],
+    ["seedance", "1.0", 2, 2, false],
+    ["seedance", "unknown", 29.5, 30, true],
+    ["kling", undefined, 25, 25, false],
+    ["kling", "4.0", 25, 25, false],
+    ["kling", "kling-4.0-FLASH", 25, 20, true],
+    ["kling", "3.0-flash", 25, 20, true],
+  ] as const)("applies the compiled duration rule for %s %s at %ss", (model, modelVersion, input, durationSec, clamped) => {
+    const actual = clampClipDuration(input, model, { modelVersion });
+    expect(actual).toMatchObject({ durationSec, clamped });
+    expect(actual.warnings.map((warning) => warning.code)).toEqual(clamped ? ["R8_DURATION_CLAMPED"] : []);
+  });
+
+  it("only treats an explicit Kling version as Flash, including after store edits", () => {
+    const store = createTimelineStore({ clips: [makeClip({ durationSec: 25, fallbackModelVersion: "4.0 Flash" })] });
+    expect(store.getState().clips[0]).toMatchObject({ durationSec: 25, maxDurationSec: 30 });
+    store.getState().changeClipModel("shot-1", "kling", { modelVersion: "4.0 Flash" });
+    expect(store.getState().clips[0]).toMatchObject({ durationSec: 20, maxDurationSec: 20 });
+    store.getState().changeClipModel("shot-1", "kling", { fallbackModelVersion: "4.0 Flash" });
+    store.getState().resizeClip("shot-1", 25);
+    expect(store.getState().clips[0]).toMatchObject({ durationSec: 25, maxDurationSec: 30 });
   });
 
   it("keeps all integer seconds for the explicit Wan text snapshot and preserves legacy tiers", () => {
@@ -121,8 +158,8 @@ describe("@zsx/timeline duration clamping & store", () => {
     expect(clip?.allowedDurations).toEqual([8]);
     expect(store.getState().warnings.some((w) => w.code === "R8_DURATION_CLAMPED")).toBe(true);
 
-    // kling 12s -> hailuo: clamped to 10s
-    const hailuoRes = clampClipDuration(12, "hailuo");
+    // Kling 12s -> Hailuo 2.3: clamped to 10s
+    const hailuoRes = clampClipDuration(12, "hailuo", { modelVersion: "2.3" });
     expect(hailuoRes.durationSec).toBe(10);
     expect(hailuoRes.clamped).toBe(true);
     expect(hailuoRes.warnings[0]?.code).toBe("R8_DURATION_CLAMPED");

@@ -15,6 +15,7 @@ export interface TimelineClip {
   title: string;
   targetModel: TargetModelId;
   modelVersion?: string | undefined;
+  fallbackModelVersion?: string | undefined;
   inputMode?: InputMode | undefined;
   durationSec: number;
   allowedDurations?: number[] | undefined;

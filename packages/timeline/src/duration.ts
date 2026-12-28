@@ -3,6 +3,7 @@ import {
   clampDurationDiscrete,
   clampDurationRange,
   getVersionedDurationRule,
+  hasVersionedDurationRule,
   type CompileWarning,
   type TargetModelId,
 } from "@zsx/compiler";
@@ -29,7 +30,10 @@ export interface RangeDurationRule {
 export type ModelDurationRule = DiscreteDurationRule | RangeDurationRule;
 
 export interface DurationClampOptions {
+  /** The version supplied to the compiler before routing. */
   readonly modelVersion?: string | undefined;
+  /** The routed model profile default, when no version was supplied. */
+  readonly fallbackModelVersion?: string | undefined;
   readonly inputMode?: InputMode | undefined;
   readonly hasReferenceAssets?: boolean | undefined;
 }
@@ -52,13 +56,7 @@ export const MODEL_DURATION_RULES: Record<TargetModelId, ModelDurationRule> = {
     allowedDurations: [4, 6, 8],
     defaultDurationSec: 6,
   },
-  hailuo: {
-    kind: "discrete",
-    model: "hailuo",
-    modality: "video",
-    allowedDurations: [6, 10],
-    defaultDurationSec: 6,
-  },
+  hailuo: getVersionedDurationRule("hailuo"),
   luma: {
     kind: "discrete",
     model: "luma",
@@ -77,22 +75,8 @@ export const MODEL_DURATION_RULES: Record<TargetModelId, ModelDurationRule> = {
   pika: getVersionedDurationRule("pika"),
 
   // Video continuous range models
-  kling: {
-    kind: "range",
-    model: "kling",
-    modality: "video",
-    minDurationSec: 3,
-    maxDurationSec: 30,
-    defaultDurationSec: 5,
-  },
-  seedance: {
-    kind: "range",
-    model: "seedance",
-    modality: "video",
-    minDurationSec: 2,
-    maxDurationSec: 30,
-    defaultDurationSec: 5,
-  },
+  kling: getVersionedDurationRule("kling"),
+  seedance: getVersionedDurationRule("seedance"),
   vidu: {
     kind: "range",
     model: "vidu",
@@ -165,8 +149,8 @@ export function getDurationRuleForModel(
   model: TargetModelId,
   options?: DurationClampOptions,
 ): ModelDurationRule {
-  if ((model === "pixverse" || model === "pika") && options?.modelVersion !== undefined) {
-    return getVersionedDurationRule(model, options.modelVersion);
+  if (hasVersionedDurationRule(model) && (options?.modelVersion !== undefined || options?.fallbackModelVersion !== undefined)) {
+    return getVersionedDurationRule(model, options.modelVersion, options.fallbackModelVersion);
   }
   if (
     model === "wan" && options?.modelVersion === WAN_TEXT_VIDEO &&

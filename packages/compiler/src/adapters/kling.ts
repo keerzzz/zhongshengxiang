@@ -1,7 +1,8 @@
 import {
   clampAspectRatio,
-  clampDurationRange,
+  clampVersionedDuration,
   collectNormalizedSlots,
+  isExplicitKlingFlash,
   resolvePromptLanguage,
 } from "../pipeline/rules.js";
 import { pickMsg, pushUniqueWarning, resolveMessageLanguage } from "../pipeline/helpers.js";
@@ -59,16 +60,8 @@ export const klingAdapter: ModelAdapter = {
       });
     }
 
-    const isFlash = /flash/i.test(ctx.input.modelVersion ?? "");
-    const duration = clampDurationRange(
-      ctx.specs.duration_and_fps?.duration_sec,
-      3,
-      isFlash ? 20 : 30,
-      5,
-      warnings,
-      "kling",
-      msgLang,
-    );
+    const isFlash = isExplicitKlingFlash(ctx.input.modelVersion);
+    const duration = clampVersionedDuration("kling", ctx, warnings, msgLang);
     const ratioClamp = clampAspectRatio(
       ctx.specs.aspect_ratio,
       KLING_ASPECT_RATIOS,

@@ -1,10 +1,23 @@
-import { resolveEffectiveShotSpecs } from "@zsx/compiler";
+import { hasVersionedDurationRule, resolveEffectiveShotSpecs, type CompileResult } from "@zsx/compiler";
 import type { Project, Shot, TargetModelId, TimelineClip } from "@zsx/spec";
 
 export type StudioStageMode = "canvas2d" | "stage3d" | "split";
 
 export function isPixVerseOrPika(model: TargetModelId): boolean {
   return model === "pixverse" || model === "pika";
+}
+
+/** Reads the duration from a rendered payload without changing its provider-specific shape. */
+export function readCompiledDuration(result: CompileResult): number | undefined {
+  if (result.blocked.length > 0 || !hasVersionedDurationRule(result.model)) return undefined;
+  if (result.model === "kling") {
+    const settings = result.params["settings"];
+    if (settings && typeof settings === "object" && "duration" in settings && typeof settings.duration === "number") {
+      return settings.duration;
+    }
+  }
+  const duration = result.params["duration"];
+  return typeof duration === "number" ? duration : undefined;
 }
 
 /** A generation edit can only follow through to an uncut, unique placement. */

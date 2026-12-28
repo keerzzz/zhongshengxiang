@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { expect, test as base, type Page } from "@playwright/test";
 import { createCompiler } from "@zsx/compiler";
 import { createLexiconRegistry, type LexiconBundleInput } from "@zsx/lexicon";
-import { STARTER_LEXICON_BUNDLE } from "../src/data/starter-lexicon.js";
+import { mergeLocalWithStarterBundle, STARTER_LEXICON_BUNDLE } from "../src/data/starter-lexicon.js";
 
 const test = base.extend<{ openAtStart: boolean }>({ openAtStart: true });
 
@@ -106,6 +106,58 @@ for (const model of ["pixverse", "pika"]) {
   );
 }
 
+for (const [model, firstVersion, nextVersion, requested, min, max, effective] of [
+  ["hailuo", "H3", "2.3", 8, 4, 15, 10],
+  ["seedance", "2.5", "2.0", 16, 4, 30, 15],
+  ["kling", "4.0", "3.0", 25, 3, 30, 25],
+] as const) {
+  test(model + " version change preserves duration parity through local download", async ({ page }) => {
+    await page.getByRole("button", { name: /一键试用「古镇雪夜橘猫」/ }).click();
+    await page.locator('[data-model-id="' + model + '"]').click();
+    await expect(page.getByTestId("compiler-version-opt-" + firstVersion)).toHaveAttribute("aria-pressed", "true");
+    await page.getByTestId("d4-collapsible-trigger").click();
+    const slider = page.locator("#zsx-d4-duration");
+    await expect(slider).toHaveAttribute("min", String(min));
+    await expect(slider).toHaveAttribute("max", String(max));
+    await slider.fill(String(requested));
+    const params = page.getByTestId("compiled-params");
+    const initial = JSON.parse(await params.innerText());
+    expect(initial.settings?.duration ?? initial.duration).toBe(requested);
+    await page.getByTestId("send-to-studio-btn").click();
+    const badge = page.getByTestId("studio-shot-duration-badge");
+    await expect(badge).toHaveText(requested + "s");
+    await page.getByTestId("compiler-version-opt-" + nextVersion).click();
+    await expect(badge).toHaveText(effective + "s");
+    if (requested !== effective) {
+      await expect(page.locator('[data-warning-code="R8_DURATION_CLAMPED"]').first()).toBeVisible();
+    }
+    await expect(page.getByTestId("preflight-model")).toHaveText(model + "@" + nextVersion);
+    await page.getByTestId("timeline-expand-toggle").click();
+    const clip = page.getByTestId("timeline-clip-shot-1");
+    await expect(clip.getByText(effective + "s", { exact: true }).first()).toBeVisible();
+    await page.getByTestId("resize-dec-shot-1").click();
+    await expect(badge).toHaveText((model === "hailuo" ? 6 : effective - 1) + "s");
+    await page.getByTestId("resize-inc-shot-1").click();
+    await expect(badge).toHaveText(effective + "s");
+    await page.getByTestId("studio-save-project-btn").click();
+    await expect(page.getByTestId("studio-save-toast")).toBeVisible();
+    await page.reload();
+    await expect(badge).toHaveText(effective + "s");
+    await expect(page.getByTestId("preflight-model")).toHaveText(model + "@" + nextVersion);
+    const compiled = JSON.parse(await params.innerText());
+    expect(compiled.duration).toBe(effective);
+    const prompt = await page.getByTestId("compiled-prompt").innerText();
+    expect(prompt).not.toMatch(/duration_sec|24 *fps|1080p|9:16/i);
+    await page.getByTestId("view-tab-export").click();
+    const manifest = await download(page, "manifest");
+    expect(manifest.shots).toMatchObject([{ targetModel: model, durationSec: effective }]);
+    expect(manifest.shots[0].params).toEqual(compiled);
+    const archive = await download(page, "archive");
+    expect(archive.shots).toMatchObject([{ durationSec: effective, specs: { duration_and_fps: { duration_sec: effective } } }]);
+    expect(archive.timeline.clips).toMatchObject([{ durationSec: effective }]);
+  });
+}
+
 test("blocked requests cannot create a shot, then multi-subject binding uses the compiled duration", async ({
   page,
 }) => {
@@ -176,6 +228,72 @@ async function openProject(
   await expect(page.getByTestId("studio-view")).toBeVisible();
 }
 
+test.describe("Hailuo routed profile duration", () => {
+  test.use({ openAtStart: false });
+  test("a retired target uses the final profile default, including on export", async ({ page }) => {
+    const models = STARTER_LEXICON_BUNDLE.models.map((model) => model.id === "hailuo"
+      ? { ...model, versions: [{ version: "MiniMax-Hailuo-2_3", lifecycle: "active", isDefault: true }] }
+      : model);
+    await page.route("/__zsx_local_lexicon.json", (route) => route.fulfill({
+      json: { source: "local", bundle: { ...STARTER_LEXICON_BUNDLE, models } },
+    }));
+    await page.goto("/", { waitUntil: "networkidle" });
+    const source = shot("fallback", 8);
+    await openProject(page, [{
+      ...source,
+      targetModel: undefined,
+      specs: {
+        ...source.specs,
+        model_compatibility: {
+          primary_routed_model: "sora_2",
+          compatible_models: ["hailuo"],
+          retired_fallback_map: { sora_2: "hailuo" },
+        },
+      },
+    }], [{ shotId: "fallback", startSec: 0, durationSec: 8 }]);
+    await expect(page.getByTestId("preflight-model")).toHaveText("hailuo@MiniMax-Hailuo-2_3");
+    await expect(page.getByTestId("compiled-params")).toContainText('"duration": 10');
+    await page.getByTestId("timeline-expand-toggle").click();
+    await page.getByTestId("resize-dec-fallback").click();
+    await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText("6s");
+    await page.getByTestId("view-tab-export").click();
+    expect((await download(page, "manifest")).shots).toMatchObject([{
+      targetModel: "hailuo", routedFromModel: "sora_2", durationSec: 6,
+      params: { model: "MiniMax-Hailuo-2.3", duration: 6 },
+    }]);
+  });
+});
+
+test("model and version switches only follow an unedited placement", async ({ page }) => {
+  const first = { ...shot("automatic", 25), targetModel: "kling", keyframes: [{ timeSec: 20, promptNote: "end" }] };
+  const edited = { ...shot("edited", 25), targetModel: "seedance" };
+  const finalized = { ...shot("finalized", 25), targetModel: "seedance", finalized: true };
+  const clips = [
+    { shotId: "finalized", startSec: 60, durationSec: 25 },
+    { shotId: "edited", startSec: 40, durationSec: 7, inSec: 2, outSec: 16, speed: 2, audioTrackIndex: 0 },
+    { shotId: "automatic", startSec: 3, durationSec: 25 },
+    { shotId: "edited", startSec: 33, durationSec: 4 },
+  ];
+  await openProject(page, [first, edited, finalized], clips);
+  await page.locator('[data-model-id="hailuo"]').click();
+  await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText("15s");
+  await page.getByTestId("compiler-version-opt-2.3").click();
+  await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText("10s");
+  await page.getByTestId("shot-node-edited").click();
+  await page.getByTestId("compiler-version-opt-2.0").click();
+  await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText("15s");
+  await page.getByTestId("view-tab-export").click();
+  const archive = await download(page, "archive");
+  expect(archive.shots).toMatchObject([
+    { id: "automatic", durationSec: 10, keyframes: [{ timeSec: 10, promptNote: "end" }] },
+    { id: "edited", durationSec: 15 },
+    finalized,
+  ]);
+  expect(archive.timeline.clips).toMatchObject(clips.map((clip) => clip.shotId === "automatic"
+    ? { ...clip, durationSec: 10 }
+    : clip));
+});
+
 const blue =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgcPgPAAGDAUDj26nXAAAAAElFTkSuQmCC";
 async function bindBlueFrame(page: Page) {
@@ -241,7 +359,9 @@ async function openProfile(page: Page, source: Source) {
     return defaults;
   }
   expect(response.status()).toBe(200);
-  const { bundle }: { bundle: LexiconBundleInput } = await response.json();
+  // The dev server serves the raw bundle. The production static file wraps the merged bundle.
+  const payload: { bundle: LexiconBundleInput } | LexiconBundleInput = await response.json();
+  const bundle = "bundle" in payload ? payload.bundle : mergeLocalWithStarterBundle(payload);
   await expect(
     page.getByText("本地全量词库 · " + bundle.elements.length, { exact: true }),
   ).toBeVisible();

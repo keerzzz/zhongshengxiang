@@ -55,6 +55,7 @@ export {
   clampDurationDiscrete,
   clampDurationRange,
   getVersionedDurationRule,
+  hasVersionedDurationRule,
   collectNormalizedSlots,
   composeSubjectIdentity,
   enforceLengthBudget,

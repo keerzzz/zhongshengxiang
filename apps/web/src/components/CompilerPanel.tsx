@@ -1,4 +1,4 @@
-import { getModelAdapter, type CompileResult } from "@zsx/compiler";
+import { getModelAdapter, hasVersionedDurationRule, type CompileResult } from "@zsx/compiler";
 import type { LexiconRegistry } from "@zsx/lexicon";
 import type { InputMode, Recipe, RefineAdoption, Spec, TargetModelId } from "@zsx/spec";
 import { getDurationRuleForModel } from "@zsx/timeline";
@@ -40,7 +40,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { MODEL_CATALOG } from "../data/starter-lexicon.js";
 import type { Locale } from "../i18n.js";
-import { isPixVerseOrPika } from "../utils/project-timeline.js";
+import { readCompiledDuration } from "../utils/project-timeline.js";
 import {
   getElementAssetRole,
   isEnsembleInteractionElement,
@@ -253,19 +253,24 @@ export function CompilerPanel({
   const currentAspect = lockedAspect ?? specs?.aspect_ratio ?? "16:9";
   const currentMode = (lockedInputMode as InputMode | undefined) ?? specs?.input_mode ?? "t2v";
   const durationModel = compileResult.model;
-  const versionedDuration = isPixVerseOrPika(durationModel);
+  const versionedDuration = hasVersionedDurationRule(durationModel);
   const durationRule = versionedDuration || durationModel === "wan"
-    ? getDurationRuleForModel(durationModel, { modelVersion: modelVersion ?? effectiveVersion, inputMode: currentMode })
+    ? getDurationRuleForModel(durationModel, {
+      modelVersion,
+      fallbackModelVersion: registry.getModelProfile(durationModel)?.versions.find((version) => version.isDefault)?.version,
+      inputMode: currentMode,
+    })
     : undefined;
-  const minDuration = durationRule?.kind === "range" ? durationRule.minDurationSec : 3;
-  const maxDuration = durationRule?.kind === "range" ? durationRule.maxDurationSec : 15;
+  const hailuoTiers = durationModel === "hailuo" && durationRule?.kind === "discrete"
+    ? durationRule.allowedDurations
+    : undefined;
+  const minDuration = durationRule?.kind === "range" ? durationRule.minDurationSec : hailuoTiers?.[0] ?? 3;
+  const maxDuration = durationRule?.kind === "range" ? durationRule.maxDurationSec : hailuoTiers?.at(-1) ?? 15;
   const presets = versionedDuration && durationRule?.kind === "discrete"
     ? durationRule.allowedDurations
     : [4, 5, 6, 8, 10].filter((sec) => sec >= minDuration && sec <= maxDuration);
   // Keep the original request for R8 warnings and fast validation until the user edits it.
-  const currentDuration = versionedDuration && typeof compileResult.params["duration"] === "number"
-    ? compileResult.params["duration"]
-    : specs?.duration_and_fps?.duration_sec ?? 5;
+  const currentDuration = readCompiledDuration(compileResult) ?? specs?.duration_and_fps?.duration_sec ?? 5;
   const isCommercial = specs?.rights_and_compliance?.commercial_license_tier === "commercial";
   const lockDetails = [
     lockedAspect ? t("lockedSlotAspect", { value: lockedAspect }) : "",
@@ -990,7 +995,7 @@ export function CompilerPanel({
                   type="range"
                   min={minDuration}
                   max={maxDuration}
-                  step={1}
+                  step={hailuoTiers ? maxDuration - minDuration : 1}
                   value={currentDuration}
                   onChange={(e) => updateDuration(Number(e.target.value))}
                   className="w-full accent-[var(--zsx-accent)]"

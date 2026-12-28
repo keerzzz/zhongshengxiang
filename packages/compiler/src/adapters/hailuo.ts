@@ -1,7 +1,6 @@
 import {
   clampAspectRatio,
-  clampDurationDiscrete,
-  clampDurationRange,
+  clampVersionedDuration,
   collectNormalizedSlots,
   resolvePromptLanguage,
 } from "../pipeline/rules.js";
@@ -85,14 +84,7 @@ export const hailuoAdapter: ModelAdapter = {
         { supportsAudio: false },
         warnings,
       );
-      const duration = clampDurationDiscrete(
-        ctx.specs.duration_and_fps?.duration_sec,
-        [6, 10],
-        6,
-        warnings,
-        "hailuo",
-        msgLang,
-      );
+      const duration = clampVersionedDuration("hailuo", ctx, warnings, msgLang);
       const cmds = extractHailuoBracketCommands(ctx);
       const bracketSuffix = cmds.length > 0 ? cmds.join("") : "";
 
@@ -158,15 +150,7 @@ export const hailuoAdapter: ModelAdapter = {
       warnings,
     );
 
-    const duration = clampDurationRange(
-      ctx.specs.duration_and_fps?.duration_sec,
-      4,
-      15,
-      5,
-      warnings,
-      "hailuo",
-      msgLang,
-    );
+    const duration = clampVersionedDuration("hailuo", ctx, warnings, msgLang);
     const ratioClamp = clampAspectRatio(
       ctx.specs.aspect_ratio,
       HAILUO_H3_RATIOS,

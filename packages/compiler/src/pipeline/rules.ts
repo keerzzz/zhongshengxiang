@@ -9,7 +9,7 @@ import type {
   RoutedContext,
   TargetModelId,
 } from "../types.js";
-import { resolveIgnoredParams } from "./route.js";
+import { DEFAULT_MODEL_VERSIONS, resolveIgnoredParams } from "./route.js";
 import { isHumanAgeElement, isHumanRoleTraitElement } from "./cardinality.js";
 import { buildElementTextBag, pickMsg, pushUniqueWarning, resolveMessageLanguage } from "./helpers.js";
 import {
@@ -752,27 +752,66 @@ export function clampDurationDiscrete(
   return best;
 }
 
-function routedDurationRule(model: "pixverse" | "pika", ignoredParams: readonly string[]) {
-  const base = { model, modality: "video", defaultDurationSec: 5 } as const;
-  if (model === "pixverse") {
-    return ignoredParams.includes("negative_prompt")
-      ? { ...base, kind: "range", minDurationSec: 1, maxDurationSec: 15 } as const
-      : { ...base, kind: "discrete", allowedDurations: [5, 8, 10] } as const;
-  }
-  return ignoredParams.includes("audio")
-    ? { ...base, kind: "discrete", allowedDurations: [5, 10] } as const
-    : { ...base, kind: "range", minDurationSec: 5, maxDurationSec: 15 } as const;
+const VERSIONED_DURATION_MODELS = ["pixverse", "pika", "hailuo", "seedance", "kling"] as const;
+type VersionedDurationModel = (typeof VERSIONED_DURATION_MODELS)[number];
+
+export function hasVersionedDurationRule(model: TargetModelId): model is VersionedDurationModel {
+  return VERSIONED_DURATION_MODELS.some((candidate) => candidate === model);
 }
 
-/** For editors with the final model and version. An omitted version uses the built-in default. */
-export function getVersionedDurationRule(model: "pixverse" | "pika", modelVersion?: string) {
-  return routedDurationRule(model, resolveIgnoredParams(model, modelVersion));
+export function isExplicitKlingFlash(requestedVersion: string | undefined): boolean {
+  return /flash/i.test(requestedVersion ?? "");
+}
+
+function routedDurationRule(
+  model: VersionedDurationModel,
+  version: string,
+  ignoredParams: readonly string[],
+  requestedVersion?: string,
+) {
+  const base = { model, modality: "video", defaultDurationSec: 5 } as const;
+  switch (model) {
+    case "pixverse":
+      return ignoredParams.includes("negative_prompt")
+        ? { ...base, kind: "range", minDurationSec: 1, maxDurationSec: 15 } as const
+        : { ...base, kind: "discrete", allowedDurations: [5, 8, 10] } as const;
+    case "pika":
+      return ignoredParams.includes("audio")
+        ? { ...base, kind: "discrete", allowedDurations: [5, 10] } as const
+        : { ...base, kind: "range", minDurationSec: 5, maxDurationSec: 15 } as const;
+    case "hailuo":
+      return ignoredParams.includes("audio")
+        ? { ...base, kind: "discrete", allowedDurations: [6, 10], defaultDurationSec: 6 } as const
+        : { ...base, kind: "range", minDurationSec: 4, maxDurationSec: 15 } as const;
+    case "seedance":
+      return {
+        ...base,
+        kind: "range",
+        minDurationSec: version.includes("1.0") ? 2 : 4,
+        maxDurationSec: version.includes("1.") ? 12 : version.includes("2.0") ? 15 : 30,
+      } as const;
+    case "kling":
+      return { ...base, kind: "range", minDurationSec: 3, maxDurationSec: isExplicitKlingFlash(requestedVersion) ? 20 : 30 } as const;
+    default:
+      model satisfies never;
+      throw new Error("Unsupported versioned duration model: " + String(model));
+  }
+}
+
+/** Use the final routed model and keep the explicit input separate from the profile default. */
+export function getVersionedDurationRule(
+  model: VersionedDurationModel,
+  requestedVersion?: string,
+  fallbackVersion = DEFAULT_MODEL_VERSIONS[model],
+) {
+  const version = requestedVersion ?? fallbackVersion;
+  return routedDurationRule(model, version, resolveIgnoredParams(model, version), requestedVersion);
 }
 
 export function clampVersionedDuration(
-  model: "pixverse" | "pika", ctx: RoutedContext, warnings: CompileWarning[], msgLang: PromptLanguage,
+  model: VersionedDurationModel, ctx: RoutedContext, warnings: CompileWarning[], msgLang: PromptLanguage,
 ): number {
-  const rule = routedDurationRule(model, ctx.ignoredParams);
+  const rule = routedDurationRule(model, ctx.modelVersion, ctx.ignoredParams, ctx.input.modelVersion);
   const seconds = ctx.specs.duration_and_fps?.duration_sec;
   return rule.kind === "discrete"
     ? clampDurationDiscrete(seconds, rule.allowedDurations, rule.defaultDurationSec, warnings, model, msgLang)

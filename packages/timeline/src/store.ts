@@ -75,6 +75,7 @@ function normalizeClip(clip: TimelineClip): {
     title: clip.title,
     targetModel: clip.targetModel,
     ...(clip.modelVersion !== undefined ? { modelVersion: clip.modelVersion } : {}),
+    ...(clip.fallbackModelVersion !== undefined ? { fallbackModelVersion: clip.fallbackModelVersion } : {}),
     ...(clip.inputMode !== undefined ? { inputMode: clip.inputMode } : {}),
     durationSec: clamped.durationSec,
     ...(clamped.allowedDurations !== undefined
@@ -293,6 +294,7 @@ export function createTimelineStore(
             ...clip,
             targetModel: nextModel,
             modelVersion: opts?.modelVersion,
+            fallbackModelVersion: opts?.fallbackModelVersion,
             inputMode: opts?.inputMode ?? clip.inputMode,
             hasReferenceAssets: opts?.hasReferenceAssets ?? clip.hasReferenceAssets,
           });
