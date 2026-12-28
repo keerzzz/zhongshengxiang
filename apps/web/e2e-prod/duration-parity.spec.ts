@@ -1084,3 +1084,254 @@ test("removing a shared frame respects each unselected shot's effective timing",
   expect(archive.shots[2]).toMatchObject(old);
   expect(archive.timeline.clips).toEqual(clips);
 });
+
+const wanSnapshot = "wan2.7-t2v-2026-06-12";
+
+async function toggleRecipe(page: Page, id: string) {
+  await page.keyboard.press("Control+k");
+  const dialog = page.locator("dialog[open]");
+  await dialog.locator("[cmdk-input]").fill(id);
+  await expect(dialog.locator('[cmdk-item][data-selected="true"]')).toContainText(id);
+  await page.keyboard.press("Enter");
+  await expect(dialog).toHaveCount(0);
+}
+
+test("Wan shows the active choices before editing and restores the original request", async ({ page }) => {
+  await page.getByTestId("compiler-freetext-input").fill("小船驶过浅滩");
+  await page.locator('[data-model-id="wan"]').click();
+  const hint = page.getByTestId("wan-duration-hint");
+  const slider = page.locator("#zsx-d4-duration");
+  const params = page.getByTestId("compiled-params");
+  const snapshot = page.getByTestId("compiler-version-opt-" + wanSnapshot);
+  await expect(hint).toContainText("5 秒或 10 秒");
+  await expect(slider).toBeHidden();
+  await page.getByTestId("d4-collapsible-trigger").click();
+  await expect(slider.locator("..").getByRole("button")).toHaveText(["5s", "10s"]);
+  for (const [key, value] of [["End", 10], ["ArrowLeft", 5], ["ArrowRight", 10], ["Home", 5]] as const) {
+    await slider.press(key);
+    await expect(slider).toHaveValue(String(value));
+    expect(JSON.parse(await params.innerText()).duration).toBe(value);
+  }
+  await snapshot.click();
+  await expect(hint).toContainText("2–15 秒");
+  await slider.press("Home");
+  for (let sec = 2; sec <= 15; sec++) {
+    await expect(slider).toHaveValue(String(sec));
+    expect(JSON.parse(await params.innerText()).duration).toBe(sec);
+    await slider.press("ArrowRight");
+  }
+  for (const [request, effective] of [[7, 5], [8, 10]] as const) {
+    await slider.fill(String(request));
+    await page.getByTestId("compiler-version-opt-3.0").click();
+    await expect(slider).toHaveValue(String(effective));
+    await expect(hint).toContainText("5 秒或 10 秒");
+    await expect(page.getByTestId("d4-collapsible-trigger")).toContainText(effective + "s");
+    expect(JSON.parse(await params.innerText()).duration).toBe(effective);
+    await snapshot.click();
+    await expect(slider).toHaveValue(String(request));
+  }
+  await page.getByTestId("view-tab-settings").click();
+  await page.getByTestId("settings-lang-en").click();
+  await page.getByTestId("view-tab-library").click();
+  await expect(hint).toContainText("2–15");
+  await page.getByTestId("compiler-version-opt-3.0").click();
+  await expect(hint).toContainText("5 or 10 seconds");
+  await page.locator('[data-model-id="kling"]').click();
+  await expect(hint).toHaveCount(0);
+});
+
+test("Wan uses the recipe-locked mode for both compilation and entry", async ({ page }) => {
+  await page.locator('[data-model-id="wan"]').click();
+  await page.getByTestId("compiler-version-opt-" + wanSnapshot).click();
+  await page.getByTestId("d4-collapsible-trigger").click();
+  const slider = page.locator("#zsx-d4-duration");
+  await slider.fill("7");
+  await toggleRecipe(page, "RCP.009");
+  await expect(page.locator("#zsx-d4-mode")).toHaveAttribute("data-value", "i2v");
+  await expect(slider).toHaveValue("5");
+  await expect(slider).toHaveAttribute("step", "5");
+  expect(JSON.parse(await page.getByTestId("compiled-params").innerText()).duration).toBe(5);
+  await page.getByTestId("send-to-studio-btn").click();
+  await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText("5s");
+  await expect(page.getByTestId("offline-budget")).toHaveCount(0);
+  await page.getByTestId("view-tab-export").click();
+  expect((await download(page, "manifest")).shots).toMatchObject([
+    { inputMode: "i2v", durationSec: 5, params: { model: wanSnapshot, duration: 5 } },
+  ]);
+});
+
+for (const [first, second, mode, duration, multi] of [
+  ["RCP.009", "RCP.LIPSYNC.CLOSEUP", "t2v", 7, false],
+  ["RCP.LIPSYNC.CLOSEUP", "RCP.009", "i2v", 5, true],
+] as const) {
+  test(`Wan prevents a recipe conflict from changing ${mode} on send until resolved`, async ({ page }) => {
+    await page.locator('[data-model-id="wan"]').click();
+    await page.getByTestId("compiler-version-opt-" + wanSnapshot).click();
+    await page.getByTestId("d4-collapsible-trigger").click();
+    await page.locator("#zsx-d4-duration").fill("7");
+    if (multi) {
+      const id = "D1.ROLE.HUMAN.GENDER.man";
+      await page.locator("#zsx-element-search").fill(id);
+      const man = page.locator('[data-element-id="' + id + '"] button[aria-pressed]');
+      await man.click();
+      await page.getByTestId("add-new-subject-btn").click();
+      await man.click();
+    }
+    await toggleRecipe(page, first);
+    await toggleRecipe(page, second);
+    const send = page.getByTestId("send-to-studio-btn");
+    const conflict = page.getByTestId("wan-recipe-conflict");
+    await expect(page.locator("#zsx-d4-mode")).toHaveAttribute("data-value", mode);
+    await expect(page.locator("#zsx-d4-duration")).toHaveValue(String(duration));
+    await expect(send).toBeDisabled();
+    await expect(conflict).toContainText(first);
+    await expect(conflict).toContainText(multi ? /I2V.*T2V.*移除/ : /T2V.*I2V.*移除/);
+    await page.getByTestId("view-tab-settings").click();
+    await page.getByTestId("settings-lang-en").click();
+    await page.getByTestId("view-tab-library").click();
+    await expect(conflict).toContainText(/first recipe.*Remove/);
+    await toggleRecipe(page, first);
+    await expect(conflict).toHaveCount(0);
+    await send.click();
+    if (multi) await page.getByTestId("multi-subject-auto-bind-btn").click();
+    await expect(page.getByTestId("studio-d4-mode")).toHaveAttribute("data-value", mode);
+    await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText(duration + "s");
+    await page.getByTestId("view-tab-export").click();
+    const archive = await download(page, "archive");
+    expect(archive.shots[0].recipeId).toBe(second);
+    if (multi) expect(archive.shots[0].characterPackIds).toHaveLength(2);
+    expect((await download(page, "manifest")).shots).toMatchObject([
+      { inputMode: mode, durationSec: duration, params: { duration } },
+    ]);
+  });
+}
+
+test("Wan mode, bindings and version switches keep an edited shot and its quote on reopen", async ({ page }) => {
+  const edit = { ...shot("edit", 6), targetModel: "wan", keyframes: [{ timeSec: 0.125 }] };
+  const clips = [
+    { shotId: "other", startSec: 9, durationSec: 5 },
+    { shotId: "edit", startSec: 1, durationSec: 6, inSec: 2, outSec: 7, volume: 0.6, audioTrackIndex: 4 },
+  ];
+  await openProject(page, [edit, { ...shot("other", 5), targetModel: "wan", finalized: true }], clips);
+  const snapshot = page.getByTestId("compiler-version-opt-" + wanSnapshot);
+  const offline = page.getByTestId("offline-dispatch");
+  await snapshot.click();
+  await expect(offline).toContainText("¥3.60");
+  const recipe = page.getByTestId("studio-recipe-select");
+  await recipe.click();
+  await page.getByRole("option", { name: /RCP\.009/ }).click();
+  await expect(page.getByTestId("wan-duration-hint")).toContainText("5 秒或 10 秒");
+  await recipe.click();
+  await page.getByRole("option").first().click();
+  await expect(offline).toContainText("¥3.60");
+  await page.locator('[data-model-id="luma"]').click();
+  await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText("6s");
+  await page.locator('[data-model-id="wan"]').click();
+  await expect(offline).toContainText("¥3.60");
+  await page.getByTestId("compiler-version-opt-3.0").click();
+  await page.locator('[data-model-id="wan"]').click();
+  await snapshot.click();
+  await expect(offline).toContainText("¥3.60");
+  for (const mode of ["I2V", "T2V"]) {
+    await page.getByTestId("studio-d4-mode").click();
+    await page.getByRole("option", { name: new RegExp(mode) }).click();
+    await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText("6s");
+    if (mode === "I2V") await expect(page.getByTestId("offline-budget")).toHaveCount(0);
+  }
+  await expect(offline).toContainText("¥3.60");
+  const [picker] = await Promise.all([
+    page.waitForEvent("filechooser"), page.getByTestId("studio-quick-link-ref-btn").click(),
+  ]);
+  await picker.setFiles({ name: "blue.png", mimeType: "image/png", buffer: Buffer.from(blue, "base64") });
+  const unlink = page.getByTestId("studio-linked-assets").locator('[data-testid^="unlink-edge-"]');
+  await expect(unlink).toHaveCount(1);
+  await expect(page.getByTestId("wan-duration-hint")).toContainText("5 秒或 10 秒");
+  await expect(page.getByTestId("offline-budget")).toHaveCount(0);
+  await unlink.click();
+  await expect(offline).toContainText("¥3.60");
+  await page.getByTestId("studio-save-project-btn").click();
+  await expect(page.getByTestId("studio-save-toast")).toBeVisible();
+  await page.reload();
+  await expect(offline).toContainText("¥3.60");
+  await expect(page.getByTestId("preflight-model")).toHaveText("wan@" + wanSnapshot);
+  await page.getByTestId("view-tab-export").click();
+  const archive = await download(page, "archive");
+  expect(archive.shots[0]).toMatchObject(edit);
+  expect(archive.timeline.clips).toEqual(clips);
+  const exported = (await download(page, "manifest")).shots.find((s: { shotId: string }) => s.shotId === "edit");
+  expect(exported).toMatchObject({
+    durationSec: 6, references: [], params: { duration: 6, source_in_sec: 2, source_out_sec: 7, timeline_end_frame: 168 },
+  });
+  expect(exported.prompt).not.toMatch(/duration|timeline_|source_|24\s*fps|6\s*(?:s|秒)|2026-/i);
+});
+
+test("Wan model entry follows only uncut placements using the actual version, mode and references", async ({ page }) => {
+  const ids = ["default", "text", "recipe", "ref", "final"];
+  const shots = ids.map((id) => ({
+    ...shot(id, 20), targetModel: "kling", keyframes: [{ timeSec: 0.125 }],
+    ...(id === "recipe" ? { recipeId: "RCP.009" } : {}),
+    ...(id === "final" ? { finalized: true } : {}),
+  }));
+  const clips = ids.map((shotId, i) => ({ shotId, startSec: 27 * i, durationSec: 20 })).reverse();
+  await openProject(page, shots, clips, undefined, {
+    assets: [frame], edges: [{ ...frameEdge("ref"), portType: "ref_image" }],
+  });
+  const durations = [10, 15, 10, 10, 20];
+  for (const [i, id] of ids.entries()) {
+    await page.getByTestId("shot-node-" + id).click();
+    await page.locator('[data-model-id="wan"]').click();
+    await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText(durations[i] + "s");
+    if (id === "default") {
+      await expect(page.getByTestId("compiled-params")).toContainText('"duration": 10');
+      await page.getByTestId("compiler-version-opt-" + wanSnapshot).click();
+    }
+  }
+  await expect(page.getByTestId("wan-duration-hint")).toContainText("已定版");
+  await page.getByTestId("timeline-expand-toggle").click();
+  await page.getByTestId("resize-dec-final").click();
+  await page.getByTestId("resize-dec-text").click();
+  durations[1] = 14;
+  await page.getByTestId("view-tab-export").click();
+  const archive = await download(page, "archive");
+  expect(archive.timeline.clips).toEqual(clips.map((clip) => ({
+    ...clip, durationSec: durations[ids.indexOf(clip.shotId)],
+  })));
+  expect(archive.shots).toMatchObject(shots.map((item, i) => ({
+    ...item, targetModel: "wan", durationSec: durations[i],
+    specs: { duration_and_fps: { duration_sec: durations[i] } },
+  })));
+  const manifest = await download(page, "manifest");
+  for (const [i, shotId] of ids.slice(0, 4).entries()) {
+    expect(manifest.shots).toContainEqual(expect.objectContaining({
+      shotId, durationSec: durations[i], params: expect.objectContaining({ duration: durations[i] }),
+    }));
+  }
+});
+
+test("Wan appends the displayed tier after existing placements without reordering them", async ({ page }) => {
+  const clips = [
+    { shotId: "other", startSec: 9, durationSec: 5 },
+    { shotId: "edit", startSec: 1, durationSec: 6, inSec: 2, outSec: 7, volume: 0.6, audioTrackIndex: 4 },
+  ];
+  await openProject(page, [shot("edit", 6), shot("other", 5)], clips);
+  await page.getByTestId("view-tab-library").click();
+  await page.getByTestId("compiler-freetext-input").fill("小船驶过浅滩");
+  await page.locator('[data-model-id="wan"]').click();
+  await page.getByTestId("d4-collapsible-trigger").click();
+  await page.getByTestId("compiler-version-opt-" + wanSnapshot).click();
+  await page.locator("#zsx-d4-duration").fill("8");
+  await page.getByTestId("compiler-version-opt-3.0").click();
+  await page.getByTestId("send-to-studio-btn").click();
+  await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText("10s");
+  await page.getByTestId("studio-save-project-btn").click();
+  await expect(page.getByTestId("studio-save-toast")).toBeVisible();
+  await page.reload();
+  await page.getByTestId("view-tab-export").click();
+  const archive = await download(page, "archive");
+  expect(archive.timeline.clips.slice(0, 2)).toEqual(clips);
+  expect(archive.shots[2]).toMatchObject({ durationSec: 10, specs: { duration_and_fps: { duration_sec: 10 } } });
+  expect(archive.timeline.clips[2]).toMatchObject({ startSec: 14, durationSec: 10 });
+  expect((await download(page, "manifest")).shots).toContainEqual(expect.objectContaining({
+    targetModel: "wan", startSec: 14, durationSec: 10, params: expect.objectContaining({ duration: 10 }),
+  }));
+});
