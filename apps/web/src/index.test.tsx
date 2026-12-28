@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { validateDropElementOnShot, ZSX_ELEMENT_DRAG_MIME } from "@zsx/canvas";
+import { WAN_TEXT_VIDEO } from "@zsx/compiler";
 import { createLexiconRegistry, validateLexiconIntegrity, type LexiconBundleInput } from "@zsx/lexicon";
 import { ProjectSchema } from "@zsx/spec";
 import { decodeDataUrlDimensions } from "@zsx/stage3d/headless";
@@ -9,6 +10,7 @@ import type { Element, Project, Recipe } from "@zsx/spec";
 import { useState } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { BLOB_REVOKE_DELAY_MS, triggerFileDownload } from "./components/ExportView.js";
+import { VIDEO_INTENT_PRESETS } from "./utils/video-reverse.js";
 import {
   ACTIVE_PROJECT_ID_STORAGE_KEY,
   AiRefineDrawer,
@@ -752,7 +754,7 @@ describe("@zsx/web Studio shared asset bindings to @zsx/compiler (P0)", () => {
 
   const pixelUri = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
-  function renderVeoStudio(initial: Project) {
+  function renderBoundStudio(initial: Project) {
     let latest = initial;
     function StatefulStudio() {
       const [project, setProject] = useState(initial);
@@ -768,6 +770,89 @@ describe("@zsx/web Studio shared asset bindings to @zsx/compiler (P0)", () => {
     return () => latest;
   }
 
+  it("keeps Wan timing and direct bindings while repairing and removing a reference", () => {
+    const project = createDefaultStudioProject();
+    const shot = project.shots[1]!;
+    shot.targetModel = "wan";
+    shot.specs = { input_mode: "t2v", duration_and_fps: { duration_sec: 6, fps: 24 } };
+    shot.durationSec = 6;
+    shot.keyframes = [{ timeSec: 0.125 }];
+    project.canvasBindings = {
+      assets: [{ id: "pixel", kind: "image", label: "Pixel", imageUri: "unresolved://pixel" }],
+      edges: [{ id: "ref", source: "pixel", target: shot.id, portType: "ref_image" }],
+    };
+    const current = renderBoundStudio(project);
+    fireEvent.click(screen.getByTestId("compiler-version-opt-" + WAN_TEXT_VIDEO));
+    expect(screen.getByTestId("linked-asset-rebind-pixel")).toBeTruthy();
+    expect(screen.getByTestId("offline-reason").textContent).toContain("仅限纯文本");
+    expect(screen.queryByTestId("offline-budget")).toBeNull();
+    expect(screen.getByTestId("timeline-clip-shot-2").textContent).toContain("2-15s");
+    fireEvent.click(screen.getByTestId("asset-node-pixel"));
+    fireEvent.change(screen.getByTestId("studio-image-uri-input"), { target: { value: pixelUri } });
+    fireEvent.click(screen.getByTestId("shot-node-shot-2"));
+    expect(screen.getByTestId("tier-shot-2-10")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("unlink-edge-ref"));
+    expect(screen.getByTestId("timeline-clip-shot-2").textContent).toContain("2-15s");
+    expect(current().shots[1]).toEqual(shot);
+    expect(current().timeline).toEqual(project.timeline);
+  });
+
+  it.each(["control", "keyframe", "layer", "original", "placeholder"])(
+    "uses the actual Wan %s media when offering snapshot durations without relaxing preflight",
+    (kind) => {
+      const project = createDefaultStudioProject();
+      const shot = project.shots[1]!;
+      shot.targetModel = "wan";
+      if (kind === "original") shot.videoIntent = VIDEO_INTENT_PRESETS.keepOriginal;
+      if (kind === "keyframe") shot.keyframes[0]!.imageUri = pixelUri;
+      if (kind === "layer") shot.semanticLayers = [{ id: "cat", name: "Cat", order: 0, referenceUri: pixelUri }];
+      if (kind === "control" || kind === "placeholder") {
+        shot.controlPack = {
+          firstFrameUri: kind === "control" ? pixelUri : "unresolved://frame",
+          width: 720, height: 1280, aspectRatio: "9:16",
+        };
+      }
+      const current = renderBoundStudio(project);
+      fireEvent.click(screen.getByTestId("compiler-version-opt-" + WAN_TEXT_VIDEO));
+      expect(screen.getByTestId("timeline-clip-shot-2").textContent).toContain(kind === "placeholder" ? "2-15s" : "5s/10s");
+      expect(screen.queryByTestId("offline-budget")).toBeNull();
+      expect(current().shots[1]).toEqual(shot);
+    },
+  );
+
+  it.each(["implicit", "retired", "edited", "repeated", "kept"])(
+    "respects the %s placement when selecting Wan",
+    (kind) => {
+      const project = createDefaultStudioProject();
+      const shot = project.shots[1]!;
+      shot.targetModel = "kling";
+      shot.keyframes = [{ timeSec: 0.125 }];
+      delete shot.specs.duration_and_fps;
+      project.defaultSpecs = { duration_and_fps: { duration_sec: 6, fps: 24 } };
+      if (kind === "retired") {
+        delete shot.targetModel;
+        shot.specs.model_compatibility = {
+          primary_routed_model: "sora_2", compatible_models: ["wan"], retired_fallback_map: { sora_2: "wan" },
+        };
+      }
+      if (kind === "implicit" || kind === "kept") project.timeline.clips = [];
+      if (kind === "kept") shot.videoIntent = VIDEO_INTENT_PRESETS.keepOriginal;
+      if (kind === "edited") project.timeline.clips[1]!.speed = 1.5;
+      if (kind === "repeated") project.timeline.clips.push({ shotId: shot.id, startSec: 25, durationSec: 6 });
+      const current = renderBoundStudio(project);
+      fireEvent.click(document.querySelector('[data-model-id="wan"]')!);
+      const selected = current().shots[1]!;
+      expect(current().timeline).toEqual(project.timeline);
+      expect(selected.keyframes).toEqual(shot.keyframes);
+      if (kind === "implicit") {
+        expect(selected).toMatchObject({ targetModel: "wan", durationSec: 5, specs: { duration_and_fps: { duration_sec: 5 } } });
+      } else {
+        expect(selected.durationSec).toBe(6);
+        expect(selected.specs).toEqual(shot.specs);
+      }
+    },
+  );
+
   it("unlocks Veo after unlinking a reference that shares its URI with the first frame", () => {
     const project = createDefaultStudioProject();
     project.shots[1]!.specs.input_mode = "i2v";
@@ -778,7 +863,7 @@ describe("@zsx/web Studio shared asset bindings to @zsx/compiler (P0)", () => {
         { id: "ref", source: "pixel", target: "shot-2", portType: "ref_image" },
       ],
     };
-    renderVeoStudio(project);
+    renderBoundStudio(project);
     expect(screen.getByTestId("compiled-params").textContent).toContain('"durationSeconds": 8');
     expect(screen.queryByTestId("tier-shot-2-6")).toBeNull();
 
@@ -801,7 +886,7 @@ describe("@zsx/web Studio shared asset bindings to @zsx/compiler (P0)", () => {
         { id: "world", source: project.scenes[0]!.id, target: "shot-2", portType: "world" },
       ],
     };
-    const current = renderVeoStudio(project);
+    const current = renderBoundStudio(project);
     expect(screen.getByTestId("linked-asset-rebind-pixel")).toBeTruthy();
     expect(screen.getByTestId("compiled-params").textContent).toContain('"durationSeconds": 6');
     expect(screen.getByTestId("tier-shot-2-4")).toBeTruthy();
@@ -829,7 +914,7 @@ describe("@zsx/web Studio shared asset bindings to @zsx/compiler (P0)", () => {
     const shot = project.shots[1]!;
     shot.specs.input_mode = "i2v";
     shot.controlPack = { firstFrameUri: pixelUri, width: 720, height: 1280, aspectRatio: "9:16" };
-    renderVeoStudio(project);
+    renderBoundStudio(project);
     expect(screen.getByTestId("compiled-params").textContent).toContain('"durationSeconds": 8');
     expect(screen.queryByTestId("tier-shot-2-6")).toBeNull();
 
@@ -843,7 +928,7 @@ describe("@zsx/web Studio shared asset bindings to @zsx/compiler (P0)", () => {
     const pack = project.characters[0]!;
     pack.refs = [{ id: "cat", kind: "image", uri: pixelUri }];
     project.canvasBindings = { assets: [{ id: pack.id, kind: "asset", label: "Cat", characterPackId: pack.id }], edges: [] };
-    const current = renderVeoStudio(project);
+    const current = renderBoundStudio(project);
     expect(screen.queryByTestId("tier-shot-2-6")).toBeNull();
     fireEvent.click(screen.getByTestId("asset-node-" + pack.id));
     fireEvent.click(screen.getByTestId("studio-delete-asset-btn"));
@@ -861,7 +946,7 @@ describe("@zsx/web Studio shared asset bindings to @zsx/compiler (P0)", () => {
       assets: [{ id, kind: "image", label: "Pixel", imageUri: pixelUri }],
       edges: [{ id: "ref", source: id, target: "shot-2", portType: "ref_image" }],
     };
-    const current = renderVeoStudio(project);
+    const current = renderBoundStudio(project);
     const image = screen.getByTestId("asset-node-" + id);
     expect(image.getAttribute("data-node-kind")).toBe("image");
     fireEvent.click(image);
@@ -3260,12 +3345,61 @@ describe("@zsx/web Phase 5: S4 /export director overview, fail-closed gate & arc
     fireEvent.click(document.querySelector<HTMLButtonElement>('button[data-model-id="wan"]')!);
     fireEvent.click(screen.getByTestId("d4-collapsible-trigger"));
     const slider = document.querySelector<HTMLInputElement>("#zsx-d4-duration")!;
-    expect(slider.min).toBe("3");
+    expect([slider.min, slider.max, slider.step]).toEqual(["5", "10", "5"]);
     fireEvent.click(screen.getByTestId("compiler-version-opt-wan2.7-t2v-2026-06-12"));
     expect(slider.min).toBe("2");
     fireEvent.change(slider, { target: { value: "2" } });
     fireEvent.click(screen.getByTestId("send-to-studio-btn"));
     await waitFor(() => expect(screen.getByTestId("studio-shot-duration-badge").textContent).toBe("2s"));
+  });
+
+  it("allows matching Wan recipe modes and checks conflicts only for Wan", async () => {
+    render(<Workbench skipAutoFetch initialTargetModel="wan"
+      initialRecipeIds={["RCP.009", "RCP.001", "RCP.LIPSYNC.CLOSEUP"]} />);
+    const send = screen.getByTestId("send-to-studio-btn") as HTMLButtonElement;
+    expect(send.disabled).toBe(true);
+    fireEvent.click(document.querySelector('[data-model-id="kling"]')!);
+    expect(screen.queryByTestId("wan-recipe-conflict")).toBeNull();
+    expect(send.disabled).toBe(false);
+    fireEvent.click(document.querySelector('[data-model-id="wan"]')!);
+    fireEvent.click(screen.getAllByLabelText("移除配方 RCP.LIPSYNC.CLOSEUP")[0]!);
+    expect(screen.queryByTestId("wan-recipe-conflict")).toBeNull();
+    expect(send.disabled).toBe(false);
+    fireEvent.click(send);
+    await waitFor(() => expect(screen.getByTestId("studio-d4-mode").getAttribute("data-value")).toBe("i2v"));
+    expect(screen.getByTestId("studio-recipe-select").getAttribute("data-value")).toBe("RCP.009");
+  });
+
+  it("uses the effective Wan duration for copying and keeps the raw request on model and mode switches", () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    render(<Workbench skipAutoFetch initialTargetModel="kling" />);
+    fireEvent.change(screen.getByTestId("compiler-freetext-input"), { target: { value: "橘猫穿过庭院" } });
+    fireEvent.click(screen.getByTestId("d4-collapsible-trigger"));
+    const slider = document.querySelector<HTMLInputElement>("#zsx-d4-duration")!;
+    const choose = (model: string) => fireEvent.click(document.querySelector('[data-model-id="' + model + '"]')!);
+    const snapshot = () => fireEvent.click(screen.getByTestId("compiler-version-opt-" + WAN_TEXT_VIDEO));
+    const params = () => JSON.parse(screen.getByTestId("compiled-params").textContent!);
+    fireEvent.change(slider, { target: { value: "7" } });
+    const kling = params();
+    choose("wan");
+    expect(params()).toMatchObject({ model: "wan-3.0", duration: 5 });
+    expect(screen.getByTestId("d4-collapsible-trigger").textContent).toContain("5s");
+    fireEvent.click(screen.getByTestId("copy-params-btn"));
+    expect(JSON.parse(writeText.mock.calls[0]![0])).toEqual(params());
+    fireEvent.click(screen.getByTestId("copy-full-btn"));
+    expect(JSON.parse(writeText.mock.calls[1]![0]).params).toEqual(params());
+    choose("kling");
+    expect(params()).toEqual(kling);
+    choose("wan");
+    snapshot();
+    expect(params().duration).toBe(7);
+    fireEvent.change(slider, { target: { value: "8" } });
+    selectRadixOption(document.getElementById("zsx-d4-mode")!, /I2V/);
+    expect(params().duration).toBe(10);
+    selectRadixOption(document.getElementById("zsx-d4-mode")!, /T2V/);
+    expect(params().duration).toBe(8);
+    expect(screen.getByTestId("compiled-prompt").textContent).not.toMatch(/duration|8s|10s|2026-|16:9/);
   });
 
   it("preserves freeText + subjectGroups across S1->S2 send-to-shot and restores active project on reload", async () => {

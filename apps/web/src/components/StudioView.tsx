@@ -24,6 +24,7 @@ import {
   createCompiler,
   resolveEffectiveShotSpecs,
   hasVersionedDurationRule,
+  type BuiltShotCompileInput,
   type CompileResult,
   type CompileWarning,
 } from "@zsx/compiler";
@@ -128,7 +129,7 @@ import {
   createLocalProjectStore,
 } from "../store/local-project-store.js";
 import { stripLeakedD4Tokens } from "../utils/ai-refine-client.js";
-import { alignProjectTimeline, followShotDuration, resolveTimelineClips, updateFirstTimelineClip, isPixVerseOrPika, readCompiledDuration, usesCompiledDuration, type StudioStageMode } from "../utils/project-timeline.js";
+import { alignProjectTimeline, canFollowShotDuration, followShotDuration, resolveTimelineClips, updateFirstTimelineClip, isPixVerseOrPika, readCompiledDuration, usesCompiledDuration, type StudioStageMode } from "../utils/project-timeline.js";
 import { isUsableImageUri, resolveShotCompileBindings } from "../utils/resolve-shot-assets.js";
 import { compileShotWithSpatial } from "../utils/shot-spatial-compile.js";
 import {
@@ -256,6 +257,24 @@ function resolveTargetModel(shot: Shot): TargetModelId {
     return primary as TargetModelId;
   }
   return "kling";
+}
+
+// Control images and retained media can live on the shot outside the compiler's
+// reference list. Placeholders still fail offline preflight, but supply no media.
+function wanDurationOptions(shot: Shot, built: BuiltShotCompileInput) {
+  const pack = shot.controlPack;
+  return {
+    modelVersion: built.modelVersion,
+    inputMode: built.inputMode,
+    hasReferenceAssets: Boolean(
+      built.references.length || shot.videoIntent?.keepOriginalClip ||
+      isUsableImageUri(shot.derivedFromGeneration?.mediaUri) ||
+      (pack && [pack.firstFrameUri, pack.lastFrameUri, pack.openPoseUri, pack.depthMapUri].some(isUsableImageUri)) ||
+      shot.keyframes.some((frame) => isUsableImageUri(frame.imageUri)) ||
+      shot.videoAnalysis?.keyframes.some((frame) => isUsableImageUri(frame.imageUri)) ||
+      shot.semanticLayers?.some((layer) => !layer.hidden && isUsableImageUri(layer.referenceUri))
+    ),
+  };
 }
 
 function withShotDuration(shot: Shot, durationSec: number, preserveKeyframes: boolean): Shot {
@@ -1421,9 +1440,9 @@ export function StudioView({
 
       // Reuse the route and bindings already compiled for this shot, including lifecycle fallback.
       const requested = resolveTargetModel(shot);
-      const routed = usesCompiledDuration(compiled.model) || isPixVerseOrPika(requested);
+      const routed = compiled.model === "wan" || usesCompiledDuration(compiled.model) || isPixVerseOrPika(requested);
       const model = routed ? compiled.model : requested;
-      const options = {
+      const options = model === "wan" ? wanDurationOptions(shot, built) : {
         modelVersion: routed ? built.modelVersion : activeModelVersions[model],
         fallbackModelVersion: routed ? registry.getModelProfile(model)?.versions.find((version) => version.isDefault)?.version : undefined,
         inputMode: bindings.effectiveInputMode,
@@ -1594,12 +1613,13 @@ export function StudioView({
           if (repairedImageId && model !== "veo") return shot;
           // Changing an image port must not clear unrelated direct character or scene bindings.
           const syncedShotBase = { ...shot };
-          if (model !== "veo" || changedEdges.some((e) => e.target === shot.id && e.portType === "subject")) {
+          const syncChangedPortsOnly = model === "veo" || model === "wan";
+          if (!syncChangedPortsOnly || changedEdges.some((e) => e.target === shot.id && e.portType === "subject")) {
             syncedShotBase.characterPackIds = nextEdges
               .filter((e) => e.target === shot.id && e.portType === "subject" && charIdSet.has(e.source))
               .map((e) => e.source);
           }
-          if (model !== "veo" || changedEdges.some((e) => e.target === shot.id && e.portType === "world")) {
+          if (!syncChangedPortsOnly || changedEdges.some((e) => e.target === shot.id && e.portType === "world")) {
             const linkedSceneEdge = nextEdges.find(
               (e) => e.target === shot.id && e.portType === "world" && sceneIdSet.has(e.source),
             );
@@ -1607,8 +1627,8 @@ export function StudioView({
             else delete syncedShotBase.sceneSpecId;
           }
 
-          // Binding a reference cannot change the PixVerse/Pika request or clear a fast block.
-          if (isPixVerseOrPika(model)) return syncedShotBase;
+          // A Wan binding changes the available edits, not the authored duration.
+          if (model === "wan" || isPixVerseOrPika(model)) return syncedShotBase;
           if (model === "veo") {
             // Only a new lock can change timing. Removing it leaves 8s a legal choice.
             if (clip?.hasReferenceAssets) return syncedShotBase;
@@ -2048,18 +2068,31 @@ export function StudioView({
       if (!selectedShot) {
         return;
       }
-      if (usesCompiledDuration(nextModel) && selectedShot.targetModel === nextModel) return;
+      const previousModel = rawCompileResult?.model ?? selectedShotModel;
+      if ((nextModel === "wan" && selectedShotModel === "wan") ||
+          (usesCompiledDuration(nextModel) && selectedShot.targetModel === nextModel)) return;
+      const switchingWan = previousModel === "wan" || nextModel === "wan";
       const candidate = { ...selectedShot, targetModel: nextModel };
-      if (nextModel !== "pixverse" && hasBlockedPixVerseFastRequest()) {
+      // Changing the target must not replace an authored edit with a preview duration.
+      if ((switchingWan && (rawCompileResult?.routedFromModel || !canFollowShotDuration(project, selectedShot))) ||
+          (nextModel !== "pixverse" && hasBlockedPixVerseFastRequest())) {
         setDurationWarnings([]);
         updateSelectedShot(() => candidate, "preserve");
         return;
       }
       let updated: Shot;
-      const { result } = compileStudioShot(candidate);
+      const { result, built } = compileStudioShot(candidate);
       const hasCompiledRule = usesCompiledDuration(result.model);
-      const previousModel = rawCompileResult?.model ?? selectedShotModel;
-      if (hasCompiledRule || isPixVerseOrPika(nextModel)) {
+      if (nextModel === "wan") {
+        const clamped = result.model === "wan" && !result.routedFromModel && !result.blocked.length
+          ? clampClipDuration(selectedShot.durationSec, "wan", wanDurationOptions(candidate, built))
+          : undefined;
+        setDurationWarnings([]);
+        if (clamped?.clamped) {
+          setCameraSyncToast(t("wanDurationAdjusted", { requested: selectedShot.durationSec, actual: clamped.durationSec }));
+        }
+        updated = clamped?.clamped ? withShotDuration(candidate, clamped.durationSec, true) : candidate;
+      } else if (hasCompiledRule || isPixVerseOrPika(nextModel)) {
         // Validate the original D4 request first. A blocked request has no rendered duration.
         setDurationWarnings(result.warnings.filter((warning) => warning.code === "R8_DURATION_CLAMPED"));
         const duration = readCompiledDuration(result);
@@ -2069,9 +2102,9 @@ export function StudioView({
         setDurationWarnings(clamped.warnings);
         updated = previousModel === "veo" && selectedShot.finalized
           ? candidate
-          : withShotDuration(candidate, clamped.durationSec, previousModel === "veo");
+          : withShotDuration(candidate, clamped.durationSec, previousModel === "veo" || previousModel === "wan");
       }
-      if (!hasCompiledRule && !usesCompiledDuration(previousModel)) {
+      if (!switchingWan && !hasCompiledRule && !usesCompiledDuration(previousModel)) {
         updateSelectedShot(() => updated);
         return;
       }
@@ -2084,8 +2117,8 @@ export function StudioView({
         },
       }), "preserve");
     },
-    [compileStudioShot, getDurationOptions, hasBlockedPixVerseFastRequest, rawCompileResult,
-      selectedShot, selectedShotModel, updateProject, updateSelectedShot],
+    [compileStudioShot, getDurationOptions, hasBlockedPixVerseFastRequest, project, rawCompileResult,
+      selectedShot, selectedShotModel, t, updateProject, updateSelectedShot],
   );
 
   const handleShotRecipeChange = useCallback(
@@ -2100,14 +2133,15 @@ export function StudioView({
           ...shot,
           recipeId: nextRecipeId as RecipeId,
         };
-      });
+      }, (rawCompileResult?.model ?? selectedShotModel) === "wan" ? "preserve" : "align");
     },
-    [updateSelectedShot],
+    [rawCompileResult, selectedShotModel, updateSelectedShot],
   );
 
   const handleShotSpecsPatch = useCallback(
     (patch: ShotSpecsPatch) => {
-      const preserveTiming = usesCompiledDuration(rawCompileResult?.model ?? selectedShotModel) ||
+      const model = rawCompileResult?.model ?? selectedShotModel;
+      const preserveTiming = model === "wan" || usesCompiledDuration(model) ||
         (patch.input_mode !== undefined ? hasBlockedPixVerseFastRequest() : fastTiming !== undefined);
       const nextSelectedWarnings: CompileWarning[] = [];
       updateSelectedShot((shot) => {
@@ -2406,26 +2440,29 @@ export function StudioView({
       if (!target) {
         return;
       }
+      const wan = target.targetModel === "wan";
+      if (wan && project.shots.find((shot) => shot.id === shotId)?.finalized) return;
       const clamped = clampClipDuration(nextDurationSec, target.targetModel, target);
       setDurationWarnings(clamped.warnings);
       // PixVerse/Pika resize edits generation timing and follows an uncut placement.
       // For other models, an explicit timeline resize still edits the displayed placement.
       const followsGeneration = isPixVerseOrPika(target.targetModel);
+      const preserveLayout = wan || target.targetModel === "veo";
       updateProject((prev) => {
         const shot = prev.shots.find((item) => item.id === shotId);
         if (!shot) return prev;
         const clips = followsGeneration
           ? followShotDuration(prev, shot, clamped.durationSec)
-          : updateFirstTimelineClip(target.targetModel === "veo" ? resolveTimelineClips(prev) : prev.timeline.clips,
+          : updateFirstTimelineClip(preserveLayout ? resolveTimelineClips(prev) : prev.timeline.clips,
               shotId, (clip) => ({ ...clip, durationSec: clamped.durationSec }));
         return {
           ...prev,
           timeline: { ...prev.timeline, clips },
-          shots: prev.shots.map((item) => item === shot ? withShotDuration(item, clamped.durationSec, usesCompiledDuration(target.targetModel)) : item),
+          shots: prev.shots.map((item) => item === shot ? withShotDuration(item, clamped.durationSec, wan || usesCompiledDuration(target.targetModel)) : item),
         };
-      }, followsGeneration || target.targetModel === "veo" ? "preserve" : "align");
+      }, followsGeneration || preserveLayout ? "preserve" : "align");
     },
-    [timelineClips, updateProject],
+    [project.shots, timelineClips, updateProject],
   );
 
   const handleTimelineReorder = useCallback(
@@ -3620,7 +3657,8 @@ export function StudioView({
     if (!selectedShot || !selectedShotEffectiveSpecs || !resolvedBindings || !effectiveCompileResult) {
       return null;
     }
-    const built = usesCompiledDuration(effectiveCompileResult.model) ? spatialCompileResult?.built : undefined;
+    const built = effectiveCompileResult.model === "wan" || usesCompiledDuration(effectiveCompileResult.model)
+      ? spatialCompileResult?.built : undefined;
     return analyzeModePreflight({
       registry,
       elementIds: selectedShot.elements,
@@ -5918,6 +5956,8 @@ export function StudioView({
                 modelVersion={spatialCompileResult?.built.modelVersion}
                 modelVersions={activeModelVersions}
                 onModelVersionChange={handleStudioModelVersionChange}
+                wanDuration={effectiveCompileResult.model === "wan"
+                  ? timelineClips.find((clip) => clip.shotId === selectedShot.id) : undefined}
                 selectedElementIds={selectedShot.elements}
                 freeText={
                   locale === "en-US"

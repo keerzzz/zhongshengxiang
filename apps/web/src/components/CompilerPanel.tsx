@@ -1,7 +1,7 @@
 import { getModelAdapter, type CompileResult } from "@zsx/compiler";
 import type { LexiconRegistry } from "@zsx/lexicon";
 import type { InputMode, Recipe, RefineAdoption, Spec, TargetModelId } from "@zsx/spec";
-import { getDurationRuleForModel } from "@zsx/timeline";
+import { getDurationRuleForModel, type ClampClipDurationResult, type TimelineClip } from "@zsx/timeline";
 import {
   Badge,
   Button,
@@ -76,6 +76,7 @@ export interface CompilerPanelProps {
   readonly modelVersion?: string | undefined;
   readonly modelVersions?: Partial<Record<TargetModelId, string>> | undefined;
   readonly onModelVersionChange?: ((version: string) => void) | undefined;
+  readonly wanDuration?: ClampClipDurationResult | TimelineClip | undefined;
   readonly specs?: Spec | undefined;
   readonly onSpecsChange?: ((next: Spec) => void) | undefined;
   readonly lockedSlots?: Readonly<Record<string, unknown>> | undefined;
@@ -127,6 +128,7 @@ export function CompilerPanel({
   modelVersion,
   modelVersions,
   onModelVersionChange,
+  wanDuration,
   specs,
   onSpecsChange,
   lockedSlots,
@@ -254,23 +256,24 @@ export function CompilerPanel({
   const currentMode = (lockedInputMode as InputMode | undefined) ?? specs?.input_mode ?? "t2v";
   const durationModel = compileResult.model;
   const useCompiledDuration = usesCompiledDuration(durationModel);
-  const durationRule = useCompiledDuration || durationModel === "wan"
+  const durationRule = useCompiledDuration
     ? getDurationRuleForModel(durationModel, {
       modelVersion,
       fallbackModelVersion: registry.getModelProfile(durationModel)?.versions.find((version) => version.isDefault)?.version,
       inputMode: currentMode,
     })
     : undefined;
-  const sliderTiers = (durationModel === "hailuo" || durationModel === "veo") && durationRule?.kind === "discrete"
-    ? durationRule.allowedDurations
-    : undefined;
-  const minDuration = durationRule?.kind === "range" ? durationRule.minDurationSec : sliderTiers?.[0] ?? 3;
-  const maxDuration = durationRule?.kind === "range" ? durationRule.maxDurationSec : sliderTiers?.at(-1) ?? 15;
-  const presets = useCompiledDuration && durationRule?.kind === "discrete"
-    ? durationRule.allowedDurations
-    : [4, 5, 6, 8, 10].filter((sec) => sec >= minDuration && sec <= maxDuration);
+  const discreteTiers = wanDuration?.allowedDurations ??
+    (durationRule?.kind === "discrete" ? durationRule.allowedDurations : undefined);
+  const sliderTiers = durationModel === "hailuo" || durationModel === "veo" || durationModel === "wan"
+    ? discreteTiers : undefined;
+  const minDuration = durationRule?.kind === "range" ? durationRule.minDurationSec : wanDuration?.minDurationSec ?? sliderTiers?.[0] ?? 3;
+  const maxDuration = durationRule?.kind === "range" ? durationRule.maxDurationSec : wanDuration?.maxDurationSec ?? sliderTiers?.at(-1) ?? 15;
+  const presets = discreteTiers ?? [4, 5, 6, 8, 10].filter((sec) => sec >= minDuration && sec <= maxDuration);
   // Keep the original request for R8 warnings and fast validation until the user edits it.
-  const currentDuration = readCompiledDuration(compileResult) ?? specs?.duration_and_fps?.duration_sec ?? 5;
+  const currentDuration = wanDuration?.durationSec ?? readCompiledDuration(compileResult) ?? specs?.duration_and_fps?.duration_sec ?? 5;
+  const wanFinalized = wanDuration && "shotId" in wanDuration &&
+    project?.shots.some((shot) => shot.id === wanDuration.shotId && shot.finalized);
   const isCommercial = specs?.rights_and_compliance?.commercial_license_tier === "commercial";
   const lockDetails = [
     lockedAspect ? t("lockedSlotAspect", { value: lockedAspect }) : "",
@@ -822,6 +825,7 @@ export function CompilerPanel({
                     variant={isVerActive ? "default" : "outline"}
                     size="xs"
                     data-testid={`compiler-version-opt-${ver}`}
+                    aria-describedby={wanDuration ? "zsx-wan-duration-hint" : undefined}
                     title={ver}
                     aria-pressed={isVerActive}
                     onClick={() => onModelVersionChange(ver)}
@@ -833,6 +837,22 @@ export function CompilerPanel({
               })}
             </div>
           </div>
+        )}
+        {wanDuration && (
+          <p id="zsx-wan-duration-hint" data-testid="wan-duration-hint" aria-live="polite"
+            className="text-[11px] leading-relaxed text-[var(--zsx-text-secondary)]">
+            {wanFinalized ? t("wanDurationFinalized", { seconds: currentDuration }) : discreteTiers
+              ? t("wanDurationTiers", { first: discreteTiers[0], last: discreteTiers.at(-1) })
+              : t("wanDurationRange", { min: minDuration, max: maxDuration })}
+            {"clamped" in wanDuration && wanDuration.clamped && (
+              <> {t("wanDurationAdjusted", { requested: specs?.duration_and_fps?.duration_sec, actual: currentDuration })}</>
+            )}
+            {!wanFinalized && "shotId" in wanDuration && (discreteTiers
+              ? !discreteTiers.includes(currentDuration)
+              : !Number.isInteger(currentDuration) || currentDuration < minDuration || currentDuration > maxDuration) && (
+              <> {t("wanDurationKept", { seconds: currentDuration })}</>
+            )}
+          </p>
         )}
       </div>
 
@@ -992,6 +1012,7 @@ export function CompilerPanel({
                 </div>
                 <input
                   id="zsx-d4-duration"
+                  aria-describedby={wanDuration ? "zsx-wan-duration-hint" : undefined}
                   type="range"
                   min={minDuration}
                   max={maxDuration}

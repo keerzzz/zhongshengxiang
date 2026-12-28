@@ -8,7 +8,7 @@ import {
   openProjectArchiveDetailed,
 } from "../utils/platform-bridge.js";
 import type { ProjectCompatibilityReport } from "@zsx/spec";
-import { createCompiler } from "@zsx/compiler";
+import { createCompiler, expandRecipes, WAN_TEXT_VIDEO } from "@zsx/compiler";
 import { createC2LexiconRegistry } from "../utils/episodic-assets.js";
 import { createLexiconRegistry, type LexiconBundleInput } from "@zsx/lexicon";
 import {
@@ -1191,6 +1191,28 @@ function WorkbenchInner({
     [registry],
   );
 
+  const primaryRecipeId = activeRecipeIds.find((id): id is RecipeId => id.startsWith("RCP."));
+  // New shots have no media bindings and store only the first recipe. Compare
+  // its mode with the preview before allowing either send path.
+  const wanSelection = useMemo(() => {
+    if (targetModel !== "wan") return undefined;
+    const multiple = activeRecipeIds.length > 1;
+    const recipeMode = (recipeIds: string[]) =>
+      expandRecipes({ elementIds: [], recipeIds, specs, targetModel }, registry).specs.input_mode ?? "t2v";
+    const inputMode = activeRecipeIds.length && (multiple || activeModelVersion === WAN_TEXT_VIDEO)
+      ? recipeMode(activeRecipeIds) : specs.input_mode ?? "t2v";
+    const shotMode = multiple && primaryRecipeId ? recipeMode([primaryRecipeId]) : inputMode;
+    return {
+      duration: clampClipDuration(specs.duration_and_fps?.duration_sec ?? 5, targetModel, {
+        modelVersion: activeModelVersion, inputMode,
+      }),
+      conflict: inputMode !== shotMode
+        ? { recipe: primaryRecipeId, from: inputMode.toUpperCase(), to: shotMode.toUpperCase() }
+        : undefined,
+    };
+  }, [activeModelVersion, activeRecipeIds, primaryRecipeId, registry, specs, targetModel]);
+  const wanDuration = wanSelection?.duration;
+
   // Authoritative compilation solely through @zsx/compiler
   const compileResult = useMemo(
     () =>
@@ -1198,7 +1220,9 @@ function WorkbenchInner({
         elementIds: selectedElementIds,
         ...(selectionState.subjects.length > 0 ? { subjectGroups: selectionState.subjects } : {}),
         recipeIds: activeRecipeIds,
-        specs,
+        specs: wanDuration?.clamped
+          ? { ...specs, duration_and_fps: { ...specs.duration_and_fps, duration_sec: wanDuration.durationSec } }
+          : specs,
         targetModel,
         ...(activeModelVersion ? { modelVersion: activeModelVersion } : {}),
         ...(freeText.trim().length > 0
@@ -1223,6 +1247,7 @@ function WorkbenchInner({
       selectionState.subjects,
       specs,
       targetModel,
+      wanDuration,
     ],
   );
 
@@ -2106,8 +2131,10 @@ function WorkbenchInner({
     }
   };
 
-  const useCompiledDuration = usesCompiledDuration(compileResult.model);
+  const useCompiledDuration = usesCompiledDuration(compileResult.model) || compileResult.model === "wan";
+  const sendBlocked = Boolean(wanSelection?.conflict) || (useCompiledDuration && compileResult.blocked.length > 0);
   const newShotDuration = () => {
+    if (wanDuration && compileResult.model === "wan") return wanDuration.durationSec;
     const compiledDuration = readCompiledDuration(compileResult);
     if (compiledDuration !== undefined) return compiledDuration;
     const requestedDuration = specs.duration_and_fps?.duration_sec ?? 5;
@@ -2135,9 +2162,6 @@ function WorkbenchInner({
 
     const validElements = selectedElementIds.filter((id): id is ElementId =>
       /^(D1|D2|D3|SND)\./.test(id),
-    );
-    const primaryRecipeId = activeRecipeIds.find((id): id is RecipeId =>
-      id.startsWith("RCP."),
     );
     const trimmedFreeText = freeText.trim();
     const validSubjectGroups: NonNullable<Shot["subjectGroups"]> = selectionState.subjects
@@ -2271,9 +2295,6 @@ function WorkbenchInner({
     setHasEngagedStudio(true);
 
     const durationSec = newShotDuration();
-    const primaryRecipeId = activeRecipeIds.find((id): id is RecipeId =>
-      id.startsWith("RCP."),
-    );
     const globalElements = selectionState.globalElementIds.filter((id): id is ElementId =>
       /^(D1|D2|D3|SND)\./.test(id),
     );
@@ -2435,7 +2456,7 @@ function WorkbenchInner({
   };
 
   const handleSendToNewShot = () => {
-    if (useCompiledDuration && compileResult.blocked.length > 0) return;
+    if (sendBlocked) return;
     if (selectionState.subjects.length >= 2) {
       setMultiSubjectSendOpen(true);
       return;
@@ -2464,7 +2485,7 @@ function WorkbenchInner({
 
   const hasAppendableAssets =
     selectedElementIds.some((id) => /^(D1|D2|D3|SND)\./.test(id)) ||
-    activeRecipeIds.some((id) => id.startsWith("RCP.")) ||
+    primaryRecipeId !== undefined ||
     freeText.trim().length > 0;
 
   const canAppendToCurrentShot = Boolean(targetAppendShot && hasAppendableAssets);
@@ -2477,9 +2498,6 @@ function WorkbenchInner({
     setHasEngagedStudio(true);
     const validElements = selectedElementIds.filter((id): id is ElementId =>
       /^(D1|D2|D3|SND)\./.test(id),
-    );
-    const primaryRecipeId = activeRecipeIds.find((id): id is RecipeId =>
-      id.startsWith("RCP."),
     );
     const trimmedFreeText = freeText.trim();
     const appendedGroups: NonNullable<Shot["subjectGroups"]> = selectionState.subjects
@@ -3111,6 +3129,7 @@ function WorkbenchInner({
                 modelVersion={activeModelVersion}
                 modelVersions={userSettings.modelVersions}
                 onModelVersionChange={handleModelVersionChange}
+                wanDuration={wanDuration}
                 specs={specs}
                 onSpecsChange={setSpecs}
                 lockedSlots={lockedSlots}
@@ -3158,11 +3177,18 @@ function WorkbenchInner({
                 showSemanticIds={userSettings.showSemanticIds}
               />
               <div className="flex flex-col gap-1.5 border-t border-[var(--zsx-border-subtle)] px-3 py-2.5">
+                {wanSelection?.conflict && (
+                  <p id="zsx-wan-recipe-conflict" data-testid="wan-recipe-conflict" role="alert"
+                    className="text-xs leading-relaxed text-[var(--zsx-text-primary)]">
+                    {t("wanRecipeConflict", wanSelection.conflict)}
+                  </p>
+                )}
                 <Button
                   variant="secondary"
                   size="md"
                   data-testid="send-to-studio-btn"
-                  disabled={useCompiledDuration && compileResult.blocked.length > 0}
+                  aria-describedby={wanSelection?.conflict ? "zsx-wan-recipe-conflict" : undefined}
+                  disabled={sendBlocked}
                   onClick={handleSendToNewShot}
                   className="w-full border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)] font-semibold hover:bg-[var(--zsx-accent)] hover:text-[var(--zsx-accent-fg)]"
                 >
@@ -3546,6 +3572,7 @@ function WorkbenchInner({
               variant="ghost"
               size="sm"
               data-testid="multi-subject-flat-send-btn"
+              disabled={sendBlocked}
               onClick={() => {
                 setMultiSubjectSendOpen(false);
                 executeFlatSendToNewShot();
@@ -3558,6 +3585,7 @@ function WorkbenchInner({
               variant="default"
               size="sm"
               data-testid="multi-subject-auto-bind-btn"
+              disabled={sendBlocked}
               onClick={handleConfirmMultiSubjectAutoBind}
               className="gap-1.5 font-semibold"
             >

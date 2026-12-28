@@ -24,21 +24,27 @@ export function readCompiledDuration(result: CompileResult): number | undefined 
   return typeof duration === "number" ? duration : undefined;
 }
 
-/** A generation edit can only follow through to an uncut, unique placement. */
+/** Implicit placements follow the shot. An explicit placement must be unique and uncut. */
+export function canFollowShotDuration(project: Project, shot: Shot): boolean {
+  if (shot.finalized || shot.videoIntent?.keepOriginalClip) return false;
+  const generationSec = resolveEffectiveShotSpecs(project, shot).specs.duration_and_fps?.duration_sec;
+  if (shot.durationSec !== generationSec) return false;
+  const { clips } = project.timeline;
+  if (!clips.length) return true;
+  const matches = clips.filter((clip) => clip.shotId === shot.id);
+  const clip = matches[0];
+  return matches.length === 1 && !!clip && !clip.localVideoRetake &&
+    clip.durationSec === shot.durationSec && clip.inSec === undefined &&
+    clip.outSec === undefined && (clip.speed ?? 1) === 1;
+}
+
 export function followShotDuration(project: Project, shot: Shot, durationSec: number): TimelineClip[] {
   const { clips } = project.timeline;
   if (shot.videoIntent?.keepOriginalClip) {
     // Capture implicit placements before the edited shot changes their length and start times.
     return durationSec === shot.durationSec ? clips : resolveTimelineClips(project);
   }
-  const matches = clips.filter((clip) => clip.shotId === shot.id);
-  const clip = matches[0];
-  const generationSec = resolveEffectiveShotSpecs(project, shot).specs.duration_and_fps?.duration_sec;
-  if (!clip || matches.length !== 1 || shot.finalized || clip.localVideoRetake ||
-      clip.durationSec !== shot.durationSec || clip.durationSec !== generationSec ||
-      clip.inSec !== undefined || clip.outSec !== undefined || (clip.speed ?? 1) !== 1) {
-    return clips;
-  }
+  if (!clips.length || !canFollowShotDuration(project, shot)) return clips;
   return updateFirstTimelineClip(clips, shot.id, (current) => ({ ...current, durationSec }));
 }
 
