@@ -7,16 +7,20 @@ export function isPixVerseOrPika(model: TargetModelId): boolean {
   return model === "pixverse" || model === "pika";
 }
 
+export function usesCompiledDuration(model: TargetModelId): boolean {
+  return model === "veo" || hasVersionedDurationRule(model);
+}
+
 /** Reads the duration from a rendered payload without changing its provider-specific shape. */
 export function readCompiledDuration(result: CompileResult): number | undefined {
-  if (result.blocked.length > 0 || !hasVersionedDurationRule(result.model)) return undefined;
+  if (result.blocked.length > 0 || !usesCompiledDuration(result.model)) return undefined;
   if (result.model === "kling") {
     const settings = result.params["settings"];
     if (settings && typeof settings === "object" && "duration" in settings && typeof settings.duration === "number") {
       return settings.duration;
     }
   }
-  const duration = result.params["duration"];
+  const duration = result.params[result.model === "veo" ? "durationSeconds" : "duration"];
   return typeof duration === "number" ? duration : undefined;
 }
 

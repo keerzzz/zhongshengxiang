@@ -492,7 +492,7 @@ function buildRequirementDispositions(
     addSpec("画幅比例 (aspect_ratio)", "Aspect ratio (aspect_ratio)", r.destination, r.noteZh, r.noteEn);
   }
   if (specs.duration_and_fps?.duration_sec !== undefined) {
-    const emitted = paramsHas("duration") || paramsHas("duration_sec") || paramsHas("durationSec");
+    const emitted = paramsHas("duration") || paramsHas("duration_sec") || paramsHas("durationSec") || paramsHas("durationSeconds");
     const r = specRoutingNote("duration", emitted, "D4 仅进入结构化 params，不进入正文。", "D4 only enters structured params, never prompt text.");
     addSpec("时长/帧率 (duration_and_fps)", "Duration / FPS (duration_and_fps)", r.destination, r.noteZh, r.noteEn);
   }

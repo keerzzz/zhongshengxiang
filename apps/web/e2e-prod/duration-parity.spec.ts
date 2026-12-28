@@ -862,6 +862,133 @@ function frameEdge(target: string) {
   return { id: "edge-" + target, source: frame.id, target, portType: "first_frame" };
 }
 
+for (const [mode, ports] of [
+  ["i2v", ["first_frame"]],
+  ["flf2v", ["first_frame", "last_frame"]],
+  ["r2v", ["ref_image"]],
+  ["t2v", []],
+] as const) {
+  for (const action of ["open", "switch", "resize"]) {
+    test(`Veo ${mode} ${action} preserves request, placement and render on reopen`, async ({ page }) => {
+      const source = shot("edit", 6);
+      const edit = {
+        ...source,
+        targetModel: action === "switch" ? "kling" : "veo",
+        specs: { ...source.specs, input_mode: mode, seed: 93842 },
+        keyframes: [{ timeSec: 0.125 }, { timeSec: 5.75 }],
+      };
+      const clip = { shotId: edit.id, startSec: 1, durationSec: 6, volume: 0.6, audioTrackIndex: 4 };
+      await openProject(page, [edit], [clip], undefined, {
+        assets: ports.map((id) => ({ ...frame, id })),
+        edges: ports.map((portType) => ({ id: "edge-" + portType, source: portType, target: edit.id, portType })),
+      });
+      if (action === "switch") await page.locator('[data-model-id="veo"]').click();
+      await page.getByTestId("timeline-expand-toggle").click();
+      if (action === "resize") await page.getByTestId("resize-dec-edit").click();
+      const locked = mode === "r2v";
+      const rendered = locked ? 8 : action === "resize" ? 4 : 6;
+      const requested = action === "open" ? 6 : rendered;
+      const badge = page.getByTestId("studio-shot-duration-badge");
+      expect(await badge.innerText()).toBe(requested + "s");
+      await expect(page.getByTestId("tier-edit-4")).toHaveCount(locked ? 0 : 1);
+      await expect(page.getByTitle("参考图锁定 8s")).toHaveCount(locked ? 1 : 0);
+      await page.getByTestId("studio-save-project-btn").click();
+      await expect(page.getByTestId("studio-save-toast")).toBeVisible();
+      await page.reload();
+      await expect(badge).toHaveText(requested + "s");
+      const params = JSON.parse(await page.getByTestId("compiled-params").innerText());
+      expect(params.durationSeconds).toBe(rendered);
+      await page.getByTestId("view-tab-export").click();
+      const archive = await download(page, "archive");
+      expect(archive.shots).toMatchObject([{
+        durationSec: requested,
+        specs: { duration_and_fps: { duration_sec: requested }, seed: 93842 },
+        keyframes: [{ timeSec: 0.125 }, { timeSec: Math.min(5.75, requested) }],
+      }]);
+      expect(archive.timeline.clips).toEqual([{ ...clip, durationSec: requested }]);
+      const manifest = await download(page, "manifest");
+      expect(manifest.shots).toMatchObject([{
+        durationSec: requested, targetModel: "veo", params,
+        references: ports.map((port) => ({ role: port === "ref_image" ? "reference_image" : port })),
+      }]);
+      expect(manifest.shots[0].prompt).not.toMatch(/durationSeconds|93842|24\s*fps|16:9/i);
+    });
+  }
+}
+
+test("Veo workbench uses the rendered tier for a new shot without a bound image", async ({ page }) => {
+  await page.getByRole("button", { name: /一键试用「古镇雪夜橘猫」/ }).click();
+  await page.locator('[data-model-id="veo"]').click();
+  await page.getByTestId("d4-collapsible-trigger").click();
+  await page.locator("#zsx-d4-mode").click();
+  await page.getByRole("option", { name: /I2V/ }).click();
+  const slider = page.locator("#zsx-d4-duration");
+  expect(await slider.getAttribute("step")).toBe("2");
+  await expect(slider).toHaveAttribute("min", "4");
+  await expect(slider).toHaveAttribute("max", "8");
+  await expect(slider).toHaveValue("6");
+  await slider.press("ArrowLeft");
+  await expect(slider).toHaveValue("4");
+  await page.getByTestId("send-to-studio-btn").click();
+  await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText("4s");
+  await expect(page.getByTestId("compiled-params")).toContainText('"durationSeconds": 4');
+});
+
+test("Veo fallback uses the routed tiers and preserves an explicit edit on model switches", async ({ page }) => {
+  const source = {
+    ...shot("edit", 6), targetModel: undefined,
+    specs: {
+      input_mode: "i2v",
+      model_compatibility: { primary_routed_model: "sora_2", compatible_models: ["veo"], retired_fallback_map: { sora_2: "veo" } },
+    },
+  };
+  const clip = { shotId: "edit", startSec: 1, durationSec: 3, inSec: 1, outSec: 4, volume: 0.6 };
+  await openProject(page, [source], [clip], { duration_and_fps: { duration_sec: 6 } },
+    { assets: [frame], edges: [frameEdge("edit")] });
+  await page.getByTestId("timeline-expand-toggle").click();
+  expect(await page.getByTestId("tier-edit-4").count()).toBe(1);
+  await expect(page.getByTestId("preflight-model")).toHaveText("veo@3.1");
+  await page.getByTestId("resize-dec-edit").click();
+  await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText("4s");
+  await page.locator('[data-model-id="seedance"]').click();
+  await page.locator('[data-model-id="veo"]').click();
+  await page.getByTestId("view-tab-export").click();
+  expect((await download(page, "archive")).timeline.clips).toEqual([{ ...clip, durationSec: 4 }]);
+  expect((await download(page, "manifest")).shots).toMatchObject([
+    { durationSec: 4, params: { durationSeconds: 4 } },
+  ]);
+});
+
+test("Veo reference duration follows only uncut placements when switching from Luma", async ({ page }) => {
+  const ids = ["uncut", "trimmed", "final"];
+  const shots = ids.map((id) => ({
+    ...shot(id, 6), targetModel: "luma", finalized: id === "final", keyframes: [{ timeSec: 0.125 }],
+  }));
+  const clips = [
+    { shotId: "final", startSec: 20, durationSec: 6 },
+    { shotId: "trimmed", startSec: 11, durationSec: 3, inSec: 1, outSec: 4, speed: 1 },
+    { shotId: "uncut", startSec: 1, durationSec: 6 },
+  ];
+  await openProject(page, shots, clips, undefined, {
+    assets: [frame],
+    edges: ids.map((id) => ({ ...frameEdge(id), portType: "ref_image" })),
+  });
+  for (const id of ids) {
+    await page.getByTestId("shot-node-" + id).click();
+    await page.locator('[data-model-id="veo"]').click();
+    await expect(page.getByTestId("compiled-params")).toContainText('"durationSeconds": 8');
+    if (id === "uncut") {
+      await page.locator('[data-model-id="luma"]').click();
+      await page.locator('[data-model-id="veo"]').click();
+    }
+  }
+  await page.getByTestId("view-tab-export").click();
+  const archive = await download(page, "archive");
+  expect(archive.timeline.clips).toEqual([clips[0], clips[1], { ...clips[2], durationSec: 8 }]);
+  expect(archive.shots[0].keyframes).toEqual(shots[0]!.keyframes);
+  expect(archive.shots[2]).toMatchObject({ ...shots[2], targetModel: "veo" });
+});
+
 for (const action of ["bind", "replace", "unlink"]) {
   test(
     "fast timing survives first frame " + action + " across an intermediate model",

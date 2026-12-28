@@ -5,7 +5,7 @@ import { createLexiconRegistry, validateLexiconIntegrity, type LexiconBundleInpu
 import { ProjectSchema } from "@zsx/spec";
 import { decodeDataUrlDimensions } from "@zsx/stage3d/headless";
 import { TooltipProvider } from "@zsx/ui";
-import type { Element, Recipe } from "@zsx/spec";
+import type { Element, Project, Recipe } from "@zsx/spec";
 import { useState } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { BLOB_REVOKE_DELAY_MS, triggerFileDownload } from "./components/ExportView.js";
@@ -748,6 +748,133 @@ describe("@zsx/web Studio shared asset bindings to @zsx/compiler (P0)", () => {
     await waitFor(() => {
       expect(screen.getByTestId("compiled-prompt").textContent ?? "").not.toContain("@Image1");
     });
+  });
+
+  const pixelUri = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+  function renderVeoStudio(initial: Project) {
+    let latest = initial;
+    function StatefulStudio() {
+      const [project, setProject] = useState(initial);
+      return (
+        <TooltipProvider>
+          <StudioView project={project} onProjectChange={(next) => { latest = next; setProject(next); }} />
+        </TooltipProvider>
+      );
+    }
+    render(<StatefulStudio />);
+    fireEvent.click(screen.getByTestId("shot-node-shot-2"));
+    fireEvent.click(screen.getByTestId("timeline-expand-toggle"));
+    return () => latest;
+  }
+
+  it("unlocks Veo after unlinking a reference that shares its URI with the first frame", () => {
+    const project = createDefaultStudioProject();
+    project.shots[1]!.specs.input_mode = "i2v";
+    project.canvasBindings = {
+      assets: [{ id: "pixel", kind: "image", label: "Pixel", imageUri: pixelUri }],
+      edges: [
+        { id: "start", source: "pixel", target: "shot-2", portType: "first_frame" },
+        { id: "ref", source: "pixel", target: "shot-2", portType: "ref_image" },
+      ],
+    };
+    renderVeoStudio(project);
+    expect(screen.getByTestId("compiled-params").textContent).toContain('"durationSeconds": 8');
+    expect(screen.queryByTestId("tier-shot-2-6")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("unlink-edge-ref"));
+    expect(screen.getByTestId("unlink-edge-start")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("tier-shot-2-4"));
+    expect(screen.getByTestId("compiled-params").textContent).toContain('"durationSeconds": 4');
+  });
+
+  it("updates Veo tiers when a placeholder URI is repaired in place and the port changes", () => {
+    const project = createDefaultStudioProject();
+    project.shots[1]!.specs.input_mode = "i2v";
+    project.canvasBindings = {
+      assets: [
+        { id: "pixel", kind: "image", label: "Pixel", imageUri: "unresolved://pixel" },
+        { id: project.scenes[0]!.id, kind: "asset", label: "Alley" },
+      ],
+      edges: [
+        { id: "ref", source: "pixel", target: "shot-2", portType: "ref_image" },
+        { id: "world", source: project.scenes[0]!.id, target: "shot-2", portType: "world" },
+      ],
+    };
+    const current = renderVeoStudio(project);
+    expect(screen.getByTestId("linked-asset-rebind-pixel")).toBeTruthy();
+    expect(screen.getByTestId("compiled-params").textContent).toContain('"durationSeconds": 6');
+    expect(screen.getByTestId("tier-shot-2-4")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("asset-node-pixel"));
+    fireEvent.change(screen.getByTestId("studio-image-uri-input"), { target: { value: pixelUri } });
+    expect(current().shots[1]).toMatchObject({
+      durationSec: 8, specs: { duration_and_fps: { duration_sec: 8 } }, characterPackIds: ["char-orange-cat"],
+    });
+    expect(current().timeline.clips).toEqual(project.timeline.clips.map((clip) =>
+      clip.shotId === "shot-2" ? { ...clip, durationSec: 8 } : clip));
+    expect(screen.queryByTestId("tier-shot-2-4")).toBeNull();
+    expect(screen.getByTestId("tier-shot-2-8")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("shot-node-shot-2"));
+    expect(screen.getByTestId("compiled-params").textContent).toContain('"durationSeconds": 8');
+
+    fireEvent.click(screen.getByTestId("asset-node-pixel"));
+    selectRadixOption(within(screen.getByTestId("studio-image-inspector")).getByRole("combobox"), "首帧");
+    expect(screen.getByTestId("tier-shot-2-6")).toBeTruthy();
+  });
+
+  it("releases the Veo lock when only the control frame remains after unlinking a character pack", () => {
+    const project = createDefaultStudioProject();
+    project.characters[0]!.refs = [{ id: "cat", kind: "image", uri: pixelUri }];
+    const shot = project.shots[1]!;
+    shot.specs.input_mode = "i2v";
+    shot.controlPack = { firstFrameUri: pixelUri, width: 720, height: 1280, aspectRatio: "9:16" };
+    renderVeoStudio(project);
+    expect(screen.getByTestId("compiled-params").textContent).toContain('"durationSeconds": 8');
+    expect(screen.queryByTestId("tier-shot-2-6")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("unlink-edge-edge:char-orange-cat->shot-2:subject"));
+    expect(screen.getByTestId("tier-shot-2-6")).toBeTruthy();
+    expect(screen.getByTestId("compiled-params").textContent).toContain('"durationSeconds": 6');
+  });
+
+  it("releases the Veo lock when deleting a shared pack bound without a canvas edge", () => {
+    const project = createDefaultStudioProject();
+    const pack = project.characters[0]!;
+    pack.refs = [{ id: "cat", kind: "image", uri: pixelUri }];
+    project.canvasBindings = { assets: [{ id: pack.id, kind: "asset", label: "Cat", characterPackId: pack.id }], edges: [] };
+    const current = renderVeoStudio(project);
+    expect(screen.queryByTestId("tier-shot-2-6")).toBeNull();
+    fireEvent.click(screen.getByTestId("asset-node-" + pack.id));
+    fireEvent.click(screen.getByTestId("studio-delete-asset-btn"));
+    expect(current().shots[1]!.characterPackIds).toEqual([]);
+    expect(screen.getByTestId("tier-shot-2-6")).toBeTruthy();
+    expect(current().timeline).toEqual(project.timeline);
+  });
+
+  it("deleting a Veo image leaves same-ID characters, scenes and other shots intact", () => {
+    const project = createDefaultStudioProject();
+    const id = project.characters[0]!.id;
+    project.scenes[0]!.id = id;
+    project.shots[1]!.sceneSpecId = id;
+    project.canvasBindings = {
+      assets: [{ id, kind: "image", label: "Pixel", imageUri: pixelUri }],
+      edges: [{ id: "ref", source: id, target: "shot-2", portType: "ref_image" }],
+    };
+    const current = renderVeoStudio(project);
+    const image = screen.getByTestId("asset-node-" + id);
+    expect(image.getAttribute("data-node-kind")).toBe("image");
+    fireEvent.click(image);
+    fireEvent.click(screen.getByTestId("studio-delete-asset-btn"));
+    // React Flow's main view collapses duplicate IDs, but its minimap renders every node.
+    expect(document.querySelectorAll(".react-flow__minimap-node")).toHaveLength(project.shots.length);
+    expect(screen.queryAllByTestId("asset-node-" + id)).toHaveLength(0);
+    expect(current().canvasBindings).toEqual({ assets: [], edges: [] });
+    expect(current().characters).toEqual(project.characters);
+    expect(current().scenes).toEqual(project.scenes);
+    expect(current().shots).toEqual(project.shots);
+    expect(current().timeline).toEqual(project.timeline);
+    expect(screen.getByTestId("tier-shot-2-6")).toBeTruthy();
   });
 
   it("navigates cleanly across /, /studio, /stage3d via left rail and normalizes legacy #/studio URLs", async () => {
