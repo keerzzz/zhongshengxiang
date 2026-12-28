@@ -716,6 +716,26 @@ export function clampDurationRange(
   return rounded;
 }
 
+export const LUMA_DURATIONS = [5, 10] as const;
+
+export function nearestDiscreteDuration(
+  requested: number,
+  allowed: readonly number[],
+  defaultSec: number,
+): number {
+  let best = allowed[0] ?? defaultSec;
+  let bestDist = Math.abs(requested - best);
+  for (const candidate of allowed) {
+    const dist = Math.abs(requested - candidate);
+    // On tie (e.g. 5s between 4 and 6), prefer larger safe duration (6s)
+    if (dist < bestDist || (dist === bestDist && candidate > best)) {
+      best = candidate;
+      bestDist = dist;
+    }
+  }
+  return best;
+}
+
 export function clampDurationDiscrete(
   requested: number | undefined,
   allowed: readonly number[],
@@ -730,16 +750,7 @@ export function clampDurationDiscrete(
   if (allowed.includes(requested)) {
     return requested;
   }
-  let best = allowed[0] ?? defaultSec;
-  let bestDist = Math.abs(requested - best);
-  for (const candidate of allowed) {
-    const dist = Math.abs(requested - candidate);
-    // On tie (e.g. 5s between 4 and 6), prefer larger safe duration (6s)
-    if (dist < bestDist || (dist === bestDist && candidate > best)) {
-      best = candidate;
-      bestDist = dist;
-    }
-  }
+  const best = nearestDiscreteDuration(requested, allowed, defaultSec);
   pushUniqueWarning(warnings, {
     code: "R8_DURATION_CLAMPED",
     message: pickMsg(

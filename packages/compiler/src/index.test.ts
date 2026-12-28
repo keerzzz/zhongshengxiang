@@ -827,6 +827,50 @@ describe("@zsx/compiler 10-model Golden Regression (古镇雪夜橘猫)", () => 
     expect(lumaRes.prompt.toLowerCase().startsWith("the camera slowly follows behind")).toBe(true);
   });
 
+  it.each([
+    [undefined, "seamless", 5],
+    [5, "ping_pong", 5],
+    [7.49, "seamless", 5],
+    [7.49, "ping_pong", 5],
+    [7.5, "seamless", null],
+    [7.5, "ping_pong", null],
+    [7.51, "seamless", null],
+    [7.9, "ping_pong", null],
+    [8, "seamless", null],
+    [7.5, "none", 10],
+    [7.9, undefined, 10],
+  ] as const)("checks Luma duration %s with loop mode %s before rendering", (seconds, loopMode, expected) => {
+    for (const targetModel of ["luma", "sora_2"]) {
+      const result = compiler.compile({
+        elementIds: GOLDEN_CAT_ELEMENTS,
+        targetModel,
+        specs: makeBaseSpec({
+          model_compatibility: {
+            primary_routed_model: "luma", compatible_models: ["luma"], retired_fallback_map: { sora_2: "luma" },
+          },
+          duration_and_fps: seconds === undefined ? undefined : { duration_sec: seconds },
+          ai_reusability: { loop_mode: loopMode },
+        }),
+      });
+      expect(result.model).toBe("luma");
+      if (targetModel === "sora_2") expect(result.routedFromModel).toBe("sora_2");
+      if (expected === null) {
+        expect(result.blocked.map((issue) => issue.ruleId)).toEqual(["LUMA_LOOP_MUTEX"]);
+        expect(result.params).toEqual({});
+        expect(result.prompt).toBe("");
+      } else {
+        expect(result.blocked).toEqual([]);
+        expect(result.params["video"]).toEqual({
+          duration: `${expected}s`,
+          ...(loopMode && loopMode !== "none" ? { loop: true } : {}),
+        });
+        expect(result.prompt).not.toMatch(/duration|loop|seamless|ping_pong|7\.\d+|\b(5|10)s\b/i);
+      }
+      const adjusted = expected !== null && seconds !== undefined && seconds !== expected;
+      expect(result.warnings.filter((w) => w.code === "R8_DURATION_CLAMPED")).toHaveLength(adjusted ? 1 : 0);
+    }
+  });
+
   it("compiles Pika H3 Flex with Sound/Music lines and Pika 2.5 drops audio", () => {
     const h3f = compiler.compile({
       elementIds: GOLDEN_CAT_ELEMENTS,
@@ -1024,16 +1068,23 @@ describe("@zsx/compiler 6 Guardrail Categories, Recipes, R11, R12 & Retired Rout
       true,
     );
 
-    // Luma loop mutex with 10s / HDR / last_frame
-    const lumaLoop = compiler.compile({
-      elementIds: ["D1.ROLE.ANIMAL.cat_orange"],
-      specs: makeBaseSpec({
-        duration_and_fps: { duration_sec: 10 },
-        ai_reusability: { loop_mode: "seamless" },
-      }),
-      targetModel: "luma",
-    });
-    expect(lumaLoop.blocked.some((b) => b.ruleId === "LUMA_LOOP_MUTEX")).toBe(true);
+    // Each conflict alone must block a Luma loop, even without a bound frame in flf2v.
+    for (const [specs, references] of [
+      [makeBaseSpec({ duration_and_fps: { duration_sec: 10 } }), []],
+      [makeBaseSpec({ resolution_and_quality: { dynamic_range: "hdr" } }), []],
+      [makeBaseSpec({ input_mode: "flf2v" }), []],
+      [makeBaseSpec(), [{ role: "last_frame", uri: "asset://fixture/tail" }]],
+    ] as const) {
+      const result = compiler.compile({
+        elementIds: ["D1.ROLE.ANIMAL.cat_orange"],
+        specs: { ...specs, ai_reusability: { loop_mode: "seamless" } },
+        targetModel: "luma",
+        canonicalOverrides: { references: [...references] },
+      });
+      expect(result.blocked.map((issue) => issue.ruleId)).toEqual(["LUMA_LOOP_MUTEX"]);
+      expect(result.params).toEqual({});
+      expect(result.prompt).toBe("");
+    }
   });
 
   it("2. enforces semantic conflicts (light, move opposite, dolly+zoom vs hitchcock, speed, Hailuo pan+truck)", () => {

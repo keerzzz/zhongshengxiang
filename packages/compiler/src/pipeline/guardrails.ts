@@ -9,6 +9,7 @@ import {
   pushUniqueWarning,
   resolveMessageLanguage,
 } from "./helpers.js";
+import { LUMA_DURATIONS, nearestDiscreteDuration } from "./rules.js";
 import {
   isDirectCameraGazeElement,
   isOffAxisDialogueElement,
@@ -392,7 +393,7 @@ export function validateGuardrails<T extends ExpandedContext>(
     const loopMode = specs.ai_reusability?.loop_mode;
     if (loopMode !== undefined && loopMode !== "none") {
       const dur = specs.duration_and_fps?.duration_sec;
-      const is10s = dur !== undefined && dur >= 8;
+      const is10s = dur !== undefined && nearestDiscreteDuration(dur, LUMA_DURATIONS, LUMA_DURATIONS[0]) === 10;
       const isHdr = specs.resolution_and_quality?.dynamic_range === "hdr";
       const hasLastFrame =
         specs.input_mode === "flf2v" || refs.some((r) => r.role === "last_frame");

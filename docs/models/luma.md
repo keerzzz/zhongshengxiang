@@ -1,6 +1,6 @@
 # 模型档案：Luma（Ray 3.2 / Ray 2）
 
-> 目的：记录 Luma Ray 3.2（`ray-3.2`）与 Ray 2 的运镜句首前置、严格正向重写、`concepts` 参数 `key=` 前缀剥离与 `static` 概念映射规则。 ｜ 最后更新日期：2026-12-25
+> 目的：记录 Luma Ray 3.2（`ray-3.2`）与 Ray 2 的运镜句首前置、严格正向重写、`concepts` 参数 `key=` 前缀剥离与 `static` 概念映射规则。 ｜ 最后更新日期：2026-12-28
 
 - **模型键名**：`luma`
 - **默认版本代号**：`Ray-3.2`（Luma Agents API `ray-3.2`；兼容 `Ray-3` 与 `Ray-2` `concepts` 接口）
@@ -24,7 +24,7 @@
 
 ## 4. 原生参数与钳制范围（规则 R8）
 
-- **`duration`**：离散 **`5` / `10`** 秒两档（输入其他时长自动就近钳制至 `5s` 或 `10s` 并输出 `warnings`）。
+- **时长** 未指定时默认 5 秒。编译器按最近档位输出 `params.video.duration`（`5s` 或 `10s`），等距时取较长档。7.49 秒取 5 秒，7.5 秒取 10 秒。渲染时若调整了请求时长，产生一条 `R8_DURATION_CLAMPED` 告警。
 - **`aspect_ratio`**：`1:1` / `16:9` / `9:16` / `4:3` / `3:4` / `21:9` / `9:21`。
 - **`resolution`**：`360p` / `1080p` / `4k`；支持 `loop`、`hdr`、`start_frame` / `end_frame` 与 `keyframes`。
 - **`concepts` 概念数组归一化（`key=` 前缀剥离与 `static` 映射）**：
@@ -38,7 +38,7 @@
 
 ## 6. 已知陷阱与防呆边界
 
-- **Ray 3.2 `loop` 互斥防呆**：`loop: true` 不可与 `10s` 时长、`hdr: true` 或尾帧 `end_frame` 同时启用，冲突时由防呆规则拦截或告警降级。
+- **Ray 3.2 循环互斥** 最终路由到 Luma 且 `loop_mode` 为 `seamless` 或 `ping_pong` 时，若有效档位为 10 秒、启用 HDR、输入模式为 `flf2v` 或引用含 `last_frame`，编译器以 `LUMA_LOOP_MUTEX` 拦截，返回空提示词和空参数。
 
 ## A1–A6 兼容性注记（2026-12-24）
 
