@@ -23,6 +23,7 @@ import {
 import {
   createCompiler,
   resolveEffectiveShotSpecs,
+  hasVersionedDurationRule,
   type CompileResult,
   type CompileWarning,
 } from "@zsx/compiler";
@@ -127,7 +128,7 @@ import {
   createLocalProjectStore,
 } from "../store/local-project-store.js";
 import { stripLeakedD4Tokens } from "../utils/ai-refine-client.js";
-import { alignProjectTimeline, followShotDuration, resolveTimelineClips, updateFirstTimelineClip, isPixVerseOrPika, type StudioStageMode } from "../utils/project-timeline.js";
+import { alignProjectTimeline, followShotDuration, resolveTimelineClips, updateFirstTimelineClip, isPixVerseOrPika, readCompiledDuration, type StudioStageMode } from "../utils/project-timeline.js";
 import { isUsableImageUri, resolveShotCompileBindings } from "../utils/resolve-shot-assets.js";
 import { compileShotWithSpatial } from "../utils/shot-spatial-compile.js";
 import {
@@ -142,7 +143,6 @@ import {
   analyzeModePreflight,
   resolvePreflightActions,
   resolvePreflightCapabilities,
-  resolvePreflightVersion,
   type ModePreflightResult,
 } from "../utils/mode-preflight.js";
 import {
@@ -267,7 +267,7 @@ function withShotDuration(shot: Shot, durationSec: number, model: TargetModelId)
       duration_and_fps: { ...shot.specs.duration_and_fps, duration_sec: durationSec },
     },
     keyframes: shot.keyframes.map((kf) =>
-      isPixVerseOrPika(model) && kf.timeSec >= 0 && kf.timeSec <= durationSec
+      hasVersionedDurationRule(model) && kf.timeSec >= 0 && kf.timeSec <= durationSec
         ? kf
         : { ...kf, timeSec: clampKeyframeOffset(kf.timeSec, durationSec) },
     ),
@@ -1325,10 +1325,10 @@ export function StudioView({
   }, [activeModelVersions]);
 
   const compileStudioShot = useCallback(
-    (shot: Shot, source = project, bindings?: CanvasBindings) => compileShotWithSpatial(compiler, source, shot, registry, {
+    (shot: Shot, source = project, bindings?: CanvasBindings, modelVersions = effectiveModelVersions) => compileShotWithSpatial(compiler, source, shot, registry, {
       sharedCanvasAssets: bindings?.assets ?? sharedCanvasAssetsForCompiler,
       canvasEdges: bindings?.edges ?? canvasEdges,
-      modelVersions: effectiveModelVersions,
+      modelVersions,
       language: locale === "zh-CN" ? "zh" : "en",
     }),
     [canvasEdges, compiler, effectiveModelVersions, locale, project, registry, sharedCanvasAssetsForCompiler],
@@ -1408,10 +1408,11 @@ export function StudioView({
 
       // Reuse the route and bindings already compiled for this shot, including lifecycle fallback.
       const requested = resolveTargetModel(shot);
-      const versioned = isPixVerseOrPika(compiled.model) || isPixVerseOrPika(requested);
+      const versioned = hasVersionedDurationRule(compiled.model) || isPixVerseOrPika(requested);
       const model = versioned ? compiled.model : requested;
       const options = {
-        modelVersion: versioned ? resolvePreflightVersion(registry, model, built.modelVersion) : activeModelVersions[model],
+        modelVersion: versioned ? built.modelVersion : activeModelVersions[model],
+        fallbackModelVersion: versioned ? registry.getModelProfile(model)?.versions.find((version) => version.isDefault)?.version : undefined,
         inputMode: bindings.effectiveInputMode,
         hasReferenceAssets: bindings.hasReferenceAssets,
       };
@@ -1562,14 +1563,14 @@ export function StudioView({
             ...(linkedSceneEdge ? { sceneSpecId: linkedSceneEdge.source } : {}),
           };
 
-          // Binding a reference cannot change these models' duration or clear a fast block.
-          const model = timelineClips.find((clip) => clip.shotId === shot.id)?.targetModel ?? resolveTargetModel(shot);
+          const clip = timelineClips.find((item) => item.shotId === shot.id);
+          const model = clip?.targetModel ?? resolveTargetModel(shot);
+          // Binding a reference cannot change the PixVerse/Pika request or clear a fast block.
           if (isPixVerseOrPika(model)) return syncedShotBase;
-          const clamped = clampClipDuration(
-            shot.durationSec,
-            model,
-            getDurationOptions(shot, model, prev, nextAssets, nextEdges),
-          );
+          const options = clip && hasVersionedDurationRule(model)
+            ? clip
+            : getDurationOptions(shot, model, prev, nextAssets, nextEdges);
+          const clamped = clampClipDuration(shot.durationSec, model, options);
           // A shared edge can affect unselected shots with different inherited timing.
           if (clamped.durationSec !== shot.durationSec && hasBlockedPixVerseFastRequest({
             shot: syncedShotBase, source: prev, bindings: nextBindings,
@@ -1988,7 +1989,7 @@ export function StudioView({
       if (!selectedShot) {
         return;
       }
-      if (isPixVerseOrPika(nextModel) && selectedShot.targetModel === nextModel) return;
+      if (hasVersionedDurationRule(nextModel) && selectedShot.targetModel === nextModel) return;
       const candidate = { ...selectedShot, targetModel: nextModel };
       if (nextModel !== "pixverse" && hasBlockedPixVerseFastRequest()) {
         setDurationWarnings([]);
@@ -1996,18 +1997,19 @@ export function StudioView({
         return;
       }
       let updated: Shot;
-      if (isPixVerseOrPika(nextModel)) {
-        // Validate the original D4 request first. A blocked fast request has no rendered duration.
-        const { result } = compileStudioShot(candidate);
+      const { result } = compileStudioShot(candidate);
+      const hasCompiledRule = hasVersionedDurationRule(result.model);
+      if (hasCompiledRule || isPixVerseOrPika(nextModel)) {
+        // Validate the original D4 request first. A blocked request has no rendered duration.
         setDurationWarnings(result.warnings.filter((warning) => warning.code === "R8_DURATION_CLAMPED"));
-        const duration = result.params["duration"];
-        updated = typeof duration === "number" ? withShotDuration(candidate, duration, result.model) : candidate;
+        const duration = readCompiledDuration(result);
+        updated = duration !== undefined && !selectedShot.finalized ? withShotDuration(candidate, duration, result.model) : candidate;
       } else {
         const clamped = clampClipDuration(selectedShot.durationSec, nextModel, getDurationOptions(selectedShot, nextModel));
         setDurationWarnings(clamped.warnings);
         updated = withShotDuration(candidate, clamped.durationSec, nextModel);
       }
-      if (!isPixVerseOrPika(nextModel) && !isPixVerseOrPika(rawCompileResult?.model ?? selectedShotModel)) {
+      if (!hasCompiledRule && !hasVersionedDurationRule(rawCompileResult?.model ?? selectedShotModel)) {
         updateSelectedShot(() => updated);
         return;
       }
@@ -2043,7 +2045,7 @@ export function StudioView({
 
   const handleShotSpecsPatch = useCallback(
     (patch: ShotSpecsPatch) => {
-      const preserveTiming = isPixVerseOrPika(rawCompileResult?.model ?? selectedShotModel) ||
+      const preserveTiming = hasVersionedDurationRule(rawCompileResult?.model ?? selectedShotModel) ||
         (patch.input_mode !== undefined ? hasBlockedPixVerseFastRequest() : fastTiming !== undefined);
       const nextSelectedWarnings: CompileWarning[] = [];
       updateSelectedShot((shot) => {
@@ -2344,11 +2346,13 @@ export function StudioView({
       }
       const clamped = clampClipDuration(nextDurationSec, target.targetModel, target);
       setDurationWarnings(clamped.warnings);
-      const versioned = isPixVerseOrPika(target.targetModel);
+      // PixVerse/Pika resize edits generation timing and follows an uncut placement.
+      // For other models, an explicit timeline resize still edits the displayed placement.
+      const followsGeneration = isPixVerseOrPika(target.targetModel);
       updateProject((prev) => {
         const shot = prev.shots.find((item) => item.id === shotId);
         if (!shot) return prev;
-        const clips = versioned
+        const clips = followsGeneration
           ? followShotDuration(prev, shot, clamped.durationSec)
           : updateFirstTimelineClip(prev.timeline.clips, shotId, (clip) => ({ ...clip, durationSec: clamped.durationSec }));
         return {
@@ -2356,7 +2360,7 @@ export function StudioView({
           timeline: { ...prev.timeline, clips },
           shots: prev.shots.map((item) => item === shot ? withShotDuration(item, clamped.durationSec, target.targetModel) : item),
         };
-      }, versioned ? "preserve" : "align");
+      }, followsGeneration ? "preserve" : "align");
     },
     [timelineClips, updateProject],
   );
@@ -3514,13 +3518,32 @@ export function StudioView({
 
   const handleStudioModelVersionChange = useCallback(
     (nextVersion: string) => {
+      if (nextVersion === selectedShotVersion) return;
+      // A picker fallback can differ from the model whose version is read by the compiler.
+      if (selectedShot && !selectedShot.finalized && spatialCompileResult?.built.targetModel === selectedShotModel &&
+          hasVersionedDurationRule(selectedShotModel)) {
+        const { result } = compileStudioShot(selectedShot, project, undefined, {
+          ...effectiveModelVersions, [selectedShotModel]: nextVersion,
+        });
+        const duration = readCompiledDuration(result);
+        setDurationWarnings(result.warnings.filter((warning) => warning.code === "R8_DURATION_CLAMPED"));
+        if (duration !== undefined && !hasBlockedPixVerseFastRequest() &&
+            (duration !== selectedShot.durationSec || duration !== effectiveTiming?.duration_sec)) {
+          updateProject((prev) => ({
+            ...prev,
+            shots: prev.shots.map((shot) => shot.id === selectedShot.id ? withShotDuration(shot, duration, result.model) : shot),
+            timeline: { ...prev.timeline, clips: followShotDuration(prev, selectedShot, duration) },
+          }), "preserve");
+        }
+      }
       if (onModelVersionChange) {
         onModelVersionChange(selectedShotModel, nextVersion);
       } else {
         setLocalModelVersions((prev) => ({ ...prev, [selectedShotModel]: nextVersion }));
       }
     },
-    [onModelVersionChange, selectedShotModel],
+    [compileStudioShot, effectiveModelVersions, effectiveTiming, hasBlockedPixVerseFastRequest,
+      onModelVersionChange, project, selectedShot, selectedShotModel, selectedShotVersion, spatialCompileResult, updateProject],
   );
 
   const lockedSlots = effectiveCompileResult?.lockedSlots ?? {};
@@ -3545,7 +3568,7 @@ export function StudioView({
     if (!selectedShot || !selectedShotEffectiveSpecs || !resolvedBindings || !effectiveCompileResult) {
       return null;
     }
-    const built = isPixVerseOrPika(effectiveCompileResult.model) ? spatialCompileResult?.built : undefined;
+    const built = hasVersionedDurationRule(effectiveCompileResult.model) ? spatialCompileResult?.built : undefined;
     return analyzeModePreflight({
       registry,
       elementIds: selectedShot.elements,
@@ -5840,7 +5863,7 @@ export function StudioView({
                 registry={registry}
                 targetModel={selectedShotModel}
                 onTargetModelChange={handleShotModelChange}
-                modelVersion={selectedShotVersion}
+                modelVersion={spatialCompileResult?.built.modelVersion}
                 modelVersions={activeModelVersions}
                 onModelVersionChange={handleStudioModelVersionChange}
                 selectedElementIds={selectedShot.elements}

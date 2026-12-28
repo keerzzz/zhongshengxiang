@@ -1,6 +1,6 @@
 # 模型档案：海螺 Hailuo / MiniMax H3
 
-> 目的：记录 MiniMax H3 与 Hailuo 2.3 / 02 的多模态分段结构、方括号运镜指令、全槽位映射、双版本参数差异与防呆规则。 ｜ 最后更新日期：2026-12-25
+> 目的：记录 MiniMax H3 与 Hailuo 2.3 / 02 的多模态分段结构、方括号运镜指令、全槽位映射、双版本参数差异与防呆规则。 ｜ 最后更新日期：2026-12-28
 
 - **模型键名**：`hailuo`
 - **默认版本代号**：`H3`（MiniMax H3 `-Max` / `-Lite` / `-Highspeed`；兼容保留 `Hailuo-2.3` / `Hailuo-02` / `Director`）
@@ -31,11 +31,11 @@
 
 - **MiniMax H3**：
   - `model`：`MiniMax-H3`（或指定的子型号）
-  - `duration`：`4–15` 秒整数（`-Max` 为 `5–15` 秒，超界自动钳制并输出 `warnings`）
+  - 仓库对 H3 分支统一按 4–15 秒整秒处理，未指定时长时取 5 秒，调整时输出 R8_DURATION_CLAMPED。既有档案曾记载 H3-Max 下限为 5 秒，该下限未核验，目前 H3-Max 同样按 4 秒处理。
   - `ratio`：`adaptive` / `21:9` / `16:9` / `4:3` / `1:1` / `3:4` / `9:16`（**纯文生 `t2v` 必须显式指定具体画幅比例，禁止传 `adaptive`**）
   - `resolution`：`768p` / `2k`（兼容 `480p` / `1080p`），帧率通过 `params` 结构化维护
   - 参考素材上限：`≤ 9` 图 / `≤ 3` 视频 / `≤ 3` 音频，合计 `≤ 12`；**首尾帧模式与多图参考模式互斥**
-- **Hailuo 2.3**：
+- **Hailuo 2.3、02 与 Director**：
   - `duration`：仅支持 **`6` / `10`** 秒离散档位（经 `params.duration` 下发，输入 `5s` 自动钳制为 `6s` 并附 `warnings`）
   - `resolution`：`512p` / `768p` / `1080p`
   - `prompt_optimizer`：精确控制镜头时建议设为 `false`

@@ -8,7 +8,7 @@ import {
   openProjectArchiveDetailed,
 } from "../utils/platform-bridge.js";
 import type { ProjectCompatibilityReport } from "@zsx/spec";
-import { createCompiler } from "@zsx/compiler";
+import { createCompiler, hasVersionedDurationRule } from "@zsx/compiler";
 import { createC2LexiconRegistry } from "../utils/episodic-assets.js";
 import { createLexiconRegistry, type LexiconBundleInput } from "@zsx/lexicon";
 import {
@@ -131,7 +131,7 @@ import {
   saveCustomCategories,
   type CustomCategory,
 } from "../utils/custom-categories.js";
-import { alignProjectTimeline, isPixVerseOrPika, type StudioStageMode } from "../utils/project-timeline.js";
+import { alignProjectTimeline, readCompiledDuration, type StudioStageMode } from "../utils/project-timeline.js";
 import { computeLibraryFacets, type LibraryScope } from "../utils/taxonomy.js";
 import {
   readUserSettings,
@@ -2106,11 +2106,10 @@ function WorkbenchInner({
     }
   };
 
-  const useCompiledDuration = isPixVerseOrPika(compileResult.model);
+  const useCompiledDuration = hasVersionedDurationRule(compileResult.model);
   const newShotDuration = () => {
-    if (useCompiledDuration && typeof compileResult.params["duration"] === "number") {
-      return compileResult.params["duration"];
-    }
+    const compiledDuration = readCompiledDuration(compileResult);
+    if (compiledDuration !== undefined) return compiledDuration;
     const requestedDuration = specs.duration_and_fps?.duration_sec ?? 5;
     const hasRef =
       specs.input_mode === "i2v" ||
@@ -2436,6 +2435,7 @@ function WorkbenchInner({
   };
 
   const handleSendToNewShot = () => {
+    if (useCompiledDuration && compileResult.blocked.length > 0) return;
     if (selectionState.subjects.length >= 2) {
       setMultiSubjectSendOpen(true);
       return;

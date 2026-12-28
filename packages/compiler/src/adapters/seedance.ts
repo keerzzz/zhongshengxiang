@@ -1,6 +1,6 @@
 import {
   clampAspectRatio,
-  clampDurationRange,
+  clampVersionedDuration,
   collectNormalizedSlots,
   resolvePromptLanguage,
 } from "../pipeline/rules.js";
@@ -37,17 +37,7 @@ export const seedanceAdapter: ModelAdapter = {
       warnings,
     );
 
-    const maxDur = ctx.modelVersion.includes("1.") ? 12 : ctx.modelVersion.includes("2.0") ? 15 : 30;
-    const minDur = ctx.modelVersion.includes("1.0") ? 2 : 4;
-    const duration = clampDurationRange(
-      ctx.specs.duration_and_fps?.duration_sec,
-      minDur,
-      maxDur,
-      5,
-      warnings,
-      "seedance",
-      msgLang,
-    );
+    const duration = clampVersionedDuration("seedance", ctx, warnings, msgLang);
 
     const ratioClamp = clampAspectRatio(
       ctx.specs.aspect_ratio,

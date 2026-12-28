@@ -616,6 +616,58 @@ describe("@zsx/compiler 10-model Golden Regression (古镇雪夜橘猫)", () => 
     expect(h23.warnings.some((w) => w.code === "AUDIO_UNSUPPORTED_DROPPED")).toBe(true);
   });
 
+  it.each([
+    ["hailuo", undefined, 8, 8, "params"],
+    ["hailuo", "H3-Max", 4, 4, "params"],
+    ["hailuo", "H3", 16, 15, "params"],
+    ["hailuo", "MiniMax-Hailuo-2_3", 8, 10, "params"],
+    ["hailuo", "Hailuo-02", 5, 6, "params"],
+    ["hailuo", "Director", 6, 6, "params"],
+    ["hailuo", "unknown", 4, 4, "params"],
+    ["seedance", undefined, 2, 4, "params"],
+    ["seedance", "2.5", 30, 30, "params"],
+    ["seedance", "seedance-2.0", 16, 15, "params"],
+    ["seedance", "2.0", 14.5, 15, "params"],
+    ["seedance", "seedance-1.5-pro", 3, 4, "params"],
+    ["seedance", "1.0", 2, 2, "params"],
+    ["seedance", "unknown", 29.5, 30, "params"],
+    ["kling", undefined, 25, 25, "settings"],
+    ["kling", "4.0", 25, 25, "settings"],
+    ["kling", "kling-4.0-FLASH", 25, 20, "settings"],
+    ["kling", "3.0-flash", 25, 20, "params"],
+  ] as const)("preserves %s %s duration normalization at %ss after fallback", (model, modelVersion, input, expected, destination) => {
+    const result = compiler.compile({
+      elementIds: GOLDEN_CAT_ELEMENTS,
+      targetModel: "sora_2",
+      ...(modelVersion === undefined ? {} : { modelVersion }),
+      specs: makeBaseSpec({
+        model_compatibility: { compatible_models: [model], retired_fallback_map: { sora_2: model } },
+        duration_and_fps: { duration_sec: input, fps: 24 },
+      }),
+    });
+    expect(result).toMatchObject({ model, routedFromModel: "sora_2", blocked: [] });
+    expect(result.params).toMatchObject(destination === "settings" ? { settings: { duration: expected } } : { duration: expected });
+    expect(result.params[destination === "settings" ? "duration" : "settings"]).toBeUndefined();
+    expect(result.warnings.filter((warning) => warning.code === "R8_DURATION_CLAMPED")).toHaveLength(input === expected ? 0 : 1);
+    expect(result.prompt).not.toMatch(/duration_sec|24 *fps|1080p|9:16/i);
+  });
+
+  it("keeps the normal Kling duration when only the profile default mentions Flash", () => {
+    const profile = registry.getModelProfile("kling")!;
+    const local = createCompiler(createLexiconRegistry({
+      elements: [], specs: [], recipes: [],
+      models: [{ ...profile, versions: [{ version: "Kling 4.0 Flash", lifecycle: "active", isDefault: true }] }],
+    }));
+    const input = {
+      elementIds: [], targetModel: "kling",
+      specs: makeBaseSpec({ duration_and_fps: { duration_sec: 25 } }),
+    };
+    expect(local.compile(input).params).toMatchObject({ model: "kling-4.0", settings: { duration: 25 } });
+    expect(local.compile({ ...input, modelVersion: "Kling 4.0 Flash" }).params).toMatchObject({
+      model: "kling-4.0-flash", settings: { duration: 20 },
+    });
+  });
+
   it("compiles Vidu Q3 in Chinese and converts silent-deprecated style/motion/bgm into prose with warning", () => {
     const res = compiler.compile({
       elementIds: GOLDEN_CAT_ELEMENTS,
