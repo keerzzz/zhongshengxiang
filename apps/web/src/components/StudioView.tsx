@@ -3519,7 +3519,9 @@ export function StudioView({
   const handleStudioModelVersionChange = useCallback(
     (nextVersion: string) => {
       if (nextVersion === selectedShotVersion) return;
-      if (selectedShot && !selectedShot.finalized && hasVersionedDurationRule(selectedShotModel)) {
+      // A picker fallback can differ from the model whose version is read by the compiler.
+      if (selectedShot && !selectedShot.finalized && spatialCompileResult?.built.targetModel === selectedShotModel &&
+          hasVersionedDurationRule(selectedShotModel)) {
         const { result } = compileStudioShot(selectedShot, project, undefined, {
           ...effectiveModelVersions, [selectedShotModel]: nextVersion,
         });
@@ -3541,7 +3543,7 @@ export function StudioView({
       }
     },
     [compileStudioShot, effectiveModelVersions, effectiveTiming, hasBlockedPixVerseFastRequest,
-      onModelVersionChange, project, selectedShot, selectedShotModel, selectedShotVersion, updateProject],
+      onModelVersionChange, project, selectedShot, selectedShotModel, selectedShotVersion, spatialCompileResult, updateProject],
   );
 
   const lockedSlots = effectiveCompileResult?.lockedSlots ?? {};

@@ -253,6 +253,15 @@ test.describe("Hailuo routed profile duration", () => {
     }], [{ shotId: "fallback", startSec: 0, durationSec: 8 }]);
     await expect(page.getByTestId("preflight-model")).toHaveText("hailuo@MiniMax-Hailuo-2_3");
     await expect(page.getByTestId("compiled-params")).toContainText('"duration": 10');
+    // The model picker defaults to Kling for a retired target. Its preference does not
+    // change the routed Hailuo request or authorize writing the rendered duration back.
+    await page.getByTestId("compiler-version-opt-3.0").click();
+    await expect(page.getByTestId("preflight-model")).toHaveText("hailuo@MiniMax-Hailuo-2_3");
+    await page.getByTestId("view-tab-export").click();
+    const archive = await download(page, "archive");
+    expect(archive.shots).toMatchObject([{ durationSec: 8, specs: { duration_and_fps: { duration_sec: 8 } } }]);
+    expect(archive.timeline.clips).toMatchObject([{ shotId: "fallback", durationSec: 8 }]);
+    await page.getByTestId("view-tab-studio").click();
     await page.getByTestId("timeline-expand-toggle").click();
     await page.getByTestId("resize-dec-fallback").click();
     await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText("6s");
