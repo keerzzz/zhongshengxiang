@@ -1,4 +1,5 @@
 import {
+  LUMA_DURATIONS,
   clampAspectRatio,
   clampDurationDiscrete,
   collectNormalizedSlots,
@@ -94,8 +95,8 @@ export const lumaAdapter: ModelAdapter = {
 
     const durationSec = clampDurationDiscrete(
       ctx.specs.duration_and_fps?.duration_sec,
-      [5, 10],
-      5,
+      LUMA_DURATIONS,
+      LUMA_DURATIONS[0],
       warnings,
       "luma",
       msgLang,
