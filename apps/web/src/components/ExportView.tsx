@@ -48,6 +48,7 @@ import {
   type ProjectArchiveExportMode,
 } from "../utils/media-manifest.js";
 import { resolveActiveRefineAdoption } from "../utils/refine-adoption.js";
+import { isViduRunwayOrLuma } from "../utils/project-timeline.js";
 import {
   applyPortableMediaPack,
   buildPortableMediaPack,
@@ -248,8 +249,9 @@ export function ExportView({
         return shot;
       }
       const rawShot = project.shots.find((s) => s.id === shot.shotId);
-      const requestedModel = rawShot?.targetModel ?? shot.targetModel;
-      const effectiveVersion = shot.modelVersion ?? effectiveModelVersions[requestedModel];
+      const useRoutedModel = isViduRunwayOrLuma(shot.targetModel);
+      const requestedModel = useRoutedModel ? shot.targetModel : rawShot?.targetModel ?? shot.targetModel;
+      const effectiveVersion = useRoutedModel ? shot.modelVersion : shot.modelVersion ?? effectiveModelVersions[requestedModel];
       const active = resolveActiveRefineAdoption({
         project,
         shotId: shot.shotId,

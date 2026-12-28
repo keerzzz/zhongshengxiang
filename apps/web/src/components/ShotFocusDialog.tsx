@@ -1,6 +1,7 @@
 import type { CompileResult, TargetModelId } from "@zsx/compiler";
 import type { LexiconRegistry } from "@zsx/lexicon";
 import type { DialogueLine, DimensionKind, InputMode, Shot } from "@zsx/spec";
+import { getDurationRuleForModel } from "@zsx/timeline";
 import {
   Badge,
   Button,
@@ -19,6 +20,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { MODEL_CATALOG } from "../data/starter-lexicon.js";
 import type { Locale } from "../i18n.js";
+import { isViduRunwayOrLuma } from "../utils/project-timeline.js";
 import type { LinkedAssetSummary } from "../utils/resolve-shot-assets.js";
 import { getModelDisplayLabel } from "../utils/user-settings.js";
 import { ShotDirectorControls, type ShotSpecsPatch } from "./ShotDirectorControls.js";
@@ -121,12 +123,20 @@ export function ShotFocusDialog({
 }: ShotFocusDialogProps) {
   const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
+  const [durationDraft, setDurationDraft] = useState<string>();
 
   if (!shot) {
     return null;
   }
 
   const title = getShotTitle(shot, locale);
+  const durationRule = isViduRunwayOrLuma(targetModel) ? getDurationRuleForModel(targetModel) : undefined;
+  const min = durationRule?.kind === "range" ? durationRule.minDurationSec : durationRule?.allowedDurations[0] ?? 1;
+  const max = durationRule?.kind === "range" ? durationRule.maxDurationSec : durationRule?.allowedDurations.at(-1) ?? 60;
+  const commitDuration = (value: string) => {
+    const seconds = Number(value);
+    if (Number.isFinite(seconds) && seconds > 0) onResizeDuration(shot.id, seconds);
+  };
   const lockedSlots = compileResult?.lockedSlots ?? {};
   const lockedAspect =
     typeof lockedSlots["aspect_ratio"] === "string" ? lockedSlots["aspect_ratio"] : undefined;
@@ -319,17 +329,31 @@ export function ShotFocusDialog({
               id="zsx-shot-focus-duration"
               data-testid="shot-focus-duration-input"
               type="number"
-              min={1}
-              max={60}
-              value={shot.durationSec}
+              min={min}
+              max={max}
+              step={durationRule?.kind === "discrete" ? max - min : 1}
+              aria-describedby={durationRule ? "zsx-shot-duration-hint" : undefined}
+              value={durationDraft ?? shot.durationSec}
               onChange={(e) => {
-                const parsed = Number(e.target.value);
-                if (Number.isFinite(parsed) && parsed > 0) {
-                  onResizeDuration(shot.id, parsed);
-                }
+                // A partial number (1 in 16) would irreversibly truncate later keyframes.
+                if (durationRule) setDurationDraft(e.target.value);
+                else commitDuration(e.target.value);
+              }}
+              onBlur={() => {
+                if (durationDraft === undefined) return;
+                setDurationDraft(undefined);
+                commitDuration(durationDraft);
+              }}
+              onKeyDown={(e) => {
+                if (durationRule && e.key === "Enter") e.currentTarget.blur();
               }}
               className="zsx-mono h-8 bg-[var(--zsx-bg-elevated)] text-xs"
             />
+            {durationRule && (
+              <span id="zsx-shot-duration-hint" className="text-[11px] text-[var(--zsx-text-secondary)]">
+                {t(durationRule.kind === "discrete" ? "modelDurationTiers" : "modelDurationRange", { min, max })}
+              </span>
+            )}
           </div>
         </div>
 

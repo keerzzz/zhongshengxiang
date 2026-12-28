@@ -129,7 +129,10 @@ import {
   createLocalProjectStore,
 } from "../store/local-project-store.js";
 import { stripLeakedD4Tokens } from "../utils/ai-refine-client.js";
-import { alignProjectTimeline, canFollowShotDuration, followShotDuration, resolveTimelineClips, updateFirstTimelineClip, isPixVerseOrPika, readCompiledDuration, usesCompiledDuration, type StudioStageMode } from "../utils/project-timeline.js";
+import {
+  alignProjectTimeline, canFollowShotDuration, followShotDuration, isPixVerseOrPika, isViduRunwayOrLuma,
+  readCompiledDuration, resolveTimelineClips, updateFirstTimelineClip, usesCompiledDuration, type StudioStageMode,
+} from "../utils/project-timeline.js";
 import { isUsableImageUri, resolveShotCompileBindings } from "../utils/resolve-shot-assets.js";
 import { compileShotWithSpatial } from "../utils/shot-spatial-compile.js";
 import {
@@ -307,6 +310,10 @@ const DURATION_WARNING_ZH_RULES: ReadonlyArray<
   [
     /^([a-z0-9_]+) clamped duration from ([0-9.]+)s to nearest supported value ([0-9.]+)s\.$/i,
     (m) => `${m[1]} 已将时长从 ${m[2]} 秒匹配为最接近的支持档位 ${m[3]} 秒。`,
+  ],
+  [
+    /^([a-z0-9_]+) requires integer seconds; rounded duration from ([0-9.]+)s to ([0-9.]+)s\.$/i,
+    (m) => m[1] + " 仅支持整秒，已将 " + m[2] + " 秒取整为 " + m[3] + " 秒。",
   ],
   [
     /^([a-z0-9_]+) clamped non-finite duration to default ([0-9.]+)s\.$/i,
@@ -1281,9 +1288,6 @@ export function StudioView({
     return map;
   }, [paletteElements, registry, selectedShot]);
 
-  const selectedShotModel = selectedShot ? resolveTargetModel(selectedShot) : "kling";
-  const selectedShotVersion =
-    activeModelVersions[selectedShotModel] ?? MODEL_VERSIONS_BY_MODEL[selectedShotModel]?.[0];
   const resolvedBindings = useMemo(
     () =>
       selectedShot
@@ -1370,6 +1374,11 @@ export function StudioView({
     [compileStudioShot, selectedShot],
   );
   const rawCompileResult = spatialCompileResult?.result ?? null;
+  // A retired source can route to a model whose direct preference was never sent.
+  const useRoutedModel = rawCompileResult && isViduRunwayOrLuma(rawCompileResult.model);
+  const selectedShotModel = useRoutedModel ? rawCompileResult.model : selectedShot ? resolveTargetModel(selectedShot) : "kling";
+  const selectedShotVersion = useRoutedModel ? spatialCompileResult?.built.modelVersion :
+    activeModelVersions[selectedShotModel] ?? MODEL_VERSIONS_BY_MODEL[selectedShotModel]?.[0];
 
   const effectiveTiming = spatialCompileResult?.built.specs.duration_and_fps;
   const fastTiming = effectiveTiming?.speed_mode === "fast" ? effectiveTiming : undefined;
@@ -1613,7 +1622,7 @@ export function StudioView({
           if (repairedImageId && model !== "veo") return shot;
           // Changing an image port must not clear unrelated direct character or scene bindings.
           const syncedShotBase = { ...shot };
-          const syncChangedPortsOnly = model === "veo" || model === "wan";
+          const syncChangedPortsOnly = model === "veo" || model === "wan" || isViduRunwayOrLuma(model);
           if (!syncChangedPortsOnly || changedEdges.some((e) => e.target === shot.id && e.portType === "subject")) {
             syncedShotBase.characterPackIds = nextEdges
               .filter((e) => e.target === shot.id && e.portType === "subject" && charIdSet.has(e.source))
@@ -1627,8 +1636,7 @@ export function StudioView({
             else delete syncedShotBase.sceneSpecId;
           }
 
-          // A Wan binding changes the available edits, not the authored duration.
-          if (model === "wan" || isPixVerseOrPika(model)) return syncedShotBase;
+          if (model === "wan" || isPixVerseOrPika(model) || isViduRunwayOrLuma(model)) return syncedShotBase;
           if (model === "veo") {
             // Only a new lock can change timing. Removing it leaves 8s a legal choice.
             if (clip?.hasReferenceAssets) return syncedShotBase;
@@ -2069,12 +2077,15 @@ export function StudioView({
         return;
       }
       const previousModel = rawCompileResult?.model ?? selectedShotModel;
+      if (isViduRunwayOrLuma(previousModel) && nextModel === previousModel) return;
       if ((nextModel === "wan" && selectedShotModel === "wan") ||
           (usesCompiledDuration(nextModel) && selectedShot.targetModel === nextModel)) return;
       const switchingWan = previousModel === "wan" || nextModel === "wan";
+      const switchingDurationModel = isViduRunwayOrLuma(previousModel) || isViduRunwayOrLuma(nextModel);
       const candidate = { ...selectedShot, targetModel: nextModel };
       // Changing the target must not replace an authored edit with a preview duration.
-      if ((switchingWan && (rawCompileResult?.routedFromModel || !canFollowShotDuration(project, selectedShot))) ||
+      if ((switchingWan && rawCompileResult?.routedFromModel) ||
+          ((switchingWan || switchingDurationModel) && !canFollowShotDuration(project, selectedShot)) ||
           (nextModel !== "pixverse" && hasBlockedPixVerseFastRequest())) {
         setDurationWarnings([]);
         updateSelectedShot(() => candidate, "preserve");
@@ -2092,7 +2103,7 @@ export function StudioView({
           setCameraSyncToast(t("wanDurationAdjusted", { requested: selectedShot.durationSec, actual: clamped.durationSec }));
         }
         updated = clamped?.clamped ? withShotDuration(candidate, clamped.durationSec, true) : candidate;
-      } else if (hasCompiledRule || isPixVerseOrPika(nextModel)) {
+      } else if (hasCompiledRule || isPixVerseOrPika(nextModel) || switchingDurationModel) {
         // Validate the original D4 request first. A blocked request has no rendered duration.
         setDurationWarnings(result.warnings.filter((warning) => warning.code === "R8_DURATION_CLAMPED"));
         const duration = readCompiledDuration(result);
@@ -2133,9 +2144,9 @@ export function StudioView({
           ...shot,
           recipeId: nextRecipeId as RecipeId,
         };
-      }, (rawCompileResult?.model ?? selectedShotModel) === "wan" ? "preserve" : "align");
+      }, useRoutedModel || (rawCompileResult?.model ?? selectedShotModel) === "wan" ? "preserve" : "align");
     },
-    [rawCompileResult, selectedShotModel, updateSelectedShot],
+    [rawCompileResult, selectedShotModel, updateSelectedShot, useRoutedModel],
   );
 
   const handleShotSpecsPatch = useCallback(
@@ -2447,7 +2458,7 @@ export function StudioView({
       // PixVerse/Pika resize edits generation timing and follows an uncut placement.
       // For other models, an explicit timeline resize still edits the displayed placement.
       const followsGeneration = isPixVerseOrPika(target.targetModel);
-      const preserveLayout = wan || target.targetModel === "veo";
+      const preserveLayout = wan || target.targetModel === "veo" || isViduRunwayOrLuma(target.targetModel);
       updateProject((prev) => {
         const shot = prev.shots.find((item) => item.id === shotId);
         if (!shot) return prev;
@@ -3755,7 +3766,7 @@ export function StudioView({
         shotSnapshot: selectedShot,
         createdAt: new Date().toISOString(),
       });
-      updateProject(result.project);
+      updateProject(result.project, isViduRunwayOrLuma(selectedShotModel) ? "preserve" : "align");
       setGenerationNotice(
         result.reused
           ? locale === "en-US"
@@ -6058,7 +6069,7 @@ export function StudioView({
                     setExpressionEditNotice(result.reasons.join("; "));
                     return false;
                   }
-                  updateProject(result.project);
+                  updateProject(result.project, useRoutedModel ? "preserve" : "align");
                   setExpressionEditNotice(null);
                   return true;
                 }}
@@ -6088,7 +6099,7 @@ export function StudioView({
                     setExpressionEditNotice(result.reasons.join("; "));
                     return false;
                   }
-                  updateProject(result.project);
+                  updateProject(result.project, useRoutedModel ? "preserve" : "align");
                   setExpressionEditNotice(null);
                   return true;
                 }}

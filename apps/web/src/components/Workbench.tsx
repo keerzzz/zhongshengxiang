@@ -131,7 +131,7 @@ import {
   saveCustomCategories,
   type CustomCategory,
 } from "../utils/custom-categories.js";
-import { alignProjectTimeline, readCompiledDuration, usesCompiledDuration, type StudioStageMode } from "../utils/project-timeline.js";
+import { alignProjectTimeline, isViduRunwayOrLuma, readCompiledDuration, usesCompiledDuration, type StudioStageMode } from "../utils/project-timeline.js";
 import { computeLibraryFacets, type LibraryScope } from "../utils/taxonomy.js";
 import {
   readUserSettings,
@@ -2488,10 +2488,10 @@ function WorkbenchInner({
     primaryRecipeId !== undefined ||
     freeText.trim().length > 0;
 
-  const canAppendToCurrentShot = Boolean(targetAppendShot && hasAppendableAssets);
+  const canAppendToCurrentShot = Boolean(targetAppendShot && hasAppendableAssets && !(isViduRunwayOrLuma(compileResult.model) && sendBlocked));
 
   const handleAppendToCurrentShot = () => {
-    if (!targetAppendShot || !hasAppendableAssets) {
+    if (!targetAppendShot || !canAppendToCurrentShot) {
       return;
     }
     projectModifiedRef.current = true;
@@ -2540,7 +2540,8 @@ function WorkbenchInner({
     const targetShotId = targetAppendShot.id;
 
     const prev = studioProjectRef.current;
-    const nextProject = alignProjectTimeline({
+    // Appending content edits one shot without changing any timeline placement.
+    const nextProject = {
       ...prev,
       shots: prev.shots.map((shot) => {
         if (shot.id !== targetShotId) {
@@ -2592,7 +2593,7 @@ function WorkbenchInner({
           ...(!shot.recipeId && primaryRecipeId ? { recipeId: primaryRecipeId } : {}),
         };
       }),
-    });
+    };
     projectOriginRef.current = "persisted";
     studioProjectRef.current = nextProject;
     setStudioProject(nextProject);

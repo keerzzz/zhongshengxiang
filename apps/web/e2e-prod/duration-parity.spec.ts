@@ -84,9 +84,10 @@ for (const model of ["pixverse", "pika"]) {
       await expect(page.getByTestId("offline-dispatch")).toHaveCount(0);
       await page.getByTestId("studio-save-project-btn").click();
       await expect(page.getByTestId("studio-save-toast")).toBeVisible();
+      const prompt = await page.getByTestId("compiled-prompt").innerText();
       await page.reload();
       await expect(badge).toHaveText("7s");
-      const prompt = await page.getByTestId("compiled-prompt").innerText();
+      await expect(page.getByTestId("compiled-prompt")).toHaveText(prompt);
       expect(prompt.length).toBeGreaterThan(10);
       expect(prompt).not.toMatch(/duration|7\s*(?:s|秒)|9:16|fps/i);
       const compiled = JSON.parse(await params.innerText());
@@ -172,8 +173,10 @@ test("blocked requests cannot create a shot, then multi-subject binding uses the
   await selectElement("D3.LIGHT.NIGHT.cool_moonlight");
   const send = page.getByTestId("send-to-studio-btn");
   await expect(send).toBeDisabled();
-  await page.locator('[data-model-id="pika"]').click();
-  await expect(send).toBeDisabled();
+  for (const model of ["vidu", "runway", "luma", "pika"]) {
+    await page.locator('[data-model-id="' + model + '"]').click();
+    await expect(send).toBeDisabled();
+  }
   await page.getByRole("button", { name: /一键解除冲突/ }).click();
   await selectElement("D1.ROLE.HUMAN.GENDER.man");
   await page.getByTestId("add-new-subject-btn").click();
@@ -328,6 +331,26 @@ const defaults = {
   pikaModel: "pika-h3-flex",
 };
 
+async function loadProfileBundle(page: Page, source: Source) {
+  const [response] = await Promise.all([
+    page.waitForResponse("/__zsx_local_lexicon.json"),
+    page.goto("/", { waitUntil: "networkidle" }),
+  ]);
+  if (source === "starter" || (source === "production" && response.status() === 404)) {
+    expect(response.status()).toBe(404);
+    await expect(page.getByText("公开基础词库 · 37", { exact: true })).toBeVisible();
+    return STARTER_LEXICON_BUNDLE;
+  }
+  expect(response.status()).toBe(200);
+  // The dev server serves the raw bundle. The production static file wraps the merged bundle.
+  const payload: { bundle: LexiconBundleInput } | LexiconBundleInput = await response.json();
+  const bundle = "bundle" in payload ? payload.bundle : mergeLocalWithStarterBundle(payload);
+  await expect(
+    page.getByText("本地全量词库 · " + bundle.elements.length, { exact: true }),
+  ).toBeVisible();
+  return bundle;
+}
+
 async function openProfile(page: Page, source: Source) {
   const endpoint = "/__zsx_local_lexicon.json";
   if (source === "starter") {
@@ -358,22 +381,8 @@ async function openProfile(page: Page, source: Source) {
       route.request().method() === "GET" ? route.fulfill({ json }) : route.fallback(),
     );
   }
-  const [response] = await Promise.all([
-    page.waitForResponse(endpoint),
-    page.goto("/", { waitUntil: "networkidle" }),
-  ]);
-  if (source === "starter" || (source === "production" && response.status() === 404)) {
-    expect(response.status()).toBe(404);
-    await expect(page.getByText("公开基础词库 · 37", { exact: true })).toBeVisible();
-    return defaults;
-  }
-  expect(response.status()).toBe(200);
-  // The dev server serves the raw bundle. The production static file wraps the merged bundle.
-  const payload: { bundle: LexiconBundleInput } | LexiconBundleInput = await response.json();
-  const bundle = "bundle" in payload ? payload.bundle : mergeLocalWithStarterBundle(payload);
-  await expect(
-    page.getByText("本地全量词库 · " + bundle.elements.length, { exact: true }),
-  ).toBeVisible();
+  const bundle = await loadProfileBundle(page, source);
+  if (bundle === STARTER_LEXICON_BUNDLE) return defaults;
   if (source === "unmarked") {
     expect(bundle.models.find((model) => model.id === "pixverse")?.versions).toEqual([
       { version: "V5.6", lifecycle: "active" },
@@ -934,7 +943,15 @@ test("Veo workbench uses the rendered tier for a new shot without a bound image"
   await expect(page.getByTestId("compiled-params")).toContainText('"durationSeconds": 4');
 });
 
+async function profileLabel(page: Page, model: string) {
+  const bundle = await loadProfileBundle(page, "production");
+  const version = bundle.models.find((entry) => entry.id === model)?.versions.find((v) => v.isDefault)?.version;
+  if (!version) throw new Error("Missing default profile for " + model);
+  return model + "@" + version;
+}
+
 test("Veo fallback uses the routed tiers and preserves an explicit edit on model switches", async ({ page }) => {
+  const label = await profileLabel(page, "veo");
   const source = {
     ...shot("edit", 6), targetModel: undefined,
     specs: {
@@ -947,7 +964,7 @@ test("Veo fallback uses the routed tiers and preserves an explicit edit on model
     { assets: [frame], edges: [frameEdge("edit")] });
   await page.getByTestId("timeline-expand-toggle").click();
   expect(await page.getByTestId("tier-edit-4").count()).toBe(1);
-  await expect(page.getByTestId("preflight-model")).toHaveText("veo@3.1");
+  await expect(page.getByTestId("preflight-model")).toHaveText(label);
   await page.getByTestId("resize-dec-edit").click();
   await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText("4s");
   await page.locator('[data-model-id="seedance"]').click();
@@ -1334,4 +1351,148 @@ test("Wan appends the displayed tier after existing placements without reorderin
   expect((await download(page, "manifest")).shots).toContainEqual(expect.objectContaining({
     targetModel: "wan", startSec: 14, durationSec: 10, params: expect.objectContaining({ duration: 10 }),
   }));
+});
+
+test("Vidu, Runway and Luma show the rendered choice and restore the original request", async ({ page }) => {
+  await page.getByTestId("compiler-freetext-input").fill("小船驶过浅滩");
+  const select = (model: string) => page.locator('[data-model-id="' + model + '"]').click();
+  const slider = page.locator("#zsx-d4-duration");
+  const heading = page.getByTestId("d4-collapsible-trigger");
+  const hint = page.getByTestId("model-duration-hint");
+  await select("vidu");
+  await heading.click();
+  for (const [model, min, max, step] of [["vidu", 1, 16, 1], ["runway", 2, 10, 1], ["luma", 5, 10, 5]] as const) {
+    await select(model);
+    expect(await slider.getAttribute("min")).toBe(String(min));
+    expect(await slider.getAttribute("max")).toBe(String(max));
+    expect(await slider.getAttribute("step")).toBe(String(step));
+    await expect(slider).toHaveAccessibleDescription(new RegExp(min + ".*" + max + " 秒"));
+    for (const [key, seconds] of [["Home", min], ["ArrowRight", min + step], ["End", max], ["ArrowLeft", max - step]] as const) {
+      await slider.press(key);
+      await expect(slider).toHaveValue(String(seconds));
+      const params = JSON.parse(await page.getByTestId("compiled-params").innerText());
+      expect(params.video?.duration ?? params.duration).toBe(model === "luma" ? seconds + "s" : seconds);
+    }
+  }
+  await expect(slider.locator("..").getByRole("button")).toHaveText(["5s", "10s"]);
+  await select("vidu");
+  await slider.fill("12");
+  for (const model of ["runway", "luma"]) {
+    await select(model);
+    await expect(slider).toHaveValue("10");
+    await expect(heading).toContainText("10s");
+    await expect(slider.locator("..").getByRole("button", { pressed: true })).toHaveText("10s");
+    await expect(page.locator('[data-warning-code="R8_DURATION_CLAMPED"]')).toHaveCount(1);
+    await select("vidu");
+    await expect(slider).toHaveValue("12");
+  }
+  await page.getByTestId("view-tab-settings").click();
+  await page.getByTestId("settings-lang-en").click();
+  await page.getByTestId("view-tab-library").click();
+  await expect(hint).toContainText("1–16 whole seconds");
+  await select("luma");
+  await expect(hint).toContainText("5 or 10 seconds");
+});
+
+for (const [model, initial, keys, expected] of [
+  ["vidu", 12, "16", 16], ["runway", 7, "10", 10], ["runway", 7, "4.5", 5],
+  ["luma", 7, "ArrowUp", 10], ["luma", 7, "ArrowDown", 5], ["luma", 5, "10", 10],
+] as const) {
+  test("focus duration commits the complete " + model + " input " + keys, async ({ page }) => {
+    const keyframes = [{ timeSec: 0.125 }, { timeSec: initial - 0.625 }];
+    const edit = { ...shot("edit", initial), targetModel: model, keyframes, finalized: true };
+    const other = { shotId: "other", startSec: 30, durationSec: 5 };
+    const clip = { shotId: "edit", startSec: 2, durationSec: initial };
+    await openProject(page, [edit, shot("other", 5)], [other, clip]);
+    await page.getByTestId("shot-node-edit").dblclick();
+    const field = page.getByTestId("shot-focus-duration-input");
+    if (keys.startsWith("Arrow")) await field.press(keys);
+    else {
+      await field.press("Control+a");
+      await field.pressSequentially(keys);
+      expect.soft(await page.getByTestId("studio-shot-duration-badge").innerText()).toBe(initial + "s");
+      if (keys === "16") await field.press("Enter");
+    }
+    await page.getByTestId("shot-focus-done-btn").click();
+    if (keys === "4.5") expect.soft(await page.locator('[data-warning-code="R8_DURATION_CLAMPED"]').innerText()).toContain("取整");
+    await page.getByTestId("view-tab-export").click();
+    const archive = await download(page, "archive");
+    expect(archive.shots[0]).toMatchObject({
+      durationSec: expected, finalized: true, specs: { duration_and_fps: { duration_sec: expected } },
+      keyframes: keyframes.map(({ timeSec }) => ({ timeSec: Math.min(timeSec, expected) })),
+    });
+    expect(archive.timeline.clips).toEqual([other, { ...clip, durationSec: expected }]);
+  });
+}
+
+for (const [model, seconds, next] of [["vidu", 1, 2], ["runway", 2, 3], ["luma", 5, 10]] as const) {
+  test("retired route keeps its source after reselecting " + model + " and editing the track", async ({ page }) => {
+    const label = await profileLabel(page, model);
+    const source = shot("edit", seconds);
+    const routing = { primary_routed_model: "sora_2", compatible_models: [model], retired_fallback_map: { sora_2: model } };
+    await openProject(page, [{ ...source, targetModel: undefined, keyframes: [{ timeSec: 0.125 }],
+      specs: { ...source.specs, model_compatibility: routing } }], [{ shotId: "edit", startSec: 2, durationSec: seconds }]);
+    const button = page.locator('[data-model-id="' + model + '"]');
+    expect(await button.getAttribute("aria-pressed")).toBe("true");
+    await page.getByTestId("shot-node-edit").dblclick();
+    await expect(page.getByTestId("shot-focus-model-select")).toContainText(new RegExp(model, "i"));
+    await page.getByTestId("shot-focus-done-btn").click();
+    await button.click();
+    await page.getByTestId("timeline-expand-toggle").click();
+    await expect(page.getByTestId("timeline-clip-edit")).toContainText(model);
+    await page.getByTestId("resize-inc-edit").click();
+    await page.getByTestId("generation-capture-btn").click();
+    await page.getByTestId("studio-save-project-btn").click();
+    await expect(page.getByTestId("studio-save-toast")).toBeVisible();
+    await page.reload();
+    await expect(page.getByTestId("preflight-model")).toHaveText(label);
+    await expect(page.getByTestId("preflight-routed-from")).toContainText("sora_2");
+    await expect(page.locator('[data-preflight-destination="params"]').filter({ hasText: "duration_and_fps" })).toHaveCount(1);
+    await page.getByTestId("view-tab-export").click();
+    const archive = await download(page, "archive");
+    expect(archive.shots[0].targetModel).toBeUndefined();
+    expect(archive.shots[0].specs.model_compatibility).toEqual(routing);
+    expect(archive.shots[0].keyframes).toEqual([{ timeSec: 0.125 }]);
+    expect(archive.timeline.clips).toEqual([{ shotId: "edit", startSec: 2, durationSec: next }]);
+    const request = archive.generationRecords[0].request;
+    expect(request).toMatchObject({ targetModel: model, routedModel: model });
+    expect(request.modelVersion).toBeUndefined();
+    const [item] = (await download(page, "manifest")).shots;
+    expect(item).toMatchObject({ targetModel: model, routedFromModel: "sora_2", durationSec: next,
+      warnings: [{ code: "MODEL_RETIRED_FALLBACK" }], params: model === "luma" ? { video: { duration: "10s" } } : { duration: next } });
+    expect(item.prompt).not.toMatch(/duration_sec|sora_2|24\s*fps/);
+  });
+}
+
+test("Luma keeps reversed placements when appending content or adding a new shot", async ({ page }) => {
+  const clips = [{ shotId: "other", startSec: 22, durationSec: 5 }, { shotId: "edit", startSec: 2, durationSec: 7 }];
+  await openProject(page, [{ ...shot("edit", 7), targetModel: "luma" }, shot("other", 5)], clips);
+  await page.getByTestId("view-tab-library").click();
+  await page.locator('[data-model-id="luma"]').click();
+  await page.getByTestId("compiler-freetext-input").fill("一群水鸟飞起");
+  const append = page.getByTestId("append-to-studio-btn");
+  await expect(append).toBeEnabled();
+  for (const id of ["D3.LIGHT.SUN.noon_hard", "D3.LIGHT.NIGHT.cool_moonlight"]) {
+    await page.locator("#zsx-element-search").fill(id);
+    await page.locator('[data-element-id="' + id + '"] button[aria-pressed]').click();
+  }
+  expect.soft(await append.isDisabled()).toBe(true);
+  await page.getByRole("button", { name: /一键解除冲突/ }).click();
+  // Appending content does not switch the existing shot to the library model.
+  await page.locator('[data-model-id="kling"]').click();
+  await append.click();
+  await page.getByTestId("view-tab-export").click();
+  const edited = await download(page, "archive");
+  expect(edited.shots[0]).toMatchObject({ targetModel: "luma", freeText: { zh: expect.stringContaining("一群水鸟飞起") } });
+  expect(edited.timeline.clips).toEqual(clips);
+  await page.getByTestId("view-tab-library").click();
+  await page.locator('[data-model-id="vidu"]').click();
+  await page.getByTestId("d4-collapsible-trigger").click();
+  await page.locator("#zsx-d4-duration").fill("8");
+  await page.locator('[data-model-id="luma"]').click();
+  await page.getByTestId("send-to-studio-btn").click();
+  await page.getByTestId("view-tab-export").click();
+  const archive = await download(page, "archive");
+  expect(archive.timeline.clips.slice(0, 2)).toEqual(clips);
+  expect(archive.timeline.clips[2]).toMatchObject({ startSec: 27, durationSec: 10 });
 });

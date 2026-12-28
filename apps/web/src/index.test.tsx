@@ -11,6 +11,7 @@ import { useState } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { BLOB_REVOKE_DELAY_MS, triggerFileDownload } from "./components/ExportView.js";
 import { VIDEO_INTENT_PRESETS } from "./utils/video-reverse.js";
+import { adoptRefineProposal, createRefineAdoptionProposal } from "./utils/refine-adoption.js";
 import {
   ACTIVE_PROJECT_ID_STORAGE_KEY,
   AiRefineDrawer,
@@ -769,6 +770,112 @@ describe("@zsx/web Studio shared asset bindings to @zsx/compiler (P0)", () => {
     fireEvent.click(screen.getByTestId("timeline-expand-toggle"));
     return () => latest;
   }
+
+  it.each(["uncut", "finalized", "trim", "speed", "original", "repeat", "request", "blocked"])(
+    "switches Vidu to Luma without overwriting %s timing",
+    (kind) => {
+      const project = createDefaultStudioProject();
+      const shot = project.shots[1]!;
+      shot.targetModel = "vidu";
+      shot.keyframes = [{ timeSec: 0.125 }, { timeSec: 5.75 }];
+      const clip = project.timeline.clips[1]!;
+      project.timeline.clips.reverse();
+      if (kind === "finalized") shot.finalized = true;
+      if (kind === "trim") Object.assign(clip, { inSec: 1, outSec: 4, durationSec: 3 });
+      if (kind === "speed") clip.speed = 0.5;
+      if (kind === "original") {
+        shot.videoIntent = VIDEO_INTENT_PRESETS.keepOriginal;
+        project.timeline.clips = [];
+      }
+      if (kind === "repeat") project.timeline.clips.push({ ...clip, startSec: 22 });
+      if (kind === "request") shot.specs.duration_and_fps = { duration_sec: 8 };
+      if (kind === "blocked") {
+        shot.specs.ai_reusability = { loop_mode: "seamless" };
+        shot.durationSec = clip.durationSec = shot.specs.duration_and_fps!.duration_sec = 7.5;
+      }
+      const current = renderBoundStudio(project);
+      fireEvent.click(document.querySelector('[data-model-id="luma"]')!);
+      const follows = kind === "uncut";
+      expect(current().shots[1]).toEqual({
+        ...shot, targetModel: "luma",
+        ...(follows ? {
+          durationSec: 5, specs: { ...shot.specs, duration_and_fps: { duration_sec: 5 } },
+          keyframes: [{ timeSec: 0.125 }, { timeSec: 5 }],
+        } : {}),
+      });
+      expect(current().timeline.clips).toEqual(project.timeline.clips.map((c) =>
+        follows && c === clip ? { ...c, durationSec: 5 } : c));
+      if (kind === "blocked") {
+        expect(document.querySelector('[data-blocked-rule="LUMA_LOOP_MUTEX"]')).toBeTruthy();
+        expect(screen.getByTestId("copy-params-btn").hasAttribute("disabled")).toBe(true);
+      } else {
+        expect(JSON.parse(screen.getByTestId("compiled-params").textContent!).video.duration)
+          .toBe(kind === "request" ? "10s" : "5s");
+      }
+      expect(document.querySelectorAll('[data-warning-code="R8_DURATION_CLAMPED"]')).toHaveLength(kind === "blocked" ? 0 : 1);
+    },
+  );
+
+  it("keeps Luma timing on reselect and unlink, and manually resizes just the first placement", () => {
+    const project = createDefaultStudioProject();
+    const shot = project.shots[1]!;
+    delete shot.targetModel;
+    shot.specs.model_compatibility = { primary_routed_model: "luma", compatible_models: ["luma"] };
+    shot.keyframes = [{ timeSec: 0.125 }];
+    project.timeline.clips.reverse();
+    const clip = project.timeline.clips[1]!;
+    Object.assign(clip, { inSec: 1, outSec: 4, durationSec: 3, volume: 0.6 });
+    project.timeline.clips.push({ ...clip, startSec: 22 });
+    project.canvasBindings = {
+      assets: [{ id: "pixel", kind: "image", label: "Pixel", imageUri: pixelUri }],
+      edges: [{ id: "ref", source: "pixel", target: shot.id, portType: "ref_image" }],
+    };
+    const current = renderBoundStudio(project);
+    fireEvent.click(document.querySelector('[data-model-id="luma"]')!);
+    expect(current().shots[1]).toEqual(shot);
+    fireEvent.click(screen.getByTestId("unlink-edge-ref"));
+    expect(current().shots[1]).toEqual(shot);
+    expect(current().timeline).toEqual(project.timeline);
+    fireEvent.click(screen.getByTestId("resize-inc-shot-2"));
+    expect(current().shots[1]).toMatchObject({ durationSec: 10, keyframes: shot.keyframes });
+    expect(current().timeline.clips).toEqual(project.timeline.clips.map((c) =>
+      c === clip ? { ...c, durationSec: 10 } : c));
+  });
+
+  it("uses the retired route's actual Luma request for capture and export despite a direct model preference", () => {
+    const project = createDefaultStudioProject();
+    const shot = project.shots[1]!;
+    delete shot.targetModel;
+    shot.specs.model_compatibility = {
+      primary_routed_model: "sora_2", compatible_models: ["luma"], retired_fallback_map: { sora_2: "luma" },
+    };
+    const registry = createLexiconRegistry(STARTER_LEXICON_BUNDLE);
+    const refinedPrompt = "A small cat crosses the snowy lane.";
+    const proposal = createRefineAdoptionProposal({
+      project, registry, shotId: shot.id, targetModel: "luma", language: "zh", source: "manual",
+      baselinePrompt: "A cat.", refinedPrompt,
+    });
+    const adopted = adoptRefineProposal(project, proposal);
+    if (!adopted.ok) throw new Error("Expected a valid refinement");
+    const modelVersions = { luma: "Ray-3.2" };
+    let latest = adopted.project;
+    const studio = render(<TooltipProvider>
+      <StudioView project={latest} modelVersions={modelVersions} onProjectChange={(next) => { latest = next; }} />
+    </TooltipProvider>);
+    fireEvent.click(screen.getByTestId("shot-node-shot-2"));
+    fireEvent.click(screen.getByTestId("generation-capture-btn"));
+    const request = latest.generationRecords?.at(-1)?.request;
+    expect.soft(request).toMatchObject({ targetModel: "luma", routedModel: "luma", prompt: refinedPrompt });
+    expect.soft(request?.modelVersion).toBeUndefined();
+    studio.unmount();
+    const props = { locale: "zh-CN" as const, project: latest, registry,
+      onBackToStudio: vi.fn(), onJumpToShot: vi.fn(), onImportProject: vi.fn() };
+    const view = render(<ExportView {...props} />);
+    const exported = () => within(screen.getByTestId("export-shot-row-shot-2")).getByTestId("export-compiled-prompt").textContent;
+    expect(exported()).toBe(refinedPrompt);
+    view.rerender(<ExportView {...props} modelVersions={modelVersions} />);
+    expect(exported()).toBe(refinedPrompt);
+  });
 
   it("keeps Wan timing and direct bindings while repairing and removing a reference", () => {
     const project = createDefaultStudioProject();
