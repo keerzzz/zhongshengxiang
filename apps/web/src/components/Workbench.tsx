@@ -554,8 +554,9 @@ function WorkbenchInner({
   const [bannerVisible, setBannerVisible] = useState(true);
   const [commandOpen, setCommandOpen] = useState(false);
   const [inspectTarget, setInspectTarget] = useState<InspectableAsset | null>(null);
-  const [leftDrawerOpen, setLeftDrawerOpen] = useState(false);
-  const [rightDrawerOpen, setRightDrawerOpen] = useState(false);
+  const [drawer, setDrawer] = useState<"left" | "right" | null>(null);
+  const hasDirectory = viewMode === "library" && activeTab !== "PROJECT";
+  const rightDrawerOpen = drawer === "right";
   const [rightCollapsed, setRightCollapsed] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const projectArchiveInputRef = useRef<HTMLInputElement | null>(null);
@@ -2759,11 +2760,12 @@ function WorkbenchInner({
   const topBar = (
     <div className="flex w-full items-center justify-between gap-2">
       <div className="flex min-w-0 items-center gap-2">
-        {viewMode === "library" && (
+        {hasDirectory && (
           <Button
             variant="outline"
             size="sm"
-            onClick={() => setLeftDrawerOpen((v) => !v)}
+            aria-expanded={drawer === "left"}
+            onClick={() => setDrawer("left")}
             aria-label={t("filtersToggle")}
             className="xl:hidden"
           >
@@ -2777,18 +2779,19 @@ function WorkbenchInner({
             variant="outline"
             size="sm"
             data-testid="step-back-btn"
+            aria-label={t("stepBackBtn")}
             onClick={handleStepBack}
             className="gap-1 text-xs"
           >
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{t("stepBackBtn")}</span>
+            <span className="hidden sm:inline">{t("stepBackBtn")}</span>
           </Button>
         )}
 
-        <span className="shrink-0 text-sm font-bold tracking-tight text-[var(--zsx-text-primary)]">
+        <span className="hidden shrink-0 text-sm font-bold tracking-tight text-[var(--zsx-text-primary)] xl:inline">
           {t("brandTitle")}
         </span>
-        <span className="text-xs text-[var(--zsx-text-muted)]" aria-hidden="true">
+        <span className="hidden text-xs text-[var(--zsx-text-muted)] xl:inline" aria-hidden="true">
           /
         </span>
 
@@ -2799,7 +2802,7 @@ function WorkbenchInner({
             </h1>
             <Badge
               variant="muted"
-              className="zsx-mono hidden rounded-full border border-[var(--zsx-border-subtle)] px-2 py-0.5 text-[11px] sm:inline-flex"
+              className="zsx-mono hidden rounded-full border border-[var(--zsx-border-subtle)] px-2 py-0.5 text-[11px] lg:inline-flex"
             >
               {sourceBadgeLabel} · {bundle.elements.length}
             </Badge>
@@ -3001,6 +3004,7 @@ function WorkbenchInner({
             variant="outline"
             size="sm"
             data-testid="topbar-import-project-btn"
+            aria-label={t("studioImportProject")}
             onClick={() => {
               if (getDesktopPlatformBridge()) void handleTopBarImportProjectFile();
               else projectArchiveInputRef.current?.click();
@@ -3029,6 +3033,7 @@ function WorkbenchInner({
           variant="outline"
           size="sm"
           onClick={() => setCommandOpen(true)}
+          aria-label={t("commandButton")}
         >
           <Command className="h-3.5 w-3.5 text-[var(--zsx-text-secondary)]" aria-hidden="true" />
           <span className="hidden md:inline">{t("commandButton")}</span>
@@ -3044,13 +3049,7 @@ function WorkbenchInner({
               size="sm"
               data-testid="toggle-right-inspector-btn"
               aria-pressed={!rightCollapsed}
-              onClick={() => {
-                const nextCollapsed = !rightCollapsed;
-                setRightCollapsed(nextCollapsed);
-                if (nextCollapsed) {
-                  setRightDrawerOpen(false);
-                }
-              }}
+              onClick={() => setRightCollapsed((collapsed) => !collapsed)}
               className="hidden xl:inline-flex"
             >
               {rightCollapsed ? (
@@ -3064,7 +3063,8 @@ function WorkbenchInner({
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => setRightDrawerOpen((v) => !v)}
+              onClick={() => setDrawer("right")}
+              aria-expanded={rightDrawerOpen}
               aria-label={t("compilerToggle")}
               className="border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)] xl:hidden"
             >
@@ -3083,14 +3083,15 @@ function WorkbenchInner({
         fullHeight
         topBar={topBar}
         activityRail={activityRail}
-        leftDrawerOpen={leftDrawerOpen}
-        onLeftDrawerClose={() => setLeftDrawerOpen(false)}
+        locale={locale}
+        leftDrawerOpen={drawer === "left"}
+        onLeftDrawerClose={() => setDrawer(null)}
         rightDrawerOpen={rightDrawerOpen}
-        onRightDrawerClose={() => setRightDrawerOpen(false)}
+        onRightDrawerClose={() => setDrawer(null)}
         leftDrawerLabel={t("filtersToggle")}
         rightDrawerLabel={t("compilerToggle")}
         leftFilter={
-          viewMode === "library" && activeTab !== "PROJECT" ? (
+          hasDirectory ? (
             <FilterSidebar
               locale={locale}
               scope={scope}
@@ -3297,14 +3298,8 @@ function WorkbenchInner({
             />
           </Suspense>
         ) : (
-          <div className="relative flex min-h-0 flex-1 flex-col">
-            <div
-              className={`flex min-h-0 flex-1 flex-col gap-3 p-4 ${
-                rightCollapsed && (selectedElementIds.length > 0 || activeRecipes.length > 0)
-                  ? "pb-24"
-                  : ""
-              }`}
-            >
+          <div className="flex min-h-0 flex-1 flex-col">
+            <div className="zsx-scroll flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 [&>:last-child]:min-h-44">
             {importNotice && (
               <div
                 role="status"
@@ -3360,7 +3355,7 @@ function WorkbenchInner({
 
             {bannerVisible && (
               <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-3.5 py-2.5">
-                <div className="flex min-w-0 flex-1 items-center gap-2 text-xs">
+                <div className="flex min-w-0 flex-auto basis-60 items-center gap-2 text-xs [overflow-wrap:anywhere]">
                   <Sparkles className="h-4 w-4 shrink-0 text-[var(--zsx-accent)]" aria-hidden="true" />
                   <div className="min-w-0">
                     <span className="mr-2 font-semibold text-[var(--zsx-text-primary)]">
@@ -3369,8 +3364,8 @@ function WorkbenchInner({
                     <span className="text-[var(--zsx-text-secondary)]">{t("bannerBody")}</span>
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <Button variant="default" size="sm" onClick={applyCatPreset}>
+                <div className="flex max-w-full items-center gap-2">
+                  <Button variant="default" size="sm" className="h-auto shrink py-1 whitespace-normal" onClick={applyCatPreset}>
                     {t("bannerPresetBtn")}
                   </Button>
                   <Button
@@ -3518,47 +3513,43 @@ function WorkbenchInner({
             )}
             </div>
 
-            {!rightDrawerOpen && (
-              <SelectionDock
-                locale={locale}
-                registry={registry}
-                selectedElementIds={selectedElementIds}
-                activeRecipes={activeRecipes}
-                compileResult={compileResult}
-                alwaysVisible={rightCollapsed}
-                onRemoveElement={(id) => {
-                  const res = resolveUnifiedElementAction(selectionState, id);
-                  handleAssetAction(id, "remove", res.targetSubjectId);
-                }}
-                onRemoveRecipe={(id) =>
-                  setActiveRecipeIds((prev) => prev.filter((item) => item !== id))
-                }
-                onInspectElement={handleInspectElementById}
-                onInspectRecipe={handleInspectRecipeById}
-                onClearAll={() => {
-                  setSelectionState(EMPTY_ASSET_SELECTION_STATE);
-                  setActiveRecipeIds([]);
-                  setFreeText("");
-                  setPendingNewSubject(false);
-                  setUndoSnapshot(null);
-                }}
-                onOpenCompiler={() => {
-                  setRightCollapsed(false);
-                  if (typeof window !== "undefined" && window.innerWidth < 1280) {
-                    setRightDrawerOpen(true);
-                  }
-                }}
-                onOpenSavePack={
-                  canSaveCharacterPack
-                    ? () => handleOpenCreatePackDialog("character")
-                    : canSaveScenePack
-                      ? () => handleOpenCreatePackDialog("scene")
-                      : canSaveStyleBible
-                        ? () => handleOpenCreatePackDialog("style")
-                        : undefined
-                }
-              />
-            )}
+            <SelectionDock
+              locale={locale}
+              registry={registry}
+              selectedElementIds={selectedElementIds}
+              activeRecipes={activeRecipes}
+              compileResult={compileResult}
+              alwaysVisible={rightCollapsed}
+              onRemoveElement={(id) => {
+                const res = resolveUnifiedElementAction(selectionState, id);
+                handleAssetAction(id, "remove", res.targetSubjectId);
+              }}
+              onRemoveRecipe={(id) =>
+                setActiveRecipeIds((prev) => prev.filter((item) => item !== id))
+              }
+              onInspectElement={handleInspectElementById}
+              onInspectRecipe={handleInspectRecipeById}
+              onClearAll={() => {
+                setSelectionState(EMPTY_ASSET_SELECTION_STATE);
+                setActiveRecipeIds([]);
+                setFreeText("");
+                setPendingNewSubject(false);
+                setUndoSnapshot(null);
+              }}
+              onOpenCompiler={() => {
+                if (window.matchMedia?.("(width < 80rem)").matches) setDrawer("right");
+                else setRightCollapsed(false);
+              }}
+              onOpenSavePack={
+                canSaveCharacterPack
+                  ? () => handleOpenCreatePackDialog("character")
+                  : canSaveScenePack
+                    ? () => handleOpenCreatePackDialog("scene")
+                    : canSaveStyleBible
+                      ? () => handleOpenCreatePackDialog("style")
+                      : undefined
+              }
+            />
           </div>
         )}
       </AppShell>

@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "../utils/cn.js";
 
 export interface AppShellProps {
@@ -51,46 +51,131 @@ export function AppShell({
     if (typeof window === "undefined") {
       return false;
     }
-    return window.innerWidth < 1280;
+    return window.matchMedia?.("(width < 80rem)").matches ?? false;
   });
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-      return;
+      return undefined;
     }
-    const mql = window.matchMedia("(max-width: 1279px)");
-    const sync = () => setIsBelowXl(mql.matches || window.innerWidth < 1280);
+    const mql = window.matchMedia("(width < 80rem)");
+    const sync = () => setIsBelowXl(mql.matches);
     sync();
     mql.addEventListener("change", sync);
-    window.addEventListener("resize", sync);
-    return () => {
-      mql.removeEventListener("change", sync);
-      window.removeEventListener("resize", sync);
-    };
+    return () => mql.removeEventListener("change", sync);
   }, []);
 
-  const hasActiveMobileDrawer =
-    isBelowXl && Boolean((leftFilter && leftDrawerOpen) || (rightInspector && rightDrawerOpen));
+  const activeDrawer =
+    isBelowXl && rightDrawerOpen && rightInspector
+      ? "right"
+      : isBelowXl && leftDrawerOpen && leftFilter
+        ? "left"
+        : null;
+  const closeDrawer = activeDrawer === "right" ? onRightDrawerClose : onLeftDrawerClose;
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const header = useRef<HTMLElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const fallback = useRef<HTMLElement | null>(null);
+
+  // Discard requests for panels that disappeared on navigation or became desktop columns.
+  useEffect(() => {
+    if (leftDrawerOpen && activeDrawer !== "left") onLeftDrawerClose?.();
+    if (rightDrawerOpen && activeDrawer !== "right") onRightDrawerClose?.();
+  }, [activeDrawer, leftDrawerOpen, rightDrawerOpen, onLeftDrawerClose, onRightDrawerClose]);
+
+  useLayoutEffect(() => {
+    if (activeDrawer) {
+      if (!opener.current) {
+        opener.current =
+          document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        // The selection dock can disappear when the last item is removed in the inspector.
+        fallback.current =
+          header.current?.querySelector<HTMLElement>('[aria-expanded="true"]') ?? null;
+        closeButton.current?.focus();
+      } else if (
+        document.activeElement === document.body &&
+        !document.querySelector("dialog[open]")
+      ) {
+        // Clearing a selection or dismissing a command can remove the focused control.
+        closeButton.current?.focus();
+      }
+    } else if (opener.current) {
+      (opener.current.isConnected ? opener.current : fallback.current)?.focus();
+      opener.current = null;
+      fallback.current = null;
+    }
+  });
 
   useEffect(() => {
-    if (!leftDrawerOpen && !rightDrawerOpen) {
-      return;
-    }
+    if (!activeDrawer) return undefined;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") {
+      // Native modals and portalled controls dismiss their own top layer first.
+      if (event.key !== "Escape" && event.key !== "Tab") return;
+      if (event.defaultPrevented || event.isComposing || document.querySelector("dialog[open]")) {
         return;
       }
-      if (rightDrawerOpen && onRightDrawerClose) {
+      if (event.key === "Escape") {
         event.preventDefault();
-        onRightDrawerClose();
-      } else if (leftDrawerOpen && onLeftDrawerClose) {
-        event.preventDefault();
-        onLeftDrawerClose();
+        closeDrawer?.();
+      } else {
+        const panel = closeButton.current?.closest("aside");
+        if (!panel || !panel.contains(document.activeElement)) return;
+        const stops = Array.from(
+          panel.querySelectorAll<HTMLElement>(
+            "button, input, select, textarea, a[href], [tabindex]",
+          ),
+        ).filter(
+          (el) => el.tabIndex >= 0 && !el.matches(":disabled") && el.getClientRects().length,
+        );
+        const first = stops[0];
+        const last = stops.at(-1);
+        if (first && last && document.activeElement === (event.shiftKey ? first : last)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        }
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [leftDrawerOpen, onLeftDrawerClose, onRightDrawerClose, rightDrawerOpen]);
+  }, [activeDrawer, closeDrawer]);
+
+  // Keep one panel per slot so form labels always target the visible control.
+  const renderPanel = (side: "left" | "right", label: string, content: ReactNode) => {
+    const open = activeDrawer === side;
+    // A modal in a CSS-hidden panel would still block pointer and keyboard interaction.
+    if (!content || (isBelowXl && !open)) return null;
+    return (
+      <aside
+        role={open ? "dialog" : undefined}
+        aria-modal={open || undefined}
+        aria-label={label}
+        className={cn(
+          "zsx-scroll shrink-0 overflow-y-auto bg-[var(--zsx-bg-panel)]",
+          side === "left" ? "left-0 w-[240px] border-r" : "right-0 w-[360px] border-l",
+          open
+            ? "fixed inset-y-0 z-40 overscroll-contain border-[var(--zsx-border-strong)] shadow-2xl"
+            : "hidden border-[var(--zsx-border-subtle)] xl:block",
+          open && (side === "left" ? "w-[280px] max-w-[85vw]" : "max-w-[92vw]"),
+        )}
+      >
+        {open && (
+          <div className="flex items-center justify-between border-b border-[var(--zsx-border-subtle)] px-3 py-2">
+            <span className="text-xs font-semibold text-[var(--zsx-text-secondary)]">{label}</span>
+            <button
+              ref={closeButton}
+              type="button"
+              onClick={closeDrawer}
+              aria-label={closeAriaLabel}
+              className="rounded p-1 text-[var(--zsx-text-secondary)] hover:bg-[var(--zsx-bg-muted)] hover:text-[var(--zsx-text-primary)]"
+            >
+              <X className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          </div>
+        )}
+        {content}
+      </aside>
+    );
+  };
 
   return (
     <div
@@ -102,7 +187,8 @@ export function AppShell({
     >
       {topBar && (
         <header
-          inert={hasActiveMobileDrawer ? true : undefined}
+          ref={header}
+          inert={activeDrawer ? true : undefined}
           className="sticky top-0 z-20 flex h-12 shrink-0 items-center border-b border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-3"
         >
           {topBar}
@@ -112,7 +198,7 @@ export function AppShell({
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {activityRail && (
           <nav
-            inert={hasActiveMobileDrawer ? true : undefined}
+            inert={activeDrawer ? true : undefined}
             aria-label={activityAriaLabel}
             data-testid="app-activity-rail"
             className="flex w-14 shrink-0 flex-col items-center justify-between border-r border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] py-2"
@@ -121,17 +207,10 @@ export function AppShell({
           </nav>
         )}
 
-        {leftFilter && (
-          <aside
-            aria-label={resolvedLeftLabel}
-            className="zsx-scroll hidden w-[240px] shrink-0 overflow-y-auto border-r border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] xl:block"
-          >
-            {leftFilter}
-          </aside>
-        )}
+        {renderPanel("left", resolvedLeftLabel, leftFilter)}
 
         <main
-          inert={hasActiveMobileDrawer ? true : undefined}
+          inert={activeDrawer ? true : undefined}
           className={cn(
             "min-w-0 flex-1 bg-[var(--zsx-bg-canvas)]",
             fullHeight ? "flex flex-col overflow-hidden" : "zsx-scroll overflow-y-auto",
@@ -140,81 +219,19 @@ export function AppShell({
           {children}
         </main>
 
-        {rightInspector && (
-          <aside
-            aria-label={resolvedRightLabel}
-            className="zsx-scroll hidden w-[360px] shrink-0 overflow-y-auto border-l border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] xl:block"
-          >
-            {rightInspector}
-          </aside>
-        )}
-
-        {leftFilter && leftDrawerOpen && (
-          <div className="fixed inset-0 z-30 flex xl:hidden">
-            <div
-              className="fixed inset-0 bg-[var(--zsx-bg-canvas)]/70 backdrop-blur-[2px]"
-              onClick={onLeftDrawerClose}
-              aria-hidden="true"
-            />
-            <aside
-              role="dialog"
-              aria-modal="true"
-              aria-label={resolvedLeftLabel}
-              className="zsx-scroll relative z-10 flex h-full w-[280px] max-w-[85vw] flex-col overflow-y-auto border-r border-[var(--zsx-border-strong)] bg-[var(--zsx-bg-panel)] shadow-2xl"
-            >
-              <div className="flex items-center justify-between border-b border-[var(--zsx-border-subtle)] px-3 py-2">
-                <span className="text-xs font-semibold text-[var(--zsx-text-secondary)]">
-                  {resolvedLeftLabel}
-                </span>
-                <button
-                  type="button"
-                  onClick={onLeftDrawerClose}
-                  aria-label={closeAriaLabel}
-                  className="rounded p-1 text-[var(--zsx-text-secondary)] hover:bg-[var(--zsx-bg-muted)] hover:text-[var(--zsx-text-primary)]"
-                >
-                  <X className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-                </button>
-              </div>
-              {leftFilter}
-            </aside>
-          </div>
-        )}
-
-        {rightInspector && rightDrawerOpen && (
-          <div className="fixed inset-0 z-30 flex justify-end xl:hidden">
-            <div
-              className="fixed inset-0 bg-[var(--zsx-bg-canvas)]/70 backdrop-blur-[2px]"
-              onClick={onRightDrawerClose}
-              aria-hidden="true"
-            />
-            <aside
-              role="dialog"
-              aria-modal="true"
-              aria-label={resolvedRightLabel}
-              className="zsx-scroll relative z-10 flex h-full w-[360px] max-w-[92vw] flex-col overflow-y-auto border-l border-[var(--zsx-border-strong)] bg-[var(--zsx-bg-panel)] shadow-2xl"
-            >
-              <div className="flex items-center justify-between border-b border-[var(--zsx-border-subtle)] px-3 py-2">
-                <span className="text-xs font-semibold text-[var(--zsx-text-secondary)]">
-                  {resolvedRightLabel}
-                </span>
-                <button
-                  type="button"
-                  onClick={onRightDrawerClose}
-                  aria-label={closeAriaLabel}
-                  className="rounded p-1 text-[var(--zsx-text-secondary)] hover:bg-[var(--zsx-bg-muted)] hover:text-[var(--zsx-text-primary)]"
-                >
-                  <X className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-                </button>
-              </div>
-              {rightInspector}
-            </aside>
-          </div>
+        {renderPanel("right", resolvedRightLabel, rightInspector)}
+        {activeDrawer && (
+          <div
+            className="fixed inset-0 z-30 bg-[var(--zsx-bg-canvas)]/70 backdrop-blur-[2px]"
+            onClick={closeDrawer}
+            aria-hidden="true"
+          />
         )}
       </div>
 
       {bottomBar && (
         <footer
-          inert={hasActiveMobileDrawer ? true : undefined}
+          inert={activeDrawer ? true : undefined}
           className="flex h-7 shrink-0 items-center border-t border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] px-3 text-xs text-[var(--zsx-text-secondary)]"
         >
           {bottomBar}

@@ -90,8 +90,8 @@ export function NativeDialog({
     }
 
     const handleNativeCancel = (event: Event) => {
-      // Keep the outer dialog open when Escape is meant to dismiss an open nested Radix listbox/popper.
-      if (dialog.querySelector('[role="listbox"], [data-radix-popper-content-wrapper]')) {
+      // Only an open popup owns Escape. A permanent results list is part of the dialog.
+      if (dialog.querySelector('[role="listbox"][data-state="open"], [data-radix-popper-content-wrapper]')) {
         event.preventDefault();
       }
     };
