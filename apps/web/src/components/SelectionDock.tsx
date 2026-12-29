@@ -40,7 +40,7 @@ interface DockPreviewItem {
 }
 
 /**
- * Floating bottom selection summary dock shown when the desktop right compiler is collapsed
+ * Bottom selection summary dock shown when the desktop right compiler is collapsed
  * or on `< 1280px` viewports while the compiler drawer is closed.
  */
 export function SelectionDock({
@@ -116,7 +116,7 @@ export function SelectionDock({
 
   return (
     <div
-      className={`pointer-events-none absolute inset-x-4 bottom-4 z-30 flex justify-center ${
+      className={`mx-4 mb-4 flex shrink-0 justify-center ${
         alwaysVisible ? "" : "xl:hidden"
       }`}
     >
@@ -124,7 +124,7 @@ export function SelectionDock({
         data-testid="selection-dock"
         role="region"
         aria-label={t("selectionDockLabel")}
-        className="pointer-events-auto flex max-w-full flex-wrap items-center gap-2 rounded-xl border border-[var(--zsx-border-strong)] bg-[var(--zsx-bg-elevated)]/95 px-3 py-2 shadow-xl backdrop-blur-md"
+        className="zsx-scroll flex max-h-[35dvh] max-w-full flex-wrap items-center gap-2 overflow-y-auto rounded-xl border border-[var(--zsx-border-strong)] bg-[var(--zsx-bg-elevated)]/95 px-3 py-2 shadow-xl backdrop-blur-md"
       >
         <div className="flex items-center gap-1.5">
           <Badge variant="accent" className="zsx-mono shrink-0 text-[11px]">
@@ -142,12 +142,12 @@ export function SelectionDock({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="zsx-scroll flex min-w-0 flex-wrap items-center gap-1.5 max-sm:flex-nowrap max-sm:overflow-x-auto">
           {previewItems.map((item) => (
             <span
               key={`${item.kind}-${item.id}`}
               data-dock-chip-id={item.id}
-              className={`inline-flex items-center gap-1 rounded-full border bg-[var(--zsx-bg-panel)] px-2 py-0.5 text-[11px] text-[var(--zsx-text-primary)] ${
+              className={`inline-flex max-w-full shrink-0 items-center gap-1 rounded-full border bg-[var(--zsx-bg-panel)] px-2 py-0.5 text-[11px] text-[var(--zsx-text-primary)] ${
                 item.kind === "recipe"
                   ? "border-[var(--zsx-dim-rcp)]"
                   : "border-[var(--zsx-border-subtle)]"
@@ -205,7 +205,7 @@ export function SelectionDock({
           )}
         </div>
 
-        <div className="ml-auto flex items-center gap-1.5">
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">
           <Button
             variant="default"
             size="xs"

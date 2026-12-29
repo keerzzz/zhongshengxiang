@@ -887,6 +887,36 @@ describe("@zsx/ui components", () => {
     expect(onLeftClose).toHaveBeenCalledTimes(1);
   });
 
+  it("uses one inspector instance and leaves Escape to a nested modal", () => {
+    installMatchMediaMock(true);
+    const close = vi.fn();
+    const { container } = render(
+      <AppShell
+        rightInspector={<><label htmlFor="notes">Notes</label><textarea id="notes" /></>}
+        rightDrawerOpen
+        onRightDrawerClose={close}
+      >
+        <dialog open>Commands</dialog>
+      </AppShell>,
+    );
+    expect(container.querySelectorAll("#notes")).toHaveLength(1);
+    expect(screen.getByRole("dialog", { name: "Inspector" }).contains(screen.getByLabelText("Notes"))).toBe(true);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it("distinguishes an inline results list from a popup on native dialog cancel", () => {
+    render(
+      <NativeDialog open title="Commands" onClose={vi.fn()}>
+        <div role="listbox" aria-label="Results" />
+      </NativeDialog>,
+    );
+    const dialog = screen.getByRole("dialog");
+    expect(fireEvent(dialog, new Event("cancel", { cancelable: true }))).toBe(true);
+    screen.getByRole("listbox").setAttribute("data-state", "open");
+    expect(fireEvent(dialog, new Event("cancel", { cancelable: true }))).toBe(false);
+  });
+
   it("mounts Radix SelectContent inside NativeDialog Top Layer instead of document.body", () => {
     const onValueChange = vi.fn();
     render(
