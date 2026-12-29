@@ -1322,7 +1322,10 @@ describe("@zsx/web Stage 3 Plan A + Plan B taxonomy, exclude-own-facet & recipe 
     }));
     const customBundle: LexiconBundleInput = {
       ...STARTER_LEXICON_BUNDLE,
-      elements: manyL3Elements,
+      elements: [
+        ...manyL3Elements,
+        { ...baseEl, id: "D1.ROLE.HUMAN.general", path: ["人物和表演", "角色", "人类"] },
+      ],
     };
 
     render(<Workbench skipAutoFetch initialBundle={customBundle} />);
@@ -1340,6 +1343,11 @@ describe("@zsx/web Stage 3 Plan A + Plan B taxonomy, exclude-own-facet & recipe 
     fireEvent.click(expandBtn);
 
     expect(screen.getByTestId("taxonomy-l3-细分分类 15")).toBeTruthy();
+    // All includes the element with no L3 label, even while filtering by a single label.
+    fireEvent.click(screen.getByTestId("taxonomy-l3-细分分类 15"));
+    expect(screen.getByTestId("taxonomy-l3-ALL").textContent).toMatch(/16$/);
+    fireEvent.click(screen.getByTestId("taxonomy-l3-ALL"));
+    expect(screen.getByTestId("taxonomy-l3-ALL").textContent).toMatch(/16$/);
   });
 });
 

@@ -37,6 +37,8 @@ export interface PersistProjectResult {
 }
 
 export interface SaveProjectOptions {
+  /** A caller managing its own selection can persist queued edits without switching projects. */
+  readonly activate?: boolean | undefined;
   /** Explicit revision for optimistic concurrency; values <= current revision are rejected. */
   readonly revision?: number | undefined;
   /** Revision the caller loaded before editing; stale baselines are rejected instead of overwriting. */
@@ -668,7 +670,7 @@ export function createLocalProjectStore(
             durableRevisions.set(id, nextRevision);
             lastBackends.set(id, "indexeddb");
             persistMeta();
-            writeActiveProjectId(id);
+            if (options.activate !== false) writeActiveProjectId(id);
             return {
               ok: true,
               durable: true,
@@ -689,7 +691,7 @@ export function createLocalProjectStore(
           durableRevisions.set(id, nextRevision);
           lastBackends.set(id, "localstorage");
           persistMeta();
-          writeActiveProjectId(id);
+          if (options.activate !== false) writeActiveProjectId(id);
           return {
             ok: true,
             durable: true,

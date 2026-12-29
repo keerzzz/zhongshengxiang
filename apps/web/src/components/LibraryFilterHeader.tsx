@@ -195,7 +195,7 @@ export function LibraryFilterHeader({
       ? recipeGroupLabel ?? ""
       : [l1Label, l2Label, l3Label].filter(Boolean).join(" · ");
 
-  const l3TotalCount = l3Options.reduce((sum, opt) => sum + opt.count, 0);
+  const l3TotalCount = activeL2?.count ?? 0;
   const totalSupportCount =
     supportCounts.native +
     supportCounts.prompt +
