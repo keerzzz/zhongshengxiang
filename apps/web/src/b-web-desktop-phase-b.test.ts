@@ -276,6 +276,45 @@ describe("B1/T13 media intake", () => {
     expect(applyPortableMediaPack(missing, samePack).project.mediaAssets?.[4]?.uri).toBe(TINY_PNG_URI);
   });
 
+  it("skips a foreign media pack even when the project name, slot and bytes match", async () => {
+    const project = createDefaultStudioProject();
+    project.mediaAssets = [{ id: "shared", kind: "image", uri: TINY_PNG_URI }];
+    const { pack } = buildPortableMediaPack(project, await buildProjectMediaManifest(project));
+    const other = { ...project, id: "independent-project" };
+    const result = applyPortableMediaPack(other, pack);
+    expect(pack.entries.length).toBeGreaterThan(0);
+    expect(result.reason).toBe("project_mismatch");
+    expect(result.appliedSlotIds).toEqual([]);
+    expect(result.skippedSlotIds).toEqual(pack.entries.map((entry) => entry.slotId));
+    expect(result.project).toBe(other);
+  });
+
+  it("never transfers a verified slot or a declared digest to different bytes in a same-id draft", async () => {
+    const project = createDefaultStudioProject();
+    const media = { id: "shared", kind: "image" as const, uri: TINY_PNG_URI };
+    project.mediaAssets = [{ ...media, license_status: "restricted" }];
+    const manifest = await buildProjectMediaManifest(project);
+    const { pack } = buildPortableMediaPack(project, manifest);
+    const entry = pack.entries.find((item) => item.slotId.startsWith("project_media_asset:"))!;
+    const restore = { ...pack, entries: [entry] };
+    const otherUri = "data:image/png;base64," + btoa(String.fromCharCode(...makePngWithTextChunk()));
+    for (const target of [
+      { ...media, uri: otherUri, license_status: "verified" as const },
+      { ...media, uri: otherUri, sha256: entry.sha256!, license_verified: true },
+      { ...media, uri: "file:///missing.png", license_verified: true },
+      { ...media, uri: "file:///missing.png", sha256: "0".repeat(64) },
+    ]) {
+      const draft = { ...project, mediaAssets: [target] };
+      const result = applyPortableMediaPack(draft, restore);
+      expect(result.skippedSlotIds).toEqual([entry.slotId]);
+      expect(result.project).toBe(draft);
+    }
+    const missing = { ...media, uri: "file:///missing.png", sha256: entry.sha256!, license_verified: true };
+    const recovered = applyPortableMediaPack({ ...project, mediaAssets: [missing] }, restore);
+    expect(recovered.appliedSlotIds).toEqual([entry.slotId]);
+    expect(recovered.project.mediaAssets?.[0]).toEqual({ ...missing, uri: TINY_PNG_URI });
+  });
+
   it("builds/parses/applies portable media pack and rejects sha mismatch", () => {
     let project = createDefaultStudioProject();
     const character = project.characters[0]!;

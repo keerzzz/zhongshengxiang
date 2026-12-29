@@ -4,6 +4,7 @@ import {
   collectProjectMediaSlots,
   contentSha256OfDataUrl,
   decodeDataUrlBytes,
+  resolveMediaFingerprint,
   sha256Hex,
   setProjectMediaSlotUri,
   type MediaAssetSlot,
@@ -792,6 +793,7 @@ export function parsePortableMediaPack(raw: unknown): { readonly ok: true; reado
 }
 
 export interface PortablePackApplyResult {
+  readonly reason?: "project_mismatch";
   readonly project: Project;
   readonly appliedSlotIds: readonly string[];
   readonly skippedSlotIds: readonly string[];
@@ -799,6 +801,14 @@ export interface PortablePackApplyResult {
 
 /** Applies embedded entries from a portable media pack to matching slots (by id + sha256). */
 export function applyPortableMediaPack(project: Project, pack: PortableMediaPack): PortablePackApplyResult {
+  if (pack.projectId !== project.id) {
+    return {
+      project,
+      reason: "project_mismatch",
+      appliedSlotIds: [],
+      skippedSlotIds: pack.entries.map((entry) => entry.slotId),
+    };
+  }
   let working = project;
   const index = retakeMediaIndex(project);
   const applied: string[] = [];
@@ -816,6 +826,15 @@ export function applyPortableMediaPack(project: Project, pack: PortableMediaPack
     const actualSha = contentSha256OfDataUrl(entry.dataUrl);
     const required = retakeMediaRequirement(index, slot);
     const video = required && required !== "conflict" && required.mime === "video/mp4";
+    // A pack digest identifies incoming bytes. It cannot establish the receiving slot's
+    // existing fingerprint or verified rights. Retakes use the recorded history below.
+    if (!required && (slot.declaredSha256 || slot.licenseStatus === "verified")) {
+      const original = resolveMediaFingerprint(slot.uri, { sha256: slot.declaredSha256 });
+      if (!actualSha || original.declaredSha256Matches === false || actualSha !== original.sha256?.toLowerCase()) {
+        skipped.push(entry.slotId);
+        continue;
+      }
+    }
     const expected = entry.sha256 ?? (video ? required.sha256 : contentSha256OfDataUrl(slot.uri));
     if ((expected && actualSha !== expected) || !preservesRetakeMedia(required, actualSha, entry.dataUrl)) {
       skipped.push(entry.slotId);

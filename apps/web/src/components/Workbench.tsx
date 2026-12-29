@@ -343,9 +343,6 @@ function WorkbenchInner({
     readonly report: ProjectCompatibilityReport;
     readonly readOnly: boolean;
   } | null>(null);
-  // R02: optimistic concurrency. Track the revision this tab loaded/confirmed so a stale tab
-  // cannot overwrite a newer draft saved elsewhere; conflicts keep the local draft recoverable.
-  const loadedRevisionRef = useRef<number | undefined>(undefined);
   // Serialize saves within one tab so a queued auto-save never reuses a stale baseline after
   // the tab's own manual save already advanced the revision.
   const saveChainRef = useRef<Promise<unknown>>(Promise.resolve());
@@ -355,7 +352,6 @@ function WorkbenchInner({
     readonly currentRevision?: number | undefined;
   } | null>(null);
   const preservedUnknownRef = useRef<Readonly<Record<string, unknown>> | undefined>(undefined);
-  const projectReadOnlyRef = useRef(false);
   const [studioImportError, setStudioImportError] = useState<string | null>(null);
   const [cardinalityNotice, setCardinalityNotice] = useState<string | null>(null);
   const [undoSnapshot, setUndoSnapshot] = useState<AssetSelectionState | null>(null);
@@ -418,9 +414,12 @@ function WorkbenchInner({
     () => studioProject.shots[0]?.id ?? null,
   );
   const projectModifiedRef = useRef(false);
-  // R02/R04: explicit import/new selection wins over a still-pending initial hydrate so an
-  // async hydrate can never overwrite a freshly opened compatibility project.
-  const projectSelectionRef = useRef(0);
+  // Each opening (including a same-ID import) owns its revision and read-only state.
+  // Already queued writes keep that object even when a different project becomes active.
+  const projectSelectionRef = useRef<{ revision: number | undefined; readOnly: boolean }>({
+    revision: undefined, readOnly: false,
+  });
+  const renderedSelection = projectSelectionRef.current;
   const projectOriginRef = useRef<"untouched_demo" | "persisted">("untouched_demo");
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -491,29 +490,40 @@ function WorkbenchInner({
         readonly confirmLexiconUpgrade?: boolean | undefined;
       },
     ): Promise<PersistProjectResult> => {
+      const selection = projectSelectionRef.current;
       const run = async (): Promise<PersistProjectResult> => {
-      if (!mountedRef.current) {
-        // Never let an unmounted Workbench instance resurrect stale drafts into storage.
-        return { ok: false, durable: false, backend: "memory", reason: "storage_unavailable" };
-      }
-      if (projectReadOnlyRef.current) {
-        // Compatibility-mode drafts stay in memory; users must export an explicit compatibility copy.
-        setHasUnsavedChanges(true);
-        return {
-          ok: false,
-          durable: false,
-          backend: "memory",
-          reason: "storage_unavailable",
-          errorMessage: "Compatibility-mode project; save an explicit compatibility copy instead.",
-        };
-      }
-      try {
-        const enriched = await attachProjectMetadata(project, options);
-        const baseRevision =
-          options?.skipConflictGuard === true
+        if (!mountedRef.current) {
+          return { ok: false, durable: false, backend: "memory", reason: "storage_unavailable" };
+        }
+        if (selection.readOnly) {
+          if (selection === projectSelectionRef.current) setHasUnsavedChanges(true);
+          return {
+            ok: false,
+            durable: false,
+            backend: "memory",
+            reason: "storage_unavailable",
+            errorMessage: "Compatibility-mode project; save an explicit compatibility copy instead.",
+          };
+        }
+        let res: PersistProjectResult;
+        try {
+          const enriched = await attachProjectMetadata(project, options);
+          const baseRevision = options?.skipConflictGuard
             ? undefined
-            : (options?.baseRevision ?? loadedRevisionRef.current);
-        const res = await projectStore.saveProjectWithStatus(enriched, baseRevision !== undefined ? { baseRevision } : {});
+            : (options?.baseRevision ?? selection.revision);
+          res = await projectStore.saveProjectWithStatus(enriched, { baseRevision, activate: false });
+        } catch (err) {
+          res = {
+            ok: false,
+            durable: false,
+            backend: "memory",
+            reason: "storage_unavailable",
+            errorMessage: err instanceof Error ? err.message : String(err),
+          };
+        }
+        if (res.durable && res.revision !== undefined) selection.revision = res.revision;
+        if (!mountedRef.current || selection !== projectSelectionRef.current) return res;
+        if (res.durable) writeActiveProjectId(project.id);
         if (res.reason === "stale_revision") {
           // R02: never overwrite the newer draft; keep this tab draft in memory and let the user
           // save a copy or reload the latest stored version.
@@ -526,25 +536,10 @@ function WorkbenchInner({
           setHasUnsavedChanges(true);
           return res;
         }
-        if (res.durable && res.revision !== undefined) {
-          loadedRevisionRef.current = res.revision;
-        }
         if (res.ok) {
           setSaveConflict(null);
         }
-        reportPersistResult(res);
-        return res;
-      } catch (err) {
-        const res: PersistProjectResult = {
-          ok: false,
-          durable: false,
-          backend: "memory",
-          reason: "storage_unavailable",
-          errorMessage: err instanceof Error ? err.message : String(err),
-        };
-        reportPersistResult(res);
-        return res;
-      }
+        return reportPersistResult(res);
       };
       const queued = saveChainRef.current.then(run, run);
       saveChainRef.current = queued.then(() => undefined, () => undefined);
@@ -615,7 +610,7 @@ function WorkbenchInner({
       ) {
         projectOriginRef.current = "persisted";
         writeActiveProjectId(restored.id);
-        loadedRevisionRef.current = restoredRevision;
+        projectSelectionRef.current = { revision: restoredRevision, readOnly: false };
         setSaveConflict(null);
         studioProjectRef.current = restored;
         setStudioProject(restored);
@@ -642,13 +637,14 @@ function WorkbenchInner({
       return;
     }
     // Unknown fields / future-version projects must never be silently auto-saved.
-    if (projectReadOnlyRef.current) {
+    if (projectSelectionRef.current.readOnly) {
       setHasUnsavedChanges(true);
       return;
     }
     setHasUnsavedChanges(true);
     const snapshot = studioProject;
     const timer = window.setTimeout(() => {
+      if (studioProjectRef.current !== snapshot) return;
       void saveProjectSnapshot(snapshot).then((res) => {
         if (res.durable && studioProjectRef.current === snapshot) {
           setHasUnsavedChanges(false);
@@ -789,11 +785,15 @@ function WorkbenchInner({
 
   const handleReloadLatestProject = useCallback(async () => {
     if (!saveConflict) return;
+    const selection = projectSelectionRef.current;
     projectStore.discardMemoryDraft?.(saveConflict.localProject.id);
     const withRev = await projectStore.getProjectWithRevision(saveConflict.localProject.id);
     const latest = withRev?.project ?? saveConflict.latestProject;
-    if (!latest) return;
-    loadedRevisionRef.current = withRev?.revision ?? saveConflict.currentRevision;
+    if (!latest || selection !== projectSelectionRef.current) return;
+    projectSelectionRef.current = {
+      revision: withRev?.revision ?? saveConflict.currentRevision, readOnly: false,
+    };
+    writeActiveProjectId(latest.id);
     setSaveConflict(null);
     setPersistStatus(null);
     projectModifiedRef.current = false;
@@ -811,6 +811,7 @@ function WorkbenchInner({
 
   const handleSaveConflictCopy = useCallback(async () => {
     if (!saveConflict) return;
+    const selection = projectSelectionRef.current;
     const base = saveConflict.localProject;
     const copyId = `${base.id}-copy-${Date.now().toString(36)}`;
     const copyName = {
@@ -819,13 +820,12 @@ function WorkbenchInner({
     };
     const copy: Project = { ...base, id: copyId, name: copyName };
     const res = await saveProjectSnapshot(copy, { skipConflictGuard: true });
-    if (res.durable) {
+    if (res.durable && selection === projectSelectionRef.current) {
       setSaveConflict(null);
-      loadedRevisionRef.current = res.revision;
+      projectSelectionRef.current = { revision: res.revision, readOnly: false };
       projectModifiedRef.current = false;
       studioProjectRef.current = copy;
       setStudioProject(copy);
-      writeActiveProjectId(copy.id);
       setHasUnsavedChanges(false);
       setStudioSaveToast(t("studioSaveConflictSavedCopyToast", {
         defaultValue: locale === "en-US" ? "Saved this draft as a separate copy." : "已将当前草稿另存为副本。",
@@ -847,7 +847,7 @@ function WorkbenchInner({
   }, [saveProjectSnapshot]);
 
   const handleSaveStudioProject = async () => {
-    if (projectReadOnlyRef.current) {
+    if (projectSelectionRef.current.readOnly) {
       setStudioImportError(
         projectCompatibility?.readOnly
           ? t("projectFutureVersionDesc")
@@ -866,24 +866,20 @@ function WorkbenchInner({
     setIsSavingStudio(true);
     try {
       await saveProjectSnapshot(studioProjectRef.current, { includeMediaManifest: true });
-      writeActiveProjectId(studioProjectRef.current.id);
     } finally {
       setIsSavingStudio(false);
     }
   };
 
   const handleNewStudioProject = () => {
-    projectSelectionRef.current += 1;
+    projectSelectionRef.current = { revision: undefined, readOnly: false };
     projectModifiedRef.current = true;
     projectOriginRef.current = "untouched_demo";
     preservedUnknownRef.current = undefined;
-    projectReadOnlyRef.current = false;
     setProjectCompatibility(null);
     setStudioImportError(null);
     setHasEngagedStudio(true);
     const fresh = createDefaultStudioProject();
-    // A brand-new project starts a new revision lineage (never conflicts with a previous id).
-    loadedRevisionRef.current = undefined;
     setSaveConflict(null);
     studioProjectRef.current = fresh;
     setStudioProject(fresh);
@@ -906,7 +902,6 @@ function WorkbenchInner({
       },
     ) => {
       const validated = ProjectSchema.parse(imported);
-      projectSelectionRef.current += 1;
       const report = meta?.report;
       const isRelink = Boolean(meta?.relink);
       const isCompatibilityMode = Boolean(
@@ -918,12 +913,16 @@ function WorkbenchInner({
               !report.canEditSafely
             : meta?.preservedUnknown !== undefined),
       );
+      if (!isRelink) {
+        projectSelectionRef.current = { revision: 0, readOnly: isCompatibilityMode };
+        setSaveConflict(null);
+      }
+      const selection = projectSelectionRef.current;
       // Unknown fields / legacy / future-version archives must never be silently auto-saved.
       projectModifiedRef.current = !isCompatibilityMode;
       projectOriginRef.current = "persisted";
       setHasEngagedStudio(true);
       preservedUnknownRef.current = meta?.preservedUnknown;
-      projectReadOnlyRef.current = isCompatibilityMode;
       const needsCompatibilityBanner = Boolean(
         report &&
           (meta?.readonlyOnly ||
@@ -953,20 +952,16 @@ function WorkbenchInner({
           await saveProjectSnapshot(validated);
         } else {
           const existing = await projectStore.getProjectWithRevision(validated.id);
+          if (projectSelectionRef.current !== selection) return;
           if (existing) {
             // R02: never silently overwrite an existing local project with the same id.
             // Keep the imported draft in memory and surface a conflict so the user can
             // either save it as a separate copy or reload the persisted local draft.
             projectModifiedRef.current = false;
-            loadedRevisionRef.current = 0;
-            await saveProjectSnapshot(validated, { baseRevision: 0 });
           } else {
             writeActiveProjectId(validated.id);
-            // A clean imported project with a new id becomes the baseline for this tab.
-            loadedRevisionRef.current = undefined;
-            setSaveConflict(null);
-            await saveProjectSnapshot(validated, { skipConflictGuard: true });
           }
+          await saveProjectSnapshot(validated, { baseRevision: 0 });
         }
       } else {
         setPersistStatus(null);
@@ -1365,15 +1360,14 @@ function WorkbenchInner({
   );
 
   const updateAndPersistProject = useCallback(
-    async (updater: (prev: Project) => Project): Promise<PersistProjectResult> => {
+    (updater: (prev: Project) => Project): Promise<PersistProjectResult> => {
+      // Publish the new draft before another file in the same batch can read the old one.
       const next = ProjectSchema.parse(updater(studioProjectRef.current));
-      const res = await saveProjectSnapshot(next);
       projectModifiedRef.current = true;
       projectOriginRef.current = "persisted";
       studioProjectRef.current = next;
       setStudioProject(next);
-      writeActiveProjectId(next.id);
-      return res;
+      return saveProjectSnapshot(next);
     },
     [saveProjectSnapshot],
   );
@@ -2253,6 +2247,7 @@ function WorkbenchInner({
           clips: [],
         },
       });
+      projectSelectionRef.current = { revision: undefined, readOnly: false };
       studioProjectRef.current = nextProject;
       setStudioProject(nextProject);
       setStudioSelectedShotId(firstShot.id);
@@ -2414,6 +2409,7 @@ function WorkbenchInner({
           clips: [],
         },
       });
+      projectSelectionRef.current = { revision: undefined, readOnly: false };
       studioProjectRef.current = nextProject;
       setStudioProject(nextProject);
       setStudioSelectedShotId(firstShot.id);
@@ -3243,7 +3239,7 @@ function WorkbenchInner({
                 setHasEngagedStudio(true);
                 studioProjectRef.current = next;
                 setStudioProject(next);
-                if (!projectReadOnlyRef.current) {
+                if (!projectSelectionRef.current.readOnly) {
                   writeActiveProjectId(next.id);
                 }
                 void saveProjectSnapshot(next);
@@ -3273,7 +3269,11 @@ function WorkbenchInner({
                 setStudioSelectedShotId(shotId);
                 switchRoute({ view: "studio", stageMode });
               }}
-              onImportProject={handleImportProject}
+              onImportProject={(project, meta) => {
+                // A relink replaces a full snapshot. A newer edit or import supersedes it.
+                if (meta?.relink && studioProjectRef.current !== studioProject) return false;
+                return handleImportProject(project, meta);
+              }}
               preservedUnknown={preservedUnknownRef.current}
               compatibility={projectCompatibility}
             />
@@ -3472,7 +3472,11 @@ function WorkbenchInner({
                 onRenameCustomCategory={handleRenameCustomCategory}
                 onDeleteCustomCategory={handleDeleteCustomCategory}
                 onAddSelectedToCustomCategory={handleAddSelectedToCustomCategory}
-                onUpdateProject={(updater) => updateAndPersistProject(updater)}
+                onUpdateProject={(updater) => {
+                  // File reads can outlive this view. Only a different selection invalidates them.
+                  if (projectSelectionRef.current !== renderedSelection) return undefined;
+                  return updateAndPersistProject(updater);
+                }}
               />
             ) : scope === "RCP" ? (
               <RecipeGrid

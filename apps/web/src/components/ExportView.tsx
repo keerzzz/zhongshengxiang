@@ -65,6 +65,7 @@ export interface ExportViewProps {
   readonly modelVersions?: Record<string, string> | undefined;
   readonly onBackToStudio: () => void;
   readonly onJumpToShot: (shotId: string, stageMode: "canvas2d" | "stage3d") => void;
+  /** A false result rejects a stale relink without replacing the current draft. */
   readonly onImportProject: (
     project: Project,
     meta?: {
@@ -75,7 +76,7 @@ export interface ExportViewProps {
       readonly preserveCompatibility?: boolean | undefined;
       readonly relink?: boolean | undefined;
     },
-  ) => void | Promise<void>;
+  ) => void | false | Promise<void | false>;
   readonly preservedUnknown?: Readonly<Record<string, unknown>> | undefined;
   /** R04: current compatibility context so relinking never drops the read-only/unknown-field guard. */
   readonly compatibility?: {
@@ -368,7 +369,20 @@ export function ExportView({
   const [relinking, setRelinking] = useState<PortableMediaAuditIssue | null>(null);
   const [replacement, setReplacement] = useState("");
   const [packNotice, setPackNotice] = useState<string | null>(null);
+  const packReadRef = useRef(0);
   const selectedIssue = relinking && unportableMediaIssues.includes(relinking) ? relinking : null;
+
+  const staleRelinkNotice = locale === "en-US"
+    ? "The project changed. Nothing was applied. Please try again."
+    : "工程已更新，本次未应用，请重试。";
+  // Both media paths must preserve the compatibility context of the open draft.
+  const commitRelink = (nextProject: Project) => onImportProject(nextProject, {
+    ...(preservedUnknown !== undefined ? { preservedUnknown } : {}),
+    ...(compatibility?.report !== undefined ? { report: compatibility.report } : {}),
+    readonlyOnly: Boolean(compatibility?.readOnly),
+    preserveCompatibility: true,
+    relink: true,
+  });
 
   const applyReplacement = async () => {
     if (!selectedIssue || !replacement.startsWith("data:image/")) return;
@@ -400,15 +414,10 @@ export function ExportView({
       } else {
         nextProject = relinkProjectImage(project, selectedIssue, replacement);
       }
-      // R04: relinking a compatibility draft must keep its compatibility context (unknown fields,
-      // future/legacy guard) and never silently overwrite the same-id local draft.
-      await onImportProject(nextProject, {
-        ...(preservedUnknown !== undefined ? { preservedUnknown } : {}),
-        ...(compatibility?.report !== undefined ? { report: compatibility.report } : {}),
-        readonlyOnly: Boolean(compatibility?.readOnly),
-        preserveCompatibility: true,
-        relink: true,
-      });
+      if (await commitRelink(nextProject) === false) {
+        showToast("error", staleRelinkNotice);
+        return;
+      }
       setRelinking(null);
       setReplacement("");
       showToast("success", t("exportRelinked"));
@@ -966,8 +975,9 @@ export function ExportView({
               e.target.value = "";
               if (!file) return;
               const reader = new FileReader();
-              reader.onload = () => {
+              const applyPack = async () => {
                 if (typeof reader.result !== "string") return;
+                const readId = ++packReadRef.current;
                 try {
                   const parsedPack = parsePortableMediaPack(JSON.parse(reader.result) as unknown);
                   if (!parsedPack.ok) {
@@ -975,24 +985,29 @@ export function ExportView({
                     return;
                   }
                   const applied = applyPortableMediaPack(project, parsedPack.pack);
+                  if (applied.reason === "project_mismatch") {
+                    setPackNotice(locale === "en-US"
+                      ? "This media pack belongs to another project. Open the original project to apply it."
+                      : "此媒体包属于其他工程，请打开原工程后再应用。");
+                    return;
+                  }
+                  if (applied.appliedSlotIds.length > 0 && await commitRelink(applied.project) === false) {
+                    setPackNotice(staleRelinkNotice);
+                    return;
+                  }
+                  // An earlier save may finish after another read has reported a conflict.
+                  if (readId !== packReadRef.current) return;
                   setPackNotice(
                     locale === "en-US"
                       ? `Applied portable media pack (${applied.appliedSlotIds.length} applied, ${applied.skippedSlotIds.length} skipped).`
                       : `已应用便携媒体包（应用 ${applied.appliedSlotIds.length} 项，跳过 ${applied.skippedSlotIds.length} 项）。`,
                   );
-                  if (applied.appliedSlotIds.length > 0) {
-                    void onImportProject(applied.project, {
-                      ...(preservedUnknown !== undefined ? { preservedUnknown } : {}),
-                      ...(compatibility?.report !== undefined ? { report: compatibility.report } : {}),
-                      readonlyOnly: Boolean(compatibility?.readOnly),
-                      preserveCompatibility: true,
-                      relink: true,
-                    });
-                  }
                 } catch (err) {
+                  if (readId !== packReadRef.current) return;
                   setPackNotice(err instanceof Error ? err.message : String(err));
                 }
               };
+              reader.onload = () => void applyPack();
               reader.readAsText(file);
             }}
           />
