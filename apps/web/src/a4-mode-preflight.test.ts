@@ -3,6 +3,7 @@ import { SpecSchema, type CanonicalReference } from "@zsx/spec";
 import { describe, expect, it } from "vitest";
 import { STARTER_LEXICON_BUNDLE } from "./data/starter-lexicon.js";
 import { compileProjectSequenceWithSpatial } from "./utils/shot-spatial-compile.js";
+import { readCompiledDuration } from "./utils/project-timeline.js";
 import { analyzeModePreflight as analyze2 } from "./utils/mode-preflight.js";
 import {
   CREATIVE_MODES,
@@ -119,6 +120,37 @@ describe("A4 mode preflight: five modes, capabilities, destinations and gates", 
     expect(paramsDispositions.some((d) => d.label.includes("duration_and_fps"))).toBe(true);
     expect(paramsDispositions.some((d) => d.label.includes("画幅") || d.label.includes("aspect"))).toBe(true);
     expect(paramsDispositions.some((d) => d.label.includes("分辨率") || d.label.includes("resolution"))).toBe(true);
+  });
+
+  it.each([
+    ["vidu", 16, 16], ["runway", 1, 2], ["luma", 7.49, 5], ["luma", 7.5, 10],
+  ] as const)("reads %s rendered duration for %ss without changing its payload", (targetModel, seconds, expected) => {
+    const result = analyzeModePreflight({
+      ...baseInput, targetModel, specs: makeSpecs({ duration_and_fps: { duration_sec: seconds } }),
+    });
+    expect(result.compiled.params).toMatchObject(targetModel === "luma"
+      ? { video: { duration: expected + "s" } } : { duration: expected });
+    expect(result.requirementDispositions.find((d) => d.label.includes("duration_and_fps"))?.destination).toBe("params");
+    expect(readCompiledDuration(result.compiled)).toBe(expected);
+    expect(result.compiled.prompt).not.toMatch(/duration_sec|16:9|1080p/);
+  });
+
+  it("keeps blocked and malformed Luma durations out of the rendered duration path", () => {
+    const input = {
+      ...baseInput, targetModel: "luma" as const,
+      specs: makeSpecs({ duration_and_fps: { duration_sec: 7.5 }, ai_reusability: { loop_mode: "seamless" } }),
+    };
+    const { compiled } = analyzeModePreflight(input);
+    expect(compiled.blocked.map((issue) => issue.ruleId)).toContain("LUMA_LOOP_MUTEX");
+    for (const [blocked, video, expected] of [
+      [compiled.blocked, { duration: "10s" }, "blocked"],
+      [[], undefined, "preview_only"], [[], { duration: "5sec" }, "preview_only"],
+    ] as const) {
+      const compileResult = { ...compiled, blocked: [...blocked], params: { video } };
+      expect(readCompiledDuration(compileResult)).toBeUndefined();
+      const result = analyzeModePreflight({ ...input, compileResult });
+      expect(result.requirementDispositions.find((d) => d.label.includes("duration_and_fps"))?.destination).toBe(expected);
+    }
   });
 
   it("covers i2v sub-modes flf2v and r2v with first/last/reference requirements and mutual exclusion blocks", () => {

@@ -40,7 +40,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { MODEL_CATALOG } from "../data/starter-lexicon.js";
 import type { Locale } from "../i18n.js";
-import { readCompiledDuration, usesCompiledDuration } from "../utils/project-timeline.js";
+import { isViduRunwayOrLuma, readCompiledDuration, usesCompiledDuration } from "../utils/project-timeline.js";
 import {
   getElementAssetRole,
   isEnsembleInteractionElement,
@@ -265,11 +265,12 @@ export function CompilerPanel({
     : undefined;
   const discreteTiers = wanDuration?.allowedDurations ??
     (durationRule?.kind === "discrete" ? durationRule.allowedDurations : undefined);
-  const sliderTiers = durationModel === "hailuo" || durationModel === "veo" || durationModel === "wan"
+  const sliderTiers = durationModel === "hailuo" || durationModel === "veo" || durationModel === "wan" || durationModel === "luma"
     ? discreteTiers : undefined;
   const minDuration = durationRule?.kind === "range" ? durationRule.minDurationSec : wanDuration?.minDurationSec ?? sliderTiers?.[0] ?? 3;
   const maxDuration = durationRule?.kind === "range" ? durationRule.maxDurationSec : wanDuration?.maxDurationSec ?? sliderTiers?.at(-1) ?? 15;
   const presets = discreteTiers ?? [4, 5, 6, 8, 10].filter((sec) => sec >= minDuration && sec <= maxDuration);
+  const showDurationHint = isViduRunwayOrLuma(durationModel);
   // Keep the original request for R8 warnings and fast validation until the user edits it.
   const currentDuration = wanDuration?.durationSec ?? readCompiledDuration(compileResult) ?? specs?.duration_and_fps?.duration_sec ?? 5;
   const wanFinalized = wanDuration && "shotId" in wanDuration &&
@@ -838,6 +839,12 @@ export function CompilerPanel({
             </div>
           </div>
         )}
+        {showDurationHint && (
+          <p id="zsx-model-duration-hint" data-testid="model-duration-hint" aria-live="polite"
+            className="text-[11px] leading-relaxed text-[var(--zsx-text-secondary)]">
+            {t(discreteTiers ? "modelDurationTiers" : "modelDurationRange", { min: minDuration, max: maxDuration })}
+          </p>
+        )}
         {wanDuration && (
           <p id="zsx-wan-duration-hint" data-testid="wan-duration-hint" aria-live="polite"
             className="text-[11px] leading-relaxed text-[var(--zsx-text-secondary)]">
@@ -1012,7 +1019,7 @@ export function CompilerPanel({
                 </div>
                 <input
                   id="zsx-d4-duration"
-                  aria-describedby={wanDuration ? "zsx-wan-duration-hint" : undefined}
+                  aria-describedby={wanDuration ? "zsx-wan-duration-hint" : showDurationHint ? "zsx-model-duration-hint" : undefined}
                   type="range"
                   min={minDuration}
                   max={maxDuration}
@@ -1025,6 +1032,7 @@ export function CompilerPanel({
                   {presets.map((presetSec) => (
                     <Button
                       key={presetSec}
+                      aria-pressed={currentDuration === presetSec}
                       variant={currentDuration === presetSec ? "default" : "outline"}
                       size="xs"
                       onClick={() => updateDuration(presetSec)}

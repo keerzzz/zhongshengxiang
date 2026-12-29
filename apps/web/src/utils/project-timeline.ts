@@ -7,13 +7,23 @@ export function isPixVerseOrPika(model: TargetModelId): boolean {
   return model === "pixverse" || model === "pika";
 }
 
+export function isViduRunwayOrLuma(model: TargetModelId): boolean {
+  return model === "vidu" || model === "runway" || model === "luma";
+}
+
 export function usesCompiledDuration(model: TargetModelId): boolean {
-  return model === "veo" || hasVersionedDurationRule(model);
+  return model === "veo" || isViduRunwayOrLuma(model) || hasVersionedDurationRule(model);
 }
 
 /** Reads the duration from a rendered payload without changing its provider-specific shape. */
 export function readCompiledDuration(result: CompileResult): number | undefined {
   if (result.blocked.length > 0 || !usesCompiledDuration(result.model)) return undefined;
+  if (result.model === "luma") {
+    const video = result.params["video"];
+    if (!video || typeof video !== "object" || !("duration" in video)) return undefined;
+    const match = typeof video.duration === "string" && /^([1-9]\d*)s$/.exec(video.duration);
+    return match ? Number(match[1]) : undefined;
+  }
   if (result.model === "kling") {
     const settings = result.params["settings"];
     if (settings && typeof settings === "object" && "duration" in settings && typeof settings.duration === "number") {
