@@ -1,16 +1,8 @@
-import type { CompileResult } from "@zsx/compiler";
+import type { AssetSelectionState, CompileResult } from "@zsx/compiler";
 import type { LexiconRegistry } from "@zsx/lexicon";
 import type { DimensionKind, Recipe } from "@zsx/spec";
 import { Badge, Button, DimensionBadge } from "@zsx/ui";
-import {
-  AlertTriangle,
-  Check,
-  Copy,
-  FolderHeart,
-  PanelRightOpen,
-  Trash2,
-  X,
-} from "lucide-react";
+import { AlertTriangle, Check, Copy, FolderHeart, PanelRightOpen, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Locale } from "../i18n.js";
@@ -19,12 +11,13 @@ export interface SelectionDockProps {
   readonly locale: Locale;
   readonly registry: LexiconRegistry;
   readonly selectedElementIds: readonly string[];
+  readonly selectionState?: AssetSelectionState | undefined;
   readonly activeRecipes: readonly Recipe[];
   readonly compileResult: CompileResult;
   readonly alwaysVisible: boolean;
-  readonly onRemoveElement: (id: string) => void;
+  readonly onRemoveElement: (id: string, subjectId?: string) => void;
   readonly onRemoveRecipe: (id: string) => void;
-  readonly onInspectElement: (id: string) => void;
+  readonly onInspectElement: (id: string, subjectId?: string) => void;
   readonly onInspectRecipe: (id: string) => void;
   readonly onClearAll: () => void;
   readonly onOpenCompiler: () => void;
@@ -34,6 +27,8 @@ export interface SelectionDockProps {
 interface DockPreviewItem {
   readonly kind: "recipe" | "element";
   readonly id: string;
+  readonly subjectId?: string;
+  readonly subjectLabel?: string | undefined;
   readonly label: string;
   readonly dimension: DimensionKind | null;
   readonly previewImage: string | undefined;
@@ -47,6 +42,7 @@ export function SelectionDock({
   locale,
   registry,
   selectedElementIds,
+  selectionState,
   activeRecipes,
   compileResult,
   alwaysVisible,
@@ -69,7 +65,24 @@ export function SelectionDock({
     return () => window.clearTimeout(timer);
   }, [copied]);
 
-  const totalCount = activeRecipes.length + selectedElementIds.length;
+  const selectedElements = selectionState
+    ? [
+        ...selectionState.subjects.flatMap((subject, index, subjects) => {
+          const subjectLabel =
+            subjects.length > 1 ? t("subjectLabelIndex", { index: index + 1 }) : undefined;
+          const ids = [
+            ...(subject.anchorId ? [subject.anchorId] : []),
+            ...subject.traitIds,
+            ...subject.lookIds,
+            ...subject.actionIds,
+            ...subject.voiceIds,
+          ];
+          return ids.map((id) => ({ id, subjectId: subject.id, subjectLabel }));
+        }),
+        ...selectionState.globalElementIds.map((id) => ({ id })),
+      ]
+    : selectedElementIds.map((id) => ({ id }));
+  const totalCount = activeRecipes.length + selectedElements.length;
   if (totalCount === 0) {
     return null;
   }
@@ -83,17 +96,17 @@ export function SelectionDock({
       dimension: "RCP" as const,
       previewImage: undefined,
     })),
-    ...selectedElementIds.map((id) => {
+    ...selectedElements.map((selection) => {
+      const { id } = selection;
       const el = registry.getElement(id);
-      const previewImage = (el as { readonly preview_image?: string } | undefined)
-        ?.preview_image;
+      const previewImage = el && "preview_image" in el ? el.preview_image : undefined;
       return {
         kind: "element" as const,
-        id,
+        ...selection,
         label: el ? (locale === "en-US" ? el.name.en : el.name.zh) : id,
         dimension: el?.dimension ?? null,
         previewImage:
-          previewImage && previewImage.trim().length > 0 ? previewImage : undefined,
+          typeof previewImage === "string" && previewImage.trim() ? previewImage : undefined,
       };
     }),
   ].slice(0, 4);
@@ -115,11 +128,7 @@ export function SelectionDock({
   };
 
   return (
-    <div
-      className={`mx-4 mb-4 flex shrink-0 justify-center ${
-        alwaysVisible ? "" : "xl:hidden"
-      }`}
-    >
+    <div className={`mx-4 mb-4 flex shrink-0 justify-center ${alwaysVisible ? "" : "xl:hidden"}`}>
       <div
         data-testid="selection-dock"
         role="region"
@@ -145,7 +154,7 @@ export function SelectionDock({
         <div className="zsx-scroll flex min-w-0 flex-wrap items-center gap-1.5 max-sm:flex-nowrap max-sm:overflow-x-auto">
           {previewItems.map((item) => (
             <span
-              key={`${item.kind}-${item.id}`}
+              key={[item.kind, item.subjectId, item.id].join(":")}
               data-dock-chip-id={item.id}
               className={`inline-flex max-w-full shrink-0 items-center gap-1 rounded-full border bg-[var(--zsx-bg-panel)] px-2 py-0.5 text-[11px] text-[var(--zsx-text-primary)] ${
                 item.kind === "recipe"
@@ -165,27 +174,37 @@ export function SelectionDock({
               <button
                 type="button"
                 data-dock-inspect-id={item.id}
+                aria-label={
+                  item.subjectLabel ? item.label + " (" + item.subjectLabel + ")" : undefined
+                }
                 onClick={() =>
                   item.kind === "recipe"
                     ? onInspectRecipe(item.id)
-                    : onInspectElement(item.id)
+                    : onInspectElement(item.id, item.subjectId)
                 }
                 className="max-w-[120px] truncate text-left hover:text-[var(--zsx-accent)] hover:underline focus-visible:outline-none focus-visible:underline"
               >
                 {item.label}
               </button>
+              {item.subjectLabel && (
+                <span className="whitespace-nowrap text-[var(--zsx-text-secondary)]">
+                  {item.subjectLabel}
+                </span>
+              )}
               <button
                 type="button"
                 data-dock-remove-id={item.id}
                 onClick={() =>
                   item.kind === "recipe"
                     ? onRemoveRecipe(item.id)
-                    : onRemoveElement(item.id)
+                    : onRemoveElement(item.id, item.subjectId)
                 }
                 aria-label={
                   item.kind === "recipe"
                     ? t("removeRecipeAria", { id: item.id })
-                    : t("removeElementAria", { id: item.id })
+                    : t("removeElementAria", {
+                        id: item.subjectLabel ? item.id + " (" + item.subjectLabel + ")" : item.id,
+                      })
                 }
                 className="rounded-full p-0.5 text-[var(--zsx-text-secondary)] hover:bg-[var(--zsx-bg-muted)] hover:text-[var(--zsx-text-primary)]"
               >

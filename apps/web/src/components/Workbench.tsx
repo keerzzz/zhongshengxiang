@@ -2091,6 +2091,8 @@ function WorkbenchInner({
 
   const applyCatPreset = () => {
     setSelectionState(hydrateSelectionStateFromIds(CAT_SNOW_NIGHT_PRESET_ELEMENTS));
+    setUndoSnapshot(null);
+    setCardinalityNotice(null);
     setActiveRecipeIds([]);
     setFreeText("");
     setSpecs((prev) => ({
@@ -2109,6 +2111,8 @@ function WorkbenchInner({
     const conflictSet = new Set(conflictingIds);
     const hasElementConflict = selectedElementIds.some((id) => conflictSet.has(id));
     if (hasElementConflict) {
+      setUndoSnapshot(null);
+      setCardinalityNotice(null);
       setSelectionState((prev) => {
         let next = prev;
         for (const cid of conflictSet) {
@@ -3517,17 +3521,20 @@ function WorkbenchInner({
               locale={locale}
               registry={registry}
               selectedElementIds={selectedElementIds}
+              selectionState={selectionState}
               activeRecipes={activeRecipes}
               compileResult={compileResult}
               alwaysVisible={rightCollapsed}
-              onRemoveElement={(id) => {
-                const res = resolveUnifiedElementAction(selectionState, id);
-                handleAssetAction(id, "remove", res.targetSubjectId);
-              }}
+              onRemoveElement={(id, subjectId) => handleAssetAction(id, "remove", subjectId)}
               onRemoveRecipe={(id) =>
                 setActiveRecipeIds((prev) => prev.filter((item) => item !== id))
               }
-              onInspectElement={handleInspectElementById}
+              onInspectElement={(id, subjectId) => {
+                if (subjectId !== undefined) {
+                  setSelectionState((prev) => ({ ...prev, activeSubjectId: subjectId }));
+                }
+                handleInspectElementById(id);
+              }}
               onInspectRecipe={handleInspectRecipeById}
               onClearAll={() => {
                 setSelectionState(EMPTY_ASSET_SELECTION_STATE);
