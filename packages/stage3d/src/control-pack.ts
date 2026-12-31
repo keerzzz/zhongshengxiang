@@ -2,11 +2,14 @@ import {
   NEAR_CLIP_METERS,
   buildControlPackManifest,
   clamp,
+  computeRolledCameraAxes,
   degToRad,
+  dot3,
   interpolateCameraPath,
   projectPointToScreen,
   projectSegmentToScreen,
   sanitizeFinite,
+  sub3,
   type CameraKeyframe,
   type ControlPackExportSpec,
   type ControlPackManifest,
@@ -256,7 +259,9 @@ function projectActors(
   const halfFovRad = degToRad(clamp(sanitizeFinite(camera.fovDeg, 50), 1, 179)) * 0.5;
   const focalPx = (height * 0.5) / Math.max(1e-4, Math.tan(halfFovRad));
 
-  const projected = actors.map((actor) => {
+  const { camPos, forward } = computeRolledCameraAxes(camera);
+  const projected: ProjectedActorGeometry[] = [];
+  for (const actor of actors) {
     const safeParams = clampVrmBodyParams(actor.bodyParams);
     const scales = computeVrmBoneScales(safeParams);
     const nonHuman = actor.nonHuman === true;
@@ -276,12 +281,15 @@ function projectActors(
       actor.position[2],
     ];
     const headAnchor = joints[0]?.position ?? fallbackHead;
+    // ProjectedPoint.depth is rounded and an off-screen center can still have a visible rim.
+    if (nonHuman && dot3(sub3(headAnchor, camPos), forward) <= NEAR_CLIP_METERS) continue;
+
     const headCenter = projectPointToScreen(headAnchor, camera, width, height);
     const safeDepth = Math.max(NEAR_CLIP_METERS, headCenter.depth);
     const headRadiusPx = Math.max(3, (scales.headRadius * focalPx) / safeDepth);
     const torsoWidthPx = Math.max(4, (scales.torsoWidth * focalPx) / safeDepth);
 
-    return {
+    projected.push({
       actor,
       joints,
       headCenter,
@@ -289,8 +297,8 @@ function projectActors(
       torsoWidthPx,
       avgDepth: safeDepth,
       nonHuman,
-    };
-  });
+    });
+  }
 
   // Painter's algorithm: farthest actors drawn first
   return projected.sort((a, b) => b.avgDepth - a.avgDepth);
