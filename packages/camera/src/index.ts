@@ -49,6 +49,7 @@ export {
 export {
   DEFAULT_STAGE_CAMERA_PATH_KEYFRAMES,
   NEAR_CLIP_METERS,
+  computeRolledCameraAxes,
   parseAspectRatio,
   projectActorSpatialDirective,
   projectPointToScreen,

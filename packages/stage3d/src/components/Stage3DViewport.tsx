@@ -10,6 +10,7 @@ import {
 } from "react";
 import { Canvas } from "@react-three/fiber";
 import {
+  NEAR_CLIP_METERS,
   analyzeCameraPath,
   interpolateCameraPath,
   type CameraAnalysisResult,
@@ -35,13 +36,13 @@ import {
   Video,
 } from "lucide-react";
 import {
+  buildProjectedFloorLines,
   computeInscribedFrameRect,
   computePipProjectionSize,
   exportControlPack,
   parseAspectRatio,
   projectPointToScreen,
   projectSegmentToScreen,
-  type ProjectedSegment,
   type StageExportResult,
 } from "../control-pack.js";
 import { attachWebGLContextListeners } from "../dispose.js";
@@ -197,7 +198,7 @@ class CanvasErrorBoundary extends Component<
 interface SvgFallbackViewportProps {
   readonly actors: readonly StageActor[];
   readonly cameraPath: readonly CameraKeyframe[];
-  readonly previewTimeSec: number;
+  readonly directorCamera: CameraKeyframe;
   readonly selectedActorId: string | null;
   readonly onSelectActor: (actorId: string) => void;
   readonly locale: "zh" | "en";
@@ -211,7 +212,7 @@ interface SvgFallbackViewportProps {
 function SvgDirectorFallbackViewport({
   actors,
   cameraPath,
-  previewTimeSec,
+  directorCamera: activeCam,
   selectedActorId,
   onSelectActor,
   locale,
@@ -224,26 +225,12 @@ function SvgDirectorFallbackViewport({
   const ratio = parseAspectRatio(aspectRatio);
   const width = 640;
   const height = Math.max(240, Math.round(width / ratio));
-  const activeCam = useMemo(
-    () => interpolateCameraPath(cameraPath, previewTimeSec),
-    [cameraPath, previewTimeSec],
-  );
 
   // Projected floor grid lines for perspective preview (near-plane clipped)
-  const floorGrid = useMemo(() => {
-    const lines: ProjectedSegment[] = [];
-    for (let i = -3; i <= 3; i += 1) {
-      const segZ = projectSegmentToScreen([i, 0, -3], [i, 0, 3], activeCam, width, height);
-      if (segZ) {
-        lines.push(segZ);
-      }
-      const segX = projectSegmentToScreen([-3, 0, i], [3, 0, i], activeCam, width, height);
-      if (segX) {
-        lines.push(segX);
-      }
-    }
-    return lines;
-  }, [activeCam, height]);
+  const floorGrid = useMemo(
+    () => buildProjectedFloorLines(activeCam, width, height, 3),
+    [activeCam, height],
+  );
 
   // Top-down XZ mini-map projection helpers (range [-5, 5] meters -> 120x120 SVG box)
   const mapScale = 11;
@@ -361,7 +348,7 @@ function SvgDirectorFallbackViewport({
                 );
               })}
               {joints.map((j) =>
-                j.proj.depth > 0.05 ? (
+                j.proj.depth > NEAR_CLIP_METERS ? (
                   <circle
                     key={`${actor.id}-j-${j.index}`}
                     cx={j.proj.x}
@@ -543,21 +530,9 @@ function DirectorPipMonitor({
     my: mapCenter + z * mapScale,
   });
 
-  const floorLines: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
-  if (cameraMode === "observer") {
-    for (let i = -3; i <= 3; i += 1) {
-      const a1 = projectPointToScreen([i, 0, -3], directorCamera, svgW, svgH);
-      const b1 = projectPointToScreen([i, 0, 3], directorCamera, svgW, svgH);
-      if (a1.depth > 0.05 || b1.depth > 0.05) {
-        floorLines.push({ x1: a1.x, y1: a1.y, x2: b1.x, y2: b1.y });
-      }
-      const a2 = projectPointToScreen([-3, 0, i], directorCamera, svgW, svgH);
-      const b2 = projectPointToScreen([3, 0, i], directorCamera, svgW, svgH);
-      if (a2.depth > 0.05 || b2.depth > 0.05) {
-        floorLines.push({ x1: a2.x, y1: a2.y, x2: b2.x, y2: b2.y });
-      }
-    }
-  }
+  const floorLines = cameraMode === "observer"
+    ? buildProjectedFloorLines(directorCamera, svgW, svgH, 3)
+    : [];
 
   const camMini = toMiniMap(directorCamera.position[0], directorCamera.position[2]);
   const targetMini = toMiniMap(directorCamera.target[0], directorCamera.target[2]);
@@ -655,23 +630,28 @@ function DirectorPipMonitor({
             ))}
 
             {ghostActors?.map((actor) => {
-              const joints = computeActorOpenPoseJoints(actor).map((joint) => ({
-                ...joint,
-                proj: projectPointToScreen(joint.position, directorCamera, svgW, svgH),
-              }));
+              const joints = computeActorOpenPoseJoints(actor);
               return (
                 <g key={`pip-ghost-${actor.id}`} opacity={0.32}>
                   {OPENPOSE_LIMBS.map(([ia, ib], limbIdx) => {
                     const ja = joints[ia];
                     const jb = joints[ib];
-                    if (!ja || !jb || (ja.proj.depth <= 0.05 && jb.proj.depth <= 0.05)) return null;
+                    if (!ja || !jb) return null;
+                    const seg = projectSegmentToScreen(
+                      ja.position,
+                      jb.position,
+                      directorCamera,
+                      svgW,
+                      svgH,
+                    );
+                    if (!seg) return null;
                     return (
                       <line
                         key={`pip-ghost-l-${limbIdx}`}
-                        x1={ja.proj.x}
-                        y1={ja.proj.y}
-                        x2={jb.proj.x}
-                        y2={jb.proj.y}
+                        x1={seg.x1}
+                        y1={seg.y1}
+                        x2={seg.x2}
+                        y2={seg.y2}
                         stroke="#94a3b8"
                         strokeWidth={1.5}
                         strokeDasharray="3 2"
@@ -683,34 +663,41 @@ function DirectorPipMonitor({
             })}
 
             {actors.map((actor) => {
-              const joints = computeActorOpenPoseJoints(actor).map((joint) => ({
-                ...joint,
-                proj: projectPointToScreen(joint.position, directorCamera, svgW, svgH),
-              }));
+              const joints = computeActorOpenPoseJoints(actor);
+              const nose = joints[0] &&
+                projectPointToScreen(joints[0].position, directorCamera, svgW, svgH);
               const isSelected = actor.id === selectedActorId;
               return (
                 <g key={`pip-actor-${actor.id}`}>
                   {OPENPOSE_LIMBS.map(([ia, ib], limbIdx) => {
                     const ja = joints[ia];
                     const jb = joints[ib];
-                    if (!ja || !jb || (ja.proj.depth <= 0.05 && jb.proj.depth <= 0.05)) return null;
+                    if (!ja || !jb) return null;
+                    const seg = projectSegmentToScreen(
+                      ja.position,
+                      jb.position,
+                      directorCamera,
+                      svgW,
+                      svgH,
+                    );
+                    if (!seg) return null;
                     return (
                       <line
                         key={`pip-l-${actor.id}-${limbIdx}`}
-                        x1={ja.proj.x}
-                        y1={ja.proj.y}
-                        x2={jb.proj.x}
-                        y2={jb.proj.y}
+                        x1={seg.x1}
+                        y1={seg.y1}
+                        x2={seg.x2}
+                        y2={seg.y2}
                         stroke={isSelected ? "#5b6cff" : "#38bdf8"}
                         strokeWidth={isSelected ? 2.6 : 2}
                         strokeLinecap="round"
                       />
                     );
                   })}
-                  {joints[0] && joints[0].proj.depth > 0.05 && (
+                  {nose && nose.depth > NEAR_CLIP_METERS && (
                     <circle
-                      cx={joints[0].proj.x}
-                      cy={joints[0].proj.y}
+                      cx={nose.x}
+                      cy={nose.y}
                       r={4}
                       fill={isSelected ? "#818cf8" : "#38bdf8"}
                     />
@@ -1381,7 +1368,7 @@ export function Stage3DViewport({
     <SvgDirectorFallbackViewport
       actors={actors}
       cameraPath={cameraPath}
-      previewTimeSec={previewTimeSec}
+      directorCamera={effectiveDirectorCamera}
       selectedActorId={selectedActor?.id ?? null}
       onSelectActor={setSelectedActorId}
       locale={locale}
@@ -1617,14 +1604,9 @@ export function Stage3DViewport({
                     transformMode={transformMode}
                     directorCamera={effectiveDirectorCamera}
                     directorSyncNonce={directorSyncNonce}
-                    onDirectorCameraMove={(snap) => {
-                      setCameraSaveNotice(null);
-                      setDirectorDraft((prev) => ({
-                        ...snap,
-                        fovDeg: prev?.fovDeg ?? effectiveDirectorCamera.fovDeg,
-                        rollDeg: prev?.rollDeg ?? effectiveDirectorCamera.rollDeg ?? 0,
-                      }));
-                    }}
+                    onDirectorCameraMove={({ position, target }) =>
+                      updateDirectorDraft({ position, target })
+                    }
                     onActorTransformChange={handleUpdateActorTransform}
                     onVrmLoadError={handleVrmLoadError}
                     actorExpressions={actorExpressions}

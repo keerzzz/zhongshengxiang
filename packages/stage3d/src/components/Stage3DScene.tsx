@@ -4,7 +4,8 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { Grid, OrbitControls } from "@react-three/drei";
 import type { VRM } from "@pixiv/three-vrm";
 import {
-  computeCameraBasis,
+  NEAR_CLIP_METERS,
+  computeRolledCameraAxes,
   degToRad,
   interpolateCameraPath,
   sanitizeFinite,
@@ -1031,21 +1032,7 @@ function CameraRigPreview({
   const aspectValue = useMemo(() => parseAspectRatio(aspectRatio), [aspectRatio]);
 
   const frustumSegments = useMemo(() => {
-    const pos = activeFrame.position;
-    const basis = computeCameraBasis(pos, activeFrame.target);
-    const rollRad = degToRad(sanitizeFinite(activeFrame.rollDeg ?? 0, 0));
-    const cosR = Math.cos(rollRad);
-    const sinR = Math.sin(rollRad);
-    const rightRolled: Vec3 = [
-      basis.right[0] * cosR - basis.up[0] * sinR,
-      basis.right[1] * cosR - basis.up[1] * sinR,
-      basis.right[2] * cosR - basis.up[2] * sinR,
-    ];
-    const upRolled: Vec3 = [
-      basis.up[0] * cosR + basis.right[0] * sinR,
-      basis.up[1] * cosR + basis.right[1] * sinR,
-      basis.up[2] * cosR + basis.right[2] * sinR,
-    ];
+    const { camPos: pos, forward, rightRolled, upRolled } = computeRolledCameraAxes(activeFrame);
 
     const halfFovRad = degToRad(activeFrame.fovDeg) * 0.5;
     const depth = 0.65;
@@ -1053,9 +1040,9 @@ function CameraRigPreview({
     const halfW = halfH * aspectValue;
 
     const centerFar: Vec3 = [
-      pos[0] + basis.forward[0] * depth,
-      pos[1] + basis.forward[1] * depth,
-      pos[2] + basis.forward[2] * depth,
+      pos[0] + forward[0] * depth,
+      pos[1] + forward[1] * depth,
+      pos[2] + forward[2] * depth,
     ];
     const corner = (sx: number, sy: number): Vec3 => [
       centerFar[0] + rightRolled[0] * halfW * sx + upRolled[0] * halfH * sy,
@@ -1209,7 +1196,7 @@ interface DirectorCameraControllerProps {
     | undefined;
 }
 
-function DirectorCameraController({
+export function DirectorCameraController({
   cameraMode,
   aspectRatio,
   directorCamera,
@@ -1223,32 +1210,21 @@ function DirectorCameraController({
   const invalidate = useThree((s) => s.invalidate);
   const targetAspect = parseAspectRatio(aspectRatio);
   const prevModeRef = useRef<Stage3DCameraMode>(cameraMode);
-  const observerPoseRef = useRef<{ position: Vec3; target: Vec3; fovDeg: number }>({
+  const observerPoseRef = useRef<{ position: Vec3; target: Vec3; fovDeg: number; near: number }>({
     position: [3.2, 2.2, 4.4],
     target: [0, 1.0, 0],
     fovDeg: 45,
+    near: camera.near,
   });
 
   const applyCameraPose = (
-    pose: {
-      readonly position: Vec3;
-      readonly target: Vec3;
-      readonly fovDeg: number;
-      readonly rollDeg?: number | undefined;
-    },
-    useSafeFrameCompensation: boolean,
+    pose: Pick<CameraKeyframe, "position" | "target" | "fovDeg" | "rollDeg">,
+    isDirector: boolean,
   ) => {
-    camera.position.set(pose.position[0], pose.position[1], pose.position[2]);
-    const rollRad = degToRad(sanitizeFinite(pose.rollDeg ?? 0, 0));
-    if (Math.abs(rollRad) > 1e-4) {
-      const basis = computeCameraBasis(pose.position, pose.target);
-      const cosR = Math.cos(rollRad);
-      const sinR = Math.sin(rollRad);
-      camera.up.set(
-        basis.up[0] * cosR - basis.right[0] * sinR,
-        basis.up[1] * cosR - basis.right[1] * sinR,
-        basis.up[2] * cosR - basis.right[2] * sinR,
-      );
+    camera.position.set(...pose.position);
+    if (isDirector && pose.rollDeg) {
+      const { upRolled } = computeRolledCameraAxes(pose);
+      camera.up.set(...upRolled);
     } else {
       camera.up.set(0, 1, 0);
     }
@@ -1259,11 +1235,13 @@ function DirectorCameraController({
       camera.lookAt(pose.target[0], pose.target[1], pose.target[2]);
     }
     if (camera instanceof THREE.PerspectiveCamera) {
-      const nextFov = useSafeFrameCompensation
+      const nextFov = isDirector
         ? computeCanvasFovForSafeFrame(pose.fovDeg, targetAspect, size.width, size.height)
         : sanitizeFinite(pose.fovDeg, 45);
-      if (Math.abs(camera.fov - nextFov) > 1e-3) {
+      const nextNear = isDirector ? NEAR_CLIP_METERS : observerPoseRef.current.near;
+      if (Math.abs(camera.fov - nextFov) > 1e-3 || camera.near !== nextNear) {
         camera.fov = nextFov;
+        camera.near = nextNear;
         camera.updateProjectionMatrix();
       }
     }
@@ -1279,10 +1257,14 @@ function DirectorCameraController({
           position: [camera.position.x, camera.position.y, camera.position.z],
           target: [t.x, t.y, t.z],
           fovDeg: camera instanceof THREE.PerspectiveCamera ? camera.fov : 45,
+          near: camera.near,
         };
+        // With damping now off, the next update applies and clears pending pan/rotation.
+        // Consume it after capturing the observer and before setting the director pose.
+        orbitControlsRef.current?.update();
         applyCameraPose(directorCamera, true);
       } else if (prevMode === "director" && cameraMode === "observer") {
-        applyCameraPose({ ...observerPoseRef.current, rollDeg: 0 }, false);
+        applyCameraPose(observerPoseRef.current, false);
       }
       prevModeRef.current = cameraMode;
     }
@@ -1424,6 +1406,7 @@ export function Stage3DScene({
   directorCameraSnapshotRef,
 }: Stage3DSceneProps) {
   const invalidate = useThree((s) => s.invalidate);
+  const camera = useThree((s) => s.camera);
   const sharedResources = useMemo(() => createSharedStage3DResources(), []);
   useEffect(() => {
     return () => {
@@ -1534,8 +1517,21 @@ export function Stage3DScene({
         }}
         makeDefault
         enabled={!isDraggingActor}
-        enableDamping
+        // A director shot is captured on pointer release. Inertia must not move it afterwards.
+        enableDamping={cameraMode === "observer"}
         dampingFactor={0.08}
+        onChange={() => {
+          const controls = orbitControlsRef.current;
+          const rollDeg = effectiveDirectorCamera.rollDeg;
+          if (cameraMode !== "director" || !controls || !rollDeg) return;
+          const { upRolled } = computeRolledCameraAxes({
+            position: camera.position.toArray(),
+            target: controls.target.toArray(),
+            rollDeg,
+          });
+          camera.up.set(...upRolled);
+          camera.lookAt(controls.target);
+        }}
         onEnd={() => {
           if (cameraMode === "director" && onDirectorCameraMove) {
             const snap = directorCameraSnapshotRef?.current?.();

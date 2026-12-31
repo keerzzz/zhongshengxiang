@@ -110,7 +110,10 @@ export interface ShotSpatialProjectionResult {
   readonly skippedReason?: "no_blocking" | "adaptive_aspect_unresolved" | undefined;
 }
 
-function computeRolledCameraAxes(camera: CameraKeyframe): {
+/** Rolled axes shared by the pure projection and its viewport renderers. */
+export function computeRolledCameraAxes(
+  camera: Pick<CameraKeyframe, "position" | "target" | "rollDeg">,
+): {
   readonly camPos: Vec3;
   readonly forward: Vec3;
   readonly rightRolled: Vec3;
