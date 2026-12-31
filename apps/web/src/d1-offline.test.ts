@@ -459,3 +459,48 @@ it("rejects malformed native completion times and never extends a deadline on a 
   expect(first.expiresAt).toBe("2026-12-26T00:00:00.123Z");
   expect((await step("query")).expiresAt).toBe(first.expiresAt);
 });
+
+it.each([false, true])("restores a missing native result cache with download first = %s", async (downloadFirst) => {
+  const { native, env, ready, send, step } = desktopRehearsal();
+  await send();
+  native.query.mockResolvedValue({ task: ready, acceptedSubmissions: 1 });
+  const { expiresAt } = await step("query");
+  const name = "zsx.offline.native.v1";
+  const snapshot = JSON.parse(env.store.getItem(name)!);
+  expect(snapshot.service.tasks).toHaveLength(1);
+  expect(snapshot.service.acceptedSubmissions).toBe(1);
+  snapshot.service.tasks = [];
+  env.store.setItem(name, JSON.stringify(snapshot));
+  if (downloadFirst) {
+    expect((await step("download")).status).toBe("download_failed");
+    native.query.mockResolvedValueOnce({ task: { ...ready, remoteTaskId: "mock-remote-4" } });
+    expect((await step("query")).failureCode).toBe("unconfirmed");
+    native.query.mockResolvedValueOnce({ task: { ...ready, result: { ...ready.result, mediaKind: "image" } }, acceptedSubmissions: 1 });
+    expect((await step("query")).failureCode).toBe("invalid_result");
+    expect(JSON.parse(env.store.getItem(name)!).service.tasks).toHaveLength(0);
+  }
+  native.query.mockResolvedValue({ task: { ...ready, updatedAt: "2026-12-25T02:00:00.000Z" }, acceptedSubmissions: 1 });
+  const status = downloadFirst ? "download_failed" : "result_ready";
+  expect(await step("query")).toMatchObject({ status, expiresAt });
+  expect(await step("query")).toMatchObject({ status, expiresAt });
+  const restored = JSON.parse(env.store.getItem(name)!).service;
+  expect(restored.tasks).toMatchObject([{ remoteTaskId: ready.remoteTaskId, acceptedSubmissionIndex: 3 }]);
+  expect(restored.acceptedSubmissions).toBe(snapshot.service.acceptedSubmissions);
+  expect(await step("download")).toMatchObject({ status: "archived", result: ready.result,
+    billing: { acceptedSubmissions: 1, chargedCount: 0 } });
+  expect(native.submit).toHaveBeenCalledTimes(1);
+});
+
+it("rejects an expired native result while recovering a failed download", async () => {
+  const { native, ready, env, key, send, step } = desktopRehearsal();
+  await send();
+  native.query.mockResolvedValueOnce({ task: ready, acceptedSubmissions: 1 });
+  const first = await step("query");
+  const failed = await runOfflineOperation({ ...env, config: { simulateDownloadFailure: true } }, { key, action: "download" });
+  expect(failed.status).toBe("download_failed");
+  const expired = await runOfflineOperation({ ...env, now: () => first.expiresAt! }, { key, action: "query" });
+  expect(expired.status).toBe("expired");
+  expect((await step("download")).result).toBeUndefined();
+  expect(native.query).toHaveBeenCalledTimes(1);
+  expect(native.submit).toHaveBeenCalledTimes(1);
+});
