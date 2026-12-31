@@ -3,7 +3,12 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { analyzeCameraPath, REGISTERED_CAMERA_D3_IDS, type CameraAnalysisResult } from "@zsx/camera";
+import {
+  analyzeCameraPath,
+  REGISTERED_CAMERA_D3_IDS,
+  type CameraAnalysisResult,
+  type CameraKeyframe,
+} from "@zsx/camera";
 import { CameraKeyframeSchema, VrmBodyParamsSchema } from "@zsx/spec";
 import {
   VRMExpression,
@@ -632,6 +637,83 @@ describe("@zsx/stage3d engineering guardrails: GPU dispose, WebGL context listen
     const safeBox = screen.getByTestId("stage3d-director-safeframe-box");
     expect(safeBox).toBeTruthy();
     expect(safeBox.getAttribute("style")).toContain("height: 100%");
+  });
+
+  it("previews a director draft in the SVG fallback without saving it or carrying it to another shot", () => {
+    const { actors, cameraPath } = createStage3DStore().getState();
+    const onCameraPathChange = vi.fn();
+    const props = { actors, cameraPath, previewTimeSec: 0, onCameraPathChange };
+    const { rerender } = render(<Stage3DViewport {...props} shotId="first" locale="en" />);
+    const nose = computeActorOpenPoseJoints(actors[0]!)[0]!.position;
+    const readNose = () => {
+      const point = screen.getByTestId("stage3d-svg-fallback").querySelector('g > circle[r="6"]');
+      return [point?.getAttribute("cx"), point?.getAttribute("cy")];
+    };
+    const original = readNose();
+    const expected = projectPointToScreen(nose, { ...cameraPath[0]!, rollDeg: 30 }, 640, 360);
+    const draft = [String(expected.x), String(expected.y)];
+    expect(original).not.toEqual(draft);
+    const swap = screen.getByTestId("stage3d-pip-swap-btn");
+    fireEvent.click(swap);
+    fireEvent.change(screen.getByLabelText("Camera Roll"), { target: { value: "30" } });
+    expect(readNose()).toEqual(draft);
+    fireEvent.click(swap);
+    expect(readNose()).toEqual(draft);
+    rerender(<Stage3DViewport {...props} shotId="next" locale="en" />);
+    expect(readNose()).toEqual(original);
+    expect(onCameraPathChange).not.toHaveBeenCalled();
+  });
+
+  it("clips crossing PiP limbs and grid lines for both the active actor and previous-shot ghost", () => {
+    const actor: StageActor = {
+      id: "active",
+      vrmUrl: "",
+      bodyParams: AGE_STAGE_PRESETS.adult,
+      position: [0, 0, 0],
+      rotationYDeg: 0,
+      poseId: "idle",
+    };
+    const joints = computeActorOpenPoseJoints(actor);
+    const nose = joints[0]!.position;
+    const neck = joints[1]!.position;
+    const camera: CameraKeyframe = {
+      timeSec: 0,
+      position: [0.03, neck[1] - 0.02, 0.075],
+      // An oblique view distinguishes clipping from clamping the grid endpoint's depth.
+      target: [0.245, neck[1] - 0.02, -1],
+      fovDeg: 52,
+      rollDeg: 0,
+    };
+    const getContext = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    render(
+      <Stage3DViewport
+        actors={[actor]}
+        cameraPath={[camera]}
+        previewTimeSec={0}
+        previousShotEndState={{ actors: [{ ...actor, id: "previous" }] }}
+        aspectRatio="16:9"
+        locale="en"
+      />,
+    );
+    getContext.mockRestore();
+    fireEvent.click(screen.getByTestId("toggle-ghost-prev-shot-btn"));
+    const svg = screen.getByTestId("stage3d-pip-svg");
+    const { width, height } = computePipProjectionSize(16 / 9);
+    const limb = projectSegmentToScreen(neck, nose, camera, width, height);
+    const grid = projectSegmentToScreen([0, 0, -3], [0, 0, 3], camera, width, height);
+    if (!limb || !grid) throw new Error("The PiP fixture must cross the near plane");
+    // A crossing segment has different endpoints from projecting its two joints independently.
+    expect(limb.y2).not.toBe(projectPointToScreen(nose, camera, width, height).y);
+    expect(grid.x2).not.toBe(projectPointToScreen([0, 0, 3], camera, width, height).x);
+    const matches = (line: Element, expected: NonNullable<typeof limb>) =>
+      Object.entries(expected).every(([key, value]) => Number(line.getAttribute(key)) === value);
+    const active = [...svg.querySelectorAll("g:not([opacity]) > line")];
+    const ghosts = [...svg.querySelectorAll("g[opacity] > line")];
+    const grids = [...svg.querySelectorAll('line[stroke="rgba(148,163,184,0.28)"]')];
+    expect(active.some((line) => matches(line, limb))).toBe(true);
+    expect(ghosts.some((line) => matches(line, limb))).toBe(true);
+    expect(grids.some((line) => matches(line, grid))).toBe(true);
+    expect(svg.querySelector("g > circle")).toBeNull();
   });
 
   it("P1 Director main vs PiP framing parity: canvas FOV compensation yields identical normalized (u, v) inside safe frame for 16:9, 9:16, and 21:9 edge actors", () => {

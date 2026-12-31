@@ -306,13 +306,13 @@ function depthToGrayscaleValue(depthMeters: number): number {
   return Math.round((1 - normalized) * 235 + 15);
 }
 
-function buildProjectedFloorLines(
+export function buildProjectedFloorLines(
   camera: CameraKeyframe,
   width: number,
   height: number,
+  halfExtent = 4,
 ): ProjectedSegment[] {
   const lines: ProjectedSegment[] = [];
-  const halfExtent = 4;
   for (let i = -halfExtent; i <= halfExtent; i += 1) {
     const segZ = projectSegmentToScreen([i, 0, -halfExtent], [i, 0, halfExtent], camera, width, height);
     if (segZ) {
