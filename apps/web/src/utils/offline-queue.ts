@@ -209,17 +209,21 @@ async function operate(runtime: Runtime, op: Operation): Promise<TaskRecord> {
       const changed = refresh();
       if (taskIsTerminal(task.status)) return task;
       const remote = response?.task;
-      if (!remote || !matches(remote)) {
+      if (!response || !remote || !matches(remote)) {
         if (changed) return task;
         return fault(response === null && lastSubmit?.note === "receipt_storage_unavailable" ? lastSubmit.note : "unconfirmed");
       }
       const id = remote.remoteTaskId;
       if (!id) return fault(isFullReceipt(remote) ? "concurrency_full" : "unconfirmed");
-      if (!/^mock-remote-\d+$/.test(id) || remote.billing.acceptedSubmissions !== 1) return fault("invalid_receipt");
-      const transition = applyTaskTransition(task, remote.status);
+      const index = Number(/^mock-remote-(\d+)$/.exec(id)?.[1]);
+      if (!Number.isSafeInteger(index) || index < 1 || remote.billing.acceptedSubmissions !== 1) return fault("invalid_receipt");
+      // A ready receipt can refill the cache. Only a successful download may clear a local download failure.
+      const recovering = task.status === "download_failed" && remote.status === "result_ready";
+      const transition = applyTaskTransition(task, recovering ? task.status : remote.status);
       if (!transition.ok || remote.remoteProgress < task.remoteProgress) return task;
       let expiresAt = task.expiresAt;
       if (remote.status === "result_ready") {
+        if (!Number.isSafeInteger(response.acceptedSubmissions) || response.acceptedSubmissions < 1) return fault("invalid_receipt");
         const completed = completionMillis(remote.updatedAt);
         if (!Number.isFinite(completed) || remote.result?.source !== "mock_service" ||
             remote.result.mediaUri !== "mock://result/" + id || remote.result.mediaKind !== (task.binding.inputMode === "t2i" ? "image" : "video")) {
@@ -236,9 +240,11 @@ async function operate(runtime: Runtime, op: Operation): Promise<TaskRecord> {
       };
       if (task.expiresAt && Date.parse(now) >= Date.parse(task.expiresAt)) return expire();
       if (remote.status === "result_ready" && !mockQueryByIdempotencyKey(service, key)) {
+        // Native IDs may have gaps. Refilling the cache must not count as a new submission.
+        service.acceptedSubmissions = Math.max(service.acceptedSubmissions, response.acceptedSubmissions);
         service.tasks.push({ idempotencyKey: key, remoteTaskId: id, requestFingerprint: task.binding.requestFingerprint,
           status: "result_ready", charged: false, cancelRequested: false, progress: 100, acceptedAt: task.createdAt,
-          acceptedSubmissionIndex: ++service.acceptedSubmissions, mediaUri: "mock://result/" + id });
+          acceptedSubmissionIndex: index, mediaUri: "mock://result/" + id });
       }
     } catch (error) {
       if (refresh()) return task;
