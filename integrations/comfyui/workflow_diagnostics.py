@@ -56,6 +56,92 @@ UNSAFE_NODE_TYPES = {
 }
 
 
+# Required inputs from nodes.py. A source type denotes a link to its output 0.
+_ZSX_EXAMPLE_INPUTS: dict[str, dict[str, str | None]] = {
+    "ZSXElementSelector": {"dimension": None, "keyword": None},
+    "ZSXRecipeLoader": {"recipe_id": None, "element_ids": "ZSXElementSelector"},
+    "ZSXPromptCompiler": {"canonical": "ZSXRecipeLoader", "target_model": None, "specs": None},
+    "ZSXControlPackLoader": {"pack_path": None},
+}
+
+
+def _example_node_id(value: Any) -> str | None:
+    # JS trim also treats U+FEFF as whitespace. Keep nonblank IDs verbatim.
+    if isinstance(value, str) and value.replace("\ufeff", "").strip():
+        return value
+    # Match Number.isSafeInteger in the Web importer. Larger IDs must be strings.
+    if type(value) in (int, float) and abs(value) < 2**53 and value == int(value):
+        return str(int(value))
+    return None
+
+
+def _diagnose_zsx_example(graph: dict[str, Any], loss_notes: list[str]) -> None:
+    if (
+        graph.get("version") != "0.2.0-alpha"
+        or graph.get("id") not in (
+            "zsx-comfyui-t2v-precompiled-v0.2-alpha",
+            "zsx-comfyui-flf2v-control-pack-v0.2-alpha",
+        )
+        or not isinstance(graph.get("nodes"), list)
+        or "links" in graph
+        or "edges" in graph
+    ):
+        return
+
+    # The compact legacy fixture shares the example ID and version but has no port metadata.
+    nodes = graph["nodes"]
+    sources: dict[str, str | None] = {}
+    has_example_inputs = False
+    for node in nodes:
+        if not isinstance(node, dict):
+            continue
+        inputs = node.get("inputs")
+        if "widgets_values" in node or isinstance(inputs, list):
+            return
+        kind = node.get("type")
+        if isinstance(inputs, dict) and (
+            (kind == "ZSXRecipeLoader" and "element_ids" in inputs)
+            or (
+                kind == "ZSXPromptCompiler"
+                and ("canonical" in inputs or "specs" in inputs or "precompiled_manifest_path" in inputs)
+            )
+            or (kind == "ZSXControlPackLoader" and "pack_path" in inputs)
+        ):
+            has_example_inputs = True
+        key = _example_node_id(node.get("id"))
+        if key is not None:
+            sources[key] = None if key in sources else kind
+    if not has_example_inputs:
+        return
+
+    for index, node in enumerate(nodes):
+        if not isinstance(node, dict):
+            continue
+        kind = node.get("type")
+        if not isinstance(kind, str) or kind not in _ZSX_EXAMPLE_INPUTS:
+            continue
+        node_id = _example_node_id(node.get("id")) or f"at index {index}"
+        target = f"Node {node_id} ({kind})"
+        inputs = node["inputs"] if isinstance(node.get("inputs"), dict) else {}
+        for key, source in _ZSX_EXAMPLE_INPUTS[kind].items():
+            value = inputs.get(key)
+            if value is None:
+                loss_notes.append(f"{target} is missing required input {key}.")
+                continue
+            if not source:
+                continue
+            source_id = None
+            if (
+                isinstance(value, list)
+                and len(value) == 2
+                and type(value[1]) in (int, float)
+                and value[1] == 0
+            ):
+                source_id = _example_node_id(value[0])
+            if source_id is None or sources.get(source_id) != source:
+                loss_notes.append(f"{target} input {key} must reference {source} output 0.")
+
+
 def detect_artifact_kind(raw_text: str, file_name: str | None = None) -> str:
     """Detects artifact purpose by structure (never by file extension alone)."""
     del file_name
@@ -217,6 +303,8 @@ def diagnose_workflow_text(
         loss_notes.append("No nodes were found; workflow structure could not be mapped.")
     if missing_inputs:
         loss_notes.append("Some nodes have no declared inputs/widgets_values; those parameters are unknown.")
+    if artifact_kind == "comfyui_workflow":
+        _diagnose_zsx_example(obj, loss_notes)
     if missing_node_types:
         warnings.append(f"Missing node types: {', '.join(missing_node_types)}")
     if missing_node_types or any("unsafe" in w for w in warnings):
