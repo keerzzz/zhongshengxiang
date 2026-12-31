@@ -367,10 +367,11 @@ export function computeActorOpenPoseJoints(actor: StageActor): OpenPoseJoint2DOr
     lElbowLocal = [halfShoulder + 0.06, neckY - upperArm * 0.7, 0.08];
     lWristLocal = [halfShoulder + 0.08, neckY - upperArm * 0.7 - foreArm * 0.65, 0.2];
   } else if (pose === "walk") {
-    rElbowLocal = [-halfShoulder - 0.05, neckY - upperArm * 0.82, -upperArm * 0.35];
-    rWristLocal = [-halfShoulder - 0.05, neckY - upperArm * 0.82 - foreArm * 0.78, -upperArm * 0.35 + foreArm * 0.25];
-    lElbowLocal = [halfShoulder + 0.05, neckY - upperArm * 0.82, upperArm * 0.35];
-    lWristLocal = [halfShoulder + 0.05, neckY - upperArm * 0.82 - foreArm * 0.72, upperArm * 0.35 + foreArm * 0.45];
+    // Match the fixed VRM walk pose in actor space (+Z forward): right arm, left leg leading.
+    rElbowLocal = [-halfShoulder - 0.05, neckY - upperArm * 0.82, upperArm * 0.35];
+    rWristLocal = [-halfShoulder - 0.05, neckY - upperArm * 0.82 - foreArm * 0.72, upperArm * 0.35 + foreArm * 0.45];
+    lElbowLocal = [halfShoulder + 0.05, neckY - upperArm * 0.82, -upperArm * 0.35];
+    lWristLocal = [halfShoulder + 0.05, neckY - upperArm * 0.82 - foreArm * 0.78, -upperArm * 0.35 + foreArm * 0.25];
   } else if (pose === "sit") {
     rElbowLocal = [-halfShoulder - 0.06, neckY - upperArm * 0.85, 0.08];
     rWristLocal = [-halfHip - 0.04, hipY + 0.06, thigh * 0.65];
@@ -395,10 +396,10 @@ export function computeActorOpenPoseJoints(actor: StageActor): OpenPoseJoint2DOr
     lKneeLocal = [halfHip + 0.02, hipY, thigh * 0.9];
     lAnkleLocal = [halfHip + 0.02, Math.max(0.04, hipY - shin * 0.92), thigh * 0.95];
   } else if (pose === "walk") {
-    rKneeLocal = [-halfHip, shin + 0.03, thigh * 0.42];
-    rAnkleLocal = [-halfHip, 0.04, thigh * 0.42 + shin * 0.16];
-    lKneeLocal = [halfHip, shin + 0.02, -thigh * 0.35];
-    lAnkleLocal = [halfHip, 0.05, -thigh * 0.35 - shin * 0.25];
+    rKneeLocal = [-halfHip, shin + 0.02, -thigh * 0.35];
+    rAnkleLocal = [-halfHip, 0.05, -thigh * 0.35 - shin * 0.25];
+    lKneeLocal = [halfHip, shin + 0.03, thigh * 0.42];
+    lAnkleLocal = [halfHip, 0.04, thigh * 0.42 + shin * 0.16];
   } else {
     rKneeLocal = [-halfHip, shin, 0.02];
     rAnkleLocal = [-halfHip, 0.03, 0];
