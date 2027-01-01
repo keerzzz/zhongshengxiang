@@ -22,7 +22,7 @@
     "@zsx/compiler": "workspace:*",
     "@zsx/spec": "workspace:*"
   },
-  "license": "AGPL-3.0-only",
+  "license": "MIT",
   "devDependencies": {
     "@tauri-apps/cli": "2.13.1"
   }

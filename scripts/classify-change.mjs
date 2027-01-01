@@ -41,9 +41,6 @@ const TIER2_PREFIXES = [
   "pnpm-lock.yaml",
   "AGENTS.md",
   "package.json",
-  "LICENSE",
-  "LICENSE-AGPL",
-  "LICENSE-DATA",
   "tsconfig.base.json",
   "tsconfig.property-tests.json",
   "pnpm-workspace.yaml",
@@ -71,14 +68,6 @@ const STRICT_NO_PRIVATE_MENTION_PATTERNS = [
   "_handoff/",
 ];
 
-const APACHE_PACKAGES = [
-  "packages/spec",
-  "packages/lexicon",
-  "packages/compiler",
-  "packages/camera",
-  "integrations/mcp",
-];
-
 // 严格单向依赖顺序: spec <- lexicon <- compiler <- camera
 const ORDERED_CORE_PACKAGES = [
   { dir: "packages/spec", name: "@zsx/spec" },
@@ -87,7 +76,10 @@ const ORDERED_CORE_PACKAGES = [
   { dir: "packages/camera", name: "@zsx/camera" },
 ];
 
-const AGPL_PACKAGES = [
+const MIT_PACKAGES = [
+  ".",
+  ...ORDERED_CORE_PACKAGES.map(({ dir }) => dir),
+  "integrations/mcp",
   "packages/ui",
   "packages/canvas",
   "packages/timeline",
@@ -251,6 +243,7 @@ function isTier0File(filePath) {
 }
 
 function isTier2Path(filePath) {
+  if (path.posix.basename(filePath).startsWith("LICENSE")) return true;
   return TIER2_PREFIXES.some((prefix) =>
     prefix.endsWith("/") ? filePath.startsWith(prefix) : filePath === prefix,
   );
@@ -365,23 +358,12 @@ function runGovernancePolicyChecks(filesToCheck) {
     }
   }
 
-  // 2. 三元开源协议校验
-  for (const rel of APACHE_PACKAGES) {
-    const pkgPath = path.join(ROOT, rel, "package.json");
-    const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
-    if (pkg.license !== "Apache-2.0") {
-      errors.push(
-        `[License Violation] ${rel}/package.json 必须为 Apache-2.0，当前为 ${pkg.license}`,
-      );
-    }
-  }
-  for (const rel of AGPL_PACKAGES) {
-    const pkgPath = path.join(ROOT, rel, "package.json");
-    const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
-    if (pkg.license !== "AGPL-3.0-only") {
-      errors.push(
-        `[License Violation] ${rel}/package.json 必须为 AGPL-3.0-only，当前为 ${pkg.license}`,
-      );
+  // 2. 根与工作区的软件许可；官方词库和映射数据另按 LICENSE-DATA 授权。
+  for (const dir of MIT_PACKAGES) {
+    const file = path.posix.join(dir, "package.json");
+    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, file), "utf8"));
+    if (pkg.license !== "MIT") {
+      errors.push(`[License Violation] ${file} 必须为 MIT，当前为 ${pkg.license}`);
     }
   }
 
@@ -512,7 +494,7 @@ if (opts.json) {
       for (const e of policyErrors) console.error(`  - ${e}`);
     } else {
       console.log(
-        `治理门禁 : 通过 (Plan 5A 隔离 + 三元协议 + 底层单向纯净性 + AGENTS.md 齐全 + 公开零断链)`,
+        `治理门禁 : 通过 (Plan 5A 隔离 + MIT 软件清单 + 底层单向纯净性 + AGENTS.md 齐全 + 公开零断链)`,
       );
     }
   }

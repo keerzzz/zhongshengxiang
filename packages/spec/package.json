@@ -27,5 +27,5 @@
   "dependencies": {
     "zod": "^4.6.7"
   },
-  "license": "Apache-2.0"
+  "license": "MIT"
 }

@@ -2,7 +2,7 @@
 
 [简体中文](./README.md) | **English**
 
-> Purpose: English open-source entry point for ZhongShengXiang — core positioning, 16-model adapter matrix, honest module readiness, repository structure, quick start, and tri-licensing. | Last Updated: 2026-12-26
+> Purpose: English open-source entry point for ZhongShengXiang — core positioning, 16-model adapter matrix, honest module readiness, repository structure, quick start, and software and data licensing. | Last Updated: 2027-01-01
 
 > **The Character + Camera Compilation Layer for AI Short Drama**: define characters, performance, scenes, and camera trajectories once as open standard assets (`zsx-spec`), and compile them deterministically into model-specific prompts, structured API parameters, and control-map specs across video and image generators.
 
@@ -24,20 +24,20 @@ See [docs/STANDARD.md](./docs/STANDARD.md) for the `zsx-spec` specification, [DE
 
 ## Module Readiness Overview
 
-| Module / Package | Description | Status | License |
+| Module / Package | Description | Status | Software license |
 |---|---|---|---|
-| `@zsx/spec` | `zsx-spec` 4-layer Zod schemas, layer-isolation validator & JSON Schema exports | **v0.1 Ready** | Apache-2.0 |
-| `@zsx/lexicon` | 3-tier funnel lexicon merger (`core` + `extended`), search index & built-in Golden fixture | **v0.1 Ready** | Apache-2.0 |
-| `@zsx/compiler` | 4-stage compiler pipeline, guardrail engine & **10 video + 6 image (16-model)** adapters | **v0.1 Ready** | Apache-2.0 |
-| `@zsx/camera` | 3D camera trajectory geometry analyzer, camera-move classifier & control-pack contracts | **v0.1 Ready** | Apache-2.0 |
-| `@zsx/ui` · `@zsx/canvas` · `@zsx/timeline` · `@zsx/stage3d` | Dual-theme design system ("Ink Cinema" / "Paper Storyboard"), React Flow shot canvas, timeline player & R3F/VRM 3D stage | **v0.1 Ready** | AGPL-3.0-only |
-| `apps/web` (`@zsx/web`) | Full-featured three-column real-time compiler workbench with multi-character groups, recipe locks, multi-model diff & local persistence | **v0.2 Beta** | AGPL-3.0-only |
-| [`integrations/mcp`](./integrations/mcp/README.md) (`@zsx/mcp`) | `zsx-mcp` exposes four tools over stdio for element search, recipe lookup, listing 16 models, and prompt compilation. It redacts host paths in errors | **v0.1 Ready** | Apache-2.0 |
-| `apps/desktop` | Tauri 2 shell with OS keychain, native file selection and atomic saves. Paid dispatch is disabled | **v0.2 Beta · Windows / macOS / Linux** | AGPL-3.0-only |
-| `apps/mobile` | Android and narrow-screen web app with lexicon browsing, recipe copying, storyboards and read-only timeline playback | **v0.2 Beta · Android / Web** | AGPL-3.0-only |
-| [`integrations/python`](./integrations/python/README.md) | Offline JSON Schema validation and search over the public sample lexicon. Compilation requires an explicitly configured MCP stdio server | **v0.2 Alpha** | Apache-2.0 |
-| [`integrations/comfyui`](./integrations/comfyui/README.md) | Four offline nodes select elements, read recipe constraints, and load precompiled results and control images. Workflow diagnostics parse files without executing them | **v0.2 Alpha** | Apache-2.0 |
-| [`integrations/skills-pack`](./integrations/skills-pack/README.md) | `zsx-director` uses the four MCP tools. All four target hosts remain `experimental` pending installation tests | **v0.2 Alpha** | Apache-2.0 |
+| `@zsx/spec` | `zsx-spec` 4-layer Zod schemas, layer-isolation validator & JSON Schema exports | **v0.1 Ready** | MIT |
+| `@zsx/lexicon` | 3-tier funnel lexicon merger (`core` + `extended`), search index & built-in Golden fixture | **v0.1 Ready** | MIT |
+| `@zsx/compiler` | 4-stage compiler pipeline, guardrail engine & **10 video + 6 image (16-model)** adapters | **v0.1 Ready** | MIT |
+| `@zsx/camera` | 3D camera trajectory geometry analyzer, camera-move classifier & control-pack contracts | **v0.1 Ready** | MIT |
+| `@zsx/ui` · `@zsx/canvas` · `@zsx/timeline` · `@zsx/stage3d` | Dual-theme design system ("Ink Cinema" / "Paper Storyboard"), React Flow shot canvas, timeline player & R3F/VRM 3D stage | **v0.1 Ready** | MIT |
+| `apps/web` (`@zsx/web`) | Full-featured three-column real-time compiler workbench with multi-character groups, recipe locks, multi-model diff & local persistence | **v0.2 Beta** | MIT |
+| [`integrations/mcp`](./integrations/mcp/README.md) (`@zsx/mcp`) | `zsx-mcp` exposes four tools over stdio for element search, recipe lookup, listing 16 models, and prompt compilation. It redacts host paths in errors | **v0.1 Ready** | MIT |
+| `apps/desktop` | Tauri 2 shell with OS keychain, native file selection and atomic saves. Paid dispatch is disabled | **v0.2 Beta · Windows / macOS / Linux** | MIT |
+| `apps/mobile` | Android and narrow-screen web app with lexicon browsing, recipe copying, storyboards and read-only timeline playback | **v0.2 Beta · Android / Web** | MIT |
+| [`integrations/python`](./integrations/python/README.md) | Offline JSON Schema validation and search over the public sample lexicon. Compilation requires an explicitly configured MCP stdio server | **v0.2 Alpha** | MIT |
+| [`integrations/comfyui`](./integrations/comfyui/README.md) | Four offline nodes select elements, read recipe constraints, and load precompiled results and control images. Workflow diagnostics parse files without executing them | **v0.2 Alpha** | MIT |
+| [`integrations/skills-pack`](./integrations/skills-pack/README.md) | `zsx-director` uses the four MCP tools. All four target hosts remain `experimental` pending installation tests | **v0.2 Alpha** | MIT |
 
 This release provides these three alpha integrations as source only, with no package registry publication.
 
@@ -73,6 +73,8 @@ zhongshengxiang/
 ├── AGENTS.md                  # Root agent & contributor collaboration protocol (mandatory read)
 ├── CLAUDE.md                  # Points to AGENTS.md
 ├── DESIGN.md                  # "Ink Cinema / Paper Storyboard" UI tokens & multi-device layout spec
+├── LICENSE                    # Project-owned software (MIT)
+├── LICENSE-DATA               # Official lexicon and structured mappings (CC BY 4.0)
 ├── README.md                  # Simplified Chinese README (synced with README.en.md)
 ├── README.en.md               # English README
 ├── SECURITY.md                # Supported versions, disclosure SLA & security boundaries
@@ -81,19 +83,19 @@ zhongshengxiang/
 │   └── models/                # 10 video + 6 image model profiles (16 profiles in Chinese)
 ├── skills/                    # 7 repository maintenance skills, separate from the external agent skill pack
 ├── packages/                  # Shared core & workbench UI packages
-│   ├── spec/                  # [v0.1 Ready] zsx-spec Zod schemas & JSON Schema exports (Apache-2.0)
-│   ├── lexicon/               # [v0.1 Ready] Lexicon merger, search index & Golden fixture (Apache-2.0)
-│   ├── compiler/              # [v0.1 Ready] 4-stage compiler, guardrails & 16 model adapters (Apache-2.0)
-│   ├── camera/                # [v0.1 Ready] 3D camera geometry compiler & control contracts (Apache-2.0)
-│   ├── ui/                    # [v0.1 Ready] Tailwind v4 + Radix dual-theme design system (AGPL-3.0-only)
-│   ├── canvas/                # [v0.1 Ready] React Flow lightweight shared-asset shot canvas (AGPL-3.0-only)
-│   ├── timeline/              # [v0.1 Ready] Shot timeline & preview player (AGPL-3.0-only)
-│   └── stage3d/               # [v0.1 Ready] Three.js + R3F + VRM 3D stand-in stage (AGPL-3.0-only)
-├── apps/                      # Three client shells (AGPL-3.0-only)
+│   ├── spec/                  # [v0.1 Ready] zsx-spec Zod schemas & JSON Schema exports
+│   ├── lexicon/               # [v0.1 Ready] Lexicon merger, search index & Golden fixture
+│   ├── compiler/              # [v0.1 Ready] 4-stage compiler, guardrails & 16 model adapters
+│   ├── camera/                # [v0.1 Ready] 3D camera geometry compiler & control contracts
+│   ├── ui/                    # [v0.1 Ready] Tailwind v4 + Radix dual-theme design system
+│   ├── canvas/                # [v0.1 Ready] React Flow lightweight shared-asset shot canvas
+│   ├── timeline/              # [v0.1 Ready] Shot timeline & preview player
+│   └── stage3d/               # [v0.1 Ready] Three.js + R3F + VRM 3D stand-in stage
+├── apps/                      # Three client shells
 │   ├── web/                   # [v0.2 Beta] Full-featured Web compiler workbench (React 19 + Vite)
 │   ├── desktop/               # [v0.2 Beta] Cross-platform desktop shell, OS keychain and project archives
 │   └── mobile/                # [v0.2 Beta] Four-tab read-only preview for Android and mobile web
-├── integrations/              # External ecosystem integrations (Apache-2.0)
+├── integrations/              # External ecosystem integrations
 │   ├── mcp/                   # [v0.1 Ready] stdio MCP server (zsx-mcp) with a bundled sample lexicon fallback
 │   ├── python/                # [v0.2 Alpha] Python SDK validation and optional MCP bridge
 │   ├── comfyui/               # [v0.2 Alpha] 4 offline nodes, sample workflows, and read-only diagnostics
@@ -146,10 +148,11 @@ Contributions are welcome for new lexicon elements, model adapter updates, teste
 
 ## Licensing
 
-- **Core Standards, Compiler & Ecosystem Integrations** (`packages/spec`, `lexicon`, `compiler`, `camera`, `integrations/*`): [Apache-2.0](./LICENSE)
-- **Workbench UI Packages & Client Applications** (`packages/ui`, `canvas`, `timeline`, `stage3d`, `apps/*`): [AGPL-3.0-only](./LICENSE-AGPL) (contact maintainers for commercial closed-source dual-licensing)
-- **Structured Lexicon & Mapping Data** (`data/` and derived lexicon JSONs): [CC BY 4.0](./LICENSE-DATA)
-- **Sample media & 3D VRM stand-in assets**: Individually licensed; only self-produced or explicitly cleared commercial/open-source assets are accepted.
+- **Project-owned software** (core packages, workbench components, all three clients, integrations and repository scripts) uses the [MIT License](./LICENSE). You may use it privately or commercially, modify it, redistribute it and build closed-source derivatives without publishing your source code or buying a separate commercial license. Include the copyright and permission notices in all copies or substantial portions of the software.
+- **The official lexicon and structured mappings**, including bundled sample lexicons, remain under [CC BY 4.0](./LICENSE-DATA). When sharing them, give credit, link to the license and indicate any changes.
+- **Third-party dependencies, media and imported data** retain their original ownership and licenses. Importing open, commercial, proprietary or private data does not itself grant redistribution rights. Sample images, clips and 3D stand-ins must be original or explicitly licensed.
+
+Previously released versions and packages retain the licenses under which they were distributed.
 
 ## Disclaimer
 

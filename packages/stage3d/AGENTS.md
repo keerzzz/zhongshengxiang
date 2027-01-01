@@ -1,6 +1,6 @@
 # `@zsx/stage3d` 智能体协作协议
 
-> 目的：定义 3D 替身预演与控制图渲染包 `@zsx/stage3d` 的职责、接口草案、VRM/授权限制与测试要求。 ｜ 最后更新日期：2026-11-29
+> 目的：定义 3D 替身预演与控制图渲染包 `@zsx/stage3d` 的职责、接口草案、VRM/授权限制与测试要求。 ｜ 最后更新日期：2027-01-01
 
 > **核心定位与最高原则**：众生相 = AI 短剧的「人物 + 镜头」编译层，是可被集成的层而非又一个全流程应用。**最高原则：语义与结构解耦——规格层（D4）严禁进入提示词正文**。完整约束参见根协议 [AGENTS.md](../../AGENTS.md)。
 
@@ -46,7 +46,7 @@ export interface Stage3DViewportProps {
 ## 3. 依赖白名单与四项工程防呆护栏
 - 允许依赖：`@zsx/spec`、`@zsx/camera`、`@zsx/ui`、`three`、`@react-three/fiber`、`@react-three/drei`、`@pixiv/three-vrm`、`zustand`。
 - 禁止依赖：`apps/*`。
-- **关键帧协议说明**（参见本地 `docs/decisions/0005-license-pending.md`）：首选自研相机关键帧系统；因本包已归属 AGPL-3.0-only，若后续引入 `Theatre.js` 亦不与本包协议冲突。
+- **关键帧许可**：首选自研相机关键帧系统。本包自有软件采用 [MIT](../../LICENSE)；引入 `Theatre.js` 等第三方依赖前，须按具体版本和分发方式核对其许可与兼容性。
 
 ### 四项工程防呆护栏
 1. **精确版本锁定**：`package.json` 中强制锁定 `three` (`0.174.0`)、`@types/three` (`0.174.0`)、`@react-three/fiber` (`9.8.2`)、`@react-three/drei` (`10.7.9`)、`@pixiv/three-vrm` (`3.6.0`) 的精确版本号（禁用 `^` 浮动范围），防止 R3F/Three.js 小版本漂移破坏渲染或类型。

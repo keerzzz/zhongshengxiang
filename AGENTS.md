@@ -1,6 +1,6 @@
 # 众生相（ZhongShengXiang）智能体协作根协议
 
-> 目的：定义所有 AI 智能体与人类协作者在众生相仓库中必须遵守的第一性原理工程行为准则、项目最高定位、四层架构边界、已定基线与工作流程。 ｜ 最后更新日期：2026-12-25
+> 目的：定义所有 AI 智能体与人类协作者在众生相仓库中必须遵守的第一性原理工程行为准则、项目最高定位、四层架构边界、已定基线与工作流程。 ｜ 最后更新日期：2027-01-01
 
 ---
 
@@ -108,10 +108,10 @@
 
 ## 3. 已定项目基线（2026-11-30 拍板，勿重复追问）
 
-- **三元开源协议**：
-  - 核心 4 包（`spec` / `lexicon` / `compiler` / `camera`）+ `integrations/*`：[Apache-2.0](./LICENSE)
-  - 工作台组件（`ui` / `canvas` / `timeline` / `stage3d`）+ `apps/*`：[AGPL-3.0-only](./LICENSE-AGPL)
-  - 词库与映射数据：[CC BY 4.0](./LICENSE-DATA)
+- **许可边界**：
+  - 项目自有软件（核心包、工作台组件、三端应用、集成与仓库脚本）：[MIT](./LICENSE)。副本或实质性部分须保留版权和许可声明。
+  - 官方词库与结构化映射数据：[CC BY 4.0](./LICENSE-DATA)。
+  - 第三方依赖、素材及导入的开源、商业、专有或私有数据保留原权属和许可；导入不授予再分发权。已发布版本的既有许可不变。
 - **模型覆盖范围**：10 个视频模型（档案在 [docs/models/](./docs/models/)）+ 首批 6 家图片模型（Midjourney、即梦图片/Seedream、Nano Banana、GPT Image、Flux、千问图像）。
 - **词库合并兜底**：按 [docs/STANDARD.md](./docs/STANDARD.md) §6 执行「三层漏斗匹配 + 按 `field / path` 树状规则继承 + `blocked`/`warnings` 分级拦截」，并在构建阶段将 `AV.RATIO.*`（18 条）剥离迁移至 `SPC.RATIO.*`。
 - **3D VRM 替身策略**：前期采用具备明确开源/商用授权的 VRM 1.0 标准人形基底做参数化体型映射，后期用户规模扩大后再自研二开。
@@ -122,16 +122,16 @@
 ## 4. 分层与依赖规则
 
 ```text
-底层（无 UI、无浏览器 DOM、无平台依赖，纯 TypeScript + Zod，Apache-2.0）
+底层（无 UI、无浏览器 DOM、无平台依赖，纯 TypeScript + Zod）
   @zsx/spec  ←  @zsx/lexicon  ←  @zsx/compiler  ←  @zsx/camera
                                         ▲
-上层共用组件（React + Tailwind v4 + R3F / React Flow / dnd-kit，AGPL-3.0-only）
+上层共用组件（React + Tailwind v4 + R3F / React Flow / dnd-kit）
   @zsx/ui  ←  @zsx/canvas · @zsx/timeline · @zsx/stage3d
                                         ▲
-三端壳应用（仅负责路由、平台能力与打包，不写核心编译逻辑，AGPL-3.0-only）
+三端壳应用（仅负责路由、平台能力与打包，不写核心编译逻辑）
   apps/web · apps/desktop · apps/mobile
                                         ▲
-外部生态集成（消费底层包或 JSON Schema，Apache-2.0）
+外部生态集成（消费底层包或 JSON Schema）
   integrations/python · integrations/comfyui · integrations/mcp · integrations/skills-pack
 ```
 

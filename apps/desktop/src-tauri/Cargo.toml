@@ -3,7 +3,7 @@ name = "zsx-desktop"
 version = "0.2.0-beta.2"
 description = "ZhongShengXiang (众生相) Tauri 2 desktop shell (v0.2-beta: static web bundle, OS keychain, authorized atomic project I/O)"
 authors = ["ZhongShengXiang Contributors"]
-license = "AGPL-3.0-only"
+license = "MIT"
 edition = "2021"
 
 [lib]

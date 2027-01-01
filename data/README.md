@@ -1,6 +1,6 @@
 # 词库与配方数据说明（data/）
 
-> 目的：记录 `data/raw/` 本地只读源数据、`data/generated/` 原子构建产物（含 16 模型 `models.json`）、公开基准词库回退机制以及旧前缀向 `zsx-spec` 四维 ID 的迁移规则。 ｜ 最后更新日期：2026-12-04
+> 目的：记录 `data/raw/` 本地只读源数据、`data/generated/` 原子构建产物（含 16 模型 `models.json`）、公开基准词库回退机制以及旧前缀向 `zsx-spec` 四维 ID 的迁移规则。 ｜ 最后更新日期：2027-01-01
 
 ## 1. 目录边界与方案 5A 隔离约定
 
@@ -47,5 +47,6 @@
 
 ## 4. 数据许可与校验
 
-- 词库与结构化映射数据采用 **CC BY 4.0**（详见 [LICENSE-DATA](../LICENSE-DATA)）。
+- 官方词库与结构化映射数据采用 [CC BY 4.0](../LICENSE-DATA)，分发时须署名、附许可链接并注明修改。构建与检索软件采用 [MIT](../LICENSE)。
+- 导入的开源、商业、专有或私有数据保留原权属和许可。导入、转换或合并本身不授予再分发权。
 - 运行 `pnpm validate:data`（全量校验 `data/generated/`，半残目录直接报错拒绝静默降级）与 `pnpm validate:data -- --fixtures-only`（校验公开 Golden Fixture）。

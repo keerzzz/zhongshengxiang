@@ -2,7 +2,7 @@
 
 **简体中文** | [English](./README.en.md)
 
-> 目的：众生相开源项目的总览入口、核心定位、16 模型支持矩阵、模块就绪状态、仓库目录结构与快速开始指南。 ｜ 最后更新日期：2026-12-26
+> 目的：众生相开源项目的总览入口、核心定位、16 模型支持矩阵、模块就绪状态、仓库目录结构与快速开始指南及软件与数据许可。 ｜ 最后更新日期：2027-01-01
 
 > **AI 短剧的「人物 + 镜头」编译层**：一次设定角色、表演、场景与镜头，编译成跨视频/图片模型可直接执行的提示词、结构化 API 参数与控制图规格。
 > Open asset standard & model-neutral compiler for AI short drama — characters, performance, scenes and camera.
@@ -25,20 +25,20 @@
 
 ## 模块状态总览
 
-| 模块 / 包名 | 说明 | 当前状态 | 开源协议 |
+| 模块 / 包名 | 说明 | 当前状态 | 软件许可 |
 |---|---|---|---|
-| `@zsx/spec` | `zsx-spec` 四层架构 Zod 定义、层隔离校验与 JSON Schema 导出 | **v0.1 Ready** | Apache-2.0 |
-| `@zsx/lexicon` | 词库合并引擎（`core` + `extended` 三层漏斗）、检索索引与公开基准词库 | **v0.1 Ready** | Apache-2.0 |
-| `@zsx/compiler` | 四步编译管线、防呆规则引擎与 **10 视频 + 6 图片（16 模型）**适配器 | **v0.1 Ready** | Apache-2.0 |
-| `@zsx/camera` | 3D 相机关键帧路径几何分析、标准运镜词推导与控制图通道契约 | **v0.1 Ready** | Apache-2.0 |
-| `@zsx/ui` · `@zsx/canvas` · `@zsx/timeline` · `@zsx/stage3d` | 「墨韵片场 / 素纸分镜」双主题组件库、轻量资产连线画布、时间轴播放器与 R3F/VRM 3D 舞台 | **v0.1 Ready** | AGPL-3.0-only |
-| `apps/web`（`@zsx/web`） | Web 全功能三列实时编译工作台（支持多角色分组、配方锁禁、多模型对比与本地持久化） | **v0.2 Beta** | AGPL-3.0-only |
-| [`integrations/mcp`](./integrations/mcp/README.md)（`@zsx/mcp`） | `zsx-mcp` 通过 stdio 提供查词、配方查询、16 模型列表和提示词编译四个工具，错误信息中的宿主机路径经过脱敏 | **v0.1 Ready** | Apache-2.0 |
-| `apps/desktop` | Tauri 2 桌面壳，提供系统钥匙串、原生选择文件和原子保存。付费派发关闭 | **v0.2 Beta · Windows / macOS / Linux** | AGPL-3.0-only |
-| `apps/mobile` | Android 与窄屏 Web 端，提供词库、配方复制、分镜和只读时间轴预演 | **v0.2 Beta · Android / Web** | AGPL-3.0-only |
-| [`integrations/python`](./integrations/python/README.md) | 离线校验 JSON 结构、查询公开词库样例。编译需显式配置 MCP stdio 服务 | **v0.2 Alpha** | Apache-2.0 |
-| [`integrations/comfyui`](./integrations/comfyui/README.md) | 四个离线节点支持选词、读取配方约束、导入预编译结果和控制图。工作流诊断只解析，不执行 | **v0.2 Alpha** | Apache-2.0 |
-| [`integrations/skills-pack`](./integrations/skills-pack/README.md) | `zsx-director` 使用上述四个 MCP 工具。四个目标宿主的安装验收状态均为 `experimental` | **v0.2 Alpha** | Apache-2.0 |
+| `@zsx/spec` | `zsx-spec` 四层架构 Zod 定义、层隔离校验与 JSON Schema 导出 | **v0.1 Ready** | MIT |
+| `@zsx/lexicon` | 词库合并引擎（`core` + `extended` 三层漏斗）、检索索引与公开基准词库 | **v0.1 Ready** | MIT |
+| `@zsx/compiler` | 四步编译管线、防呆规则引擎与 **10 视频 + 6 图片（16 模型）**适配器 | **v0.1 Ready** | MIT |
+| `@zsx/camera` | 3D 相机关键帧路径几何分析、标准运镜词推导与控制图通道契约 | **v0.1 Ready** | MIT |
+| `@zsx/ui` · `@zsx/canvas` · `@zsx/timeline` · `@zsx/stage3d` | 「墨韵片场 / 素纸分镜」双主题组件库、轻量资产连线画布、时间轴播放器与 R3F/VRM 3D 舞台 | **v0.1 Ready** | MIT |
+| `apps/web`（`@zsx/web`） | Web 全功能三列实时编译工作台（支持多角色分组、配方锁禁、多模型对比与本地持久化） | **v0.2 Beta** | MIT |
+| [`integrations/mcp`](./integrations/mcp/README.md)（`@zsx/mcp`） | `zsx-mcp` 通过 stdio 提供查词、配方查询、16 模型列表和提示词编译四个工具，错误信息中的宿主机路径经过脱敏 | **v0.1 Ready** | MIT |
+| `apps/desktop` | Tauri 2 桌面壳，提供系统钥匙串、原生选择文件和原子保存。付费派发关闭 | **v0.2 Beta · Windows / macOS / Linux** | MIT |
+| `apps/mobile` | Android 与窄屏 Web 端，提供词库、配方复制、分镜和只读时间轴预演 | **v0.2 Beta · Android / Web** | MIT |
+| [`integrations/python`](./integrations/python/README.md) | 离线校验 JSON 结构、查询公开词库样例。编译需显式配置 MCP stdio 服务 | **v0.2 Alpha** | MIT |
+| [`integrations/comfyui`](./integrations/comfyui/README.md) | 四个离线节点支持选词、读取配方约束、导入预编译结果和控制图。工作流诊断只解析，不执行 | **v0.2 Alpha** | MIT |
+| [`integrations/skills-pack`](./integrations/skills-pack/README.md) | `zsx-director` 使用上述四个 MCP 工具。四个目标宿主的安装验收状态均为 `experimental` | **v0.2 Alpha** | MIT |
 
 本次仅提供这三个 Alpha 集成包的源码，不发布到软件包注册表。
 
@@ -74,6 +74,8 @@ zhongshengxiang/
 ├── AGENTS.md                  # 根智能体与贡献者协作协议（必读）
 ├── CLAUDE.md                  # 指向 AGENTS.md
 ├── DESIGN.md                  # 「墨韵片场 / 素纸分镜」UI 设计令牌与三端布局规范
+├── LICENSE                    # 项目自有软件（MIT）
+├── LICENSE-DATA               # 官方词库与结构化映射（CC BY 4.0）
 ├── README.md                  # 简体中文门面（与 README.en.md 互链同步）
 ├── README.en.md               # 英文门面（English README）
 ├── SECURITY.md                # 受支持版本、披露 SLA 与安全合规边界
@@ -82,19 +84,19 @@ zhongshengxiang/
 │   └── models/                # 10 个视频模型 + 6 个图片模型中文档案（共 16 份）
 ├── skills/                    # 7 项仓库维护技能，与下方的外部 Agent 技能包分开
 ├── packages/                  # 共用核心层与工作台组件层
-│   ├── spec/                  # [v0.1 Ready] 资产标准 Zod 与 JSON Schema（Apache-2.0）
-│   ├── lexicon/               # [v0.1 Ready] 词库合并引擎、检索索引与 Golden 词库（Apache-2.0）
-│   ├── compiler/              # [v0.1 Ready] 四步编译管线、防呆引擎与 16 模型适配器（Apache-2.0）
-│   ├── camera/                # [v0.1 Ready] 相机路径几何编译与控制图契约（Apache-2.0）
-│   ├── ui/                    # [v0.1 Ready] Tailwind v4 + Radix 双主题设计系统（AGPL-3.0-only）
-│   ├── canvas/                # [v0.1 Ready] React Flow 轻量分镜共享资产画布（AGPL-3.0-only）
-│   ├── timeline/              # [v0.1 Ready] 分镜时间轴与预演播放器组件（AGPL-3.0-only）
-│   └── stage3d/               # [v0.1 Ready] Three.js + R3F + VRM 3D 替身舞台（AGPL-3.0-only）
-├── apps/                      # 三端客户端壳应用（AGPL-3.0-only）
+│   ├── spec/                  # [v0.1 Ready] 资产标准 Zod 与 JSON Schema
+│   ├── lexicon/               # [v0.1 Ready] 词库合并引擎、检索索引与 Golden 词库
+│   ├── compiler/              # [v0.1 Ready] 四步编译管线、防呆引擎与 16 模型适配器
+│   ├── camera/                # [v0.1 Ready] 相机路径几何编译与控制图契约
+│   ├── ui/                    # [v0.1 Ready] Tailwind v4 + Radix 双主题设计系统
+│   ├── canvas/                # [v0.1 Ready] React Flow 轻量分镜共享资产画布
+│   ├── timeline/              # [v0.1 Ready] 分镜时间轴与预演播放器组件
+│   └── stage3d/               # [v0.1 Ready] Three.js + R3F + VRM 3D 替身舞台
+├── apps/                      # 三端客户端壳应用
 │   ├── web/                   # [v0.2 Beta] Web 全功能实时编译工作台（React 19 + Vite）
 │   ├── desktop/               # [v0.2 Beta] 跨平台桌面壳、系统钥匙串与工程归档
 │   └── mobile/                # [v0.2 Beta] Android 与窄屏 Web 端 4-Tab 只读预演
-├── integrations/              # 外部生态集成（Apache-2.0）
+├── integrations/              # 外部生态集成
 │   ├── mcp/                   # [v0.1 Ready] stdio MCP Server（zsx-mcp），内置公开词库样例作为回退
 │   ├── python/                # [v0.2 Alpha] Python SDK 校验与可选 MCP 编译桥
 │   ├── comfyui/               # [v0.2 Alpha] 4 个离线节点、示例工作流与只读诊断
@@ -147,10 +149,11 @@ pnpm --filter @zsx/mcp start
 
 ## 开源协议
 
-- **核心标准、编译器与生态集成**（`packages/spec`、`lexicon`、`compiler`、`camera`、`integrations/*`）：[Apache-2.0](./LICENSE)
-- **工作台组件与客户端应用**（`packages/ui`、`canvas`、`timeline`、`stage3d`、`apps/*`）：[AGPL-3.0-only](./LICENSE-AGPL)（如需闭源商业部署双授权请联系维护者）
-- **词库与结构化映射数据**（`data/` 及衍生词库 JSON）：[CC BY 4.0](./LICENSE-DATA)
-- **示例图片、样片与 3D 替身资产**：单独标注授权，仅收录自产或具备明确开源/商用授权的合规素材
+- **项目自有软件**（核心包、工作台组件、三端应用、集成与仓库脚本）采用 [MIT](./LICENSE)。允许私用、商用、修改、分发和开发闭源衍生产品，无须公开下游源码或另购商业授权。软件的所有副本或实质性部分须保留版权和许可声明。
+- **官方词库与结构化映射**（含随包提供的词库样例）仍采用 [CC BY 4.0](./LICENSE-DATA)。分发时须署名、附许可链接并注明修改。
+- **第三方依赖、素材和导入数据**保留原权属与许可。导入开源、商业、专有或私有数据本身不授予再分发权。示例图片、样片与 3D 替身仅收录自产或获明确授权的素材。
+
+此前已发布的版本和软件包仍适用各自发布时的许可。
 
 ## 免责声明
 

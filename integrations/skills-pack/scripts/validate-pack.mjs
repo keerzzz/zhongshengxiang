@@ -41,8 +41,8 @@ const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf8"));
 if (!manifest.skillName || typeof manifest.skillName !== "string") {
   fail("manifest.json missing string 'skillName'");
 }
-if (manifest.license !== "Apache-2.0") {
-  fail(`manifest.json license must be Apache-2.0, got ${manifest.license}`);
+if (manifest.license !== "MIT") {
+  fail(`manifest.json license must be MIT, got ${manifest.license}`);
 }
 if (!manifest.entrySkill || typeof manifest.entrySkill !== "string") {
   fail("manifest.json missing 'entrySkill'");

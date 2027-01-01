@@ -59,33 +59,12 @@ for (const target of targets[platform]) {
 }
 
 const out = "dist/verification";
-const attribution = `ZhongShengXiang ${tag} · AGPL-3.0-only (apps), Apache-2.0 (core)\nSource: ${source}\nData from ZhongShengXiang (zsx-spec / zsx-lexicon) · https://creativecommons.org/licenses/by/4.0/\n`;
-writeFileSync(`${out}/SOURCE.txt`, attribution);
+const attribution = `ZhongShengXiang ${tag} · MIT (project-owned software)
+Source: ${source}
+Data from ZhongShengXiang (zsx-spec / zsx-lexicon) · CC BY 4.0 · https://creativecommons.org/licenses/by/4.0/
 
-// Only inline the two files that Vite emitted for this entry. Reject new chunks or external assets.
-const inlineApps =
-  platform === "linux" ? ["web", "mobile"] : platform === "android" ? ["mobile"] : [];
-for (const app of inlineApps) {
-  const dir = `apps/${app}/dist/standalone`;
-  const files = readdirSync(`${dir}/assets`).sort();
-  assert.equal(files.length, 2, `${app} needs one CSS and one JS file`);
-  const [css, js] = ["css", "js"].map((ext) => {
-    const file = files.find((name) => name.endsWith(`.${ext}`));
-    assert.ok(file, `Missing ${app} ${ext}`);
-    return read(`${dir}/assets/${file}`);
-  });
-  assert.doesNotMatch(js, /<\/script\b/i);
-  assert.doesNotMatch(css, /<\/style\b/i);
-  const html = read(`${dir}/index.html`);
-  const script = /<script type="module" crossorigin src="\/assets\/[^"]+\.js"><\/script>/;
-  const style = /<link rel="stylesheet" crossorigin href="\/assets\/[^"]+\.css">/;
-  assert.match(html, script);
-  assert.match(html, style);
-  const inline = html
-    .replace(script, () => `<script type="module">${js}</script>`)
-    .replace(style, () => `<style>${css}</style>`);
-  writeFileSync(`${out}/zsx-${app}-${tag}.html`, `${inline}\n<!-- ${attribution}-->\n`);
-}
+${read("LICENSE")}`;
+writeFileSync(`${out}/SOURCE.txt`, attribution);
 
 // Keep license text, not local package paths or environment data, in the public artifact.
 const dependencies = json(`${out}/dependencies.json`);
@@ -105,9 +84,45 @@ for (const pkg of Object.values(dependencies).flat()) {
   for (const dir of pkg.paths)
     collect(`${pkg.name} ${json(join(dir, "package.json")).version}`, pkg.license, dir);
 }
+
+const dataLicense = read("LICENSE-DATA");
+function licenseText() {
+  const licenses = [dataLicense];
+  for (const [text, names] of notices) licenses.push(`${[...names].join("\n")}\n\n${text}`);
+  return `${attribution}\n${licenses.join("\n\n-----\n\n")}\n`;
+}
+
+// Only inline the two files that Vite emitted for this entry. Reject new chunks or external assets.
+const inlineApps =
+  platform === "linux" ? ["web", "mobile"] : platform === "android" ? ["mobile"] : [];
+// Keep third-party text inert, including literal markup and comment delimiters.
+const htmlNotices = licenseText().replaceAll("&", "&amp;").replaceAll("<", "&lt;");
+for (const app of inlineApps) {
+  const dir = `apps/${app}/dist/standalone`;
+  const files = readdirSync(`${dir}/assets`).sort();
+  assert.equal(files.length, 2, `${app} needs one CSS and one JS file`);
+  const [css, js] = ["css", "js"].map((ext) => {
+    const file = files.find((name) => name.endsWith(`.${ext}`));
+    assert.ok(file, `Missing ${app} ${ext}`);
+    return read(`${dir}/assets/${file}`);
+  });
+  assert.doesNotMatch(js, /<\/script\b/i);
+  assert.doesNotMatch(css, /<\/style\b/i);
+  const html = read(`${dir}/index.html`);
+  const script = /<script type="module" crossorigin src="\/assets\/[^"]+\.js"><\/script>/;
+  const style = /<link rel="stylesheet" crossorigin href="\/assets\/[^"]+\.css">/;
+  assert.match(html, script);
+  assert.match(html, style);
+  assert.match(html, /<\/body>/);
+  const inline = html
+    .replace("</body>", () => `<template id="zsx-licenses">${htmlNotices}</template></body>`)
+    .replace(script, () => `<script type="module">${js}</script>`)
+    .replace(style, () => `<style>${css}</style>`);
+  writeFileSync(`${out}/zsx-${app}-${tag}.html`, `${inline}\n`);
+}
+
+// Native dependencies are distributed with the installers, not the standalone pages.
 for (const pkg of crates.values()) {
   collect(`${pkg.name} ${pkg.version}`, pkg.license, dirname(pkg.manifest_path));
 }
-const licenses = ["LICENSE", "LICENSE-AGPL", "LICENSE-DATA"].map(read);
-for (const [text, names] of notices) licenses.push(`${[...names].join("\n")}\n\n${text}`);
-writeFileSync(`${out}/LICENSES.txt`, `${attribution}\n${licenses.join("\n\n-----\n\n")}\n`);
+writeFileSync(`${out}/LICENSES.txt`, licenseText());
