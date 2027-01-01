@@ -16,7 +16,7 @@
       "id": 2,
       "type": "ZSXRecipeLoader",
       "inputs": {
-        "recipe_id": "RCP.009",
+        "recipe_id": "",
         "element_ids": ["1", 0]
       }
     },

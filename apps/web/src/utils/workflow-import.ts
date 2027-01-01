@@ -171,6 +171,88 @@ export interface WorkflowDiagnostics {
 
 const UNSAFE_NODE_TYPES = new Set(["ExecutionBlocker", "ScriptExecutor", "CustomScript", "PythonScript", "ShellCommand", "HTTPRequest"]);
 
+// Required inputs from nodes.py. A source type denotes a link to its output 0.
+const ZSX_EXAMPLE_INPUTS = new Map<string, Record<string, string | null>>([
+  ["ZSXElementSelector", { dimension: null, keyword: null }],
+  ["ZSXRecipeLoader", { recipe_id: null, element_ids: "ZSXElementSelector" }],
+  ["ZSXPromptCompiler", { canonical: "ZSXRecipeLoader", target_model: null, specs: null }],
+  ["ZSXControlPackLoader", { pack_path: null }],
+]);
+
+function exampleNodeId(id: unknown): string | undefined {
+  if (typeof id === "string") {
+    // Reject whitespace recognized by either JS or Python. Keep nonblank IDs verbatim.
+    for (const char of id) {
+      if (char.trim() && !"\u001c\u001d\u001e\u001f\u0085".includes(char)) return id;
+    }
+    return undefined;
+  }
+  return typeof id === "number" && Number.isSafeInteger(id) ? String(id) : undefined;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function diagnoseZsxExample(graph: Record<string, unknown>, lossNotes: string[]): void {
+  if (
+    graph.version !== "0.2.0-alpha" ||
+    (graph.id !== "zsx-comfyui-t2v-precompiled-v0.2-alpha" &&
+      graph.id !== "zsx-comfyui-flf2v-control-pack-v0.2-alpha") ||
+    !Array.isArray(graph.nodes) ||
+    "links" in graph ||
+    "edges" in graph
+  ) {
+    return;
+  }
+
+  // The compact legacy fixture shares the example ID and version but has no port metadata.
+  // Index raw IDs, never the display IDs synthesized by extractWorkflowNodes.
+  const nodes: unknown[] = graph.nodes;
+  const sources = new Map<string, unknown>();
+  let hasExampleInputs = false;
+  for (const node of nodes) {
+    if (!isRecord(node)) continue;
+    const { id, type, inputs } = node;
+    if ("widgets_values" in node || Array.isArray(inputs)) return;
+    if (isRecord(inputs)) {
+      hasExampleInputs ||=
+        (type === "ZSXRecipeLoader" && "element_ids" in inputs) ||
+        (type === "ZSXPromptCompiler" &&
+          ("canonical" in inputs || "specs" in inputs || "precompiled_manifest_path" in inputs)) ||
+        (type === "ZSXControlPackLoader" && "pack_path" in inputs);
+    }
+    const key = exampleNodeId(id);
+    if (key !== undefined) sources.set(key, sources.has(key) ? undefined : type);
+  }
+  if (!hasExampleInputs) return;
+
+  for (const [index, node] of nodes.entries()) {
+    if (!isRecord(node)) continue;
+    const { id, type, inputs } = node;
+    if (typeof type !== "string") continue;
+    const required = ZSX_EXAMPLE_INPUTS.get(type);
+    if (!required) continue;
+    const target = `Node ${exampleNodeId(id) ?? `at index ${index}`} (${type})`;
+    const fields = isRecord(inputs) ? inputs : {};
+    for (const [key, source] of Object.entries(required)) {
+      const value = fields[key];
+      if (value == null) {
+        lossNotes.push(`${target} is missing required input ${key}.`);
+        continue;
+      }
+      if (!source) continue;
+      const sourceId =
+        Array.isArray(value) && value.length === 2 && value[1] === 0
+          ? exampleNodeId(value[0])
+          : undefined;
+      if (sourceId === undefined || sources.get(sourceId) !== source) {
+        lossNotes.push(`${target} input ${key} must reference ${source} output 0.`);
+      }
+    }
+  }
+}
+
 /**
  * Parses and diagnoses an imported workflow/artifact WITHOUT executing it.
  * Always reports compatibility, node versions, missing node types and loss notes.
@@ -273,6 +355,7 @@ export function diagnoseWorkflowImport(
     if (nodes.some((n) => n.inputs === undefined && n.widgets_values === undefined)) {
       lossNotes.push("Some nodes have no declared inputs/widgets_values; those parameters are unknown.");
     }
+    if (artifactKind === "comfyui_workflow") diagnoseZsxExample(obj, lossNotes);
     if (toolVersion !== undefined && toolVersion !== "unknown" && !/^\d/.test(toolVersion)) {
       warnings.push(`Unrecognized tool version string: ${toolVersion}`);
     }

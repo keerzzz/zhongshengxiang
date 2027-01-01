@@ -174,18 +174,36 @@ def test_prompt_compiler_blocks_spec_ids_in_text_outputs(
         compiler.compile_or_load("{}", "kling", specs, str(manifest))
 
 
+def test_recipe_loader_exposes_i2v_force_lock() -> None:
+    canonical, rules = ZSXRecipeLoader().load_recipe(
+        "RCP.009", '["D1.ACT.EXPR.BASIC.JOY.smile_soft"]'
+    )
+    assert json.loads(canonical)["recipe_id"] == "RCP.009"
+    assert json.loads(rules)["FORCE_LOCK"]["SPC_4_1_002(i2v)"] is True
+
+
 def test_replay_t2v_and_flf2v_sample_workflows_without_node_dependency(tmp_path: Path) -> None:
-    # Verify both shipped sample workflow JSON files parse and reference registered node classes
     t2v_wf = json.loads(
         (COMFYUI_DIR / "workflows" / "t2v-precompiled-workflow.json").read_text(encoding="utf-8")
     )
     flf_wf = json.loads(
         (COMFYUI_DIR / "workflows" / "flf2v-control-pack-workflow.json").read_text(encoding="utf-8")
     )
-    for wf in (t2v_wf, flf_wf):
-        assert len(wf["nodes"]) >= 3
+
+    def compiler_inputs(wf: dict[str, Any], mode: str, element: str, path: Path) -> dict[str, Any]:
+        selector, recipe, *_, compiler = wf["nodes"]
         for node in wf["nodes"]:
             assert node["type"] in NODE_CLASS_MAPPINGS
+        (ids,) = ZSXElementSelector().select_elements(**selector["inputs"])
+        assert element in json.loads(ids)
+        assert recipe["inputs"]["element_ids"] == [str(selector["id"]), 0]
+        canonical, locks = ZSXRecipeLoader().load_recipe(recipe["inputs"]["recipe_id"], ids)
+        assert json.loads(canonical)["recipe_id"] is None
+        assert json.loads(locks)["FORCE_LOCK"] == {}
+        inputs = compiler["inputs"]
+        assert inputs["canonical"] == [str(recipe["id"]), 0]
+        assert json.loads(inputs["specs"])["input_mode"] == mode
+        return {**inputs, "canonical": canonical, "precompiled_manifest_path": str(path)}
 
     # 1. Replay T2V workflow (no control pack required)
     manifest_file = tmp_path / "demo.zsx-manifest.json"
@@ -211,22 +229,9 @@ def test_replay_t2v_and_flf2v_sample_workflows_without_node_dependency(tmp_path:
         encoding="utf-8",
     )
 
-    selector = ZSXElementSelector()
-    (element_ids_json,) = selector.select_elements("D1", "smile", limit=5)
-    assert "D1.ACT.EXPR.BASIC.JOY.smile_soft" in json.loads(element_ids_json)
-
-    recipe_loader = ZSXRecipeLoader()
-    canonical_json, lock_rules_json = recipe_loader.load_recipe("RCP.009", element_ids_json)
-    assert json.loads(canonical_json)["recipe_id"] == "RCP.009"
-    assert "FORCE_LOCK" in json.loads(lock_rules_json)
-
     compiler = ZSXPromptCompiler()
     prompt, negative, params_json, warnings_json, blocked_json = compiler.compile_or_load(
-        canonical_json,
-        "kling",
-        t2v_wf["nodes"][2]["inputs"]["specs"],
-        precompiled_manifest_path=str(manifest_file),
-        shot_id="shot-1",
+        **compiler_inputs(t2v_wf, "t2v", "D1.ACT.EXPR.BASIC.JOY.smile_soft", manifest_file)
     )
     assert "嘴角轻轻上扬，眼神温柔地微笑" in prompt
     assert negative == ""
@@ -242,13 +247,12 @@ def test_replay_t2v_and_flf2v_sample_workflows_without_node_dependency(tmp_path:
     )
 
     pack_loader = ZSXControlPackLoader()
+    pack_inputs = flf_wf["nodes"][2]["inputs"]
+    assert pack_inputs["pack_path"] == flf_wf["nodes"][3]["inputs"]["precompiled_manifest_path"]
+    for channel in ("first_frame", "last_frame", "openpose", "depth"):
+        assert pack_inputs[f"require_{channel}"] is True
     first_t, last_t, pose_t, depth_t, summary_json = pack_loader.load_control_pack(
-        str(pack_file),
-        shot_id="shot-1",
-        require_first_frame=True,
-        require_last_frame=True,
-        require_openpose=True,
-        require_depth=True,
+        **{**pack_inputs, "pack_path": str(pack_file)}
     )
     for tensor in (first_t, last_t, pose_t, depth_t):
         assert tuple(tensor.shape) == (1, 96, 54, 3)
@@ -265,11 +269,7 @@ def test_replay_t2v_and_flf2v_sample_workflows_without_node_dependency(tmp_path:
     assert json.loads(dir_summary)["shotId"] == "shot-1"
 
     p2, n2, params2, _, blocked2 = compiler.compile_or_load(
-        canonical_json,
-        "kling",
-        flf_wf["nodes"][3]["inputs"]["specs"],
-        precompiled_manifest_path=str(pack_file),
-        shot_id="shot-1",
+        **compiler_inputs(flf_wf, "flf2v", "D3.MOVE.DOLLY.push_in", pack_file)
     )
     assert "嘴角轻轻上扬" in p2
     assert n2 == "blurry, low quality"
