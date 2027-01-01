@@ -312,7 +312,7 @@ export function AiRefineDrawer({
               </span>
               {streaming && (
                 <span className="inline-flex items-center gap-1 text-[11px] text-[var(--zsx-accent)]">
-                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                  <Loader2 className="h-3 w-3 motion-safe:animate-spin" aria-hidden="true" />
                   <span>{t("aiRefineStreamingStatus")}</span>
                 </span>
               )}

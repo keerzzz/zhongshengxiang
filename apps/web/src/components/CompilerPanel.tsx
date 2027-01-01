@@ -53,10 +53,13 @@ import {
   type AiRefineSettings,
 } from "../utils/user-settings.js";
 import { AiRefineDrawer } from "./AiRefineDrawer.js";
+import { CopyFallback, useCopyFeedback } from "./CopyFeedback.js";
 import { ReverseInferenceDialog, type ReverseInferenceAdoptPayload } from "./ReverseInferenceDialog.js";
 import type { DesktopAiRefineAdapter } from "../utils/platform-bridge.js";
 
 const ASPECT_RATIO_OPTIONS = ["16:9", "9:16", "1:1", "21:9", "4:3", "3:4", "adaptive"] as const;
+const COPY_BUTTON_DISABLED_CLASS =
+  "disabled:border-[var(--zsx-border-subtle)] disabled:bg-[var(--zsx-bg-muted)] disabled:text-[var(--zsx-text-secondary)] disabled:opacity-100";
 const INPUT_MODE_OPTIONS: readonly InputMode[] = [
   "t2v",
   "i2v",
@@ -165,7 +168,6 @@ export function CompilerPanel({
   onAdoptReverseInference,
 }: CompilerPanelProps) {
   const { t } = useTranslation();
-  const [toastText, setToastText] = useState<string | null>(null);
   const [d4Open, setD4Open] = useState(false);
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
   const [reverseDialogOpen, setReverseDialogOpen] = useState(false);
@@ -210,14 +212,6 @@ export function CompilerPanel({
       setModelTab(found.group);
     }
   }, [targetModel]);
-
-  useEffect(() => {
-    if (!toastText) {
-      return;
-    }
-    const timer = window.setTimeout(() => setToastText(null), 2000);
-    return () => window.clearTimeout(timer);
-  }, [toastText]);
 
   const effectiveModelVersions = useMemo<Partial<Record<TargetModelId, string>>>(
     () => ({
@@ -330,20 +324,6 @@ export function CompilerPanel({
     });
   };
 
-  const handleCopy = async (label: string, text: string) => {
-    if (isBlocked) {
-      return;
-    }
-    try {
-      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-      }
-      setToastText(t("copiedToast", { target: label }));
-    } catch {
-      setToastText(t("copiedToast", { target: label }));
-    }
-  };
-
   const handleResolveAll = () => {
     const ids = new Set<string>();
     for (const issue of compileResult.blocked) {
@@ -402,6 +382,10 @@ export function CompilerPanel({
   // the deterministic compiler output remains authoritative while a persisted adoption is stale.
   const isAdoptedActive = Boolean(adoptedRefine && !viewingBaseline && (!isAdoptedStale || rebindConfirmed));
   const displayedPromptText = isAdoptedActive ? adoptedRefine!.text : compileResult.prompt;
+  const { copyText, copiedKey, failedText } = useCopyFeedback(compileResult, displayedPromptText);
+  const handleCopy = (label: string, text: string) => {
+    if (!isBlocked) void copyText(label, text);
+  };
   const showZeroD4VerifiedBadge = !isBlocked && !isAdoptedActive;
 
   const hasSubjectAnchor = selectionState
@@ -894,7 +878,7 @@ export function CompilerPanel({
                       />
                     )}
                     <ChevronDown
-                      className={`h-3.5 w-3.5 text-[var(--zsx-text-muted)] transition-transform ${
+                      className={`h-3.5 w-3.5 text-[var(--zsx-text-muted)] motion-safe:transition-transform ${
                         isD4Open ? "rotate-180" : ""
                       }`}
                       aria-hidden="true"
@@ -1353,8 +1337,8 @@ export function CompilerPanel({
             size="sm"
             data-testid="copy-prompt-btn"
             disabled={isBlocked || !displayedPromptText}
-            onClick={() => void handleCopy(t("copyTargetPrompt"), displayedPromptText)}
-            className="font-semibold"
+            onClick={() => handleCopy(t("copyTargetPrompt"), displayedPromptText)}
+            className={`font-semibold text-[var(--zsx-accent-on-solid)] ${COPY_BUTTON_DISABLED_CLASS}`}
           >
             <Copy className="h-3.5 w-3.5" aria-hidden="true" />
             <span>{t("copyPrompt")}</span>
@@ -1367,8 +1351,8 @@ export function CompilerPanel({
                   size="sm"
                   data-testid="copy-params-btn"
                   disabled={isBlocked}
-                  onClick={() => void handleCopy(t("copyTargetParams"), paramsJson)}
-                  className="w-full font-semibold"
+                  onClick={() => handleCopy(t("copyTargetParams"), paramsJson)}
+                  className={`w-full font-semibold ${COPY_BUTTON_DISABLED_CLASS}`}
                 >
                   <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{t("copyParams")}</span>
@@ -1385,9 +1369,9 @@ export function CompilerPanel({
           data-testid="copy-full-btn"
           disabled={isBlocked}
           onClick={() =>
-            void handleCopy(t("copyTargetJson"), JSON.stringify(compileResult, null, 2))
+            handleCopy(t("copyTargetJson"), JSON.stringify(compileResult, null, 2))
           }
-          className="text-[var(--zsx-text-secondary)]"
+          className={`text-[var(--zsx-text-secondary)] ${COPY_BUTTON_DISABLED_CLASS}`}
         >
           <Copy className="h-3 w-3" aria-hidden="true" />
           <span>{t("copyFullJson")}</span>
@@ -1399,13 +1383,14 @@ export function CompilerPanel({
           </p>
         )}
 
-        {toastText && (
+        {!isBlocked && failedText && <CopyFallback text={failedText} />}
+        {!isBlocked && copiedKey && (
           <div
             role="status"
-            className="inline-flex items-center justify-center gap-1 rounded-md border border-[var(--zsx-support-native)] bg-[var(--zsx-bg-elevated)] px-2 py-1 text-xs font-medium text-[var(--zsx-support-native)]"
+            className="inline-flex items-center justify-center gap-1 rounded-md border border-[var(--zsx-success)] bg-[var(--zsx-bg-elevated)] px-2 py-1 text-xs font-medium text-[var(--zsx-success)]"
           >
             <Check className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{toastText}</span>
+            <span>{t("copiedToast", { target: copiedKey })}</span>
           </div>
         )}
       </div>

@@ -31,6 +31,7 @@ import {
   type AssetSelectionState,
 } from "../utils/selection-cardinality.js";
 import { getModelDisplayLabel } from "../utils/user-settings.js";
+import { CopyFallback, useCopyFeedback } from "./CopyFeedback.js";
 
 export type InspectableAsset =
   | { readonly kind: "element"; readonly asset: Element }
@@ -156,7 +157,6 @@ export function AssetDetailDialog({
 }: AssetDetailDialogProps) {
   const { t } = useTranslation();
   const [previewModel, setPreviewModel] = useState<TargetModelId>(selectedModel);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [devRawOpen, setDevRawOpen] = useState(false);
   const [backRecipe, setBackRecipe] = useState<Recipe | null>(null);
 
@@ -169,14 +169,6 @@ export function AssetDetailDialog({
     }
   }, [open, selectedModel, target?.asset.id]);
 
-  useEffect(() => {
-    if (!copiedKey) {
-      return;
-    }
-    const timer = window.setTimeout(() => setCopiedKey(null), 1800);
-    return () => window.clearTimeout(timer);
-  }, [copiedKey]);
-
   const asset = target?.asset;
   const title = asset
     ? locale === "en-US"
@@ -188,17 +180,6 @@ export function AssetDetailDialog({
       ? `${asset.id} · ${asset.path.join(" / ")}`
       : asset.path.join(" / ")
     : undefined;
-
-  const copyText = async (key: string, value: string) => {
-    try {
-      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(value);
-      }
-    } catch {
-      // Clipboard API may be unavailable in restricted contexts
-    }
-    setCopiedKey(key);
-  };
 
   const effectiveModelVersions = useMemo<Partial<Record<TargetModelId, string>>>(
     () => ({
@@ -245,6 +226,7 @@ export function AssetDetailDialog({
       language: locale === "zh-CN" ? "zh" : "en",
     });
   }, [compiler, locale, previewModel, previewModelVersion, specs, target]);
+  const { copyText, copiedKey, failedText } = useCopyFeedback(open ? previewCompile : null);
 
   const previewOverride = asset?.overrides?.[previewModel];
   const previewModelLabel = localizedModelLabels[previewModel] ?? previewModel;
@@ -354,6 +336,8 @@ export function AssetDetailDialog({
   const footer =
     target && asset ? (
       <div className="flex flex-wrap items-center justify-between gap-2">
+        {failedText && <CopyFallback text={failedText} />}
+        <span role="status" className="sr-only">{copiedKey && t("detailCopied")}</span>
         <div className="flex min-w-0 items-center gap-2">
           {isForbidden && forbiddenReason && (
             <GuardrailBadge mode="forbid" reason={forbiddenReason} locale={locale} />
@@ -657,8 +641,11 @@ export function AssetDetailDialog({
                       variant="outline"
                       size="xs"
                       data-testid="detail-copy-compiled-btn"
-                      disabled={!previewCompile.prompt}
-                      onClick={() => void copyText("compiled", previewCompile.prompt)}
+                      className="disabled:border-[var(--zsx-border-subtle)] disabled:bg-[var(--zsx-bg-muted)] disabled:text-[var(--zsx-text-secondary)] disabled:opacity-100"
+                      disabled={previewCompile.blocked.length > 0 || !previewCompile.prompt}
+                      onClick={() => {
+                        if (!previewCompile.blocked.length) void copyText("compiled", previewCompile.prompt);
+                      }}
                     >
                       {copiedKey === "compiled" ? (
                         <Check
@@ -725,7 +712,7 @@ export function AssetDetailDialog({
                 >
                   <span>{t("detailDevRawData")}</span>
                   <ChevronDown
-                    className={`h-3.5 w-3.5 transition-transform ${
+                    className={`h-3.5 w-3.5 motion-safe:transition-transform ${
                       devRawOpen ? "rotate-180" : ""
                     }`}
                     aria-hidden="true"

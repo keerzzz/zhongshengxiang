@@ -558,6 +558,8 @@ function WorkbenchInner({
   const hasDirectory = viewMode === "library" && activeTab !== "PROJECT";
   const rightDrawerOpen = drawer === "right";
   const [rightCollapsed, setRightCollapsed] = useState(false);
+  const compilerToggle = useRef<HTMLButtonElement>(null);
+  const compilerDrawerTrigger = useRef<HTMLButtonElement>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const projectArchiveInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -2761,6 +2763,19 @@ function WorkbenchInner({
     </>
   );
 
+  const clearSelection = () => {
+    setSelectionState(EMPTY_ASSET_SELECTION_STATE);
+    setActiveRecipeIds([]);
+    setFreeText("");
+    setPendingNewSubject(false);
+    setUndoSnapshot(null);
+    // The clear button disappears. Inside the drawer AppShell already restores focus.
+    if (!rightDrawerOpen) {
+      const trigger = window.matchMedia?.("(width < 80rem)").matches ? compilerDrawerTrigger : compilerToggle;
+      trigger.current?.focus();
+    }
+  };
+
   const topBar = (
     <div className="flex w-full items-center justify-between gap-2">
       <div className="flex min-w-0 items-center gap-2">
@@ -3052,6 +3067,7 @@ function WorkbenchInner({
               variant="outline"
               size="sm"
               data-testid="toggle-right-inspector-btn"
+              ref={compilerToggle}
               aria-pressed={!rightCollapsed}
               onClick={() => setRightCollapsed((collapsed) => !collapsed)}
               className="hidden xl:inline-flex"
@@ -3068,6 +3084,7 @@ function WorkbenchInner({
               variant="secondary"
               size="sm"
               onClick={() => setDrawer("right")}
+              ref={compilerDrawerTrigger}
               aria-expanded={rightDrawerOpen}
               aria-label={t("compilerToggle")}
               className="border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)] xl:hidden"
@@ -3167,13 +3184,7 @@ function WorkbenchInner({
                 onOpenAiSettings={() =>
                   switchRoute({ view: "settings", stageMode: studioStageMode })
                 }
-                onClearAll={() => {
-                  setSelectionState(EMPTY_ASSET_SELECTION_STATE);
-                  setActiveRecipeIds([]);
-                  setFreeText("");
-                  setPendingNewSubject(false);
-                  setUndoSnapshot(null);
-                }}
+                onClearAll={clearSelection}
                 compileResult={compileResult}
                 onResolveConflicts={handleResolveConflicts}
                 showSemanticIds={userSettings.showSemanticIds}
@@ -3536,13 +3547,7 @@ function WorkbenchInner({
                 handleInspectElementById(id);
               }}
               onInspectRecipe={handleInspectRecipeById}
-              onClearAll={() => {
-                setSelectionState(EMPTY_ASSET_SELECTION_STATE);
-                setActiveRecipeIds([]);
-                setFreeText("");
-                setPendingNewSubject(false);
-                setUndoSnapshot(null);
-              }}
+              onClearAll={clearSelection}
               onOpenCompiler={() => {
                 if (window.matchMedia?.("(width < 80rem)").matches) setDrawer("right");
                 else setRightCollapsed(false);

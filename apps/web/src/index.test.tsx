@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { validateDropElementOnShot, ZSX_ELEMENT_DRAG_MIME } from "@zsx/canvas";
 import { WAN_TEXT_VIDEO } from "@zsx/compiler";
 import { createLexiconRegistry, validateLexiconIntegrity, type LexiconBundleInput } from "@zsx/lexicon";
@@ -127,6 +127,12 @@ beforeAll(async () => {
   window.localStorage.clear();
   window.sessionStorage.clear();
 }, 30000);
+
+const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+afterEach(() => {
+  if (originalClipboard) Object.defineProperty(navigator, "clipboard", originalClipboard);
+  else Reflect.deleteProperty(navigator, "clipboard");
+});
 
 describe("@zsx/web v0.1 workbench", () => {
   beforeEach(() => {
@@ -1622,7 +1628,81 @@ describe("@zsx/web Stage 3 cardinality, /settings, interactive AssetDetailDialog
     expect(within(catCardAfter as HTMLElement).getByText("D1.ROLE.ANIMAL.cat_orange")).toBeTruthy();
   });
 
+  it.each(["copy-prompt-btn", "dock-copy-prompt-btn", "detail-copy-compiled-btn"])(
+    "%s offers the attempted text on rejection or missing clipboard and reports only confirmed writes",
+    async (id) => {
+      const writeText = vi.fn().mockRejectedValueOnce(new DOMException("Denied", "NotAllowedError"))
+        .mockResolvedValueOnce(undefined);
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+      render(<Workbench skipAutoFetch initialSelectedElementIds={["D1.ROLE.ANIMAL.cat_orange"]} />);
+      if (id.startsWith("dock")) fireEvent.click(screen.getByTestId("toggle-right-inspector-btn"));
+      if (id.startsWith("detail")) {
+        fireEvent.click(document.querySelector('[data-inspect-element-id="D1.ROLE.ANIMAL.cat_orange"]')!);
+      }
+      const button = await screen.findByTestId(id);
+      button.focus();
+      fireEvent.click(button);
+      const fallback = await screen.findByRole("textbox", { name: /未能复制/ }) as HTMLTextAreaElement;
+      expect(fallback.readOnly).toBe(true);
+      expect(fallback.value).toBe(writeText.mock.calls[0]![0]);
+      expect(fallback.value.length).toBeGreaterThan(0);
+      expect(screen.queryByText(/^已复制/)).toBeNull();
+      expect(document.activeElement).toBe(button);
+      fireEvent.click(button);
+      await waitFor(() => expect(screen.queryAllByText(/^已复制/).length).toBeGreaterThan(0));
+      expect(fallback.isConnected).toBe(false);
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+      fireEvent.click(button);
+      expect(await screen.findByRole("textbox", { name: /未能复制/ })).toBeTruthy();
+      expect(screen.queryByText(/^已复制/)).toBeNull();
+      expect(writeText).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("keeps detail-copy-compiled-btn legible when disabled via local semantic-token overrides", () => {
+    render(<Workbench skipAutoFetch initialSelectedElementIds={["SND.AMB.SNOW_CHIME"]} />);
+    const inspectBtn = document.querySelector<HTMLButtonElement>(
+      '[data-inspect-element-id="SND.AMB.SNOW_CHIME"]',
+    );
+    expect(inspectBtn).toBeTruthy();
+    if (!inspectBtn) throw new Error("inspect button not found");
+    fireEvent.click(inspectBtn);
+    const dialog = document.querySelector<HTMLDialogElement>("dialog[open]");
+    expect(dialog).toBeTruthy();
+    if (!dialog) throw new Error("detail dialog not found");
+    fireEvent.click(within(dialog).getByRole("button", { name: /Midjourney v7/ }));
+
+    const detailCopy = screen.getByTestId<HTMLButtonElement>("detail-copy-compiled-btn");
+    expect(detailCopy.disabled).toBe(true);
+    expect(detailCopy.className).toContain("disabled:opacity-100");
+    expect(detailCopy.className).toContain("disabled:text-[var(--zsx-text-secondary)]");
+    expect(detailCopy.className).toContain("disabled:bg-[var(--zsx-bg-muted)]");
+    expect(detailCopy.className).toContain("disabled:border-[var(--zsx-border-subtle)]");
+    expect(detailCopy.className.split(/\s+/)).not.toContain("disabled:opacity-45");
+    expect(detailCopy.querySelector("svg.lucide-copy")).toBeTruthy();
+    expect(detailCopy.textContent).toContain("复制片段");
+  });
+
+  it("discards clipboard completions after a newer attempt or a changed compilation", async () => {
+    let finish!: () => void;
+    const writeText = vi.fn().mockImplementation(() => new Promise<void>((resolve) => { finish = resolve; }));
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    render(<Workbench skipAutoFetch initialSelectedElementIds={["D1.ROLE.ANIMAL.cat_orange"]} />);
+    fireEvent.click(screen.getByTestId("copy-prompt-btn"));
+    expect(screen.queryByText(/^已复制/)).toBeNull();
+    const first = finish;
+    fireEvent.click(screen.getByTestId("copy-params-btn"));
+    await act(async () => first());
+    expect(screen.queryByText(/^已复制/)).toBeNull();
+    fireEvent.change(screen.getByTestId("compiler-freetext-input"), { target: { value: "新镜头" } });
+    await act(async () => finish());
+    expect(screen.queryByText(/^已复制/)).toBeNull();
+    expect(writeText).toHaveBeenCalledTimes(2);
+  });
+
   it("supports interactive AssetDetailDialog model comparator, sync button, bilingual copy, pagination, and FORBID guardrails", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     render(<Workbench skipAutoFetch />);
 
     // Open detail dialog for Orange Cat
@@ -1651,6 +1731,11 @@ describe("@zsx/web Stage 3 cardinality, /settings, interactive AssetDetailDialog
     await waitFor(() => {
       expect(screen.getByTestId("detail-copy-en-btn").textContent).toContain("已复制");
     });
+
+    expect(writeText.mock.calls).toEqual([
+      ["一只戴着红色针织围巾的橘猫"],
+      ["exactly one orange tabby cat wearing a red knitted scarf"],
+    ]);
 
     // Click Midjourney in 16-model matrix -> preview updates live without changing main compiler targetModel
     const mjMatrixBtn = within(dialog).getByRole("button", { name: /Midjourney v7/ });
