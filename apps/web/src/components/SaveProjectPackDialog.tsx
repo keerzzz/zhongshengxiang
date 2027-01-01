@@ -259,7 +259,7 @@ export function SaveProjectPackDialog({
             className="gap-1.5 font-semibold"
           >
             {submitting ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" aria-hidden="true" />
             ) : (
               <Save className="h-3.5 w-3.5" aria-hidden="true" />
             )}

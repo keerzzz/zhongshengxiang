@@ -29,6 +29,7 @@
   --zsx-accent-hover: light-dark(#4338CA, #6D7CFF);
   --zsx-accent-fg: light-dark(#FFFFFF, #FFFFFF);
   --zsx-accent-soft: light-dark(rgba(79, 70, 229, 0.1), rgba(91, 108, 255, 0.16));
+  --zsx-focus-ring: light-dark(#4338CA, #A9B8FF);
 
   /* Four orthogonal dimensions + RCP + D4 isolation */
   --zsx-dim-d1: light-dark(#0284C7, #38BDF8);
@@ -44,11 +45,20 @@
   --zsx-support-weak: light-dark(#D97706, #F59E0B);
   --zsx-support-unsupported: light-dark(rgba(220, 38, 38, 0.65), rgba(239, 68, 68, 0.6));
 
+  /* Accessible status/action text on tinted surfaces and accent fills */
+  --zsx-accent-text: light-dark(#4F46E5, #A9B8FF);
+  --zsx-accent-on-solid: light-dark(#FFFFFF, #0B0D11);
+  --zsx-success: light-dark(#065F46, #10B981);
+  --zsx-warning-text: light-dark(#92400E, #F59E0B);
+
   /* Guardrail states */
   --zsx-lock: light-dark(#D97706, #F59E0B);
   --zsx-lock-soft: light-dark(rgba(217, 119, 6, 0.1), rgba(245, 158, 11, 0.14));
   --zsx-blocked: light-dark(#DC2626, #EF4444);
   --zsx-blocked-soft: light-dark(rgba(220, 38, 38, 0.1), rgba(239, 68, 68, 0.14));
+  /* Small error text needs more contrast than the blocked indicator on tinted panels. */
+  --zsx-danger: light-dark(#A21436, #FF9CAA);
+  --zsx-danger-soft: var(--zsx-blocked-soft);
   --zsx-warning: light-dark(#D97706, #F59E0B);
   --zsx-warning-soft: light-dark(rgba(217, 119, 6, 0.1), rgba(245, 158, 11, 0.14));
 

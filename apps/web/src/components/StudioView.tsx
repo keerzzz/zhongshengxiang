@@ -4015,7 +4015,7 @@ export function StudioView({
       data-testid="stage3d-loading-fallback"
       className="flex h-full min-h-[240px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-6 text-center text-xs text-[var(--zsx-text-secondary)]"
     >
-      <Box className="h-5 w-5 animate-pulse text-[var(--zsx-accent)]" aria-hidden="true" />
+      <Box className="h-5 w-5 motion-safe:animate-pulse text-[var(--zsx-accent)]" aria-hidden="true" />
       <span>{t("stage3dLoading")}</span>
     </div>
   );

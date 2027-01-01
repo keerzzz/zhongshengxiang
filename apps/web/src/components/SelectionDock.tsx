@@ -3,9 +3,9 @@ import type { LexiconRegistry } from "@zsx/lexicon";
 import type { DimensionKind, Recipe } from "@zsx/spec";
 import { Badge, Button, DimensionBadge } from "@zsx/ui";
 import { AlertTriangle, Check, Copy, FolderHeart, PanelRightOpen, Trash2, X } from "lucide-react";
-import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Locale } from "../i18n.js";
+import { CopyFallback, useCopyFeedback } from "./CopyFeedback.js";
 
 export interface SelectionDockProps {
   readonly locale: Locale;
@@ -55,15 +55,8 @@ export function SelectionDock({
   onOpenSavePack,
 }: SelectionDockProps) {
   const { t } = useTranslation();
-  const [copied, setCopied] = useState(false);
-
-  useEffect(() => {
-    if (!copied) {
-      return;
-    }
-    const timer = window.setTimeout(() => setCopied(false), 1800);
-    return () => window.clearTimeout(timer);
-  }, [copied]);
+  const { copyText, copiedKey, failedText } = useCopyFeedback(compileResult);
+  const copied = copiedKey === "prompt";
 
   const selectedElements = selectionState
     ? [
@@ -113,18 +106,11 @@ export function SelectionDock({
 
   const overflowCount = Math.max(0, totalCount - 4);
 
-  const handleCopyPrompt = async () => {
+  const handleCopyPrompt = () => {
     if (isBlocked || !compileResult.prompt) {
       return;
     }
-    try {
-      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(compileResult.prompt);
-      }
-    } catch {
-      // Clipboard API may be unavailable in restricted contexts
-    }
-    setCopied(true);
+    void copyText("prompt", compileResult.prompt);
   };
 
   return (
@@ -230,15 +216,15 @@ export function SelectionDock({
             size="xs"
             data-testid="dock-copy-prompt-btn"
             disabled={isBlocked || !compileResult.prompt}
-            onClick={() => void handleCopyPrompt()}
-            className="font-semibold"
+            onClick={handleCopyPrompt}
+            className="font-semibold text-[var(--zsx-accent-on-solid)] disabled:border-[var(--zsx-border-subtle)] disabled:bg-[var(--zsx-bg-muted)] disabled:text-[var(--zsx-text-secondary)] disabled:opacity-100"
           >
             {copied ? (
               <Check className="h-3 w-3" aria-hidden="true" />
             ) : (
               <Copy className="h-3 w-3" aria-hidden="true" />
             )}
-            <span>{copied ? t("detailCopied") : t("copyPrompt")}</span>
+            <span aria-live="polite">{copied ? t("detailCopied") : t("copyPrompt")}</span>
           </Button>
           {onOpenSavePack && (
             <Button
@@ -271,6 +257,7 @@ export function SelectionDock({
             <span>{t("selectionDockClear")}</span>
           </Button>
         </div>
+        {!isBlocked && failedText && <CopyFallback text={failedText} />}
       </div>
     </div>
   );

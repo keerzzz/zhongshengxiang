@@ -6,7 +6,7 @@ import { cn } from "../../utils/cn.js";
 export const buttonVariants = cva(
   [
     "inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border font-medium transition-colors",
-    "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--zsx-accent)]",
+    "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--zsx-focus-ring)]",
     "disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-45",
     "aria-disabled:pointer-events-none aria-disabled:cursor-not-allowed aria-disabled:opacity-45",
   ].join(" "),
