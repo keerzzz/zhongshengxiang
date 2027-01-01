@@ -3,14 +3,14 @@ Creative Commons Attribution 4.0 International (CC BY 4.0) — 众生相数据�
 
 一、适用范围（Scope of Licensed Data）
 --------------------------------------
-本许可协议适用于众生相（ZhongShengXiang）仓库及各发行包中的结构化数据资产，包括但不限于：
+本许可协议仅适用于众生相（ZhongShengXiang）在仓库及发行包中提供的官方词库与结构化映射数据，包括：
 - `packages/lexicon/fixtures/*.json` 与词库衍生数据（`elements.json`、`specs.json`、`recipes.json`、`models.json`）
 - 四维语义词条（`D1.*` / `D2.*` / `D3.*` / `SND.*`）、D4 规格定义（`SPC.*`）与玩法配方（`RCP.*`）
 - 跨模型能力画像、参数绑定规则与冲突矩阵（`docs/models/*.md` 结构化映射数据）
 
 注：
-1. 核心标准、编译器与集成层源码（`packages/spec`、`packages/lexicon`、`packages/compiler`、`packages/camera`、`integrations/*`）适用 Apache License 2.0（见根目录 `LICENSE`）。
-2. 工作台组件与三端应用壳源码（`packages/ui`、`packages/canvas`、`packages/timeline`、`packages/stage3d`、`apps/*`）适用 GNU Affero General Public License v3.0 Only（见根目录 `LICENSE-AGPL`）。
+1. 项目自有软件（核心包、工作台组件、三端应用、集成与仓库脚本）适用 MIT 许可（见根目录 `LICENSE`）。
+2. 第三方依赖、素材以及导入的开源、商业、专有或私有数据保留原权属和许可。导入、转换或合并本身不授予再分发权，亦不使这些内容受本许可覆盖。
 3. 仓库内的独立示例图片、样片与 3D VRM 替身资产如附有单独署名或授权文件，优先适用其各自声明；本仓库严禁收录或分发任何 18+（NSFW）及未取得明确授权的真人肖像资产。
 
 二、法定授权摘要（License Deed Summary — CC BY 4.0）

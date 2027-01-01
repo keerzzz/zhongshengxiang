@@ -1,6 +1,6 @@
 # 变更日志（CHANGELOG）
 
-> 目的：按照 Keep a Changelog 格式记录众生相各版本的标准、词库、模型适配与工程变更。 ｜ 最后更新日期：2026-12-28
+> 目的：按照 Keep a Changelog 格式记录众生相各版本的标准、词库、模型适配与工程变更。 ｜ 最后更新日期：2027-01-01
 
 本文件格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
@@ -36,6 +36,9 @@
   - **`@zsx/stage3d`**：新增无 Three.js 依赖的 `headless` 静态表情映射（`expressions.ts`：`D1.ACT.EXPR.BASIC.JOY.smile_soft → happy`，权重 `0.75`，明确标注待真实合规 VRM 资产标定）与局部复位控制器（`vrm-expressions.ts`：只还原实际修改槽位，严禁调用全局 `resetValues()`，兼容 `isBinary` 预设、缺失管理器/预设/空绑定检测与覆盖提示）；`Stage3DViewport` 展示演员表情预演状态与来源，不修改 `StageActor`/`Project`/`Spec` 或提示词正文。
   - **`apps/web`**：`STARTER_LEXICON_BUNDLE` 直接复用公开夹具 `@zsx/lexicon/fixtures/sample-lexicon.json` 的 `smile_soft`（离线 37 条，合并全量词库时本地优先零重复）；新增共用 `actor-expressions.ts` 复用 `compileShotWithSpatial(...).built.effectiveSubjectGroups` 与 `resolveSubjectGroupActorBindings` 派生只读演员表情；`StudioView` 补充「主体分组与表情归属」管理（区分单演员移除与整镜移除、显式覆盖时提示角色卡默认仍在正文、未归属全局表情不驱动替身、重绑失效演员）；`ShotRetakeSnapshot` 持久化与恢复 `subjectGroups` / `freeText`（旧版缺字段快照保留当前分组并显式提示）。
   - **已验证边界与待验证项**：已在真实 WebGL 主视口使用两份 CC0 MakeHuman / VRM Public License 1.0 写实成人角色资产完成 `smile_soft → happy (0.75)` 中性/微笑/局部复位、双演员隔离、共享角色包双实例互换、重拍恢复及异步延迟加载实测；因尚未覆盖动漫风、全年龄体型与 `isBinary: true` 合规真实 VRM 资产，且柔和微笑强度需人工观感确认，当前仍保留 `weight: 0.75` 与 `calibrated: false`；GNM / MHR / MPFB2 仍处于调研与离线实验评估阶段。
+
+### Changed
+- **软件许可**：项目自有软件（核心包、工作台、三端应用、集成和仓库脚本）统一采用 [MIT](./LICENSE)，允许闭源商用，副本或实质性部分须保留版权和许可声明。官方词库与结构化映射仍采用 [CC BY 4.0](./LICENSE-DATA)。第三方依赖、素材与导入数据保留原权属和许可，导入不授予再分发权。已发布版本的既有许可不变。
 
 ### Fixed
 - **Luma 循环互斥** 编译器按渲染使用的 5 秒或 10 秒档位校验循环请求，修复了 7.5 秒至不足 8 秒的请求被调整为 10 秒后仍可开启循环的问题。

@@ -1,7 +1,9 @@
 # `integrations/python`（`zhongshengxiang` Python SDK）
 
 > **状态：v0.2-alpha（离线官方 JSON Schema 结构校验 + 公开夹具查词 + 可选显式 MCP stdio 编译桥）**
-> 目的：面向 Python 开发者、数据脚本与 ComfyUI 节点提供官方 `zsx-spec` JSON Schema 校验、公开词库查询与 `@zsx/mcp` 编译桥接。 ｜ 最后更新日期：2026-12-12
+> 目的：面向 Python 开发者、数据脚本与 ComfyUI 节点提供官方 `zsx-spec` JSON Schema 校验、公开词库查询与 `@zsx/mcp` 编译桥接。 ｜ 最后更新日期：2027-01-01
+
+SDK 软件采用 MIT。随包的 `fixtures/sample-lexicon.json` 由[众生相](https://github.com/keerzzz/zhongshengxiang)提供（Data from ZhongShengXiang (zsx-spec / zsx-lexicon)），按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 授权。导入的数据仍适用原许可。
 
 ## 能力边界
 

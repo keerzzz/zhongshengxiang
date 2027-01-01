@@ -1,6 +1,6 @@
 # 贡献指南与企业级 Git 提交流程（CONTRIBUTING）
 
-> 目的：定义众生相的社区贡献范围、红线约束以及基于变更风险自动分级的企业级 Git 分支、提交流程与 CI 门禁标准。 ｜ 最后更新日期：2026-12-25
+> 目的：定义众生相的社区贡献范围、红线约束以及基于变更风险自动分级的企业级 Git 分支、提交流程与 CI 门禁标准。 ｜ 最后更新日期：2027-01-01
 
 感谢参与 **众生相（ZhongShengXiang）**！提交任何代码或文档前，请先阅读 [AGENTS.md](./AGENTS.md) 与 [docs/STANDARD.md](./docs/STANDARD.md)。
 
@@ -23,6 +23,7 @@
 3. **内容与授权合规**：绝不收录 18+（NSFW）内容或未获明确授权的真人肖像、参考图与 VRM 模型。
 4. **破坏性标准变更先写 RFC**：修改 `zsx-spec` 核心字段或四层边界，必须先基于 [docs/rfcs/0000-template.md](./docs/rfcs/0000-template.md) 提案。
 5. **方案 5A 边界**：`docs/PRD.md`、`docs/CONTEXT_SUMMARY.md`、`docs/ARCHITECTURE.md`、`docs/design/`、`docs/decisions/`、`data/raw/` 仅保留本地，禁止提交进公开仓库，公开文档内禁止出现指向它们的死链。
+6. **许可边界**：请确认有权按 [MIT](./LICENSE) 贡献软件、按 [CC BY 4.0](./LICENSE-DATA) 贡献官方词库与结构化映射。第三方依赖、素材和导入数据保留原权属与许可；提交前核实再分发权并保留所需声明。
 
 ---
 
@@ -45,7 +46,7 @@
 3. **提交前本地预检**。在仓库根目录执行 `pnpm install --frozen-lockfile`。以下为完整检查，按分级表选择适用项。首次运行浏览器测试前用 `pnpm --filter @zsx/web exec playwright install chromium` 安装 Chromium。
    ```bash
    pnpm check:tier     # 只统计暂存区
-   pnpm check:policy   # 校验方案 5A 隔离、三元协议、底层纯净性与零断链
+   pnpm check:policy   # 校验方案 5A 隔离、根和工作区清单的 MIT 声明、底层纯净性与零断链
    pnpm typecheck      # 构建工作区依赖声明，并检查属性测试
    pnpm format:check   # 统一格式化门禁（受控范围见 §4）
    pnpm lint           # Oxlint 类型感知 + 分层源码硬边界

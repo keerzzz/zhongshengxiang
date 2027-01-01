@@ -1,6 +1,6 @@
 # Pull Request 合并申请（企业级标准模板）
 
-> 目的：确保所有合并入 `main` 分支的变更经过分级评审、架构对冲审查与确定性门禁验证。 ｜ 最后更新日期：2026-12-13
+> 目的：确保所有合并入 `main` 分支的变更经过分级评审、架构对冲审查与确定性门禁验证。 ｜ 最后更新日期：2027-01-01
 
 ## 1. 变更分级与基本信息
 - **自动分级结果**（本地运行 `pnpm check:tier` 查看）：
@@ -28,7 +28,8 @@
 - [ ] **规格层不入词**：任何 D4（`layer = "spec"`）字段均未拼接进输出 `prompt` 正文
 - [ ] **ID 不可变**：未重命名或硬删除已发布元素/配方 ID（仅变更 `lifecycle`）
 - [ ] **模型适配同步**（涉及 `@zsx/compiler` 时必选）：同步更新 `docs/models/<model>.md`、Golden 回归样例与 `CHANGELOG.md`
-- [ ] **分层与协议纯净性**：底层 4 包（`spec`/`lexicon`/`compiler`/`camera`）仅 `Apache-2.0` 且零 UI/DOM/平台依赖；`packages/spec/schema/` 已同步 `export:schema`
+- [ ] **许可边界**：自有软件采用 MIT，官方词库与结构化映射采用 CC BY 4.0；保留第三方声明，已核实新增素材或数据的再分发权
+- [ ] **分层与协议纯净性**：底层 4 包（`spec`/`lexicon`/`compiler`/`camera`）零 UI/DOM/平台依赖；`packages/spec/schema/` 已同步 `export:schema`
 - [ ] **方案 5A 隔离与内容合规**：未提交本地归档文档/原始 CSV（`docs/PRD.md`、`docs/design/`、`data/raw/` 等），无 18+ 及未授权肖像
 
 ---
