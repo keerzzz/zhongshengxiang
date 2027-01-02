@@ -1,3 +1,4 @@
+import { createOrReuseGenerationRecord as freezeWorkflowRequest } from "./utils/generation-records.js";
 import { ProjectSchema } from "@zsx/spec";
 import { describe, expect, it, vi } from "vitest";
 import { runReverseInference } from "./utils/reverse-inference.js";
@@ -17,14 +18,17 @@ const TINY_PNG_URI = `data:image/png;base64,${TINY_PNG_BASE64}`;
 
 describe("B2/T14 reverse inference response formats", () => {
   it("accepts a wrapped analysis and raw structured changes, preserving the baseline on malformed content", async () => {
-    const input = { baselinePrompt: "rain", language: "en" as const, aiSettings: DEFAULT_AI_REFINE_SETTINGS };
+    const input = { baselinePrompt: "rain", observation: "drizzle", language: "en" as const, aiSettings: DEFAULT_AI_REFINE_SETTINGS };
     const responses = vi.fn()
-      .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: JSON.stringify({ regions: [] }) } }] }))
+      .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: JSON.stringify({ regions: [], evidence: ["drizzle"] }) } }] }))
       .mockResolvedValueOnce(Response.json({ changes: [{ field: "weather", before: "rain", after: "drizzle" }] }))
       .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: 42 } }] }));
     vi.stubGlobal("fetch", responses);
     try {
-      const result = await runReverseInference(input);
+      const first = await runReverseInference(input);
+      expect(first.ok).toBe(true);
+      expect(responses).toHaveBeenCalledOnce();
+      const result = await runReverseInference({ ...input, mode: "refine", confirmedAnalysis: first.analysis });
       expect(result.ok, result.error).toBe(true);
       expect(result.changes?.[0]?.after).toBe("drizzle");
       const invalid = await runReverseInference(input);
@@ -116,7 +120,12 @@ describe("B3/T15 workflow fixtures and schema compatibility", () => {
     expect(imported.record.replayApprovedAt).toBeUndefined();
     const approved = approveWorkflowReplay(imported.project, imported.record.id, "2026-12-25T00:00:00.000Z");
     expect(approved.ok).toBe(true);
-    const backfilled = backfillWorkflowResult(approved.project, {
+    const frozen = freezeWorkflowRequest(approved.project, {
+      project: approved.project, shot: project.shots[0]!, prompt: "红围巾橘猫穿过雪巷",
+      inputMode: "t2v", targetModel: "kling", routedModel: "kling", createdAt: "2026-12-24T11:00:00Z",
+    });
+    const backfilled = backfillWorkflowResult(frozen.project, {
+      recordId: frozen.record.id,
       workflowImportId: imported.record.id,
       shotId: project.shots[0]!.id,
       mediaUri: TINY_PNG_URI,

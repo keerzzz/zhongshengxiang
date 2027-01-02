@@ -212,3 +212,30 @@ test("a delayed save cannot hide the retry notice for a rejected pack", async ({
   await input.setInputFiles(pack);
   await expect(notice).toContainText("应用 1 项");
 });
+
+test("a failed media save reports the error and keeps the last archive after reload", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "indexedDB", { value: undefined });
+  });
+  const pictures = await start(page);
+  const before = await page.evaluate(() => {
+    const saved = localStorage.getItem("zsx-projects-v1");
+    const write = localStorage.setItem.bind(localStorage);
+    const writeSession = sessionStorage.setItem.bind(sessionStorage);
+    Storage.prototype.setItem = function (key, value) {
+      if (this === sessionStorage) return writeSession(key, value);
+      if (key === "zsx-projects-v1") throw new DOMException("Full", "QuotaExceededError");
+      write(key, value);
+    };
+    return saved;
+  });
+  expect(before).toContain(pictures[0]);
+  await page.getByTestId("media-intake-file-input").setInputFiles(png(pictures[2]!));
+  await expect(page.getByTestId("media-intake-error")).toContainText("媒体未保存");
+  await expect(page.getByTestId("media-intake-notice")).toHaveCount(0);
+  await expect(page.getByTestId("project-media-count")).toHaveText("1");
+  expect(await page.evaluate(() => localStorage.getItem("zsx-projects-v1"))).toBe(before);
+  await checkArchive(page, "A", [pictures[0]!]);
+  await page.reload({ waitUntil: "networkidle" });
+  await checkArchive(page, "A", [pictures[0]!]);
+});

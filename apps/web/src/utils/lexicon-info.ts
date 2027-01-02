@@ -9,6 +9,8 @@
  * - actual compilation source: `Project.compiledLexiconRef`
  */
 import type { LexiconBundleInput, LexiconRegistry } from "@zsx/lexicon";
+import { createLexiconRegistry } from "@zsx/lexicon";
+import { isActiveTargetModel, resolveModelVersion } from "@zsx/compiler";
 import {
   sha256Hex,
   type ModelProfile,
@@ -655,18 +657,17 @@ export function computeProjectLexiconUsage(
   available: LexiconAvailabilityInput,
 ): ProjectLexiconUsage {
   const availability = resolveAvailability(available);
+  const versionRegistry = isRegistryInput(available) ? available :
+    isBundleInput(available) ? createLexiconRegistry({ elements: [], specs: [], recipes: [], models: available.models }) : undefined;
+  function matchesModelVersion(model: string, required: string, profileVersion: string | undefined): boolean {
+    if (required === profileVersion) return true;
+    return versionRegistry !== undefined && profileVersion !== undefined && isActiveTargetModel(model) &&
+      resolveModelVersion(versionRegistry, model, required) === resolveModelVersion(versionRegistry, model, profileVersion);
+  }
   const collector = createCollector();
   const notes: string[] = [];
-  const originalVersions = project.lexiconRef?.modelProfileVersions ?? {};
-  const versionLookup: Record<string, string> = { ...originalVersions };
-  for (const record of project.generationRecords ?? []) {
-    if (record.request.modelVersion && record.request.routedModel) {
-      versionLookup[record.request.routedModel] = record.request.modelVersion;
-    }
-    if (record.request.modelVersion && record.request.targetModel) {
-      versionLookup[record.request.targetModel] = record.request.modelVersion;
-    }
-  }
+  // Each historical request supplies its own version below. A capture cannot upgrade a shot's original requirements.
+  const versionLookup = project.lexiconRef?.modelProfileVersions ?? {};
 
   project.characters.forEach((pack, ownerIndex) => {
     for (const elementId of pack.elements) {
@@ -825,7 +826,7 @@ export function computeProjectLexiconUsage(
     }
     if (dep.kind === "model") {
       pushUnique(requiredModelIds, dep.id);
-      if (dep.requiredVersion !== undefined) requiredModelVersions[dep.id] = dep.requiredVersion;
+      if (dep.requiredVersion !== undefined) requiredModelVersions[dep.id] ??= dep.requiredVersion;
       if (!availability.modelIds.has(dep.id)) {
         pushUnique(missingModelIds, dep.id);
         markMissingOwner(missingModelOwners, dep.id, owner);
@@ -835,9 +836,9 @@ export function computeProjectLexiconUsage(
       }
       if (dep.requiredVersion !== undefined) {
         const availableVersion = availability.modelProfileVersions[dep.id];
-        if (availableVersion !== dep.requiredVersion) {
+        if (!matchesModelVersion(dep.id, dep.requiredVersion, availableVersion)) {
           const info: MissingModelVersion = { required: dep.requiredVersion, available: availableVersion };
-          missingModelVersions[dep.id] = info;
+          missingModelVersions[dep.id] ??= info;
           markOwner(dep, "model_version", dep.id, info);
           missing.push({ ...dep, ...(availableVersion !== undefined ? { availableVersion } : {}) });
         }
@@ -847,16 +848,16 @@ export function computeProjectLexiconUsage(
     if (dep.kind === "model_version") {
       pushUnique(requiredModelIds, dep.id);
       if (dep.requiredVersion !== undefined) {
-        requiredModelVersions[dep.id] = dep.requiredVersion;
+        requiredModelVersions[dep.id] ??= dep.requiredVersion;
         const availableVersion = availability.modelProfileVersions[dep.id];
         if (!availability.modelIds.has(dep.id)) {
           pushUnique(missingModelIds, dep.id);
           markMissingOwner(missingModelOwners, dep.id, owner);
           markOwner(dep, "model", dep.id);
           missing.push(dep);
-        } else if (availableVersion !== dep.requiredVersion) {
+        } else if (!matchesModelVersion(dep.id, dep.requiredVersion, availableVersion)) {
           const info: MissingModelVersion = { required: dep.requiredVersion, available: availableVersion };
-          missingModelVersions[dep.id] = info;
+          missingModelVersions[dep.id] ??= info;
           markOwner(dep, "model_version", dep.id, info);
           missing.push({ ...dep, ...(availableVersion !== undefined ? { availableVersion } : {}) });
         }
@@ -1103,14 +1104,8 @@ export function resolveCompiledLexiconRef(
   const metadata = options.compiledMetadata ?? options.availableMetadata ?? null;
   if (metadata) {
     const usage = resolveUsageFor(project, options.bundle, metadata, options.usage);
-    const notes: string[] = [];
-    if (metadata.note) notes.push(metadata.note);
-    if (usage.missingCount > 0) notes.push(`missing references: ${usage.missingCount}`);
-    return toProjectLexiconRef(metadata, {
-      usage,
-      missingSource: "usage",
-      ...(notes.length > 0 ? { note: notes.join("; ") } : {}),
-    });
+    // Keep live diagnostic counts in the usage report. Archive and capture must describe the same compiler input.
+    return toProjectLexiconRef(metadata, { usage, missingSource: "usage" });
   }
   const stored = project.compiledLexiconRef ?? project.availableLexiconRef ?? project.lexiconRef;
   if (!stored) {

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import "../test/storage-locks.js";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Workbench, createDefaultStudioProject, createLocalProjectStore } from "./index.js";
@@ -45,6 +46,31 @@ afterEach(() => {
 });
 
 describe("A1 reliable save feedback in Workbench UI", () => {
+  it("keeps a manual save with its media manifest after the edit, and auto-saves the next edit", async () => {
+    render(<Workbench skipAutoFetch initialView="studio" />);
+    const save = await screen.findByTestId("studio-save-project-btn");
+    const input = await screen.findByTestId("compiler-freetext-input", {}, { timeout: 5000 });
+    const read = () => createLocalProjectStore().getProjectWithRevision(createDefaultStudioProject().id);
+    vi.useFakeTimers();
+    await act(async () => {
+      fireEvent.change(input, { target: { value: "橘猫走进小巷" } });
+    });
+    const edit = await read();
+    expect(edit?.project.shots[0]?.freeText?.zh).toBe("橘猫走进小巷");
+    await act(async () => { fireEvent.click(save); });
+    const manual = await read();
+    expect(manual?.revision).toBe((edit?.revision ?? 0) + 1);
+    expect(manual?.project.mediaManifest).toEqual([]);
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(await read()).toEqual(manual);
+    await act(async () => {
+      fireEvent.change(input, { target: { value: "橘猫走出小巷" } });
+    });
+    const next = await read();
+    expect(next?.revision).toBe((manual?.revision ?? 0) + 1);
+    expect(next?.project.shots[0]?.freeText?.zh).toBe("橘猫走出小巷");
+  });
+
   it("keeps repeated save feedback visible for 2400 ms after the latest durable save", async () => {
     render(<Workbench skipAutoFetch initialView="studio" />);
     const save = await screen.findByTestId("studio-save-project-btn");

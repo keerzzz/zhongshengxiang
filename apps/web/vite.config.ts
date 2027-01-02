@@ -219,7 +219,7 @@ function isAllowedSameOriginHeader(originHeader: string | undefined, hostHeader:
 
 /**
  * Local Vite dev middleware implementing Mode 3 proxy endpoint (`POST /api/ai/refine`)
- * that relays SSE streams cleanly to an OpenAI-compatible upstream without browser CORS friction.
+ * that relays one JSON or SSE response from the configured OpenAI-compatible upstream.
  */
 function aiRefineDevProxyPlugin(): Plugin {
   return {
@@ -241,8 +241,8 @@ function aiRefineDevProxyPlugin(): Plugin {
         let body: Record<string, unknown>;
         try {
           body = await readJsonBody(req);
-        } catch (err) {
-          sendJsonError(res, 400, err instanceof Error ? err.message : "Invalid request body");
+        } catch {
+          sendJsonError(res, 400, "Invalid request body");
           return;
         }
 
@@ -291,7 +291,7 @@ function aiRefineDevProxyPlugin(): Plugin {
             throw new Error("Unsupported protocol");
           }
         } catch {
-          sendJsonError(res, 400, `Invalid upstreamBaseUrl: ${rawBaseUrl}`);
+          sendJsonError(res, 400, "Invalid upstreamBaseUrl");
           return;
         }
 
@@ -325,6 +325,11 @@ function aiRefineDevProxyPlugin(): Plugin {
           return;
         }
 
+        const stream = body["stream"] === undefined ? true : body["stream"];
+        if (typeof stream !== "boolean") {
+          sendJsonError(res, 400, "Expected a boolean stream flag");
+          return;
+        }
         const targetUrl = `${parsedUpstream.toString().replace(/\/+$/, "")}/chat/completions`;
         const abortController = new AbortController();
         res.on("close", () => abortController.abort());
@@ -334,11 +339,12 @@ function aiRefineDevProxyPlugin(): Plugin {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
+              Accept: stream ? "text/event-stream" : "application/json",
               Authorization: `Bearer ${apiKey}`,
             },
             body: JSON.stringify({
               model,
-              stream: true,
+              stream,
               temperature: 0.4,
               messages: [
                 ...(systemPrompt ? [{ role: "system", content: systemPrompt }] : []),
@@ -346,20 +352,28 @@ function aiRefineDevProxyPlugin(): Plugin {
               ],
             }),
             signal: abortController.signal,
+            redirect: "error",
           });
 
           if (!upstreamRes.ok || !upstreamRes.body) {
-            const errBody = await upstreamRes.text().catch(() => "");
+            void upstreamRes.body?.cancel().catch(() => {});
             sendJsonError(
               res,
-              upstreamRes.status || 502,
-              errBody.trim() || `Upstream AI service returned HTTP ${upstreamRes.status}`,
+              upstreamRes.status >= 400 ? upstreamRes.status : 502,
+              "Upstream AI request failed",
             );
             return;
           }
 
-          res.statusCode = 200;
-          res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+          // The response determines the decoder. Do not turn JSON into an unfinished event stream.
+          const type = upstreamRes.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+          const streaming =
+            type === "text/event-stream" || (stream && (!type || type === "text/plain"));
+          res.statusCode = upstreamRes.status;
+          res.setHeader(
+            "Content-Type",
+            streaming ? "text/event-stream; charset=utf-8" : "application/json; charset=utf-8",
+          );
           res.setHeader("Cache-Control", "no-cache, no-transform");
           res.setHeader("Connection", "keep-alive");
 
@@ -374,16 +388,11 @@ function aiRefineDevProxyPlugin(): Plugin {
             }
           }
           res.end();
-        } catch (err) {
-          if (abortController.signal.aborted) {
-            res.end();
-            return;
-          }
-          sendJsonError(
-            res,
-            502,
-            err instanceof Error ? err.message : "Failed to connect to upstream AI endpoint",
-          );
+        } catch {
+          if (abortController.signal.aborted) return;
+          // A failed read must not look like successful EOF after a valid JSON prefix.
+          if (res.headersSent) res.destroy();
+          else sendJsonError(res, 502, "Failed to connect to upstream AI endpoint");
         }
       });
     },

@@ -1,6 +1,5 @@
-import { getModelAdapter, type TargetModelId } from "@zsx/compiler";
 import type { LexiconRegistry } from "@zsx/lexicon";
-import type { Project, Shot } from "@zsx/spec";
+import type { CanvasBindings, InputMode, Project, Shot } from "@zsx/spec";
 import {
   Handle,
   Position,
@@ -30,7 +29,7 @@ import {
   CANVAS_PORT_LABELS,
   ZSX_ELEMENT_DRAG_MIME,
   resolveAssetDimensionCategory,
-  resolveShotPortAvailability,
+  resolveCanvasShot,
   type AssetDimensionCategory,
   type CanvasPortType,
   type SceneGroupNodeData,
@@ -52,6 +51,7 @@ export interface StoryboardNodeContextValue {
   readonly readOnly: boolean;
   readonly showSemanticIds: boolean;
   readonly defaultSpecs?: Project["defaultSpecs"] | undefined;
+  readonly canvasBindings?: CanvasBindings | undefined;
   readonly registry?: LexiconRegistry | undefined;
   readonly onRemoveElement?: ((shotId: string, elementId: string) => void) | undefined;
   readonly onDropElement?: ((shotId: string, elementId: string) => void) | undefined;
@@ -173,16 +173,13 @@ function getElementDimensionMeta(elId: string): {
 }
 
 function resolveShotModeBadge(
-  shot: Shot | undefined,
-  modelLabel: string,
+  inputMode: InputMode,
+  isImageModel: boolean,
   locale: "zh-CN" | "en-US",
-  defaultSpecs?: Project["defaultSpecs"] | undefined,
 ): string {
-  const isImageModel = getModelAdapter(modelLabel as TargetModelId)?.modality === "image";
   if (isImageModel) {
     return locale === "en-US" ? "IMG" : "IMG 静帧";
   }
-  const inputMode = shot?.specs.input_mode ?? defaultSpecs?.input_mode ?? "t2v";
   switch (inputMode) {
     case "i2v":
       return locale === "en-US" ? "I2V" : "I2V 首帧";
@@ -213,16 +210,8 @@ function isSafeCanvasImageUri(raw: string): boolean {
   if (/^data:image\/(?:png|jpe?g|webp|gif|avif|svg\+xml)[;,]/i.test(trimmed)) {
     return true;
   }
-  try {
-    const parsed = new URL(trimmed);
-    return (
-      parsed.protocol === "https:" ||
-      parsed.protocol === "http:" ||
-      parsed.protocol === "blob:"
-    );
-  } catch {
-    return false;
-  }
+  // A linked reference gives the editor no permission to contact a remote host.
+  return trimmed.startsWith("blob:");
 }
 
 function renderAssetKindIcon(kind: Exclude<StoryboardNodeKind, "shot">) {
@@ -248,6 +237,7 @@ export function ShotNodeCard({ data, selected }: NodeProps<ShotFlowNode>) {
     readOnly,
     showSemanticIds,
     defaultSpecs,
+    canvasBindings,
     registry,
     onRemoveElement,
     onDropElement,
@@ -261,23 +251,19 @@ export function ShotNodeCard({ data, selected }: NodeProps<ShotFlowNode>) {
   const shot = data.shot;
   const shotId = shot?.id ?? data.id;
   const title = resolveShotTitle(shot, data.label, locale);
-  const modelLabel =
-    shot?.targetModel ??
-    shot?.specs.model_compatibility?.primary_routed_model ??
-    defaultSpecs?.model_compatibility?.primary_routed_model ??
-    "kling";
+  const { targetModel: modelLabel, inputMode, isImageModel, recipeIds, ports: portAvailability } =
+    resolveCanvasShot(shot, defaultSpecs, registry, canvasBindings);
   const durationSec = shot?.durationSec ?? shot?.specs.duration_and_fps?.duration_sec ?? 5;
-  const recipeId = shot?.recipeId ?? data.recipeId;
+  const recipeId = recipeIds.join(" → ") || data.recipeId;
   const rawElementIds = shot?.elements ?? data.elementIds ?? [];
   const elementIds = [...rawElementIds].sort(
     (a, b) => getElementDimensionMeta(a).order - getElementDimensionMeta(b).order,
   );
-  const portAvailability = resolveShotPortAvailability(shot, defaultSpecs);
   const connectedSet = new Set(data.connectedPorts ?? []);
   const visiblePorts = SHOT_TARGET_PORTS.filter(
     (port) => portAvailability[port.id] || connectedSet.has(port.id),
   );
-  const modeBadgeLabel = resolveShotModeBadge(shot, modelLabel, locale, defaultSpecs);
+  const modeBadgeLabel = resolveShotModeBadge(inputMode, isImageModel, locale);
   const isPlaying = Boolean(data.isPlaying);
   const readiness = data.readiness;
   const readinessMeta: Record<
@@ -420,6 +406,7 @@ export function ShotNodeCard({ data, selected }: NodeProps<ShotFlowNode>) {
             position={Position.Left}
             style={handleStyle}
             data-port-orphaned={isOrphaned ? "true" : undefined}
+            isConnectable={!readOnly && !shot?.finalized && isAvailable}
             title={portTitle}
             aria-label={`Port ${port.id}`}
           />
@@ -480,12 +467,12 @@ export function ShotNodeCard({ data, selected }: NodeProps<ShotFlowNode>) {
         </div>
       </div>
 
-      {data.thumbnailUri && (
+      {data.thumbnailUri && isSafeCanvasImageUri(data.thumbnailUri) && (
         <div
           data-testid={`shot-thumb-${shotId}`}
           className="relative mb-2 ml-1 overflow-hidden rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-canvas)]"
         >
-          {data.lastFrameThumbnailUri ? (
+          {data.lastFrameThumbnailUri && isSafeCanvasImageUri(data.lastFrameThumbnailUri) ? (
             <div className="grid grid-cols-2 gap-0.5">
               <div className="relative h-20 overflow-hidden bg-[var(--zsx-bg-muted)]">
                 <img
@@ -547,7 +534,7 @@ export function ShotNodeCard({ data, selected }: NodeProps<ShotFlowNode>) {
         >
           <Lock className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden="true" />
           <span className="zsx-mono font-semibold">FORCE_LOCK</span>
-          <span className="zsx-mono truncate">{recipeId}</span>
+          <span className="zsx-mono truncate" title={recipeId}>{recipeId}</span>
           {data.lockReason && <span className="truncate opacity-85">{data.lockReason}</span>}
         </div>
       )}

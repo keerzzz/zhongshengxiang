@@ -1,5 +1,5 @@
 import { createLexiconRegistry } from "@zsx/lexicon";
-import { SpecSchema, type CanonicalReference } from "@zsx/spec";
+import { SpecSchema, type CanonicalReference, type Project } from "@zsx/spec";
 import { describe, expect, it } from "vitest";
 import { STARTER_LEXICON_BUNDLE } from "./data/starter-lexicon.js";
 import { compileProjectSequenceWithSpatial } from "./utils/shot-spatial-compile.js";
@@ -337,6 +337,39 @@ describe("A4 mode preflight: five modes, capabilities, destinations and gates", 
     expect(verified.measuredStatus).toBe("verified");
   });
 
+  it("distinguishes the final model rating from actual output for aliased and routed input", () => {
+    const id = "D2.SCENE.CN_OLD_TOWN.stone_alley_lanterns";
+    const alias = "WLD.SCENE.CN_OLD_TOWN.stone_alley_lanterns";
+    const alley = registry.getElement(id)!;
+    const local = createLexiconRegistry({
+      ...STARTER_LEXICON_BUNDLE,
+      elements: [{ ...alley, alias_ids: [alias], support: { kling: "prompt", sora_2: "native" } }],
+    });
+    const rated = analyzeModePreflight({ ...baseInput, registry: local, elementIds: [alias] });
+    expect(rated.requirementDispositions[0]).toMatchObject({
+      elementId: id, support: "prompt", destination: "prompt",
+    });
+    expect(rated.warnings.some(w => w.code === "SUPPORT_UNANNOTATED")).toBe(false);
+
+    const rerouted = analyzeModePreflight({
+      ...baseInput, registry: local, elementIds: [alias, id], targetModel: "sora_2",
+      specs: makeSpecs({
+        input_mode: "t2i", aspect_ratio: "1:1",
+        model_compatibility: {
+          primary_routed_model: "gpt_image", compatible_models: ["gpt_image"],
+          retired_fallback_map: { sora_2: "gpt_image" },
+        },
+      }),
+    });
+    expect(rerouted.effectiveModel).toBe("gpt_image");
+    expect(rerouted.supportSummary[id]).toBe("prompt");
+    expect(rerouted.requirementDispositions.filter(d => d.elementId === id)).toEqual([
+      expect.objectContaining({ support: "unannotated", destination: "prompt", handling: "prompt" }),
+    ]);
+    expect(rerouted.warnings.filter(w => w.code === "SUPPORT_UNANNOTATED")).toHaveLength(1);
+    expect(resolvePreflightActions(rerouted)).toMatchObject({ canCopy: true, canExportProduction: true });
+  });
+
   it("marks unsupported element support explicitly and keeps warning-only compilations actionable", () => {
     const result = analyzeModePreflight({
       ...baseInput,
@@ -429,21 +462,21 @@ describe("A4 mode preflight: five modes, capabilities, destinations and gates", 
           id: "shot-1",
           elements: ["D1.ROLE.HUMAN.GENDER.woman", "D3.SHOT.STD.medium"],
           freeText: { zh: "16:9 1080p 24fps 的女人", en: "16:9 1080p 24fps woman" },
-          specs: { input_mode: "t2v", aspect_ratio: "16:9" },
+          specs: makeSpecs(),
           durationSec: 5,
           targetModel: "kling",
           keyframes: [],
         },
       ],
       timeline: { fps: 24, aspectRatio: "16:9", tracks: [], clips: [{ shotId: "shot-1", startSec: 0, durationSec: 5, trackIndex: 0 }] },
-    };
+    } satisfies Project;
     const sequence = compileProjectSequenceWithSpatial(project, registry, { language: "zh" });
     const actual = sequence.shots[0]!.compileResult;
     expect(actual.blocked.length).toBeGreaterThan(0);
     const preflight = analyze2({
       registry,
       elementIds: project.shots[0]!.elements,
-      specs: project.shots[0]!.specs as never,
+      specs: project.shots[0]!.specs,
       targetModel: "kling",
       mode: "t2v",
       compileResult: actual,
@@ -492,5 +525,67 @@ describe("A4 mode preflight: five modes, capabilities, destinations and gates", 
     for (const w of preflight.warningsEn ?? []) {
       expect(hasCjk(w.message)).toBe(false);
     }
+  });
+});
+
+describe("preflight uses the actual body and fields of the selected version", () => {
+  const move = "D3.MOVE.DOLLY.push_in";
+  const sound = "SND.AMB.SNOW_CHIME";
+  const elements = [baseInput.elementIds[0], move, sound];
+  it.each([
+    ["kling", "4.0", "zh", undefined],
+    ["kling", "3.0", "en", "camera_control"],
+    ["hailuo", "2.3", "en", undefined],
+    ["hailuo", "H3", "zh", undefined],
+    ["luma", "Ray-3.2", "zh", "concepts"],
+  ] as const)("reports %s %s prompt and structured destinations separately", (targetModel, modelVersion, language, field) => {
+    const input = { ...baseInput, elementIds: elements, targetModel, modelVersion, language };
+    const result = analyzeModePreflight(input);
+    const items = result.requirementDispositions.filter(d => d.elementId === move);
+    expect(items.map(d => d.destination)).toEqual(field ? ["prompt", "params"] : ["prompt"]);
+    expect(items[0]?.handling).toBe("prompt");
+    if (field) {
+      expect(items[1]?.handling).toBe("structured");
+      expect(items[1]?.noteEn).toContain(field);
+      expect(result.compiled.params).toHaveProperty(field);
+    }
+    const edited = analyzeModePreflight({ ...input, compileResult: { ...result.compiled, prompt: "Another view" } });
+    expect(edited.requirementDispositions.filter(d => d.elementId === move).map(d => d.destination))
+      .toEqual(field ? ["params"] : ["preview_only"]);
+  });
+  it("matches the actual selected override, sound content and mapped camera parameter in PixVerse", () => {
+    const enriched = createLexiconRegistry({
+      ...STARTER_LEXICON_BUNDLE,
+      elements: STARTER_LEXICON_BUNDLE.elements.map(el => el.id === move ? {
+        ...el,
+        api_param_bindings: { ...el.api_param_bindings, pixverse: "camera_movement=smooth_zoom_in (closest)" },
+        overrides: { ...el.overrides, pixverse: { prompt: "the camera glides nearer" } },
+      } : el),
+    });
+    const input = { ...baseInput, registry: enriched, elementIds: elements, targetModel: "pixverse" as const,
+      modelVersion: "V6", language: "en" as const };
+    const result = analyzeModePreflight(input);
+    expect(result.compiled.prompt).toContain("the camera glides nearer");
+    const items = result.requirementDispositions.filter(d => d.elementId === move);
+    expect(items.map(d => d.destination)).toEqual(["prompt", "params"]);
+    expect(items[1]?.noteEn).toContain("smooth_zoom_in");
+    const noBinding = analyzeModePreflight({ ...input,
+      compileResult: { ...result.compiled, params: { camera_movement: "pan_left" } } });
+    expect(noBinding.requirementDispositions.filter(d => d.elementId === move).map(d => d.destination)).toEqual(["prompt"]);
+    const audio = analyzeModePreflight({ ...input, compileResult: {
+      ...result.compiled, params: { sound_effect_content: registry.getElement(sound)!.prompt.en },
+    } });
+    expect(audio.requirementDispositions.find(d => d.elementId === sound && d.destination === "params")?.noteEn)
+      .toContain("sound_effect_content");
+  });
+  it.each(["luma", "runway"] as const)("does not report stripped sound as a prompt in %s", targetModel => {
+    const result = analyzeModePreflight({ ...baseInput, elementIds: elements, targetModel });
+    expect(result.requirementDispositions.find(d => d.elementId === sound)?.destination).toBe("preview_only");
+  });
+  it("counts GPT Image dimensions as structured, without claiming that the exact ratio was preserved", () => {
+    const result = analyzeModePreflight({ ...baseInput, targetModel: "gpt_image",
+      specs: makeSpecs({ input_mode: "t2i", aspect_ratio: "9:16" }) });
+    expect(result.compiled.params.size).toBe("1024x1536");
+    expect(result.requirementDispositions.find(d => d.label.includes("aspect_ratio"))?.destination).toBe("params");
   });
 });

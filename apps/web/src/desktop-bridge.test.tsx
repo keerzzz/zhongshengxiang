@@ -258,8 +258,10 @@ describe("F1 / F10 Desktop Native Platform Bridge Runtime Integration", () => {
       </TooltipProvider>,
     );
 
-    expect(screen.getByTestId("export-media-relink-banner").textContent).toContain("scene_ref");
-    expect(screen.getByTestId("export-media-relink-banner").textContent).toContain("shot_keyframe");
+    const banner = screen.getByTestId("export-media-relink-banner");
+    expect(banner.textContent).toContain("场景 · 客厅 · 参考素材 1");
+    expect(banner.textContent).toContain("镜头 · shot-1 · 关键帧 1（0 秒）");
+    expect(banner.textContent).not.toMatch(/scene_ref|shot_keyframe/);
 
     fireEvent.click(screen.getAllByTestId("export-relink-image")[0]!);
     const input = screen.getByTestId("export-relink-file-input");

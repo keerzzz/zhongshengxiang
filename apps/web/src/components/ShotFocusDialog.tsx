@@ -1,4 +1,4 @@
-import type { CompileResult, TargetModelId } from "@zsx/compiler";
+import { productionFailure, type CompileResult, type TargetModelId } from "@zsx/compiler";
 import type { LexiconRegistry } from "@zsx/lexicon";
 import type { DialogueLine, DimensionKind, InputMode, Shot } from "@zsx/spec";
 import { getDurationRuleForModel } from "@zsx/timeline";
@@ -16,7 +16,7 @@ import {
   SelectValue,
 } from "@zsx/ui";
 import { Box, Check, Copy, Lock, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { MODEL_CATALOG } from "../data/starter-lexicon.js";
 import type { Locale } from "../i18n.js";
@@ -64,7 +64,7 @@ export interface ShotFocusDialogProps {
   readonly onSaveRetake?: (() => void) | undefined;
   readonly onRestoreRetake?: ((retakeId: string) => void) | undefined;
   readonly onDeleteRetake?: ((retakeId: string) => void) | undefined;
-  readonly onCopyPrompt: (shotId: string) => void;
+  readonly onCopyPrompt: ((shotId: string) => Promise<boolean>) | undefined;
   readonly onOpenStage3D: (shotId: string) => void;
 }
 
@@ -124,6 +124,16 @@ export function ShotFocusDialog({
   const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
   const [durationDraft, setDurationDraft] = useState<string>();
+  const copyAttempt = useRef(0);
+  useLayoutEffect(() => {
+    setCopied(false);
+    return () => { copyAttempt.current += 1; };
+  }, [open, shot?.id, compileResult]);
+  useEffect(() => {
+    if (!copied) return undefined;
+    const timer = window.setTimeout(() => setCopied(false), 1500);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
 
   if (!shot) {
     return null;
@@ -146,10 +156,14 @@ export function ShotFocusDialog({
   const currentMode =
     (lockedInputMode as InputMode | undefined) ?? shot.specs.input_mode ?? effectiveMode ?? "t2v";
 
-  const handleCopy = () => {
-    onCopyPrompt(shot.id);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1500);
+  const copyFailure = compileResult ? productionFailure(compileResult) : undefined;
+  const cannotCopy = !onCopyPrompt || !compileResult || shot.finalized || copyFailure !== undefined;
+  const handleCopy = async () => {
+    if (cannotCopy) return;
+    const attempt = ++copyAttempt.current;
+    setCopied(false);
+    const success = await onCopyPrompt(shot.id);
+    if (attempt === copyAttempt.current) setCopied(success);
   };
 
   return (
@@ -180,8 +194,8 @@ export function ShotFocusDialog({
             variant="outline"
             size="sm"
             data-testid="shot-focus-copy-btn"
-            disabled={!compileResult?.prompt || (compileResult?.blocked.length ?? 0) > 0}
-            onClick={handleCopy}
+            disabled={cannotCopy}
+            onClick={() => void handleCopy()}
           >
             {copied ? (
               <Check className="h-3.5 w-3.5 text-[var(--zsx-support-native)]" aria-hidden="true" />
@@ -201,7 +215,7 @@ export function ShotFocusDialog({
         </div>
       }
     >
-      <div data-testid="shot-focus-dialog-body" className="flex flex-col gap-4">
+      <fieldset disabled={shot.finalized} data-testid="shot-focus-dialog-body" className="flex min-w-0 flex-col gap-4">
         {/* Title & Core Model/Specs Grid */}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="flex flex-col gap-1 sm:col-span-2">
@@ -460,6 +474,9 @@ export function ShotFocusDialog({
               ))}
             </div>
           )}
+          {copyFailure && !compileResult?.blocked.length && (
+            <p className="text-xs text-[var(--zsx-warning)]">{copyFailure}</p>
+          )}
           <pre
             data-testid="shot-focus-prompt-preview"
             className="zsx-scroll max-h-40 overflow-y-auto whitespace-pre-wrap rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] p-2.5 text-xs leading-relaxed text-[var(--zsx-text-primary)]"
@@ -467,7 +484,7 @@ export function ShotFocusDialog({
             {compileResult?.prompt || t("shotFocusEmptyPrompt")}
           </pre>
         </div>
-      </div>
+      </fieldset>
     </NativeDialog>
   );
 }

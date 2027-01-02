@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createLexiconRegistry, type LexiconBundleInput } from "@zsx/lexicon";
 import sampleLexicon from "@zsx/lexicon/fixtures/sample-lexicon.json" with { type: "json" };
-import { ProjectSchema, type Project } from "@zsx/spec";
+import { ProjectSchema, stringifyProjectArchive, type Project } from "@zsx/spec";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MobileShellApp } from "./MobileShellApp.js";
@@ -210,6 +210,61 @@ describe("@zsx/mobile MobileShellApp F3-F9 behavioral acceptance", () => {
     fireEvent.click(screen.getByTestId("mobile-preview-play-toggle"));
     unmount();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("expands verified v3 media in a read-only preview and refuses invalid bindings", async () => {
+    const project = buildTwentyShotMobileProject();
+    for (const shot of project.shots.slice(0, 2)) {
+      shot.keyframes = [{ timeSec: 0, imageUri: SAMPLE_PNG_DATA_URL }];
+    }
+    const archive = stringifyProjectArchive(project);
+    expect(archive).toContain("zsx://archive-media/");
+    const openProjectSummary = vi.fn<MobileShareBridge["openProjectSummary"]>();
+    const bridge: MobileShareBridge = {
+      copyPromptToClipboard: vi.fn(),
+      importPhotoFromAlbum: vi.fn(),
+      openProjectSummary,
+    };
+    render(<MobileShellApp registry={registry} shareBridge={bridge} />);
+    const input = screen.getByTestId("mobile-project-file-input");
+    const load = async (text: string) => {
+      await act(async () => {
+        fireEvent.change(input, { target: { files: [{ text: async () => text }] } });
+      });
+    };
+    await load(archive);
+    const preview = openProjectSummary.mock.calls[0]![0];
+    expect(preview.shots[1]!.keyframes[0]!.imageUri).toBe(SAMPLE_PNG_DATA_URL);
+    await load(archive.replace("zsx://archive-media/", "zsx://archive-media/invalid/"));
+    expect(openProjectSummary).toHaveBeenCalledOnce();
+    await load(JSON.stringify({ ...JSON.parse(archive), version: "99.0.0" }));
+    expect(openProjectSummary).toHaveBeenCalledTimes(2);
+    await load(JSON.stringify({ ...JSON.parse(archive), formatVersion: 99 }));
+    expect(openProjectSummary).toHaveBeenCalledTimes(2);
+  });
+
+  it("previews drafts but requires a first frame before copying an i2v recipe", async () => {
+    const copyPromptToClipboard = vi.fn<MobileShareBridge["copyPromptToClipboard"]>().mockResolvedValue(undefined);
+    const bridge: MobileShareBridge = {
+      copyPromptToClipboard,
+      importPhotoFromAlbum: vi.fn(),
+      openProjectSummary: vi.fn(),
+    };
+    render(<MobileShellApp registry={registry} initialTab="recipes" shareBridge={bridge} />);
+    const copy = screen.getByTestId<HTMLButtonElement>("mobile-copy-prompt-btn");
+    const recipe = screen.getByTestId("mobile-recipe-card-RCP.009");
+    expect(copy.disabled).toBe(false);
+    fireEvent.click(recipe);
+    expect(screen.getByTestId("mobile-compiled-prompt").textContent).toContain("微笑");
+    fireEvent.click(copy);
+    expect(copyPromptToClipboard).not.toHaveBeenCalled();
+    expect(copy.disabled).toBe(true);
+    expect(screen.getByTestId("mobile-blocked-alert").textContent).toContain("first_frame");
+    fireEvent.click(recipe);
+    fireEvent.click(screen.getByTestId("mobile-model-btn-midjourney"));
+    expect(copy.disabled).toBe(false);
+    await act(async () => { fireEvent.click(copy); });
+    expect(copyPromptToClipboard).toHaveBeenCalledWith(expect.any(String), "midjourney");
   });
 
   it("localizes clipboard denial and album decode errors even after switching language", async () => {

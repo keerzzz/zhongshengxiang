@@ -1,10 +1,10 @@
 # 模型档案：GPT Image（OpenAI `gpt-image-1`）
 
-> 目的：记录 OpenAI GPT Image（`gpt-image-1`）适配器的指令式构图结构、严格正向重写规则与标准像素尺寸映射。 ｜ 最后更新日期：2026-12-25
+> 目的：记录 OpenAI GPT Image（`gpt-image-1`）适配器的指令式构图结构、严格正向重写规则与标准像素尺寸映射。 ｜ 最后更新日期：2027-01-01
 
 - **模型键名**：`gpt_image`
 - **模态**：`image`（静态图像生成与高遵循度视觉编排）
-- **默认版本代号**：`1.5`（对应接口模型 `gpt-image-1`）
+- **默认版本代号**为 `1.5`，本地适配器写入 `params.model = "gpt-image-1.5"`。
 - **生命周期**：`active`
 - **规范与实现参考**：[docs/STANDARD.md](../STANDARD.md) · [packages/compiler/AGENTS.md](../../packages/compiler/AGENTS.md)
 
@@ -15,18 +15,18 @@
 
 ## 2. 语言与长度限制（规则 R10 / R12）
 
-- **首选语言**：`bilingual`（原生支持中英双语精确指令）。
+- **本地编译语言** 适配器选用英文词条，提示消息跟随界面语言。
 - **长度上限**：`≤ 4,000` 字符。
 
 ## 3. 负向处理策略（规则 R5，严格正向重写）
 
 - **模式**：`positive_rewrite`（**无 `negative_prompt` 参数**）。
-- 所有负向排除规则统一转为正向画面边界声明（例如明确声明干净无文字背景、单一清晰主体与自然光影过渡），不输出独立 `negative` 字段。
+- 仅排除字幕时，本地编译器返回 `R5_EXCLUSION_DROPPED`，正文和参数保持不变。排除模糊可写入 `sharp focus with crisp detail`。与字幕同选时，`R5_NEGATIVE_REWRITTEN_POSITIVE` 仅指保留下来的清晰度描述。
 
 ## 4. 原生参数与尺寸映射（规则 R8，结构化 `params` 输出）
 
-- **`model`**：`gpt-image-1`。
-- **画幅与标准 `size` 映射**：支持 `1:1` / `16:9` / `9:16` / `3:2` / `2:3`，在结构化 `params` 中映射为标准尺寸枚举（如 `1024x1024`、`1536x1024`、`1024x1536`）及 `quality` 参数；不支持 `seed` 硬固定。
+- **本地参数** `quality` 使用所选质量档位，默认值为 `high`。显式指定 `seed` 时，编译器将其写入参数，未验证服务端是否采用该值。
+- **本地尺寸映射** 选择 `9:16` 时，`params.size` 为 `1024x1536`（`2:3`）。选择 `16:9` 时为 `1536x1024`（`3:2`）。这两种映射会返回 `GPT_IMAGE_SIZE_MAPPED` 提醒核对构图。`1:1`、`2:3`、`3:2` 沿用原比例。
 - **D4 严格隔离**：像素尺寸、画幅比例与合规标签仅存在于 `params`，严禁进入 `prompt` 文本。
 
 ## 5. 已知陷阱与防呆边界
@@ -48,3 +48,9 @@
 - **资产版本继承（C2/T17）**：`buildShotCompileInput` 合并镜头显式绑定的 `Shot.assetVersions` 所指向的不可变资产版本元素（仅合并词条 ID，经既有 `expandRecipes → route → validate → render` 管线编译）；`Shot.finalized` 镜头按已绑定的历史版本编译，不受后续共享资产新版本静默覆盖。
 - **意图与规格解耦（C3/T18）**：`Shot.videoIntent` 中 `borrowMotion`/`borrowCamera`/`changeStyle` 对应的语义说明（`motionNote`/`cameraNote`/`targetStyleNote`）作为自由文本参与编译；`keepOriginalClip`、源入出点（`inSec`/`outSec`）、时间线位置、速度、插值、音量、转场、调色、帧率、画幅与时间基准（`timeline.timebase`，默认 24 fps，`ticksPerSecond` 缺省取 `fps * 1000`，保留显式正整数，按原始秒数分别换算帧和 tick）仅进入结构化 `params`（`keep_original_clip`/`borrow_motion`/`borrow_camera`/`change_style`/`timeline_*_frame`/`source_*_sec`/`speed`/`interpolation`/`volume`/`transition_*`/`color_grade`/`*_track_index`/`timebase`），**严禁写入 `prompt` 或 `negative` 正文**。当项目未启用 C3 时间基准/多轨道元数据时，保持既有 `params` 形态不变。
 - **Golden 回归**：16 个模型适配器模板与既有 Golden 快照未改动；C3 时间基准与 D4 隔离单测见 `packages/compiler/src/c3-media-timing.test.ts` 与 `apps/web/src/c-phase-c-acceptance.test.ts`。
+
+## 生产交付核对
+
+缺省机器版本为 `1.5`，适配器默认请求标识为 `gpt-image-1.5`。模型列表的 `defaultVersion` 可回传，档案展示名只用于展示。退役路由后以最终模型的 `modelVersion` 为准。复制和生产清单同时检查 `blocked`、`productionIssues` 和正文，判定规则见[标准 §5](../STANDARD.md#5-编译防呆规则guardrails)。
+
+本地正文长度上限为 4,000。按[标准 §8–10](../STANDARD.md#81-采纳与恢复)核对目标片段和选用稿。候选整稿按当前版本重编，裁剪后须重新确认。复制、下载与冻结请求使用同一份最终正文和负向。

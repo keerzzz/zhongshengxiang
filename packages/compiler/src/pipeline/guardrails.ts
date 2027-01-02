@@ -1,5 +1,6 @@
-import type { Element } from "@zsx/spec";
+import { containsPrivateDeliveryData, type Element } from "@zsx/spec";
 import type { ExpandedContext } from "../types.js";
+import { RECIPE_INPUT_SLOTS } from "./recipe-inputs.js";
 import {
   buildElementTextBag,
   detectD4LeakInFreeText,
@@ -177,6 +178,14 @@ export function validateGuardrails<T extends ExpandedContext>(
   const effectiveModelName = targetOverride?.model ?? input.targetModel;
   const effectiveModelVersion = targetOverride?.modelVersion ?? input.modelVersion;
   const target = effectiveModelName.toLowerCase();
+
+  // Some adapters report omitted negatives in warnings. Do not echo private input there.
+  if (containsPrivateDeliveryData(input.canonicalOverrides?.negativeHints)) {
+    pushUniqueBlocked(blocked, {
+      ruleId: "SENSITIVE_MEDIA_IN_TEXT",
+      message: pickMsg(msgLang, "负向提示含私密信息，请先移除。", "Remove private details from negative instructions."),
+    });
+  }
 
   // --- 0. Red Line 1: D4 Spec Leak Check in FreeText & Segments ---
   const freeTextSources: Array<{ readonly field: string; readonly value: string | undefined }> = [
@@ -643,7 +652,8 @@ export function validateGuardrails<T extends ExpandedContext>(
     );
   });
 
-  if (hasDialogue || hasVoiceElement) {
+  const requiresLipSync = recipes.some(recipe => RECIPE_INPUT_SLOTS[recipe.id]?.includes("audio"));
+  if (hasDialogue || hasVoiceElement || requiresLipSync) {
     const unsafeFraming = hasAnyMatchingElement(elements, [
       "D3.SHOT.STD.extreme_long",
       "extreme_long",

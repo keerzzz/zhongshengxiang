@@ -165,7 +165,8 @@ function decodeBase64Bytes(input: string): Uint8Array | undefined {
   const cleaned = input.replace(/\s+/g, "").replace(/=+$/, "");
   if (cleaned.length === 0) return new Uint8Array(0);
   if (cleaned.length % 4 === 1) return undefined;
-  const out: number[] = [];
+  const out = new Uint8Array(Math.floor(cleaned.length * 3 / 4));
+  let offset = 0;
   let buffer = 0;
   let bits = 0;
   for (let i = 0; i < cleaned.length; i += 1) {
@@ -175,11 +176,11 @@ function decodeBase64Bytes(input: string): Uint8Array | undefined {
     bits += 6;
     if (bits >= 8) {
       bits -= 8;
-      out.push((buffer >> bits) & 0xff);
+      out[offset++] = (buffer >> bits) & 0xff;
       buffer &= (1 << bits) - 1;
     }
   }
-  return Uint8Array.from(out);
+  return out;
 }
 
 function encodeUtf8(text: string): Uint8Array {
@@ -998,6 +999,21 @@ export function textContainsSensitiveSignature(text: string): boolean {
   const urls = text.match(SIGNED_URL_IN_TEXT_PATTERN);
   if (!urls) return false;
   return urls.some((url) => SIGNED_URL_PARAM_PATTERN.test(url));
+}
+
+/** Check only the data selected for a delivery. A private draft elsewhere remains editable. */
+export function containsPrivateDeliveryData(value: unknown): boolean {
+  if (typeof value === "string") {
+    if (/^data:[-\w.+]+\/[-\w.+]+;base64,[a-z0-9+/=]+$/i.test(value)) return false;
+    return textContainsSensitiveSignature(value) ||
+      /https?:\/\/[^/\s?#]+@|(?:file|blob):\/|blob:https?:/i.test(value) ||
+      /(?:^|[^\w/])(?:[a-z]:[\\/]|\/(?:home|Users|private|Volumes|tmp|root|mnt)\/)[^\s"'<>]+/i.test(value) ||
+      /\b(?:bearer\s+[a-z\d._~-]{8,}|(?:api[_-]?key|access[_-]?token|client[_-]?secret|password)\s*[:=]\s*["']?[^\s"']+)/i.test(value);
+  }
+  if (!value || typeof value !== "object") return false;
+  return Object.entries(value).some(([key, entry]) =>
+    (/^(?:api[_-]?key|access[_-]?token|client[_-]?secret|password|authorization)$/i.test(key) &&
+      typeof entry === "string" && Boolean(entry.trim())) || containsPrivateDeliveryData(entry));
 }
 
 /** Replaces signed/expiring URLs inside free text with a redaction marker. */

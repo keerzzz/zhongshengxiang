@@ -7,10 +7,12 @@ import {
 import { resolveMessageLanguage } from "../pipeline/helpers.js";
 import type { CompileWarning, ModelAdapter, RoutedContext } from "../types.js";
 import {
+  TEMPLATE_AMBIENCE,
   buildAudioParts,
   collectModelParamBindings,
   finalizePromptSections,
   joinNonEmpty,
+  templateAmbienceWarning,
 } from "./shared.js";
 
 const PIKA_ASPECT_RATIOS = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"] as const;
@@ -77,15 +79,17 @@ export const pikaAdapter: ModelAdapter = {
       { priority: 1, text: slots.segmentsText.length > 0 ? slots.segmentsText.join("\n") : cameraLine },
     ];
 
+    let usesTemplateAmbience = false;
     if (!isPika25) {
       const audio = buildAudioParts(slots, ctx, "en");
       for (const d of audio.dialogue) {
         sections.push({ priority: 1, text: d });
       }
       const soundLine = joinNonEmpty([...audio.ambience, ...audio.sfx], ", ");
+      usesTemplateAmbience = !soundLine;
       sections.push({
         priority: 2,
-        text: `Sound: ${soundLine || "subtle natural ambience"}.`,
+        text: soundLine ? `Sound: ${soundLine}.` : TEMPLATE_AMBIENCE.pika,
       });
       sections.push({
         priority: 2,
@@ -93,7 +97,10 @@ export const pikaAdapter: ModelAdapter = {
       });
       sections.push({
         priority: 2,
-        text: joinNonEmpty(["No subtitles. No other text.", ...slots.inlineExclusions], " "),
+        text: joinNonEmpty([
+          "No subtitles. No other text.",
+          ...slots.inlineExclusions.filter((clause) => clause !== "No subtitles"),
+        ], " "),
       });
     } else if (slots.inlineExclusions.length > 0) {
       sections.push({ priority: 2, text: joinNonEmpty(slots.inlineExclusions, ". ") });
@@ -109,6 +116,9 @@ export const pikaAdapter: ModelAdapter = {
       msgLang,
     );
 
+    if (usesTemplateAmbience && prompt.includes(TEMPLATE_AMBIENCE.pika)) {
+      warnings.push(templateAmbienceWarning(ctx));
+    }
     const pikaffectBindings = collectModelParamBindings(ctx.elements, "pika", ctx.recipes);
     let pikaffect: unknown;
     for (const b of pikaffectBindings) {

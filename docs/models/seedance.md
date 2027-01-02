@@ -1,6 +1,6 @@
 # 模型档案：即梦 / Seedance（字节跳动 · 火山方舟）
 
-> 目的：记录即梦 / Seedance（`seedance-2.5` / `seedance-2.5-flash` 及 2.0 / 1.5 pro）的版本代号归一化、中文多角色指代、时间戳多镜头与音频防字幕规则。 ｜ 最后更新日期：2026-12-28
+> 目的：记录即梦 / Seedance（`seedance-2.5` / `seedance-2.5-flash` 及 2.0 / 1.5 pro）的版本代号归一化、中文多角色指代、时间戳多镜头与音频防字幕规则。 ｜ 最后更新日期：2027-01-02
 
 - **模型键名**：`seedance`
 - **默认版本代号**：`2.5`（API 参数归一化为 `seedance-2.5` / `seedance-2.5-flash`；兼容 `seedance-2.0`、`seedance-1.5-pro`）
@@ -27,7 +27,7 @@
 
 ## 4. 原生参数与钳制范围（规则 R8）
 
-- **`model` 版本归一化**：默认归一化为 `seedance-2.5`（传入 `2.5`、`2.5-flash`、`2.0` 等简写时统一映射为规范 `seedance-*` 标识）。
+- **`model` 版本归一化**：默认归一化为 `seedance-2.5`（传入 `2.5`、`2.5-flash`、`2.0` 等简写时统一映射为规范 `seedance-*` 标识）。`1.5-pro` 和 `Seedance 1.5 Pro` 与完整标识 `seedance-1.5-pro` 一致，保留 Pro 后缀。
 - **时长**。仓库按版本字符串限制整秒范围。2.5 和未知版本为 4–30 秒，2.0 为 4–15 秒，1.0 为 2–12 秒，其他 1.x 为 4–12 秒。适配器和时间轴共用此规则，调整时产生 R8_DURATION_CLAMPED。
 - **`ratio`**：`16:9` / `4:3` / `1:1` / `3:4` / `9:16` / `21:9` / `adaptive`（全部通过 `params.ratio` 下发，严禁拼入 `prompt`）。
 - **`resolution`**：`480p` / `720p` / `1080p` / `4k`；支持 `seed`。
@@ -58,3 +58,9 @@
 - **资产版本继承（C2/T17）**：`buildShotCompileInput` 合并镜头显式绑定的 `Shot.assetVersions` 所指向的不可变资产版本元素（仅合并词条 ID，经既有 `expandRecipes → route → validate → render` 管线编译）；`Shot.finalized` 镜头按已绑定的历史版本编译，不受后续共享资产新版本静默覆盖。
 - **意图与规格解耦（C3/T18）**：`Shot.videoIntent` 中 `borrowMotion`/`borrowCamera`/`changeStyle` 对应的语义说明（`motionNote`/`cameraNote`/`targetStyleNote`）作为自由文本参与编译；`keepOriginalClip`、源入出点（`inSec`/`outSec`）、时间线位置、速度、插值、音量、转场、调色、帧率、画幅与时间基准（`timeline.timebase`，默认 24 fps，`ticksPerSecond` 缺省取 `fps * 1000`，保留显式正整数，按原始秒数分别换算帧和 tick）仅进入结构化 `params`（`keep_original_clip`/`borrow_motion`/`borrow_camera`/`change_style`/`timeline_*_frame`/`source_*_sec`/`speed`/`interpolation`/`volume`/`transition_*`/`color_grade`/`*_track_index`/`timebase`），**严禁写入 `prompt` 或 `negative` 正文**。当项目未启用 C3 时间基准/多轨道元数据时，保持既有 `params` 形态不变。
 - **Golden 回归**：16 个模型适配器模板与既有 Golden 快照未改动；C3 时间基准与 D4 隔离单测见 `packages/compiler/src/c3-media-timing.test.ts` 与 `apps/web/src/c-phase-c-acceptance.test.ts`。
+
+## 生产交付核对
+
+缺省机器版本为 `2.5`，适配器默认请求标识为 `seedance-2.5`。模型列表的 `defaultVersion` 可回传，档案展示名只用于展示。普通版与 `2.5-flash` 分开选择。带 Flash 的组合展示名需重新确认，不会自动选中 Flash。退役路由后以最终模型的 `modelVersion` 为准。复制和生产清单同时检查 `blocked`、`productionIssues` 和正文，判定规则见[标准 §5](../STANDARD.md#5-编译防呆规则guardrails)。
+
+本地正文长度上限为 3,500。按[标准 §8–10](../STANDARD.md#81-采纳与恢复)核对目标片段和选用稿。候选整稿按当前版本重编，裁剪后须重新确认。复制、下载与冻结请求使用同一份最终正文和负向。

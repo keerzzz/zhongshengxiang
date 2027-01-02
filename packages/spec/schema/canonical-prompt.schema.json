@@ -130,6 +130,42 @@
       "items": {
         "type": "object",
         "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sha256": {
+            "type": "string",
+            "minLength": 1
+          },
+          "licenseStatus": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "verified",
+              "unverified",
+              "restricted"
+            ]
+          },
+          "purpose": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "local",
+              "url",
+              "embedded",
+              "desktop",
+              "imported",
+              "unknown"
+            ]
+          },
           "role": {
             "type": "string",
             "enum": [

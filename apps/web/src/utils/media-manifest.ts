@@ -13,6 +13,7 @@
  */
 import {
   MAX_PROJECT_ARCHIVE_BYTES,
+  stringifyProjectArchive,
   STRIPPED_MEDIA_URI,
   classifyProjectMediaUri,
   collectProjectMediaSlots,
@@ -40,11 +41,16 @@ import {
 
 import {
   detectImageMetadataFromUri,
+  isImmutableMediaSlot,
+  mediaProjectArchiveBytes,
+  mediaSlotHasFinalizedConsumer,
   MAX_LOCAL_MEDIA_FILE_BYTES,
   preservesRetakeMedia,
   restoreVideoMetadata,
   retakeMediaIndex,
   retakeMediaRequirement,
+  receivingMediaFingerprint,
+  withCanvasMediaMetadata,
 } from "./media-intake.js";
 
 export type MediaKind = ProjectMediaManifestEntry["mediaKind"];
@@ -193,6 +199,7 @@ export interface ProjectArchiveBudgetOptions {
   readonly limitBytes?: number | undefined;
   /** Measure with this manifest attached instead of the project’s current manifest. */
   readonly manifest?: readonly ProjectMediaManifestEntry[] | undefined;
+  readonly preservedUnknown?: Readonly<Record<string, unknown>> | undefined;
 }
 
 export interface ProjectArchiveBudget {
@@ -216,6 +223,7 @@ export interface PrepareProjectArchiveOptions {
   readonly mode?: ProjectArchiveExportMode | undefined;
   readonly now?: string | undefined;
   readonly media?: MediaManifestOptions["media"] | undefined;
+  readonly preservedUnknown?: Readonly<Record<string, unknown>> | undefined;
 }
 
 export interface PreparedProjectArchive {
@@ -454,7 +462,7 @@ function toMediaSlot(slot: ProjectMediaSlot): MediaSlot {
 
 /** Enumerates every schema-defined media slot in deterministic traversal order. */
 export function collectMediaSlots(project: Project): MediaSlot[] {
-  return collectProjectMediaSlots(project).map(toMediaSlot);
+  return collectProjectMediaSlots(project).map(slot => toMediaSlot(withCanvasMediaMetadata(project, slot)));
 }
 
 async function buildEntry(slot: MediaSlot, options: MediaManifestOptions): Promise<ProjectMediaManifestEntry> {
@@ -608,6 +616,9 @@ export async function validateRelinkMediaFile(
   if (!candidate || candidate.bytes.byteLength === 0) {
     return { ok: false, reason: "replacement file is empty" };
   }
+  if (candidate.bytes.byteLength > MAX_LOCAL_MEDIA_FILE_BYTES) {
+    return { ok: false, reason: "replacement file exceeds 5 MiB" };
+  }
   const extension = mediaKindFromName(candidate.name);
   const declaredMime = candidate.mimeType.trim().toLowerCase();
   const kindFromDeclared = mediaKindFromMime(declaredMime);
@@ -668,11 +679,22 @@ function applyUriToRefMetadata(
   ref["sha256"] = update.sha256;
   ref["size_bytes"] = update.sizeBytes;
   ref["mime_type"] = update.mimeType;
+  ref["source"] = "embedded";
+  ref["origin"] = "file";
   delete ref["missing_reason"];
   delete ref["license_verified"];
-  ref["license_status"] = "unknown";
-  ref["relinked_at"] = update.now;
+  ref["license_status"] = ref["license_status"] === "restricted" ? "restricted" : "unknown";
+  const image = detectImageMetadataFromUri(update.uri);
+  for (const key of ["detected_format", "detected_width", "detected_height", "has_metadata"]) delete ref[key];
+  if (image && image.format !== "unknown") {
+    ref["detected_format"] = image.format;
+    if (image.width !== undefined) ref["detected_width"] = image.width;
+    if (image.height !== undefined) ref["detected_height"] = image.height;
+    ref["has_metadata"] = image.hasMetadata;
+  }
   ref["version"] = nextMediaVersion(typeof ref["version"] === "string" ? ref["version"] : undefined);
+  if (ownerKind === "canvas_asset") return;
+  ref["relinked_at"] = update.now;
   const original = safeOriginalUri(previousUri);
   if (!ref["original_uri"] && original !== undefined) {
     ref["original_uri"] = original;
@@ -680,6 +702,8 @@ function applyUriToRefMetadata(
 }
 
 const REF_OWNER_KINDS = new Set([
+  "canvas_asset",
+  "project_media_asset",
   "character_ref",
   "scene_ref",
   "shot_retake_ref",
@@ -694,23 +718,21 @@ async function updateMediaWithFile(
   candidate: RelinkCandidate,
   options: MediaValidationOptions,
 ): Promise<RelinkResult> {
-  const slot = findProjectMediaSlot(project, entry.id);
+  const found = findProjectMediaSlot(project, entry.id);
+  const slot = found ? withCanvasMediaMetadata(project, found) : undefined;
   if (!slot) {
     return { ok: false, reason: "media slot not found in project" };
   }
-  if (slot.path[0] === "generationRecords") {
+  if (isImmutableMediaSlot(slot)) {
     return {
       ok: false,
       reason:
-        "generation record history is immutable; relink or derive a new shot instead of rewriting recorded media",
+        "recorded history is immutable; reconnect media in the current draft instead",
     };
   }
   const required = retakeMediaRequirement(retakeMediaIndex(project), slot);
   if (required === "conflict") return { ok: false, reason: "conflicting retake history" };
   const video = required?.mime === "video/mp4";
-  if (video && candidate.bytes.byteLength > MAX_LOCAL_MEDIA_FILE_BYTES) {
-    return { ok: false, reason: "video exceeds 5 MiB" };
-  }
   // A freshly rebuilt manifest fingerprints the damaged bytes, not the original file.
   const validation = await validateRelinkMediaFile(
     video && required.sha256 ? { ...entry, sha256: required.sha256 } : entry, candidate, options,
@@ -718,6 +740,11 @@ async function updateMediaWithFile(
   if (!validation.ok) return validation;
   if (!preservesRetakeMedia(required, validation.sha256, validation.dataUrl)) {
     return { ok: false, reason: "retake history requires the original media bytes" };
+  }
+  const finalized = mediaSlotHasFinalizedConsumer(project, slot);
+  if (finalized && receivingMediaFingerprint(project, slot) !== validation.sha256 &&
+    !(required && required.sha256 === validation.sha256)) {
+    return { ok: false, reason: "finalized media can only be restored from the original matching bytes" };
   }
   const copy = deepCloneProject(project);
   const target = resolveProjectMediaPath(copy, slot.path);
@@ -735,7 +762,7 @@ async function updateMediaWithFile(
   }
   if (video) {
     restoreVideoMetadata(copy, slot, validation.sha256, validation.sizeBytes);
-  } else if (REF_OWNER_KINDS.has(slot.ownerKind)) {
+  } else if (!finalized && REF_OWNER_KINDS.has(slot.ownerKind)) {
     applyUriToRefMetadata(slot.ownerKind, target.parent as MutableRecord, {
       uri: validation.dataUrl,
       sha256: validation.sha256,
@@ -748,7 +775,7 @@ async function updateMediaWithFile(
     candidate["mediaSha256"] = validation.sha256;
     candidate["mediaVersion"] = nextMediaVersion(previousVersion);
   }
-  const nextVersion = nextMediaVersion(entry.version ?? previousVersion);
+  const nextVersion = finalized ? (previousVersion ?? entry.version ?? "v1") : nextMediaVersion(previousVersion ?? entry.version);
   const updatedEntry: ProjectMediaManifestEntry = {
     ...entry,
     ownerKind: slot.ownerKind,
@@ -761,7 +788,7 @@ async function updateMediaWithFile(
     sha256: validation.sha256,
     sizeBytes: validation.sizeBytes,
     mimeType: validation.mimeType,
-    licenseStatus: video ? slot.licenseStatus : "unknown",
+    licenseStatus: video || finalized || slot.licenseStatus === "restricted" ? slot.licenseStatus : "unknown",
     relinkStatus: "relinked",
   };
   delete updatedEntry.uri;
@@ -771,6 +798,9 @@ async function updateMediaWithFile(
     ? previousManifest.map((item) => (item.id === entry.id ? updatedEntry : item))
     : [...previousManifest, updatedEntry];
   copy.mediaManifest = nextManifest;
+  if (!inspectProjectArchiveBudget(copy).withinLimit) {
+    return { ok: false, reason: "reconnected media would exceed the 25 MiB project archive limit" };
+  }
   return {
     ok: true,
     project: copy,
@@ -1202,8 +1232,9 @@ export function inspectProjectArchiveBudget(
   const limitBytes = options.limitBytes ?? MAX_PROJECT_ARCHIVE_BYTES;
   const manifest = options.manifest ?? project.mediaManifest;
   const target: Project = manifest !== undefined ? { ...project, mediaManifest: [...manifest] } : project;
-  const serialized = JSON.stringify(target, null, 2);
-  const bytes = utf8ByteLength(serialized);
+  const bytes = options.preservedUnknown !== undefined
+    ? utf8ByteLength(stringifyProjectArchive(target, options.preservedUnknown))
+    : mediaProjectArchiveBytes(target);
   const slots = collectProjectMediaSlots(project);
   let embeddedMediaCount = 0;
   let embeddedMediaBytes = 0;
@@ -1264,7 +1295,7 @@ export async function prepareProjectArchive(
   });
   const withManifest: Project = { ...sanitizedResult.project, mediaManifest: manifest };
   const audit = auditProjectMediaForHandoff(withManifest);
-  const budget = inspectProjectArchiveBudget(withManifest);
+  const budget = inspectProjectArchiveBudget(withManifest, { preservedUnknown: options.preservedUnknown });
   return {
     project: withManifest,
     manifest,

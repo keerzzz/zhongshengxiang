@@ -22,7 +22,7 @@ test("stops before exporting ambiguous archives and explains how to keep unknown
   await page.goto("/");
   await openProject(page, project);
   await expect(page.getByTestId("video-retake-write-error")).toContainText("未知字段");
-  await page.getByTestId("video-retake-clip").selectOption("3");
+  await page.getByTestId("video-retake-clip").selectOption({ label: "片段 2 · 12s · 轨 0" });
   await expect(page.getByTestId("video-retake-write-error")).toContainText("无法无损保存");
   await expect(page.getByTestId("video-retake-export")).toHaveCount(0);
   await expect(page.getByTestId("video-retake-source")).toHaveCount(0);
@@ -49,7 +49,8 @@ test("ships the offline processor, respects finalization and discards stale inpu
   const [tool] = await Promise.all([page.waitForEvent("download"), ui("tool").click()]);
   expect(tool.suggestedFilename()).toBe("zsx-retake.py");
   expect(readFileSync(await tool.path())).toEqual(readFileSync("src/tools/zsx-retake.py"));
-  await ui("clip").selectOption("3");
+  await ui("clip").selectOption({ label: "片段 2 · 12s · 轨 0" });
+  await expect(ui("clip")).toHaveValue(/^id:clip-/);
   await expect(ui("panel")).toContainText("[12, 84)");
   const bad = {
     name: "unreadable.mp4",
@@ -72,7 +73,7 @@ test("ships the offline processor, respects finalization and discards stale inpu
   await ui("export").click();
   await expect(ui("error")).toContainText("5 MiB");
   await openProject(page, { ...project, id: "other-project" });
-  await expect(ui("clip")).toHaveValue("1");
+  await expect(ui("clip").locator("option:checked")).toHaveText(/片段 1 · 4s/);
   await expect(ui("authorize")).not.toBeChecked();
   await expect(ui("source")).toHaveValue("");
   await expect(ui("replacement")).toHaveValue("");

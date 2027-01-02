@@ -66,7 +66,7 @@ function extractPixverseCameraMove(ctx: RoutedContext): string | undefined {
 export const pixverseAdapter: ModelAdapter = {
   id: "pixverse",
   modality: "video",
-  defaultVersion: "V6",
+  defaultVersion: "v6-max",
   preferredLanguage: "en",
   maxLengthChars: 5000,
   negativeMode: "dedicated_field",
@@ -86,18 +86,6 @@ export const pixverseAdapter: ModelAdapter = {
       warnings,
     );
 
-    if (ignoresNegative && (ctx.input.canonicalOverrides?.negativeHints?.length ?? 0) > 0) {
-      pushUniqueWarning(warnings, {
-        code: "PIXVERSE_V6_NEGATIVE_TO_POSITIVE",
-        message: pickMsg(
-          msgLang,
-          "PixVerse V6/C1 不支持 negative_prompt 参数，已将负面约束自动改写为正向画面描述。",
-          "PixVerse V6/C1 ignores negative_prompt; negative constraints were converted to positive anchors.",
-        ),
-        field: "negativeHints",
-      });
-    }
-
     const duration = clampVersionedDuration("pixverse", ctx, warnings, msgLang);
 
     const ratioClamp = clampAspectRatio(
@@ -111,6 +99,17 @@ export const pixverseAdapter: ModelAdapter = {
 
     const styleEnum = detectStyleEnum(ctx.elements);
     const cameraMoveEnum = extractPixverseCameraMove(ctx);
+    if (cameraMoveEnum === "smooth_zoom_in" && ctx.elements.some((el) => el.id === "D3.MOVE.DOLLY.push_in")) {
+      pushUniqueWarning(warnings, {
+        code: "PIXVERSE_CAMERA_APPROXIMATION",
+        message: pickMsg(
+          msgLang,
+          "PixVerse 的 camera_movement 使用 smooth_zoom_in（平滑变焦）近似推镜，镜头运动可能与机位前移不同。",
+          "PixVerse uses smooth_zoom_in in camera_movement to approximate a dolly in. Zooming can look different from moving the camera forward.",
+        ),
+        field: "camera_move",
+      });
+    }
     const audio = buildAudioParts(slots, ctx, "en");
     const sfxContent = joinNonEmpty([...audio.sfx, ...audio.ambience], ", ");
 

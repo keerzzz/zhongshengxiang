@@ -24,8 +24,6 @@ export function SupportMatrixBadge({
   locale = "zh-CN",
   className,
 }: SupportMatrixBadgeProps) {
-  const entries = Object.entries(support);
-
   if (selectedModel && !showAll) {
     const modelLabel = modelLabels?.[selectedModel] ?? selectedModel;
     if (!Object.hasOwn(support, selectedModel)) {
@@ -57,7 +55,10 @@ export function SupportMatrixBadge({
     );
   }
 
-  if (entries.length === 0) {
+  const modelIds = showAll && modelLabels
+    ? [...new Set([...Object.keys(modelLabels), ...Object.keys(support)])]
+    : Object.keys(support);
+  if (modelIds.length === 0) {
     return (
       <span className={cn("text-xs text-[var(--zsx-text-muted)]", className)}>
         {locale === "en-US" ? "No model support matrix" : "暂无模型支持矩阵"}
@@ -70,9 +71,11 @@ export function SupportMatrixBadge({
       className={cn("grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-4", className)}
       aria-label={locale === "en-US" ? "Model support matrix" : "模型支持矩阵"}
     >
-      {entries.map(([modelId, level]) => {
+      {modelIds.map((modelId) => {
+        const level = Object.hasOwn(support, modelId) ? support[modelId] : undefined;
         const isCurrent = selectedModel === modelId;
         const displayLabel = modelLabels?.[modelId] ?? modelId;
+        const unratedLabel = `${displayLabel}: ${locale === "en-US" ? "unannotated" : "未标注"}`;
         const cellClassName = cn(
           "flex items-center justify-between gap-2 rounded-md border px-2 py-1 text-xs leading-normal transition-colors",
           isCurrent
@@ -86,7 +89,18 @@ export function SupportMatrixBadge({
             <span className="zsx-mono truncate font-medium text-[var(--zsx-text-primary)]">
               {displayLabel}
             </span>
-            <SupportLevelDot level={level} modelName={displayLabel} locale={locale} compact />
+            {level ? (
+              <SupportLevelDot level={level} modelName={displayLabel} locale={locale} compact />
+            ) : (
+              <span
+                role="status"
+                aria-label={unratedLabel}
+                title={unratedLabel}
+                className="zsx-mono shrink-0 rounded-full border border-[var(--zsx-border-strong)] px-1.5 text-[var(--zsx-text-muted)]"
+              >
+                ?
+              </span>
+            )}
           </>
         );
 

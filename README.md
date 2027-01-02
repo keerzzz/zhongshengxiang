@@ -47,13 +47,13 @@
 ## 支持的模型矩阵（16 个模型适配器 · v0.1 已就绪）
 
 ### 视频生成模型（10 家）
-- [可灵 Kling 4.0 / 4.0 Flash](./docs/models/kling.md) · [即梦 / Seedance 2.5](./docs/models/seedance.md) · [海螺 Hailuo / MiniMax H3](./docs/models/hailuo.md) · [Vidu Q3](./docs/models/vidu.md) · [通义万相 Wan 3.0](./docs/models/wan.md)
-- [PixVerse V6](./docs/models/pixverse.md) · [Google Veo 3.1](./docs/models/veo.md) · [Runway Gen-4.5](./docs/models/runway.md) · [Luma Ray 3.2](./docs/models/luma.md) · [Pika H3 Flex](./docs/models/pika.md)
+- [可灵 Kling 4.0 / 4.0 Flash](./docs/models/kling.md) · [即梦 / Seedance 2.5 / 1.5 Pro](./docs/models/seedance.md) · [海螺 Hailuo / MiniMax H3](./docs/models/hailuo.md) · [Vidu Q3](./docs/models/vidu.md) · [通义万相 Wan 3.0](./docs/models/wan.md)
+- [PixVerse V6-max / V6](./docs/models/pixverse.md) · [Google Veo 3.1](./docs/models/veo.md) · [Runway Gen-4.5](./docs/models/runway.md) · [Luma Ray 3.2](./docs/models/luma.md) · [Pika H3 Flex](./docs/models/pika.md)
 
 ### 图片与首帧生成模型（6 家）
 - [Midjourney v7](./docs/models/midjourney.md) · [即梦图片 Seedream 4.0](./docs/models/seedream.md) · [Nano Banana (Gemini Image)](./docs/models/nano_banana.md) · [GPT Image (`gpt-image-1`)](./docs/models/gpt_image.md) · [FLUX (`flux-1.1-pro`)](./docs/models/flux.md) · [千问图像 Qwen-Image](./docs/models/qwen_image.md)
 
-每个词条针对各模型标注确定性支持等级：`native`（原生 API 参数/枚举）· `prompt`（提示词稳定可控）· `prompt-weak`（可表达但稳定性受限）· `unsupported`（不支持并自动剥离或路由降级）；已退役模型（如 `sora_2`）支持通过 `LIFECYCLE_FALLBACK` 自动平滑路由至 `kling` / `veo`。
+词条可按模型标注 `native`（原生参数）、`prompt`（正文表达）、`prompt-weak`（表达效果不稳定）或 `unsupported`（不支持）。资产库单列未标注项，编译器汇总提示 `SUPPORT_UNANNOTATED`，请核对输出。该提示本身不影响交付。已退役模型（如 `sora_2`）通过 `LIFECYCLE_FALLBACK` 路由至可用模型。
 
 ---
 
@@ -107,6 +107,20 @@ zhongshengxiang/
 ```
 
 ---
+
+## 按片段交付与恢复
+
+同一镜头可以在时间线上出现多次。先选片段，再核对生效模型版本、提示词、素材许可和剪辑范围。向只按镜头 ID 取值的旧版 ComfyUI 节点交付时，每个文件中同一镜头只选一段。回填时选原交付单和片段，撤销只清除本段的当前选择。
+
+“优化提示词”默认使用当前交付稿，也可显式选择自动底稿。查看底稿只切换预览，恢复底稿会保存选择并保留历史。定版镜头须先派生草稿。分镜可从历史稿继续编辑。只有能按原底稿准确重放的差异才支持逐项撤回，其余按整稿复核。
+
+优化服务与生成模型分别设置。发送前核对接收方和实际文字。分镜中的区域参考图仅在本机预览。可手写观察，也可先请求整理文字，再勾选需要的观察、推断和目标，单独发起改写。候选经重编译和确认后才用于交付。失败、截断或取消会保留原稿。详见[文字审阅和通道设置](./apps/web/README.md#文字审阅和通道设置)。
+
+在另一端续编，先打开工程备份，再用便携媒体包补回指纹匹配的原件。工作流诊断可以只读查看。导出工作流副本时需重选原件。回执 JSON 可对照原请求、外部实际改动和当前稿，缺少原请求时可存为待核对。详见[跨端交付与回执](./apps/web/README.md#跨端交付与回执)。
+
+备份上限为 25 MiB。包含片段标识、采纳选择或重复内嵌媒体等扩展的工程使用 v3 归档。请保留原文件供旧版使用，旧版会拒绝无法安全读取的 v3 文件。详见[工程兼容与交付规则](./docs/STANDARD.md#8-主体表情与兼容性补充a1a6-闭环升级)。
+
+浏览器无法写入 IndexedDB 时，只有取得独占写入权的标签页可保存到 localStorage。若提示仅保存在内存，请先下载备份，或在关闭其他写入页后重试。
 
 ## 快速开始
 

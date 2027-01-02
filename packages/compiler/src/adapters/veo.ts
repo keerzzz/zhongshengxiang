@@ -6,7 +6,7 @@ import {
 } from "../pipeline/rules.js";
 import { resolveMessageLanguage } from "../pipeline/helpers.js";
 import type { CompileWarning, ModelAdapter, RoutedContext } from "../types.js";
-import { buildAudioParts, finalizePromptSections, joinNonEmpty } from "./shared.js";
+import { buildAudioParts, finalizePromptSections, formatSoundGroup, joinNonEmpty } from "./shared.js";
 
 const VEO_ASPECT_RATIOS = ["16:9", "9:16"] as const;
 
@@ -94,8 +94,8 @@ export const veoAdapter: ModelAdapter = {
     const audioLines = joinNonEmpty(
       [
         ...audio.dialogue,
-        audio.sfx.length > 0 ? `SFX: ${joinNonEmpty(audio.sfx, ", ")}` : "",
-        audio.ambience.length > 0 ? `Ambient noise: ${joinNonEmpty(audio.ambience, ", ")}` : "",
+        formatSoundGroup("SFX", audio.sfx),
+        formatSoundGroup("Ambient noise", audio.ambience),
         audio.music || "No music",
       ],
       ". ",

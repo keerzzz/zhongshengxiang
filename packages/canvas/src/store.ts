@@ -1,9 +1,10 @@
 import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { LexiconRegistry } from "@zsx/lexicon";
-import type { NarrativeSceneGroup, RecipeId, Shot } from "@zsx/spec";
+import type { CanvasBindings, NarrativeSceneGroup, Project, RecipeId, Shot } from "@zsx/spec";
 import {
   applyCanvasEdgeWithCardinality,
+  clearRemovedFrameBindings,
   validateCanvasConnection,
   validateDropElementOnShot,
   validateShotGuardrailCandidate,
@@ -54,6 +55,7 @@ export interface ConnectNodesInput {
 
 export interface StoryboardInitialState {
   readonly shots?: readonly Shot[] | undefined;
+  readonly defaultSpecs?: Project["defaultSpecs"];
   readonly sharedAssets?: readonly SharedCanvasAsset[] | undefined;
   readonly shotPositions?: Readonly<Record<string, CanvasPosition>> | undefined;
   readonly edges?: readonly CanvasEdgeRecord[] | undefined;
@@ -347,6 +349,27 @@ function buildEdgeId(source: string, target: string, portType: CanvasPortType): 
   return `edge:${source}->${target}:${portType}`;
 }
 
+export function canvasBindingsForValidation(
+  assets: readonly SharedCanvasAsset[], edges: readonly CanvasEdgeRecord[],
+): CanvasBindings {
+  return {
+    assets: assets.map(({ id, kind, label, recipeId, elementIds }) => ({
+      id, kind, label, recipeId, elementIds: elementIds && [...elementIds],
+    })),
+    edges: [...edges],
+  };
+}
+
+/** Removing an upstream node would also remove the finalized shot's binding. */
+export function protectedCanvasNodes(shots: readonly Shot[], edges: readonly CanvasEdgeRecord[]) {
+  const finalized = new Set(shots.filter(shot => shot.finalized).map(shot => shot.id));
+  const protectedIds = new Set(finalized);
+  for (const edge of edges) {
+    if (finalized.has(edge.target)) protectedIds.add(edge.source);
+  }
+  return protectedIds;
+}
+
 /**
  * Creates a vanilla Zustand store managing storyboard shots, shared assets,
  * validated node edges, positions, and guardrail alert state.
@@ -388,11 +411,13 @@ export function createStoryboardStore(
 
     removeShot(shotId) {
       set((state) => {
+        if (protectedCanvasNodes(state.shots, state.edges).has(shotId)) return state;
         const { [shotId]: _removedPos, ...remainingPositions } = state.shotPositions;
+        const edges = state.edges.filter((e) => e.source !== shotId && e.target !== shotId);
         return {
-          shots: state.shots.filter((s) => s.id !== shotId),
+          shots: clearRemovedFrameBindings(state.shots.filter((s) => s.id !== shotId), state.edges, edges),
           shotPositions: remainingPositions,
-          edges: state.edges.filter((e) => e.source !== shotId && e.target !== shotId),
+          edges,
           selectedShotId: state.selectedShotId === shotId ? null : state.selectedShotId,
         };
       });
@@ -416,10 +441,15 @@ export function createStoryboardStore(
     },
 
     removeSharedAsset(assetId) {
-      set((state) => ({
-        sharedAssets: state.sharedAssets.filter((a) => a.id !== assetId),
-        edges: state.edges.filter((e) => e.source !== assetId && e.target !== assetId),
-      }));
+      set((state) => {
+        if (protectedCanvasNodes(state.shots, state.edges).has(assetId)) return state;
+        const edges = state.edges.filter((e) => e.source !== assetId && e.target !== assetId);
+        return {
+          sharedAssets: state.sharedAssets.filter((a) => a.id !== assetId),
+          shots: clearRemovedFrameBindings(state.shots, state.edges, edges),
+          edges,
+        };
+      });
     },
 
     selectShot(shotId) {
@@ -455,11 +485,8 @@ export function createStoryboardStore(
         targetKind,
         ...(targetShot ? { targetShot } : {}),
         portType: input.portType,
-        existingEdges: state.edges.map((e) => ({
-          source: e.source,
-          target: e.target,
-          targetHandle: e.targetHandle ?? e.portType,
-        })),
+        defaultSpecs: initialState?.defaultSpecs,
+        canvasBindings: canvasBindingsForValidation(state.sharedAssets, state.edges),
         ...(registry ? { registry } : {}),
       });
 
@@ -491,9 +518,12 @@ export function createStoryboardStore(
     },
 
     removeEdge(edgeId) {
-      set((state) => ({
-        edges: state.edges.filter((edge) => edge.id !== edgeId),
-      }));
+      set((state) => {
+        const target = state.edges.find(edge => edge.id === edgeId)?.target;
+        if (state.shots.some(shot => shot.id === target && shot.finalized)) return state;
+        const edges = state.edges.filter((edge) => edge.id !== edgeId);
+        return { edges, shots: clearRemovedFrameBindings(state.shots, state.edges, edges) };
+      });
     },
 
     addElementToShot(shotId, elementId, registry) {
@@ -506,7 +536,10 @@ export function createStoryboardStore(
       }
 
       const trimmedId = elementId.trim();
-      const verdict = validateDropElementOnShot(trimmedId, targetShot, registry);
+      const verdict = validateDropElementOnShot(trimmedId, targetShot, registry, {
+        defaultSpecs: initialState?.defaultSpecs,
+        canvasBindings: canvasBindingsForValidation(state.sharedAssets, state.edges),
+      });
       if (!verdict.allowed) {
         set({
           lastAlert: {
@@ -552,10 +585,26 @@ export function createStoryboardStore(
         return { allowed: false, ruleId: "SHOT_NOT_FOUND", reason };
       }
 
+      if (targetShot.finalized) {
+        return { allowed: false, ruleId: "SHOT_FINALIZED", reason: "Cannot edit a finalized shot." };
+      }
+      const direct = [...new Set([
+        ...(targetShot.recipeId ? [targetShot.recipeId] : []), ...(targetShot.recipeIds ?? []),
+      ])];
+      if (recipeId === undefined) direct.shift();
+      else if (!direct.includes(recipeId)) direct.push(recipeId);
+      const nextShot = { ...targetShot };
+      if (direct.length) nextShot.recipeId = direct[0];
+      else delete nextShot.recipeId;
+      if (direct.length > 1) nextShot.recipeIds = direct.slice(1);
+      else delete nextShot.recipeIds;
+
       if (recipeId !== undefined && registry !== undefined) {
         const verdict = validateShotGuardrailCandidate({
-          shot: targetShot,
+          shot: nextShot,
           registry,
+          defaultSpecs: initialState?.defaultSpecs,
+          canvasBindings: canvasBindingsForValidation(state.sharedAssets, state.edges),
           candidateRecipeId: recipeId,
         });
         if (!verdict.allowed) {
@@ -570,16 +619,7 @@ export function createStoryboardStore(
       }
 
       set((curr) => ({
-        shots: curr.shots.map((shot) => {
-          if (shot.id !== shotId) {
-            return shot;
-          }
-          if (recipeId === undefined) {
-            const { recipeId: _omitted, ...rest } = shot;
-            return rest;
-          }
-          return { ...shot, recipeId };
-        }),
+        shots: curr.shots.map(shot => shot.id === shotId ? nextShot : shot),
         lastAlert: null,
       }));
       return { allowed: true };

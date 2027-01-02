@@ -285,8 +285,10 @@ try {
     const project = buildT17UmbrellaProject();
     project.id += "-video-" + fps;
     project.timeline.timebase = { fps, ticksPerSecond: 1000 };
+    project.timeline.clips[1].clipId = "clip-unmodified";
     project.timeline.clips.push({
       shotId: "shot-2",
+      clipId: "clip-retake",
       startSec: 12 + 2.5 / fps,
       durationSec: 4,
       speed: 0.75,
@@ -301,17 +303,22 @@ try {
       colorGrade: "cool",
       transitionIn: "wipe",
     });
-    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
     const errors = [];
-    page.on("pageerror", (error) => errors.push(error.message));
-    await page.route("**/*", (route) => {
-      const url = new URL(route.request().url());
-      if (url.protocol.startsWith("http") && url.origin !== "http://127.0.0.1:4187") {
-        errors.push(url.origin);
-        return route.abort();
-      }
-      return route.continue();
-    });
+    async function newWorkbench() {
+      const opened = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+      opened.on("pageerror", (error) => errors.push(error.message));
+      await opened.route("**/*", (route) => {
+        const url = new URL(route.request().url());
+        if (url.protocol.startsWith("http") && url.origin !== "http://127.0.0.1:4187") {
+          errors.push(url.origin);
+          return route.abort();
+        }
+        return route.continue();
+      });
+      await opened.goto("http://127.0.0.1:4187/", { waitUntil: "networkidle" });
+      return opened;
+    }
+    let page = await newWorkbench();
     const el = (id) => page.getByTestId(id);
     const ui = (id) => el("video-retake-" + id);
     const download = async (button, name) => {
@@ -322,7 +329,7 @@ try {
       await file.saveAs(path(name));
       assert.equal(await file.failure(), null);
     };
-    const open = async (data, index = "3") => {
+    const open = async (data) => {
       await el("topbar-import-project-input").setInputFiles({
         name: "video.zsx.json",
         mimeType: "application/json",
@@ -330,9 +337,8 @@ try {
       });
       await expect(el("studio-view")).toBeVisible();
       await el("shot-node-shot-2").first().click();
-      await ui("clip").selectOption(index);
+      await ui("clip").selectOption("id:clip-retake");
     };
-    await page.goto("http://127.0.0.1:4187/", { waitUntil: "networkidle" });
     try {
       await open(project);
       await download(ui("tool"), "zsx-retake.py");
@@ -410,7 +416,7 @@ try {
       await expect(el("studio-save-toast")).toBeVisible();
       await page.reload({ waitUntil: "networkidle" });
       await el("shot-node-shot-2").first().click();
-      await ui("clip").selectOption("3");
+      await ui("clip").selectOption("id:clip-retake");
       await expect(ui("active")).toContainText("V2");
       await ui("history").selectOption({ index: 1 });
       await sample(ui("panel").locator("video").last(), fps, fps + 3, fps + 3, false);
@@ -469,10 +475,19 @@ try {
         await expect(ui("unavailable")).toBeVisible();
         await el("view-tab-export").click();
         await el("export-import-media-pack-input").setInputFiles(path("original-pack.json"));
+        await expect(el("export-media-pack-notice")).toContainText("其他工程");
+        // Restore on a fresh client with the original project ID and no local revision conflict.
+        await page.close();
+        page = await newWorkbench();
+        damaged.id = saved.id;
+        await open(damaged);
+        await expect(ui("unavailable")).toBeVisible();
+        await el("view-tab-export").click();
+        await el("export-import-media-pack-input").setInputFiles(path("original-pack.json"));
         await expect(el("export-media-pack-notice")).toContainText("跳过 0 项");
         await el("view-tab-studio").click();
         await el("shot-node-shot-2").first().click();
-        await ui("clip").selectOption("3");
+        await ui("clip").selectOption("id:clip-retake");
         await expect(ui("active")).toContainText("V2");
         await expect(ui("unavailable")).toHaveCount(0);
         await sample(ui("panel").locator("video").last(), fps, fps + 4, 1, true);
@@ -483,7 +498,7 @@ try {
         await expect(el("project-media-license-" + patchId)).toContainText("restricted");
         await el("view-tab-studio").click();
         await el("shot-node-shot-2").first().click();
-        await ui("clip").selectOption("3");
+        await ui("clip").selectOption("id:clip-retake");
         await expect(ui("unavailable")).toBeVisible();
         await expect(ui("panel").locator("video")).toHaveCount(1);
         await ui("undo").click();
@@ -497,7 +512,7 @@ try {
         reordered.id += "-out-of-order";
         const clips = reordered.timeline.clips;
         reordered.timeline.clips = [clips[2], clips[3], clips[0]];
-        await open(reordered, "1");
+        await open(reordered);
         await expect(ui("active")).toContainText("V2");
         await ui("undo").click();
         await expect(ui("active")).toContainText("原片");
@@ -515,7 +530,7 @@ try {
         assert.deepEqual(written.shots, reordered.shots);
         reordered.id += "-final";
         reordered.shots[1].finalized = true;
-        await open(reordered, "1");
+        await open(reordered);
         await expect(ui("locked")).toBeVisible();
         await ui("history").selectOption({ index: 1 });
         const players = ui("panel").locator("video");

@@ -257,6 +257,53 @@ describe("B2 desktop controlled AI refine bridge", () => {
     });
   });
 
+  const sample = {
+    baseUrl: "https://example.invalid/v1",
+    model: "mock",
+    systemPrompt: "sys",
+    userPrompt: "text",
+  };
+
+  it.each([
+    { content: "draft", model: "mock", status: 503 },
+    { content: "draft", model: "mock", status: 204 },
+    { content: "draft", model: "mock", status: 200.1 },
+    { content: "   ", model: "mock", status: 200 },
+    { content: "draft", model: "", status: 200 },
+  ])("rejects invalid legacy response fields %o", async (result) => {
+    const invoke = vi.fn().mockResolvedValue(result);
+    await expect(createTauriAiRefineBridge(invoke).request(sample)).rejects.toMatchObject({
+      code: "invalid_response",
+    });
+    expect(invoke).toHaveBeenCalledOnce();
+  });
+
+  it("only returns visible legacy fields and never forwards upstream failures", async () => {
+    const invoke = vi
+      .fn()
+      .mockResolvedValueOnce({
+        status: 200,
+        content: "failed is part of the dialogue",
+        model: "mock",
+        debug: "PRIVATE",
+      })
+      .mockRejectedValueOnce({ code: "upstream_error", message: "PRIVATE" })
+      .mockRejectedValueOnce(new Error("PRIVATE"));
+    const bridge = createTauriAiRefineBridge(invoke);
+    expect(await bridge.request(sample)).toEqual({
+      status: 200,
+      content: "failed is part of the dialogue",
+      model: "mock",
+    });
+    for (const code of ["upstream_error", "desktop_ai_error"]) {
+      await expect(bridge.request(sample)).rejects.toMatchObject({
+        code,
+        message: expect.not.stringContaining("PRIVATE"),
+      });
+    }
+    expect(invoke).toHaveBeenCalledTimes(3);
+  });
+
   it("normalizes Rust-side errors without leaking secrets", async () => {
     const invoke = vi.fn(async () => {
       throw { code: "keychain_unavailable", message: "Keychain unavailable" };

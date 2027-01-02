@@ -1,14 +1,13 @@
 import type { CompileResult, TargetModelId } from "@zsx/compiler";
 import {
   MAX_PROJECT_ARCHIVE_BYTES,
-  ProjectSchema,
   SpecSchema,
   extractPreservedUnknown,
   findNonPortableMedia,
   inspectProjectCompatibility,
   parseProjectArchiveText,
-  reattachPreservedUnknown,
   sha256Hex,
+  stringifyProjectArchive,
   utf8ByteLength,
   validateLayerIsolation,
   type NonPortableMediaReference,
@@ -170,7 +169,7 @@ export class DesktopAiRefineError extends Error {
 
 /**
  * Deterministic gate required before dispatching any paid BYOK API request
- * in the desktop runner: rejects blocked compilations or empty prompts.
+ * in the desktop runner: refuse blocked results, unfinished drafts and empty prompts.
  */
 export function canDispatchCompiledJob(compiled: CompileResult): {
   readonly allowed: boolean;
@@ -182,6 +181,9 @@ export function canDispatchCompiledJob(compiled: CompileResult): {
       allowed: false,
       reason: `Blocked by compiler guardrails: ${codes}`,
     };
+  }
+  if (compiled.productionIssues?.length) {
+    return { allowed: false, reason: compiled.productionIssues.map((issue) => issue.message).join(" · ") };
   }
   if (compiled.prompt.trim().length === 0) {
     return {
@@ -283,12 +285,7 @@ export function serializeDesktopProjectArchive(
   project: Project,
   preservedUnknown?: Readonly<Record<string, unknown>> | undefined,
 ): string {
-  const validated = ProjectSchema.parse(project);
-  const merged = reattachPreservedUnknown(
-    validated,
-    preservedUnknown as Record<string, unknown> | undefined,
-  );
-  const serialized = JSON.stringify(merged, null, 2);
+  const serialized = stringifyProjectArchive(project, preservedUnknown);
   const bytes = utf8ByteLength(serialized);
   if (bytes > MAX_PROJECT_ARCHIVE_BYTES) {
     throw new DesktopProjectArchiveError(
@@ -374,30 +371,24 @@ export function createTauriAiRefineBridge(invoke: TauriInvokeFn): DesktopAiRefin
       return Boolean(await invoke<boolean>("desktop_ai_refine_available", {}));
     },
     async request(payload: DesktopAiRefineRequestPayload): Promise<DesktopAiRefineResultPayload> {
+      let result: DesktopAiRefineResultPayload;
       try {
-        const result = await invoke<DesktopAiRefineResultPayload>("desktop_ai_refine_request", {
-          payload,
-        });
-        if (!result || typeof result.content !== "string") {
-          throw new DesktopAiRefineError("invalid_response", "Desktop AI request returned no content.");
-        }
-        return result;
+        result = await invoke<DesktopAiRefineResultPayload>("desktop_ai_refine_request", { payload });
       } catch (err) {
-        if (err instanceof DesktopAiRefineError) {
-          throw err;
-        }
-        if (err !== null && typeof err === "object" && "code" in err && "message" in err) {
-          const record = err as { code?: unknown; message?: unknown };
-          throw new DesktopAiRefineError(
-            typeof record.code === "string" ? record.code : "desktop_ai_error",
-            typeof record.message === "string" ? record.message : "Desktop AI request failed.",
-          );
-        }
+        const code = err && typeof err === "object" && "code" in err ? err.code : undefined;
+        const known = ["keychain_unavailable", "missing_api_key", "invalid_endpoint", "invalid_request",
+          "transport_error", "upstream_error", "invalid_response", "runtime_error"];
         throw new DesktopAiRefineError(
-          "desktop_ai_error",
-          err instanceof Error ? err.message : String(err),
+          typeof code === "string" && known.includes(code) ? code : "desktop_ai_error",
+          "Desktop AI request failed.",
         );
       }
+      if (!result || !Number.isInteger(result.status) || result.status < 200 || result.status >= 300 ||
+          result.status === 204 || typeof result.content !== "string" || !result.content.trim() ||
+          typeof result.model !== "string" || !result.model.trim()) {
+        throw new DesktopAiRefineError("invalid_response", "Desktop AI returned an invalid response.");
+      }
+      return { content: result.content, model: result.model, status: result.status };
     },
   };
 }

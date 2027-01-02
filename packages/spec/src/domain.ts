@@ -16,6 +16,7 @@ import {
 } from "./primitives.js";
 import { InputModeSchema, SpecMetadataSchema } from "./spec-metadata.js";
 import { MediaTimebaseSchema } from "./timebase.js";
+import { ExternalModificationsSchema, ExternalReceiptSchema, OfflineDeliveryManifestSchema } from "./task.js";
 
 export { ElementIdSchema, RecipeIdSchema, SpecIdSchema };
 export type { ElementId, RecipeId, SpecId };
@@ -258,6 +259,7 @@ export const ShotRetakeSnapshotSchema = z.object({
   subjectGroups: z.array(ShotSubjectGroupSchema).optional(),
   freeText: ShotFreeTextSchema.optional(),
   targetModel: TargetModelIdSchema.optional(),
+  modelVersion: z.string().trim().min(1).optional(),
   specs: SpecMetadataSchema,
   compiledPromptPreview: z.string().optional(),
   /** R12: media slots captured by a retake snapshot participate in audit/relink. */
@@ -459,6 +461,16 @@ export const VideoAnalysisSchema = z.object({
 });
 export type VideoAnalysis = z.infer<typeof VideoAnalysisSchema>;
 
+/** Confirmed creative text. Media bindings below name project assets, never prompt fragments. */
+export const RecipeInputsSchema = z.object({
+  outfit: z.string().optional(),
+  scene: z.string().optional(),
+  world: z.string().optional(),
+  scene_b: z.string().optional(),
+  new_form: z.string().optional(),
+});
+export type RecipeInputs = z.infer<typeof RecipeInputsSchema>;
+
 export const ShotSchema = z.object({
   id: z.string().trim().min(1),
   name: z.union([z.string().trim().min(1), BilingualTextSchema]).optional(),
@@ -469,11 +481,20 @@ export const ShotSchema = z.object({
   subjectGroups: z.array(ShotSubjectGroupSchema).optional(),
   freeText: ShotFreeTextSchema.optional(),
   recipeId: RecipeIdSchema.optional(),
+  /** Additional recipes follow the primary recipe, then canvas dependencies in edge order. */
+  recipeIds: z.array(RecipeIdSchema).optional(),
+  recipeInputs: RecipeInputsSchema.optional(),
+  recipeMedia: z.object({
+    ref_video: z.string().trim().min(1).optional(),
+    audio: z.string().trim().min(1).optional(),
+  }).optional(),
   characterPackIds: z.array(z.string().trim().min(1)).optional(),
   sceneSpecId: z.string().trim().min(1).optional(),
   specs: SpecMetadataSchema,
   durationSec: z.number().positive(),
   targetModel: TargetModelIdSchema.optional(),
+  /** The selected machine version belongs to this target, not a future fallback. */
+  modelVersion: z.string().trim().min(1).optional(),
   keyframes: z.array(ShotKeyframeSchema),
   cameraPath: CameraPathSchema.optional(),
   dialogue: z.array(DialogueLineSchema).optional(),
@@ -568,6 +589,7 @@ export const RefineRecompileResultSchema = z.object({
 export type RefineRecompileResult = z.infer<typeof RefineRecompileResultSchema>;
 
 export const RefineAdoptionSchema = z.object({
+  clipId: z.string().trim().min(1).optional(),
   id: z.string().trim().min(1),
   shotId: z.string().trim().min(1).optional(),
   createdAt: z.string().trim().min(1),
@@ -662,7 +684,37 @@ export const GenerationCostSchema = z
   });
 export type GenerationCost = z.infer<typeof GenerationCostSchema>;
 
+// A frozen edit carries timing and tracks. Local retake history stays on its own clip.
+export const ClipPlacementSchema = z.object({
+  clipId: z.string().trim().min(1).optional(),
+  shotId: z.string().trim().min(1),
+  startSec: z.number().nonnegative(),
+  durationSec: z.number().positive(),
+  trackIndex: z.number().int().nonnegative().optional(),
+  transitionIn: z.string().trim().min(1).optional(),
+  transitionOut: z.string().trim().min(1).optional(),
+  /** C3: source clip in/out points in seconds (must satisfy 0 <= in < out). */
+  inSec: z.number().nonnegative().optional(),
+  outSec: z.number().nonnegative().optional(),
+  /** C3: playback speed multiplier and interpolation for motion/camera tracks. */
+  speed: z.number().positive().optional(),
+  interpolation: z.enum(["linear", "smooth", "ease_in", "ease_out", "step"]).optional(),
+  /** C3: track-level audio volume and color grade stored outside prompt text. */
+  volume: z.number().min(0).max(2).optional(),
+  colorGrade: z.string().trim().min(1).optional(),
+  /** C3: explicit multi-track placement (clip/action/camera/audio/subtitle). */
+  clipTrackIndex: z.number().int().nonnegative().optional(),
+  actionTrackIndex: z.number().int().nonnegative().optional(),
+  cameraTrackIndex: z.number().int().nonnegative().optional(),
+  audioTrackIndex: z.number().int().nonnegative().optional(),
+  subtitleTrackIndex: z.number().int().nonnegative().optional(),
+});
+
 export const GenerationRequestSchema = z.object({
+  clipId: z.string().trim().min(1).optional(),
+  placement: ClipPlacementSchema.optional(),
+  timebase: MediaTimebaseSchema.optional(),
+  generationDurationSec: z.number().positive().optional(),
   projectId: z.string().trim().min(1),
   shotId: z.string().trim().min(1),
   shotRevision: z.string().trim().min(1),
@@ -703,6 +755,7 @@ export const GenerationRequestSchema = z.object({
       role: z.string().trim().min(1).optional(),
       uri: z.string().optional(),
       purpose: z.string().optional(),
+      source: ReferenceAssetSchema.shape.source,
       version: z.string().optional(),
       sha256: z.string().optional(),
       licenseStatus: z.enum(["unknown", "verified", "unverified", "restricted"]).optional(),
@@ -714,12 +767,7 @@ export const GenerationRequestSchema = z.object({
     keyframes: z.array(ShotKeyframeSchema).optional(),
     controlDigest: z.string().optional(),
   }).default({}),
-  externalModifications: z.object({
-    prompt: z.string().optional(),
-    negative: z.string().optional(),
-    params: z.record(z.string(), z.unknown()).optional(),
-    note: z.string().optional(),
-  }).optional(),
+  externalModifications: ExternalModificationsSchema.optional(),
   /** R06: structural shot snapshot at capture time; derive-next reads this, never the live draft. */
   shotSnapshot: ShotSchema.optional(),
   /** R08: refinement adoption version actually used for this captured request. */
@@ -735,6 +783,7 @@ export type GenerationRequest = z.infer<typeof GenerationRequestSchema>;
 export type GenerationExternalModifications = NonNullable<GenerationRequest["externalModifications"]>;
 
 export const GenerationCandidateSchema = z.object({
+  receiptId: z.string().trim().min(1).optional(),
   id: z.string().trim().min(1),
   batchId: z.string().trim().min(1),
   index: z.number().int().nonnegative(),
@@ -749,12 +798,7 @@ export const GenerationCandidateSchema = z.object({
   parentCandidateId: z.string().trim().min(1).optional(),
   cost: GenerationCostSchema.optional(),
   /** R05: what the external platform actually changed for this candidate. */
-  externalModifications: z.object({
-    prompt: z.string().optional(),
-    negative: z.string().optional(),
-    params: z.record(z.string(), z.unknown()).optional(),
-    note: z.string().optional(),
-  }).optional(),
+  externalModifications: ExternalModificationsSchema.optional(),
   estimatedCost: GenerationCostSchema.optional(),
   paidCost: GenerationCostSchema.optional(),
   source: z.enum(["manual", "external", "provider", "import"]).optional(),
@@ -924,28 +968,7 @@ export const LocalVideoRetakeSchema = z.object({
 });
 export type LocalVideoRetake = z.infer<typeof LocalVideoRetakeSchema>;
 
-export const TimelineClipSchema = z.object({
-  shotId: z.string().trim().min(1),
-  startSec: z.number().nonnegative(),
-  durationSec: z.number().positive(),
-  trackIndex: z.number().int().nonnegative().optional(),
-  transitionIn: z.string().trim().min(1).optional(),
-  transitionOut: z.string().trim().min(1).optional(),
-  /** C3: source clip in/out points in seconds (must satisfy 0 <= in < out). */
-  inSec: z.number().nonnegative().optional(),
-  outSec: z.number().nonnegative().optional(),
-  /** C3: playback speed multiplier and interpolation for motion/camera tracks. */
-  speed: z.number().positive().optional(),
-  interpolation: z.enum(["linear", "smooth", "ease_in", "ease_out", "step"]).optional(),
-  /** C3: track-level audio volume and color grade stored outside prompt text. */
-  volume: z.number().min(0).max(2).optional(),
-  colorGrade: z.string().trim().min(1).optional(),
-  /** C3: explicit multi-track placement (clip/action/camera/audio/subtitle). */
-  clipTrackIndex: z.number().int().nonnegative().optional(),
-  actionTrackIndex: z.number().int().nonnegative().optional(),
-  cameraTrackIndex: z.number().int().nonnegative().optional(),
-  audioTrackIndex: z.number().int().nonnegative().optional(),
-  subtitleTrackIndex: z.number().int().nonnegative().optional(),
+export const TimelineClipSchema = ClipPlacementSchema.extend({
   /** Source-frame ranges are zero-based and half-open. No activeId means the source. */
   localVideoRetake: LocalVideoRetakeSchema.optional(),
 });
@@ -1055,6 +1078,13 @@ export const ProjectSchema = z.object({
   generationRecords: z.array(GenerationRecordSchema).optional(),
   /** Persisted LLM refinement adoptions with baseline, diff and deterministic recompile. */
   refineAdoptions: z.array(RefineAdoptionSchema).optional(),
+  /** Explicit choice by shot. Null restores the base. Absent legacy history is unselected. */
+  refineSelection: z.record(z.string(), z.string().trim().min(1).nullable()).optional(),
+  /** Repeated placements have independent choices even when their prompts and timings match. */
+  refineClipSelection: z.record(z.string(), z.string().trim().min(1).nullable()).optional(),
+  offlineDeliveries: z.array(OfflineDeliveryManifestSchema).optional(),
+  /** Unlinked external results never count as a candidate, a selected receipt or a cost. */
+  pendingExternalReceipts: z.array(ExternalReceiptSchema).optional(),
   /** B3: imported workflow diagnostics and result association (never auto-executed). */
   workflowImports: z.array(WorkflowImportRecordSchema).optional(),
   /** B1: project-level media asset library mapped to asset slots (subject/action/scene/prop/wardrobe/style/voice). */
@@ -1085,6 +1115,13 @@ export const CanonicalSlotsSchema = z.object({
 export type CanonicalSlots = z.infer<typeof CanonicalSlotsSchema>;
 
 export const CanonicalReferenceSchema = z.object({
+  /** Provenance is kept beside the binding and is not rendered into prompt text. */
+  id: z.string().trim().min(1).optional(),
+  version: z.string().trim().min(1).optional(),
+  sha256: z.string().trim().min(1).optional(),
+  licenseStatus: z.enum(["unknown", "verified", "unverified", "restricted"]).optional(),
+  purpose: z.string().trim().min(1).optional(),
+  source: ReferenceAssetSchema.shape.source,
   role: z.enum([
     "first_frame",
     "last_frame",

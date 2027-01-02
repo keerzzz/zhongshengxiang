@@ -321,6 +321,7 @@ export function EpisodicAssetPanel({ locale, project, registry, onProjectChange 
 }
 
 export interface VideoReversePanelProps {
+  readonly clipId?: string | undefined;
   readonly locale: Locale;
   readonly project: Project;
   readonly shot: Shot;
@@ -374,12 +375,12 @@ function analysisFromShot(shot: Shot) {
       });
 }
 
-export function VideoReversePanel({ locale, project, shot, onProjectChange }: VideoReversePanelProps) {
+export function VideoReversePanel({ locale, project, shot, clipId, onProjectChange }: VideoReversePanelProps) {
   const isEn = locale === "en-US";
   const [notice, setNotice] = useState<string | null>(null);
   const [manualTime, setManualTime] = useState("3.75");
-  const timing = useMemo(() => computeShotMultiTrackTiming(project, shot), [project, shot]);
-  const clip = project.timeline.clips.find((c) => c.shotId === shot.id);
+  const timing = useMemo(() => computeShotMultiTrackTiming(project, shot, clipId), [project, shot, clipId]);
+  const clip = project.timeline.clips.find(c => c.shotId === shot.id && (!clipId || c.clipId === clipId));
   const [startSec, setStartSec] = useState(String(timing.timelineStartSec));
   const [inSec, setInSec] = useState(String(timing.sourceInSec));
   const [outSec, setOutSec] = useState(String(timing.sourceOutSec));
@@ -492,7 +493,7 @@ export function VideoReversePanel({ locale, project, shot, onProjectChange }: Vi
       ...(interpolation !== timing.interpolation ? { interpolation } : {}),
       ...(colorGrade !== timing.colorGrade ? { colorGrade: colorGrade.trim() || "none" } : {}),
       ...(transitionIn !== (timing.transitionIn ?? "cut") ? { transitionIn: transitionIn.trim() || "cut" } : {}),
-    });
+    }, clipId);
     if (res.errors.length > 0) {
       setNotice(res.errors.join("; "));
       return;
@@ -588,7 +589,7 @@ export function VideoReversePanel({ locale, project, shot, onProjectChange }: Vi
           <span>in-trans</span>
           <input data-testid="video-transition-input" value={transitionIn} onChange={(e) => setTransitionIn(e.target.value)} className="h-6 w-16 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-1" />
         </label>
-        <Button variant="default" size="xs" data-testid="video-save-timing-btn" onClick={handleSaveTiming}>{isEn ? "Save timing" : "保存时间参数"}</Button>
+        <Button variant="default" size="xs" data-testid="video-save-timing-btn" disabled={shot.finalized} onClick={handleSaveTiming}>{isEn ? "Save timing" : "保存时间参数"}</Button>
       </div>
       <div data-testid="video-timing-summary" className="zsx-mono text-[10px] text-[var(--zsx-text-secondary)]">
         src: {timing.sourceInFrame}-{timing.sourceOutFrame}f · tl: {timing.timelineStartFrame}-{timing.timelineEndFrame}f · tracks: clip {timing.tracks.clip}/action {timing.tracks.action}/camera {timing.tracks.camera}/audio {timing.tracks.audio}/subtitle {timing.tracks.subtitle}

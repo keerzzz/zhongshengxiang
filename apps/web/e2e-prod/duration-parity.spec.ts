@@ -205,6 +205,22 @@ function shot(id: string, durationSec: number) {
   };
 }
 
+function expectTimelineClips(
+  actual: readonly { shotId: string; clipId?: string }[],
+  expected: readonly unknown[],
+) {
+  const repeated = actual.filter((clip) =>
+    actual.filter((other) => other.shotId === clip.shotId).length > 1);
+  const ids = repeated.map((clip) => clip.clipId);
+  expect(ids).toEqual(repeated.map(() => expect.stringMatching(/\S/)));
+  expect(new Set(ids).size).toBe(ids.length);
+  expect(actual.map((clip) => {
+    const fields = { ...clip };
+    delete fields.clipId;
+    return fields;
+  })).toEqual(expected);
+}
+
 async function openProject(
   page: Page,
   shots: unknown[],
@@ -223,13 +239,49 @@ async function openProject(
     defaultSpecs,
     canvasBindings,
   };
+  await page.getByTestId("view-tab-library").click();
   await page.getByTestId("topbar-import-project-input").setInputFiles({
     name: "duration-test.zsx.json",
     mimeType: "application/json",
     buffer: Buffer.from(JSON.stringify(project)),
   });
   await expect(page.getByTestId("studio-view")).toBeVisible();
+  const conflict = page.getByTestId("studio-save-conflict-warning");
+  if (await conflict.isVisible()) {
+    await page.getByTestId("studio-save-conflict-save-copy-btn").click();
+    await expect(conflict).toBeHidden();
+  }
 }
+
+test("Kling keeps the selected machine version after reopening and requires an ambiguous legacy choice", async ({ page }) => {
+  const label = "Kling 4.0 / 4.0 Flash (latest, 2026-11)";
+  const source = { ...shot("legacy", 27), targetModel: "kling", modelVersion: label };
+  await openProject(page, [source], [{ shotId: "legacy", startSec: 0, durationSec: 27 }]);
+  const expected = async (model: string, duration: number) => {
+    expect(JSON.parse(await page.getByTestId("compiled-params").innerText())).toMatchObject({ model, settings: { duration } });
+  };
+  await expected("kling-4.0", 27);
+  await expect(page.getByTestId("copy-params-btn")).toBeDisabled();
+  await expect(page.locator('[data-warning-code="MODEL_VERSION_RESELECT"]').first()).toContainText("4.0-flash");
+  await page.getByTestId("view-tab-export").click();
+  await expect(page.getByTestId("export-download-manifest")).toBeDisabled();
+  expect((await download(page, "archive")).shots[0].modelVersion).toBe(label);
+  await page.getByTestId("view-tab-studio").click();
+  await page.getByTestId("compiler-version-opt-4.0").click();
+  await expect(page.getByTestId("copy-params-btn")).toBeEnabled();
+  await page.getByTestId("studio-save-project-btn").click();
+  await expect(page.getByTestId("studio-save-toast")).toBeVisible();
+  await page.reload();
+  await expected("kling-4.0", 27);
+  await page.getByTestId("view-tab-export").click();
+  expect((await download(page, "manifest")).shots[0]).toMatchObject({
+    modelVersion: "4.0", params: { model: "kling-4.0", settings: { duration: 27 } },
+  });
+  await page.getByTestId("view-tab-studio").click();
+  await page.getByTestId("compiler-version-opt-4.0-flash").click();
+  await expected("kling-4.0-flash", 20);
+  await expect(page.locator('[data-warning-code="R8_DURATION_CLAMPED"]').first()).toBeVisible();
+});
 
 test.describe("Hailuo routed profile duration", () => {
   test.use({ openAtStart: false });
@@ -256,9 +308,12 @@ test.describe("Hailuo routed profile duration", () => {
     }], [{ shotId: "fallback", startSec: 0, durationSec: 8 }]);
     await expect(page.getByTestId("preflight-model")).toHaveText("hailuo@MiniMax-Hailuo-2_3");
     await expect(page.getByTestId("compiled-params")).toContainText('"duration": 10');
-    // The model picker defaults to Kling for a retired target. Its preference does not
-    // change the routed Hailuo request or authorize writing the rendered duration back.
+    // Changing the unrelated library preference must not rewrite a retired shot.
+    await expect(page.locator('[data-model-id="hailuo"]')).toHaveAttribute("aria-pressed", "true");
+    await page.getByTestId("view-tab-library").click();
+    await page.locator('[data-model-id="kling"]').click();
     await page.getByTestId("compiler-version-opt-3.0").click();
+    await page.getByTestId("view-tab-studio").click();
     await expect(page.getByTestId("preflight-model")).toHaveText("hailuo@MiniMax-Hailuo-2_3");
     await page.getByTestId("view-tab-export").click();
     const archive = await download(page, "archive");
@@ -301,7 +356,7 @@ test("model and version switches only follow an unedited placement", async ({ pa
     { id: "edited", durationSec: 15 },
     finalized,
   ]);
-  expect(archive.timeline.clips).toMatchObject(clips.map((clip) => clip.shotId === "automatic"
+  expectTimelineClips(archive.timeline.clips, clips.map((clip) => clip.shotId === "automatic"
     ? { ...clip, durationSec: 10 }
     : clip));
 });
@@ -319,15 +374,18 @@ async function bindBlueFrame(page: Page) {
     buffer: Buffer.from(blue, "base64"),
   });
   await expect(page.getByTestId("studio-linked-assets")).toContainText("blue");
+  const license = page.getByTestId("linked-image-license").first();
+  await license.selectOption("verified");
+  await expect(license).toHaveValue("verified");
 }
 
 const sources = ["production", "starter", "combined", "unmarked"] as const;
 type Source = (typeof sources)[number];
 
 const defaults = {
-  pixverse: "pixverse@V6",
+  pixverse: "pixverse@v6-max",
   pika: "pika@H3-Flex",
-  pixverseModel: "v6",
+  pixverseModel: "v6-max",
   pikaModel: "pika-h3-flex",
 };
 
@@ -394,8 +452,8 @@ async function openProfile(page: Page, source: Source) {
   }
   if (source === "combined") {
     return {
-      pixverse: "pixverse@Fixture V6-max / C1 / V6",
-      pika: "pika@Fixture H3 Flex",
+      pixverse: "pixverse@v6-max",
+      pika: "pika@H3-Flex",
       pixverseModel: "v6-max",
       pikaModel: "pika-h3-flex",
     };
@@ -421,9 +479,9 @@ async function openProfile(page: Page, source: Source) {
     expect(result.blocked).toEqual([]);
     const id = result.params["model"];
     if (typeof id !== "string" || !id) throw new Error("Missing compiled model for " + model);
-    return { label: model + "@" + version, id };
+    return { label: model + "@" + result.modelVersion, id };
   }
-  const pixverse = expected("pixverse", "V6");
+  const pixverse = expected("pixverse", "v6-max");
   const pika = expected("pika", "H3-Flex");
   return {
     pixverse: pixverse.label,
@@ -488,6 +546,9 @@ async function checkSwitch(page: Page, profile: typeof defaults) {
   await expect(page.getByTestId("studio-save-toast")).toBeVisible();
   await page.reload();
   await expect(page.getByTestId("studio-linked-assets")).toContainText("blue");
+  const license = page.getByTestId("linked-image-license").first();
+  await license.selectOption("verified");
+  await expect(license).toHaveValue("verified");
   await page.getByTestId("view-tab-export").click();
   const archive = await download(page, "archive");
   expect.soft(archive.shots).toMatchObject([
@@ -498,10 +559,16 @@ async function checkSwitch(page: Page, profile: typeof defaults) {
     },
     old,
   ]);
-  expect
-    .soft(archive.timeline.clips)
-    .toEqual([archived, { shotId: "edit", durationSec: 5, startSec: 2 }]);
+  expectTimelineClips(archive.timeline.clips, [archived, { shotId: "edit", durationSec: 5, startSec: 2 }]);
+  for (const kind of ["manifest", "control-pack", "md", "csv", "fcpxml"]) {
+    await expect(page.getByTestId("export-download-" + kind)).toBeDisabled();
+  }
+  await expect(page.getByTestId("export-copy-batch-prompts")).toBeDisabled();
+  await page.getByTestId("export-clip-select").selectOption(
+    JSON.stringify([archive.id, "edit", archive.timeline.clips[1].clipId]),
+  );
   const manifest = await download(page, "manifest");
+  expect(manifest.shots).toHaveLength(1);
   expect(manifest.shots).toContainEqual(
     expect.objectContaining({
       shotId: "edit",
@@ -538,12 +605,29 @@ for (const { kind, clips } of [
     await page.locator('[data-model-id="pika"]').click();
     await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText("5s");
     await page.getByTestId("timeline-expand-toggle").click();
-    await page.getByTestId("resize-inc-edit").click();
+    await page.getByTestId("resize-inc-edit").first().click();
     await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText("6s");
     await page.getByTestId("view-tab-export").click();
-    expect((await download(page, "archive")).timeline.clips).toEqual(clips);
-    const manifest = await download(page, "manifest");
-    expect(manifest.shots).toMatchObject(
+    const archive = await download(page, "archive");
+    expectTimelineClips(archive.timeline.clips, clips);
+    const delivered: unknown[] = [];
+    if (clips.length > 1) {
+      await expect(page.getByTestId("export-download-manifest")).toBeDisabled();
+      await expect(page.getByTestId("export-download-control-pack")).toBeDisabled();
+      await expect(page.getByTestId("export-choose-clip")).toBeVisible();
+      for (const clip of archive.timeline.clips) {
+        await page.getByTestId("export-clip-select").selectOption(
+          JSON.stringify([archive.id, clip.shotId, clip.clipId]),
+        );
+        const manifest = await download(page, "manifest");
+        expect(manifest.shots).toHaveLength(1);
+        expect(manifest.shots[0]).toMatchObject({ shotId: clip.shotId, clipId: clip.clipId });
+        delivered.push(...manifest.shots);
+      }
+    } else {
+      delivered.push(...(await download(page, "manifest")).shots);
+    }
+    expect(delivered).toMatchObject(
       clips.map(({ startSec, durationSec }) => ({
         startSec,
         durationSec,
@@ -609,6 +693,7 @@ for (const [source, shotSec, clipSec, explicitSec, defaultSec, before, after] of
     if (source === "longer placement") {
       await page.getByTestId("studio-d4-mode").click();
       await page.getByRole("option", { name: /图生视频|I2V/i }).click();
+      await bindBlueFrame(page);
       expect(JSON.parse(await page.getByTestId("compiled-params").innerText()).duration).toBe(
         before,
       );
@@ -682,6 +767,8 @@ test("PixVerse fast keeps its blocked raw duration across mode and model control
   await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText("6s");
   await expect(copy).toBeDisabled();
   await page.getByTestId("resize-dec-fast").click();
+  await expect(copy).toBeDisabled();
+  await bindBlueFrame(page);
   await expect(copy).toBeEnabled();
   expect(JSON.parse(await page.getByTestId("compiled-params").innerText()).duration).toBe(5);
 });
@@ -791,6 +878,7 @@ for (const inherited of [false, true]) {
       if (inherited) {
         await page.getByTestId("studio-d4-mode").click();
         await page.getByRole("option", { name: /图生视频|I2V/i }).click();
+        await bindBlueFrame(page);
       } else {
         await page.locator('[data-model-id="kling"]').click();
         await page.locator('[data-model-id="wan"]').click();
@@ -815,7 +903,15 @@ for (const inherited of [false, true]) {
       await page.getByRole("option", { name: "pro", exact: true }).click();
       await expect(copy).toBeEnabled();
       await page.getByTestId("view-tab-export").click();
-      expect((await download(page, "manifest")).shots[0].params.duration).toBe(5);
+      await expect(page.getByTestId("export-download-manifest")).toBeDisabled();
+      await expect(page.getByTestId("export-download-control-pack")).toBeDisabled();
+      await page.getByTestId("export-clip-select").selectOption(
+        JSON.stringify([archive.id, "edit", archive.timeline.clips[1].clipId]),
+      );
+      const manifest = await download(page, "manifest");
+      expect(manifest.shots).toHaveLength(1);
+      expect(manifest.shots[0].shotId).toBe("edit");
+      expect(manifest.shots[0].params.duration).toBe(5);
     },
   );
 }
@@ -947,7 +1043,10 @@ async function profileLabel(page: Page, model: string) {
   const bundle = await loadProfileBundle(page, "production");
   const version = bundle.models.find((entry) => entry.id === model)?.versions.find((v) => v.isDefault)?.version;
   if (!version) throw new Error("Missing default profile for " + model);
-  return model + "@" + version;
+  const compiled = createCompiler(createLexiconRegistry(bundle)).compile({
+    elementIds: [], targetModel: model, specs: { input_mode: "t2v" },
+  });
+  return model + "@" + compiled.modelVersion;
 }
 
 test("Veo fallback uses the routed tiers and preserves an explicit edit on model switches", async ({ page }) => {
@@ -993,7 +1092,14 @@ test("Veo reference duration follows only uncut placements when switching from L
   for (const id of ids) {
     await page.getByTestId("shot-node-" + id).click();
     await page.locator('[data-model-id="veo"]').click();
-    await expect(page.getByTestId("compiled-params")).toContainText('"durationSeconds": 8');
+    if (id === "final") {
+      expect(JSON.parse(await page.getByTestId("compiled-params").innerText())).toMatchObject({
+        model: "ray-3.2", video: { duration: "5s" },
+      });
+      await expect(page.getByTestId("generation-capture-btn")).toBeDisabled();
+    } else {
+      await expect(page.getByTestId("compiled-params")).toContainText('"durationSeconds": 8');
+    }
     if (id === "uncut") {
       await page.locator('[data-model-id="luma"]').click();
       await page.locator('[data-model-id="veo"]').click();
@@ -1003,7 +1109,7 @@ test("Veo reference duration follows only uncut placements when switching from L
   const archive = await download(page, "archive");
   expect(archive.timeline.clips).toEqual([clips[0], clips[1], { ...clips[2], durationSec: 8 }]);
   expect(archive.shots[0].keyframes).toEqual(shots[0]!.keyframes);
-  expect(archive.shots[2]).toMatchObject({ ...shots[2], targetModel: "veo" });
+  expect(archive.shots[2]).toMatchObject(shots[2]!);
 });
 
 for (const action of ["bind", "replace", "unlink"]) {
@@ -1062,7 +1168,8 @@ for (const action of ["bind", "replace", "unlink"]) {
   );
 }
 
-test("removing a shared frame respects each unselected shot's effective timing", async ({
+for (const hasFinalized of [true, false]) {
+test("removing a shared frame respects each unselected shot's effective timing, finalized " + hasFinalized, async ({
   page,
 }) => {
   const fast = {
@@ -1077,7 +1184,7 @@ test("removing a shared frame respects each unselected shot's effective timing",
     specs: { input_mode: "i2v", duration_and_fps: { duration_sec: 1, speed_mode: "std" } },
   };
   const old = { ...ordinary, id: "old", finalized: true };
-  const shots = [ordinary, fast, old];
+  const shots = hasFinalized ? [ordinary, fast, old] : [ordinary, fast];
   const clips = shots.map(({ id }, index) => ({
     shotId: id,
     startSec: 10 - index * 2,
@@ -1091,16 +1198,28 @@ test("removing a shared frame respects each unselected shot's effective timing",
     { assets: [frame], edges: shots.map(({ id }) => frameEdge(id)) },
   );
   await page.getByTestId("asset-node-frame").click();
-  await page.getByTestId("studio-delete-asset-btn").click();
+  const remove = page.getByTestId("studio-delete-asset-btn");
+  if (hasFinalized) {
+    await expect(remove).toContainText(/仅解除可编辑镜头的绑定|Unlink editable shots/);
+    await expect(page.getByTestId("studio-image-uri-input")).toBeDisabled();
+  }
+  await remove.click();
+  if (hasFinalized) await expect(remove).toBeDisabled();
   await page.getByTestId("view-tab-export").click();
   const archive = await download(page, "archive");
-  expect(archive.canvasBindings.edges).toEqual([]);
+  expect(archive.canvasBindings.edges).toEqual(hasFinalized ? [frameEdge(old.id)] : []);
+  if (hasFinalized) {
+    expect(archive.canvasBindings.assets).toMatchObject([frame]);
+    expect(archive.shots[2]).toMatchObject(old);
+  } else {
+    expect(archive.canvasBindings.assets).toEqual([]);
+  }
   expect(archive.shots[0].durationSec).toBe(3);
   expect(archive.shots[1]).toMatchObject(fast);
   expect(archive.shots[1].specs.duration_and_fps).toBeUndefined();
-  expect(archive.shots[2]).toMatchObject(old);
   expect(archive.timeline.clips).toEqual(clips);
 });
+}
 
 const wanSnapshot = "wan2.7-t2v-2026-06-12";
 
@@ -1171,6 +1290,7 @@ test("Wan uses the recipe-locked mode for both compilation and entry", async ({ 
   await page.getByTestId("send-to-studio-btn").click();
   await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText("5s");
   await expect(page.getByTestId("offline-budget")).toHaveCount(0);
+  await bindBlueFrame(page);
   await page.getByTestId("view-tab-export").click();
   expect((await download(page, "manifest")).shots).toMatchObject([
     { inputMode: "i2v", durationSec: 5, params: { model: wanSnapshot, duration: 5 } },
@@ -1197,22 +1317,25 @@ for (const [first, second, mode, duration, multi] of [
     await toggleRecipe(page, first);
     await toggleRecipe(page, second);
     const send = page.getByTestId("send-to-studio-btn");
-    const conflict = page.getByTestId("wan-recipe-conflict");
-    await expect(page.locator("#zsx-d4-mode")).toHaveAttribute("data-value", mode);
-    await expect(page.locator("#zsx-d4-duration")).toHaveValue(String(duration));
+    const conflict = page.locator('[data-compiler-blocked="true"]').first();
+    await expect(page.locator("#zsx-d4-mode")).toHaveAttribute("data-value", multi ? "t2v" : "i2v");
+    await expect(page.locator("#zsx-d4-duration")).toHaveValue(multi ? "7" : "5");
     await expect(send).toBeDisabled();
     await expect(conflict).toContainText(first);
-    await expect(conflict).toContainText(multi ? /I2V.*T2V.*移除/ : /T2V.*I2V.*移除/);
+    await expect(conflict).toContainText(second);
     await page.getByTestId("view-tab-settings").click();
     await page.getByTestId("settings-lang-en").click();
     await page.getByTestId("view-tab-library").click();
-    await expect(conflict).toContainText(/first recipe.*Remove/);
+    await expect(conflict).toContainText("incompatible locks");
     await toggleRecipe(page, first);
     await expect(conflict).toHaveCount(0);
+    await expect(page.locator("#zsx-d4-mode")).toHaveAttribute("data-value", mode);
+    await expect(page.locator("#zsx-d4-duration")).toHaveValue(String(duration));
     await send.click();
     if (multi) await page.getByTestId("multi-subject-auto-bind-btn").click();
     await expect(page.getByTestId("studio-d4-mode")).toHaveAttribute("data-value", mode);
     await expect(page.getByTestId("studio-shot-duration-badge")).toHaveText(duration + "s");
+    if (mode === "i2v") await bindBlueFrame(page);
     await page.getByTestId("view-tab-export").click();
     const archive = await download(page, "archive");
     expect(archive.shots[0].recipeId).toBe(second);
@@ -1275,6 +1398,8 @@ test("Wan mode, bindings and version switches keep an edited shot and its quote 
   const archive = await download(page, "archive");
   expect(archive.shots[0]).toMatchObject(edit);
   expect(archive.timeline.clips).toEqual(clips);
+  await expect(page.getByTestId("export-download-manifest")).toBeDisabled();
+  await page.getByTestId("export-clip-select").selectOption(JSON.stringify([archive.id, "edit", null]));
   const exported = (await download(page, "manifest")).shots.find((s: { shotId: string }) => s.shotId === "edit");
   expect(exported).toMatchObject({
     durationSec: 6, references: [], params: { duration: 6, source_in_sec: 2, source_out_sec: 7, timeline_end_frame: 168 },
@@ -1291,7 +1416,7 @@ test("Wan model entry follows only uncut placements using the actual version, mo
   }));
   const clips = ids.map((shotId, i) => ({ shotId, startSec: 27 * i, durationSec: 20 })).reverse();
   await openProject(page, shots, clips, undefined, {
-    assets: [frame], edges: [{ ...frameEdge("ref"), portType: "ref_image" }],
+    assets: [frame], edges: [frameEdge("recipe"), { ...frameEdge("ref"), portType: "ref_image" }],
   });
   const durations = [10, 15, 10, 10, 20];
   for (const [i, id] of ids.entries()) {
@@ -1303,7 +1428,8 @@ test("Wan model entry follows only uncut placements using the actual version, mo
       await page.getByTestId("compiler-version-opt-" + wanSnapshot).click();
     }
   }
-  await expect(page.getByTestId("wan-duration-hint")).toContainText("已定版");
+  await expect(page.getByTestId("generation-capture-btn")).toBeDisabled();
+  await expect(page.getByTestId("compiled-params")).toContainText("kling-");
   await page.getByTestId("timeline-expand-toggle").click();
   await page.getByTestId("resize-dec-final").click();
   await page.getByTestId("resize-dec-text").click();
@@ -1314,11 +1440,14 @@ test("Wan model entry follows only uncut placements using the actual version, mo
     ...clip, durationSec: durations[ids.indexOf(clip.shotId)],
   })));
   expect(archive.shots).toMatchObject(shots.map((item, i) => ({
-    ...item, targetModel: "wan", durationSec: durations[i],
+    ...item, targetModel: item.id === "final" ? "kling" : "wan", durationSec: durations[i],
     specs: { duration_and_fps: { duration_sec: durations[i] } },
   })));
-  const manifest = await download(page, "manifest");
+  await expect(page.getByTestId("export-download-manifest")).toBeDisabled();
   for (const [i, shotId] of ids.slice(0, 4).entries()) {
+    await page.getByTestId("export-clip-select").selectOption(JSON.stringify([archive.id, shotId, null]));
+    const manifest = await download(page, "manifest");
+    expect(manifest.shots).toHaveLength(1);
     expect(manifest.shots).toContainEqual(expect.objectContaining({
       shotId, durationSec: durations[i], params: expect.objectContaining({ duration: durations[i] }),
     }));
@@ -1400,10 +1529,11 @@ for (const [model, initial, keys, expected] of [
 ] as const) {
   test("focus duration commits the complete " + model + " input " + keys, async ({ page }) => {
     const keyframes = [{ timeSec: 0.125 }, { timeSec: initial - 0.625 }];
-    const edit = { ...shot("edit", initial), targetModel: model, keyframes, finalized: true };
+    const edit = { ...shot("edit", initial), targetModel: model, keyframes, finalized: false };
     const other = { shotId: "other", startSec: 30, durationSec: 5 };
     const clip = { shotId: "edit", startSec: 2, durationSec: initial };
-    await openProject(page, [edit, shot("other", 5)], [other, clip]);
+    const locked = { ...edit, id: "other", finalized: true };
+    await openProject(page, [edit, locked], [other, clip]);
     await page.getByTestId("shot-node-edit").dblclick();
     const field = page.getByTestId("shot-focus-duration-input");
     if (keys.startsWith("Arrow")) await field.press(keys);
@@ -1415,12 +1545,17 @@ for (const [model, initial, keys, expected] of [
     }
     await page.getByTestId("shot-focus-done-btn").click();
     if (keys === "4.5") expect.soft(await page.locator('[data-warning-code="R8_DURATION_CLAMPED"]').innerText()).toContain("取整");
+    await page.getByTestId("shot-node-other").dblclick();
+    await expect(field).toBeDisabled();
+    await expect(page.getByTestId("shot-focus-title-input")).toBeDisabled();
+    await page.getByTestId("shot-focus-done-btn").click();
     await page.getByTestId("view-tab-export").click();
     const archive = await download(page, "archive");
     expect(archive.shots[0]).toMatchObject({
-      durationSec: expected, finalized: true, specs: { duration_and_fps: { duration_sec: expected } },
+      durationSec: expected, finalized: false, specs: { duration_and_fps: { duration_sec: expected } },
       keyframes: keyframes.map(({ timeSec }) => ({ timeSec: Math.min(timeSec, expected) })),
     });
+    expect(archive.shots[1]).toMatchObject(locked);
     expect(archive.timeline.clips).toEqual([other, { ...clip, durationSec: expected }]);
   });
 }
@@ -1456,7 +1591,7 @@ for (const [model, seconds, next] of [["vidu", 1, 2], ["runway", 2, 3], ["luma",
     expect(archive.timeline.clips).toEqual([{ shotId: "edit", startSec: 2, durationSec: next }]);
     const request = archive.generationRecords[0].request;
     expect(request).toMatchObject({ targetModel: model, routedModel: model });
-    expect(request.modelVersion).toBeUndefined();
+    expect(request.modelVersion).toBe(label.split("@")[1]);
     const [item] = (await download(page, "manifest")).shots;
     expect(item).toMatchObject({ targetModel: model, routedFromModel: "sora_2", durationSec: next,
       warnings: [{ code: "MODEL_RETIRED_FALLBACK" }], params: model === "luma" ? { video: { duration: "10s" } } : { duration: next } });

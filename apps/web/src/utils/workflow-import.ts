@@ -1,14 +1,18 @@
 import {
   ProjectSchema,
+  WorkflowImportRecordSchema,
+  MAX_PROJECT_ARCHIVE_BYTES,
   sha256Hex,
   utf8ByteLength,
   type GenerationCandidate,
+  type GenerationCost,
+  type GenerationExternalModifications,
+  classifyProjectMediaUri,
   type Project,
   type WorkflowImportRecord,
 } from "@zsx/spec";
 import {
   addManualGenerationCandidate,
-  createOrReuseGenerationRecord,
   startGenerationBatch,
   type ManualCandidateStatus,
 } from "./generation-records.js";
@@ -74,6 +78,10 @@ export function detectArtifactKind(rawText: string, _options: { readonly fileNam
     if (trimmed.startsWith("[") || trimmed.startsWith("{")) return "unknown";
     return "plain_text";
   }
+  return detectArtifactValue(parsed);
+}
+
+function detectArtifactValue(parsed: unknown): ArtifactKind {
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return "unknown";
   const obj = parsed as Record<string, unknown>;
   const version = obj["version"];
@@ -123,6 +131,47 @@ export function detectArtifactKind(rawText: string, _options: { readonly fileNam
   }
   if (typeof version === "string" && obj["id"] !== undefined && obj["nodes"] !== undefined) return "comfyui_workflow";
   return "unknown";
+}
+
+/** Suggest the proper receiver without treating a file name or a diagnostic as authority to import. */
+export function transferFileHint(rawText: string, entry: "project" | "workflow" | "pack" | "receipt", isEn: boolean): string | undefined {
+  let data: unknown;
+  try {
+    data = JSON.parse(rawText.trim());
+  } catch {
+    return undefined;
+  }
+  if (!isRecord(data)) return undefined;
+  if (typeof data.receiptId === "string" && typeof data.mediaUri === "string") {
+    return entry === "receipt" ? undefined : isEn
+      ? "External receipt. Use Import receipt JSON under Offline delivery." : "这是外部回执，请在「离线交付」中导入回执 JSON。";
+  }
+  if (typeof data.projectId === "string" && typeof data.schemaVersion === "string") {
+    if (data.canExport === true && Array.isArray(data.shots) && data.diagnostics) {
+      return isEn ? "Production manifest. Open it in the workflow manifest loader." : "这是生产清单，请交给工作流的清单读取节点。";
+    }
+    if (Array.isArray(data.items) && (data.executionPolicy === "manual_only" || data.generatedAt)) {
+      return isEn ? "Offline delivery. Open the original project and review its delivery history." : "这是离线交付单，请在原工程查看交付单历史。";
+    }
+  }
+  if (data.kind === "zsx-portable-media-pack") {
+    return entry === "pack" ? undefined : isEn ? "Portable media pack. Open the matching project, then import the pack in Export." :
+      "这是便携媒体包，请先打开配套工程，再到导出页导入媒体包。";
+  }
+  if (typeof data.importedAt === "string" && WorkflowImportRecordSchema.safeParse(data).success) {
+    return entry === "workflow" ? undefined : isEn ? "Read-only diagnostics. Open in Workflow import." : "这是只读诊断，请在工作流导入中查看。";
+  }
+  const kind = detectArtifactValue(data);
+  if (kind === "native_project" && entry !== "project") {
+    return isEn ? "Project backup. Use Open project to continue editing." : "这是工程备份，请使用「打开工程」继续编辑。";
+  }
+  if (kind === "comfyui_control_pack") {
+    return isEn ? "ComfyUI control pack. Open it in the control pack loader." : "这是 ComfyUI 控制包，请交给控制包读取节点。";
+  }
+  if ((kind === "comfyui_workflow" || kind === "executable_request") && entry !== "workflow") {
+    return isEn ? "Workflow source. Open in Workflow import for diagnostics." : "这是工作流原件，请在工作流导入中诊断。";
+  }
+  return undefined;
 }
 
 export interface WorkflowNodeInput {
@@ -192,6 +241,12 @@ function exampleNodeId(id: unknown): string | undefined {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function workflowGraph(value: unknown): Record<string, unknown> {
+  const root = isRecord(value) ? value : {};
+  if (Array.isArray(root.nodes)) return root;
+  return isRecord(root.workflow) ? root.workflow : isRecord(root.prompt_graph) ? root.prompt_graph : root;
 }
 
 function diagnoseZsxExample(graph: Record<string, unknown>, lossNotes: string[]): void {
@@ -292,7 +347,7 @@ export function diagnoseWorkflowImport(
 
   let parsed: unknown;
   try {
-    parsed = JSON.parse(rawText) as unknown;
+    parsed = JSON.parse(rawText.trim()) as unknown;
   } catch {
     if (artifactKind === "plain_text") {
       lossNotes.push("Plain text has no structured workflow metadata; it cannot be executed.");
@@ -320,7 +375,7 @@ export function diagnoseWorkflowImport(
   }
 
   if (artifactKind === "comfyui_workflow" || artifactKind === "comfyui_control_pack" || artifactKind === "executable_request" || artifactKind === "canvas" || artifactKind === "api_request" || artifactKind === "media") {
-    const obj = parsed !== null && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
+    const obj = workflowGraph(parsed);
     if (typeof obj["version"] === "string") formatVersion = obj["version"];
     else if (typeof obj["formatVersion"] === "string") formatVersion = obj["formatVersion"];
     else if (artifactKind === "comfyui_control_pack" && typeof obj["schemaVersion"] === "string") formatVersion = obj["schemaVersion"];
@@ -335,7 +390,7 @@ export function diagnoseWorkflowImport(
       format = "zsx";
       toolName = toolName ?? "zsx-compiler";
     }
-    const nodes = extractWorkflowNodes(parsed);
+    const nodes = extractWorkflowNodes(obj);
     const available = new Set(options.availableNodeTypes ?? Object.keys(FIXED_NODE_VERSIONS));
     for (const node of nodes) {
       if (!nodeTypes.includes(node.type)) nodeTypes.push(node.type);
@@ -355,7 +410,7 @@ export function diagnoseWorkflowImport(
     if (nodes.some((n) => n.inputs === undefined && n.widgets_values === undefined)) {
       lossNotes.push("Some nodes have no declared inputs/widgets_values; those parameters are unknown.");
     }
-    if (artifactKind === "comfyui_workflow") diagnoseZsxExample(obj, lossNotes);
+    if (artifactKind === "comfyui_workflow" || artifactKind === "executable_request") diagnoseZsxExample(obj, lossNotes);
     if (toolVersion !== undefined && toolVersion !== "unknown" && !/^\d/.test(toolVersion)) {
       warnings.push(`Unrecognized tool version string: ${toolVersion}`);
     }
@@ -413,22 +468,81 @@ export interface ImportWorkflowOptions {
   readonly availableNodeTypes?: readonly string[] | undefined;
 }
 
+/** Reads the existing diagnostic file format. Its reported approval is historical data only. */
+export function readWorkflowDiagnostics(rawText: string): WorkflowImportRecord | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(rawText.trim());
+  } catch {
+    return undefined;
+  }
+  const result = WorkflowImportRecordSchema.safeParse(value);
+  return result.success ? result.data : undefined;
+}
+
+/** Checks a reselected original against this project's source fingerprint without retaining it. */
+export function inspectWorkflowOriginal(project: Project, workflowImportId: string, rawText: string) {
+  const records = (project.workflowImports ?? []).filter((item) => item.id === workflowImportId);
+  const record = records.length === 1 ? records[0] : undefined;
+  if (!record) return { ok: false, reason: "missing_record" } as const;
+  if (!record.rawSha256 || !/^[a-f\d]{64}$/i.test(record.rawSha256)) {
+    return { ok: false, reason: "missing_fingerprint" } as const;
+  }
+  if (workflowImportSizeBytes(rawText) > MAX_PROJECT_ARCHIVE_BYTES) {
+    return { ok: false, reason: "too_large" } as const;
+  }
+  if (sha256Hex(rawText) !== record.rawSha256) {
+    return { ok: false, reason: "source_mismatch" } as const;
+  }
+  if (readWorkflowDiagnostics(rawText)) return { ok: false, reason: "diagnostics_only" } as const;
+  const diagnostics = diagnoseWorkflowImport(rawText);
+  if (diagnostics.artifactKind !== "comfyui_workflow" && diagnostics.artifactKind !== "executable_request") {
+    return { ok: false, reason: "not_workflow" } as const;
+  }
+  const value: unknown = JSON.parse(rawText.trim());
+  const graph = workflowGraph(value);
+  const nodes = extractWorkflowNodes(graph);
+  if (nodes.length === 0) return { ok: false, reason: "no_nodes" } as const;
+  const ids = new Set(nodes.map((node) => String(node.id)));
+  const inputValues = nodes.flatMap((node) => Object.values(node.inputs ?? {}));
+  const connectionCount = Array.isArray(graph.links) ? graph.links.length
+    : Array.isArray(graph.edges) ? graph.edges.length
+    : inputValues.filter((input) => Array.isArray(input) && input.length === 2 &&
+      (typeof input[0] === "string" || typeof input[0] === "number") && ids.has(String(input[0])) &&
+      typeof input[1] === "number" && Number.isSafeInteger(input[1]) && input[1] >= 0).length;
+  return {
+    ok: true, rawText, rawSha256: record.rawSha256, diagnostics,
+    nodeCount: nodes.length, connectionCount, inputCount: inputValues.length,
+  } as const;
+}
+
 /** Adds a diagnosed workflow import record to `Project.workflowImports` (never executes). */
 export function importWorkflowIntoProject(
   project: Project,
   rawText: string,
   options: ImportWorkflowOptions = {},
 ): { readonly project: Project; readonly record: WorkflowImportRecord; readonly duplicate: boolean } {
+  if (workflowImportSizeBytes(rawText) > MAX_PROJECT_ARCHIVE_BYTES) {
+    throw new Error("Workflow input exceeds 25 MiB. Keep the original and choose a smaller file.");
+  }
+  if (readWorkflowDiagnostics(rawText)) {
+    throw new Error("Workflow diagnostics are read-only. Select the original workflow file to import.");
+  }
   const rawSha256 = sha256Hex(rawText);
   const existing = (project.workflowImports ?? []).find((item) => item.rawSha256 === rawSha256);
   if (existing) {
     return { project, record: existing, duplicate: true };
   }
   const diag = diagnoseWorkflowImport(rawText, options);
-  const id = `wf-${rawSha256.slice(0, 10)}`;
+  const baseId = `wf-${rawSha256.slice(0, 10)}`;
+  let id = baseId;
+  let suffix = 2;
+  while ((project.workflowImports ?? []).some((item) => item.id === id)) {
+    id = `${baseId}-${suffix++}`;
+  }
   const record: WorkflowImportRecord = {
     id,
-    name: options.fileName?.trim() || id,
+    name: options.fileName?.trim().split(/[\\/]/).pop() || id,
     format: diag.format,
     ...(diag.formatVersion !== undefined ? { formatVersion: diag.formatVersion } : {}),
     ...(diag.toolName !== undefined ? { toolName: diag.toolName } : {}),
@@ -458,11 +572,12 @@ export function approveWorkflowReplay(
   approvedAt: string = new Date().toISOString(),
 ): { readonly ok: boolean; readonly project: Project; readonly reason?: string | undefined } {
   const imports = project.workflowImports ?? [];
-  const record = imports.find((item) => item.id === workflowImportId);
+  const matches = imports.filter((item) => item.id === workflowImportId);
+  const record = matches.length === 1 ? matches[0] : undefined;
   if (!record) {
-    return { ok: false, project, reason: "Workflow import not found." };
+    return { ok: false, project, reason: "Select a unique workflow import." };
   }
-  if (record.compatibility === "incompatible") {
+  if (record.compatibility === "incompatible" || !record.nodeTypes.length || record.missingNodeTypes.length) {
     return { ok: false, project, reason: "Incompatible workflow cannot be approved for replay." };
   }
   if (record.artifactKind !== "comfyui_workflow" && record.artifactKind !== "executable_request") {
@@ -480,6 +595,11 @@ export function approveWorkflowReplay(
 }
 
 export interface BackfillWorkflowResultOptions {
+  readonly recordId?: string | undefined;
+  readonly clipId?: string | undefined;
+  readonly receiptId?: string | undefined;
+  readonly cost?: GenerationCost | undefined;
+  readonly externalModifications?: GenerationExternalModifications | undefined;
   readonly workflowImportId: string;
   readonly shotId: string;
   readonly mediaUri: string;
@@ -504,53 +624,40 @@ export function backfillWorkflowResult(
   readonly candidateId?: string | undefined;
   readonly reason?: string | undefined;
 } {
-  const imports = project.workflowImports ?? [];
-  const importRecord = imports.find((item) => item.id === options.workflowImportId);
-  if (!importRecord) {
-    return { ok: false, project, reason: "Workflow import not found." };
-  }
+  const sources = project.workflowImports?.filter(item => item.id === options.workflowImportId);
+  const importRecord = sources?.length === 1 ? sources[0] : undefined;
+  if (!importRecord) return { ok: false, project, reason: "Select a unique workflow import." };
   const now = options.now ?? new Date().toISOString();
-  const shot = project.shots.find((item) => item.id === options.shotId);
-  if (!shot) {
-    return { ok: false, project, reason: "Shot not found." };
+  const record = project.generationRecords?.find(item => item.id === options.recordId);
+  if (!record || record.shotId !== options.shotId || record.request.clipId !== options.clipId ||
+      !record.request.prompt.trim()) {
+    return { ok: false, project, reason: "Select the original frozen request for this shot and clip." };
   }
-  const targetModel = shot.targetModel ?? "kling";
-  const recordRes = createOrReuseGenerationRecord(project, {
-    project,
-    shot,
-    targetModel,
-    routedModel: targetModel,
-    inputMode: shot.specs?.input_mode ?? "t2v",
-    prompt: shot.freeText?.zh ?? shot.freeText?.en ?? "",
-    shotSnapshot: shot,
-    createdAt: now,
-  });
-  let working = startGenerationBatch(recordRes.project, recordRes.record.id, {
-    createdAt: now,
-    source: "import",
-    note: `workflow:${options.workflowImportId}`,
-  });
-  const latestBatchId =
-    working.generationRecords?.find((r) => r.id === recordRes.record.id)?.batches.at(-1)?.id;
-  const added = addManualGenerationCandidate(
-    working,
-    recordRes.record.id,
-    latestBatchId,
-    {
-      ...(options.candidateId !== undefined ? { id: options.candidateId } : {}),
-      mediaUri: options.mediaUri,
-      ...(options.mediaKind !== undefined ? { mediaKind: options.mediaKind } : {}),
-      status: options.status ?? "generated",
-      source: "import",
-      workflowImportId: options.workflowImportId,
-      ...(options.lossNote !== undefined ? { failureReason: options.lossNote } : {}),
-      createdAt: now,
-      updatedAt: now,
-    },
-    { now },
-  );
-  working = added.project;
-  const candidate = added.candidate;
+  if (!options.mediaUri.trim() || classifyProjectMediaUri(options.mediaUri).category !== "portable") {
+    return { ok: false, project, reason: "Use portable media without local paths or credentials." };
+  }
+  const receiptId = options.receiptId?.trim() || "manual-" + sha256Hex(JSON.stringify([
+    record.id, importRecord.id, options.mediaUri.trim(), options.candidateId,
+  ]));
+  const cost = options.cost ?? { known: false };
+  let candidate: GenerationCandidate;
+  let working: Project;
+  try {
+    const started = startGenerationBatch(project, record.id, {
+      createdAt: now, source: "import", billId: receiptId, cost, note: "workflow:" + options.workflowImportId,
+    });
+    const added = addManualGenerationCandidate(started, record.id, undefined, {
+      id: options.candidateId, receiptId, mediaUri: options.mediaUri, mediaKind: options.mediaKind,
+      status: options.status ?? "generated", source: "import", workflowImportId: options.workflowImportId,
+      externalModifications: options.externalModifications ?? (options.lossNote ? { note: options.lossNote } : undefined),
+      cost, createdAt: now, updatedAt: now,
+    }, { now });
+    candidate = added.candidate;
+    if (added.duplicate) return { ok: true, project, recordId: record.id, candidateId: candidate.id };
+    working = added.project;
+  } catch (error) {
+    return { ok: false, project, reason: error instanceof Error ? error.message : String(error) };
+  }
   const lossNotes = [...importRecord.lossNotes];
   const lossNote =
     options.lossNote ?? "External workflow replay: result media was backfilled manually; seed/params may be unknown.";
@@ -562,14 +669,14 @@ export function backfillWorkflowResult(
         ? {
             ...item,
             resultBackfilledAt: now,
-            generationRecordId: recordRes.record.id,
+            generationRecordId: record.id,
             candidateId: candidate.id,
             lossNotes,
           }
         : item,
     ),
   });
-  return { ok: true, project: nextProject, recordId: recordRes.record.id, candidateId: candidate.id };
+  return { ok: true, project: nextProject, recordId: record.id, candidateId: candidate.id };
 }
 
 export function removeWorkflowImport(project: Project, workflowImportId: string): Project {
@@ -581,12 +688,13 @@ export function removeWorkflowImport(project: Project, workflowImportId: string)
   });
 }
 
-export function workflowImportSummary(record: WorkflowImportRecord): string {
+export function workflowImportSummary(record: WorkflowImportRecord, locale: "zh-CN" | "en-US" = "en-US"): string {
+  const isEn = locale === "en-US";
   const parts = [
     record.format,
-    record.formatVersion ?? "unknown",
-    `${record.nodeTypes.length} node(s)`,
-    `${record.missingNodeTypes.length} missing`,
+    record.formatVersion ?? (isEn ? "unknown" : "未知版本"),
+    isEn ? `${record.nodeTypes.length} node(s)` : `${record.nodeTypes.length} 类节点`,
+    isEn ? `${record.missingNodeTypes.length} missing` : `${record.missingNodeTypes.length} 类缺失节点`,
   ];
   return parts.join(" · ");
 }

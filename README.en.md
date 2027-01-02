@@ -46,13 +46,13 @@ This release provides these three alpha integrations as source only, with no pac
 ## Supported Models Matrix (16 Adapters · v0.1 Ready)
 
 ### Video Generation Models (10 Adapters)
-- [Kling 4.0 / 4.0 Flash](./docs/models/kling.md) · [Jimeng / Seedance 2.5](./docs/models/seedance.md) · [Hailuo / MiniMax H3](./docs/models/hailuo.md) · [Vidu Q3](./docs/models/vidu.md) · [Alibaba Wan 3.0](./docs/models/wan.md)
-- [PixVerse V6](./docs/models/pixverse.md) · [Google Veo 3.1](./docs/models/veo.md) · [Runway Gen-4.5](./docs/models/runway.md) · [Luma Ray 3.2](./docs/models/luma.md) · [Pika H3 Flex](./docs/models/pika.md)
+- [Kling 4.0 / 4.0 Flash](./docs/models/kling.md) · [Jimeng / Seedance 2.5 / 1.5 Pro](./docs/models/seedance.md) · [Hailuo / MiniMax H3](./docs/models/hailuo.md) · [Vidu Q3](./docs/models/vidu.md) · [Alibaba Wan 3.0](./docs/models/wan.md)
+- [PixVerse V6-max / V6](./docs/models/pixverse.md) · [Google Veo 3.1](./docs/models/veo.md) · [Runway Gen-4.5](./docs/models/runway.md) · [Luma Ray 3.2](./docs/models/luma.md) · [Pika H3 Flex](./docs/models/pika.md)
 
 ### Image & Keyframe Models (6 Adapters)
 - [Midjourney v7](./docs/models/midjourney.md) · [Jimeng Seedream 4.0](./docs/models/seedream.md) · [Nano Banana (Gemini Image)](./docs/models/nano_banana.md) · [GPT Image (`gpt-image-1`)](./docs/models/gpt_image.md) · [FLUX (`flux-1.1-pro`)](./docs/models/flux.md) · [Qwen-Image](./docs/models/qwen_image.md)
 
-Support levels per model: `native` (dedicated API parameter/enum) · `prompt` (reliable prose) · `prompt-weak` (unstable prose) · `unsupported` (automatically stripped or downgraded with warnings). Retired models (such as `sora_2`) are automatically routed via `LIFECYCLE_FALLBACK` to `kling` / `veo`.
+A term can be marked `native` (API parameter), `prompt` (prose), `prompt-weak` (inconsistent results), or `unsupported` for a given model. The library lists unrated terms separately. If any ratings are missing, the compiler issues one `SUPPORT_UNANNOTATED` reminder to check the output. This reminder alone does not prevent delivery. Retired models such as `sora_2` route to an available model via `LIFECYCLE_FALLBACK`.
 
 ---
 
@@ -106,6 +106,20 @@ zhongshengxiang/
 ```
 
 ---
+
+## Delivering and restoring a clip
+
+A shot can appear more than once on the timeline. Select a clip and check its effective model version, prompt, media rights and edit range. Older ComfyUI nodes look up shots by ID, so export one clip per shot in each file. To record an external result, select its original delivery and clip. Undo clears only that clip’s current selection.
+
+“Optimize prompt” starts with the current delivery text. You can explicitly choose the automatic draft instead. Viewing that draft only changes the preview. Restoring it saves your choice and retains history. Derive a draft before editing a finalized shot. In Studio, you can start from a historical version. You can undo individual edits when they reproduce the saved text exactly from its original baseline. Otherwise, review the whole text.
+
+Configure the text service separately from the generation model. Check the destination and exact text before sending. Region reference images stay on your device. Write observations yourself or request help organizing your notes. Select the observations, inferences and goals to include, then request a rewrite separately. The compiler checks the text before you confirm it for delivery. Failed, truncated or cancelled requests preserve the previous version. See [text review and connection settings](./apps/web/README.md#文字审阅和通道设置).
+
+To continue on another device, open the project backup first. A portable media pack can restore originals whose fingerprints match. Workflow diagnostics open read-only. To export a workflow copy, reselect the source file. Import a receipt JSON to compare the original request, reported changes and current draft. You can keep unmatched results for review. See [handoff and receipts](./apps/web/README.md#跨端交付与回执) (Chinese).
+
+Backups have a 25 MiB limit. Projects that use features such as clip IDs, saved prompt selections or deduplicated embedded media use the v3 archive format. Keep the original file for older versions, which reject v3 archives they cannot read safely. See the [project compatibility and delivery rules](./docs/STANDARD.md#8-主体表情与兼容性补充a1a6-闭环升级).
+
+If IndexedDB is unavailable, only the tab with exclusive write access can save to localStorage. If your changes are in memory only, download a backup or close the other writing tab and retry.
 
 ## Quick Start
 

@@ -1,3 +1,4 @@
+import { pickMsg, resolveMessageLanguage } from "../pipeline/helpers.js";
 import type { ModelAdapter, RoutedContext } from "../types.js";
 import { renderImageAdapter } from "./shared.js";
 
@@ -20,7 +21,7 @@ export const gptImageAdapter: ModelAdapter = {
   supportsMultiShot: false,
 
   render(ctx: RoutedContext) {
-    return renderImageAdapter(ctx, {
+    const result = renderImageAdapter(ctx, {
       id: "gpt_image",
       modelTag: "gpt-image-1.5",
       preferredLanguage: "en",
@@ -35,5 +36,18 @@ export const gptImageAdapter: ModelAdapter = {
         ...(routedCtx.specs.seed !== undefined ? { seed: routedCtx.specs.seed } : {}),
       }),
     });
+    const ratio = ctx.specs.aspect_ratio;
+    const size = result.params.size;
+    if ((ratio === "9:16" && size === "1024x1536") || (ratio === "16:9" && size === "1536x1024")) {
+      result.warnings?.push({
+        code: "GPT_IMAGE_SIZE_MAPPED",
+        message: pickMsg(resolveMessageLanguage(ctx.input),
+          `GPT Image 将 ${ratio} 映射为 ${size}，实际画幅为 ${ratio === "9:16" ? "2:3" : "3:2"}。`,
+          `GPT Image maps ${ratio} to ${size}, which has an aspect ratio of ${ratio === "9:16" ? "2:3" : "3:2"}.`,
+        ),
+        field: "specs.aspect_ratio",
+      });
+    }
+    return result;
   },
 };

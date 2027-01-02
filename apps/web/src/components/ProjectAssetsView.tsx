@@ -23,7 +23,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Locale } from "../i18n.js";
 import type { PersistProjectResult } from "../store/local-project-store.js";
-import { ProjectMediaAssetsSection } from "./ProjectMediaAssetsSection.js";
+import { ProjectMediaAssetsSection, type ProjectMediaAssetsSectionProps } from "./ProjectMediaAssetsSection.js";
 import type { CustomCategory } from "../utils/custom-categories.js";
 import { isHumanSubjectPack } from "../utils/actor-expressions.js";
 import {
@@ -57,7 +57,7 @@ export interface ProjectAssetsViewProps {
   readonly onDeleteCustomCategory: (id: string) => void;
   readonly onAddSelectedToCustomCategory: (categoryId: string) => void;
   /** B1: persists project media assets changes through the workbench project update path. */
-  readonly onUpdateProject?: ((updater: (prev: Project) => Project) => Promise<unknown> | void) | undefined;
+  readonly onUpdateProject?: ProjectMediaAssetsSectionProps["onProjectChange"];
 }
 
 interface PendingDeleteTarget {

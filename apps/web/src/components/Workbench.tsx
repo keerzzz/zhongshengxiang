@@ -8,12 +8,15 @@ import {
   openProjectArchiveDetailed,
 } from "../utils/platform-bridge.js";
 import type { ProjectCompatibilityReport } from "@zsx/spec";
-import { createCompiler, expandRecipes, WAN_TEXT_VIDEO } from "@zsx/compiler";
+import { createCompiler, expandRecipes, productionFailure, reviewRefinedPrompt, type CompileInput } from "@zsx/compiler";
+import type { ReviewedEdit } from "../utils/refine-review.js";
+import { candidatePreview, creativeFingerprint, recordRefineAdoption, retireChangedSelections } from "../utils/refine-adoption.js";
+import { canonicalJson } from "../utils/generation-records.js";
+import { compileShotWithSpatial } from "../utils/shot-spatial-compile.js";
 import { createC2LexiconRegistry } from "../utils/episodic-assets.js";
 import { createLexiconRegistry, type LexiconBundleInput } from "@zsx/lexicon";
 import {
   ProjectSchema,
-  inspectProjectCompatibility,
   type CanvasAssetSpec,
   type CanvasBindings,
   type CanvasEdgeSpec,
@@ -24,7 +27,6 @@ import {
   type SceneSpec,
   type Shot,
   type Spec,
-  type SupportLevel,
   type TargetModelId,
   type Tier,
 } from "@zsx/spec";
@@ -84,16 +86,18 @@ import {
 } from "../data/starter-lexicon.js";
 import {
   applyProjectLexiconProvenance,
+  resolveCompiledLexiconRef,
   upgradeProjectLexiconRef,
   type LexiconMetadata,
 } from "../utils/lexicon-info.js";
-import { syncProjectMediaManifest } from "../utils/media-manifest.js";
+import { prepareProjectArchive, syncProjectMediaManifest } from "../utils/media-manifest.js";
 import {
   readStoredLocale,
   setAppLocale,
   webI18n,
   type Locale,
 } from "../i18n.js";
+import { transferFileHint } from "../utils/workflow-import.js";
 import {
   MAX_IMPORT_JSON_BYTES,
   createDefaultStudioProject,
@@ -101,6 +105,7 @@ import {
   readActiveProjectId,
   writeActiveProjectId,
   type PersistProjectResult,
+  type ProjectWithRevision,
 } from "../store/local-project-store.js";
 import {
   AGE_STAGE_HEIGHT_MAP,
@@ -131,8 +136,8 @@ import {
   saveCustomCategories,
   type CustomCategory,
 } from "../utils/custom-categories.js";
-import { alignProjectTimeline, isViduRunwayOrLuma, readCompiledDuration, usesCompiledDuration, type StudioStageMode } from "../utils/project-timeline.js";
-import { computeLibraryFacets, type LibraryScope } from "../utils/taxonomy.js";
+import { alignProjectTimeline, identifyTimelineClips, isViduRunwayOrLuma, readCompiledDuration, usesCompiledDuration, type StudioStageMode } from "../utils/project-timeline.js";
+import { computeLibraryFacets, type LibraryScope, type LibrarySupport } from "../utils/taxonomy.js";
 import {
   readUserSettings,
   resolveModelVersion,
@@ -343,9 +348,8 @@ function WorkbenchInner({
     readonly report: ProjectCompatibilityReport;
     readonly readOnly: boolean;
   } | null>(null);
-  // Serialize saves within one tab so a queued auto-save never reuses a stale baseline after
-  // the tab's own manual save already advanced the revision.
-  const saveChainRef = useRef<Promise<unknown>>(Promise.resolve());
+  // A growth write must finish before its draft becomes the current project.
+  const pendingCommits = useRef(new WeakSet<Project>());
   const [saveConflict, setSaveConflict] = useState<{
     readonly localProject: Project;
     readonly latestProject?: Project | undefined;
@@ -382,7 +386,7 @@ function WorkbenchInner({
   const [l3Key, setL3Key] = useState<string | null>(null);
   const [recipeGroupKey, setRecipeGroupKey] = useState<string | null>(null);
   const [tierFilter, setTierFilter] = useState<Tier | "ALL">("ALL");
-  const [supportFilter, setSupportFilter] = useState<SupportLevel | "ALL">("ALL");
+  const [supportFilter, setSupportFilter] = useState<LibrarySupport | "ALL">("ALL");
   const [imageApplicableOnly, setImageApplicableOnly] = useState(false);
   const [density, setDensity] = useState<LibraryViewDensity>("grid");
   const [specs, setSpecs] = useState<Spec>(DEFAULT_SPECS);
@@ -408,6 +412,14 @@ function WorkbenchInner({
   const [studioProject, setStudioProject] = useState<Project>(() =>
     createDefaultStudioProject(),
   );
+  const usesVersionedAssets = Boolean(studioProject.assetVersions?.length);
+  const registry = useMemo(
+    () => usesVersionedAssets ? createC2LexiconRegistry(bundle) : createLexiconRegistry(bundle),
+    [bundle, usesVersionedAssets],
+  );
+  const exportLexiconRef = useMemo(() => viewMode === "export"
+    ? resolveCompiledLexiconRef(studioProject, { compiledMetadata: lexiconMetadata, bundle })
+    : undefined, [viewMode, studioProject, lexiconMetadata, bundle]);
   const studioProjectRef = useRef<Project>(studioProject);
   studioProjectRef.current = studioProject;
   const [studioSelectedShotId, setStudioSelectedShotId] = useState<string | null>(
@@ -416,7 +428,7 @@ function WorkbenchInner({
   const projectModifiedRef = useRef(false);
   // Each opening (including a same-ID import) owns its revision and read-only state.
   // Already queued writes keep that object even when a different project becomes active.
-  const projectSelectionRef = useRef<{ revision: number | undefined; readOnly: boolean }>({
+  const projectSelectionRef = useRef<{ revision: number | undefined; readOnly: boolean; saves?: Promise<void> }>({
     revision: undefined, readOnly: false,
   });
   const renderedSelection = projectSelectionRef.current;
@@ -454,7 +466,6 @@ function WorkbenchInner({
       project: Project,
       options?: {
         readonly includeMediaManifest?: boolean | undefined;
-        readonly confirmLexiconUpgrade?: boolean | undefined;
       },
     ): Promise<Project> => {
       // R11: keep the project original requirement lexicon (`lexiconRef`) untouched on save,
@@ -465,7 +476,6 @@ function WorkbenchInner({
         lexiconMetadataRef.current,
         {
           bundle: bundleRef.current,
-          ...(options?.confirmLexiconUpgrade === true ? { confirmUpgrade: true } : {}),
         },
       );
       if (!options?.includeMediaManifest) {
@@ -485,17 +495,20 @@ function WorkbenchInner({
       project: Project,
       options?: {
         readonly includeMediaManifest?: boolean | undefined;
-        readonly baseRevision?: number | undefined;
-        readonly skipConflictGuard?: boolean | undefined;
-        readonly confirmLexiconUpgrade?: boolean | undefined;
+        readonly opening?: { readonly preservedUnknown?: Readonly<Record<string, unknown>> | undefined } | undefined;
+        readonly previous?: Project | undefined;
       },
     ): Promise<PersistProjectResult> => {
       const selection = projectSelectionRef.current;
+      // Each edit already queues its own save. A second timer could overwrite a later
+      // manual save of the same snapshot, including the freshly computed media manifest.
+      if (!options?.opening && !options?.previous) setHasUnsavedChanges(true);
+      const unknown = options?.opening ? options.opening.preservedUnknown : preservedUnknownRef.current;
       const run = async (): Promise<PersistProjectResult> => {
         if (!mountedRef.current) {
           return { ok: false, durable: false, backend: "memory", reason: "storage_unavailable" };
         }
-        if (selection.readOnly) {
+        if (selection.readOnly && !options?.opening) {
           if (selection === projectSelectionRef.current) setHasUnsavedChanges(true);
           return {
             ok: false,
@@ -508,27 +521,57 @@ function WorkbenchInner({
         let res: PersistProjectResult;
         try {
           const enriched = await attachProjectMetadata(project, options);
-          const baseRevision = options?.skipConflictGuard
-            ? undefined
-            : (options?.baseRevision ?? selection.revision);
-          res = await projectStore.saveProjectWithStatus(enriched, { baseRevision, activate: false });
+          if (!options?.previous && !options?.opening && selection === projectSelectionRef.current &&
+              studioProjectRef.current !== project && studioProjectRef.current.id === project.id) {
+            return { ok: false, durable: false, backend: "memory", reason: "stale_revision" };
+          }
+          if (options?.previous || options?.includeMediaManifest || options?.opening) {
+            const { budget } = await prepareProjectArchive(enriched, { mode: "backup", preservedUnknown: unknown });
+            if (!budget.withinLimit) throw new ProjectArchiveError("Backup exceeds 25 MiB.", { code: "too_large" });
+          }
+          if (options?.opening && selection !== projectSelectionRef.current) {
+            return { ok: false, durable: false, backend: "memory", reason: "stale_revision" };
+          }
+          if (options?.previous &&
+              (selection !== projectSelectionRef.current || options.previous !== studioProjectRef.current)) {
+            return { ok: false, durable: false, backend: "memory", reason: "stale_revision" };
+          }
+          res = await projectStore.saveProjectWithStatus(enriched, {
+            baseRevision: options?.opening ? 0 : selection.revision, activate: false, preservedUnknown: unknown,
+          });
         } catch (err) {
           res = {
             ok: false,
             durable: false,
             backend: "memory",
-            reason: "storage_unavailable",
+            reason: err instanceof ProjectArchiveError && err.code === "too_large" ? "too_large" : "storage_unavailable",
             errorMessage: err instanceof Error ? err.message : String(err),
           };
         }
+        // An import owns a new revision. Do not advance the currently open document.
+        if (options?.opening) {
+          if (!res.durable && res.reason !== "stale_revision") projectStore.discardMemoryDraft?.(project.id);
+          return res;
+        }
         if (res.durable && res.revision !== undefined) selection.revision = res.revision;
         if (!mountedRef.current || selection !== projectSelectionRef.current) return res;
+        if (!options?.previous && studioProjectRef.current !== project) return res;
+        if (options?.previous) {
+          if (options.previous !== studioProjectRef.current) return { ...res, ok: false, durable: false };
+          if (res.durable) {
+            projectModifiedRef.current = false;
+            studioProjectRef.current = project;
+            setStudioProject(project);
+          } else {
+            projectStore.discardMemoryDraft?.(project.id);
+          }
+        }
         if (res.durable) writeActiveProjectId(project.id);
         if (res.reason === "stale_revision") {
           // R02: never overwrite the newer draft; keep this tab draft in memory and let the user
           // save a copy or reload the latest stored version.
           setSaveConflict({
-            localProject: project,
+            localProject: options?.previous ?? project,
             ...(res.latestProject !== undefined ? { latestProject: res.latestProject } : {}),
             ...(res.currentRevision !== undefined ? { currentRevision: res.currentRevision } : {}),
           });
@@ -541,12 +584,28 @@ function WorkbenchInner({
         }
         return reportPersistResult(res);
       };
-      const queued = saveChainRef.current.then(run, run);
-      saveChainRef.current = queued.then(() => undefined, () => undefined);
+      if (options?.opening && project.id !== studioProjectRef.current.id) return run();
+      const queued = (selection.saves ?? Promise.resolve()).then(run, run);
+      selection.saves = queued.then(() => undefined, () => undefined);
       return queued;
     },
     [attachProjectMetadata, projectStore, reportPersistResult],
   );
+  // Growth writes are published only after the same project revision was saved.
+  const commitProject = useCallback(async (previous: Project, next: Project) => {
+    if (studioProjectRef.current !== previous || previous.id !== next.id ||
+        projectSelectionRef.current.readOnly || saveConflict) return false;
+    if (pendingCommits.current.has(previous)) return false;
+    const selection = projectSelectionRef.current;
+    pendingCommits.current.add(previous);
+    try {
+      const draft = retireChangedSelections(previous, identifyTimelineClips(next), registry);
+      const result = await saveProjectSnapshot(draft, { previous });
+      return result.durable && selection === projectSelectionRef.current;
+    } finally {
+      pendingCommits.current.delete(previous);
+    }
+  }, [registry, saveConflict, saveProjectSnapshot]);
   const [hasEngagedStudio, setHasEngagedStudio] = useState(
     () => initialView === "studio",
   );
@@ -572,6 +631,14 @@ function WorkbenchInner({
   }, [locale]);
 
   // Hydrate active persisted project (supporting non-default IDs, imported projects, and saved demo ID)
+  const restoreCompatibility = useCallback((entry?: ProjectWithRevision) => {
+    const report = entry?.report;
+    const restricted = Boolean(report && (report.kind !== "current" || !report.canEditSafely));
+    preservedUnknownRef.current = entry?.preservedUnknown;
+    setProjectCompatibility(restricted && report ? { report, readOnly: report.kind === "future" } : null);
+    return restricted;
+  }, []);
+
   useEffect(() => {
     const preferredId = readActiveProjectId();
     if (skipAutoFetch && !preferredId) {
@@ -582,11 +649,10 @@ function WorkbenchInner({
     const hydrate = async () => {
       const savedActiveId = readActiveProjectId();
       let restored: Project | undefined;
-      let restoredRevision: number | undefined;
+      let stored: ProjectWithRevision | undefined;
       if (savedActiveId) {
-        const withRev = await projectStore.getProjectWithRevision(savedActiveId);
-        restored = withRev?.project;
-        restoredRevision = withRev?.revision;
+        stored = await projectStore.getProjectWithRevision(savedActiveId);
+        restored = stored?.project;
         if (!restored) {
           restored = await projectStore.getProject(savedActiveId);
         }
@@ -600,8 +666,8 @@ function WorkbenchInner({
             allSaved[0];
           restored = chosen;
           if (chosen) {
-            const withRev = await projectStore.getProjectWithRevision(chosen.id);
-            restoredRevision = withRev?.revision;
+            stored = await projectStore.getProjectWithRevision(chosen.id);
+            restored = stored?.project ?? chosen;
           }
         }
       }
@@ -613,16 +679,18 @@ function WorkbenchInner({
       ) {
         projectOriginRef.current = "persisted";
         writeActiveProjectId(restored.id);
-        projectSelectionRef.current = { revision: restoredRevision, readOnly: false };
+        const readOnly = restoreCompatibility(stored);
+        projectSelectionRef.current = { revision: stored?.revision, readOnly };
         setSaveConflict(null);
-        studioProjectRef.current = restored;
-        setStudioProject(restored);
+        const editable = readOnly ? restored : identifyTimelineClips(restored);
+        studioProjectRef.current = editable;
+        setStudioProject(editable);
         setStudioSelectedShotId((prevSelected) =>
-          prevSelected && restored.shots.some((s) => s.id === prevSelected)
+          prevSelected && editable.shots.some((s) => s.id === prevSelected)
             ? prevSelected
-            : (restored.shots[0]?.id ?? null),
+            : (editable.shots[0]?.id ?? null),
         );
-        if (restored.id !== "proj-cat-snow-night") {
+        if (editable.id !== "proj-cat-snow-night") {
           setHasEngagedStudio(true);
         }
         setStudioHydrationRevision((rev) => rev + 1);
@@ -632,30 +700,7 @@ function WorkbenchInner({
     return () => {
       active = false;
     };
-  }, [projectStore, skipAutoFetch]);
-
-  // Debounced auto-save when studioProject is modified by user
-  useEffect(() => {
-    if (!projectModifiedRef.current) {
-      return;
-    }
-    // Unknown fields / future-version projects must never be silently auto-saved.
-    if (projectSelectionRef.current.readOnly) {
-      setHasUnsavedChanges(true);
-      return;
-    }
-    setHasUnsavedChanges(true);
-    const snapshot = studioProject;
-    const timer = window.setTimeout(() => {
-      if (studioProjectRef.current !== snapshot) return;
-      void saveProjectSnapshot(snapshot).then((res) => {
-        if (res.durable && studioProjectRef.current === snapshot) {
-          setHasUnsavedChanges(false);
-        }
-      });
-    }, 450);
-    return () => window.clearTimeout(timer);
-  }, [saveProjectSnapshot, studioProject]);
+  }, [projectStore, restoreCompatibility, skipAutoFetch]);
 
   // Warn before closing or leaving while changes are unsaved or only in memory.
   useEffect(() => {
@@ -791,10 +836,12 @@ function WorkbenchInner({
     const selection = projectSelectionRef.current;
     projectStore.discardMemoryDraft?.(saveConflict.localProject.id);
     const withRev = await projectStore.getProjectWithRevision(saveConflict.localProject.id);
-    const latest = withRev?.project ?? saveConflict.latestProject;
-    if (!latest || selection !== projectSelectionRef.current) return;
+    const loaded = withRev?.project ?? saveConflict.latestProject;
+    if (!loaded || selection !== projectSelectionRef.current) return;
+    const readOnly = restoreCompatibility(withRev);
+    const latest = readOnly ? loaded : identifyTimelineClips(loaded);
     projectSelectionRef.current = {
-      revision: withRev?.revision ?? saveConflict.currentRevision, readOnly: false,
+      revision: withRev?.revision ?? saveConflict.currentRevision, readOnly,
     };
     writeActiveProjectId(latest.id);
     setSaveConflict(null);
@@ -810,7 +857,7 @@ function WorkbenchInner({
     setStudioSaveToast(t("studioSaveConflictReloadedToast", {
       defaultValue: locale === "en-US" ? "Reloaded the latest stored draft." : "已重新加载最新持久稿。",
     }));
-  }, [locale, projectStore, saveConflict, t]);
+  }, [locale, projectStore, restoreCompatibility, saveConflict, t]);
 
   const handleSaveConflictCopy = useCallback(async () => {
     if (!saveConflict) return;
@@ -822,9 +869,13 @@ function WorkbenchInner({
       en: `${typeof base.name === "string" ? base.name : base.name.en} (copy)`,
     };
     const copy: Project = { ...base, id: copyId, name: copyName };
-    const res = await saveProjectSnapshot(copy, { skipConflictGuard: true });
+    const res = await saveProjectSnapshot(copy, { opening: {} });
+    if (selection !== projectSelectionRef.current) return;
+    reportPersistResult(res);
     if (res.durable && selection === projectSelectionRef.current) {
       setSaveConflict(null);
+      writeActiveProjectId(copy.id);
+      preservedUnknownRef.current = undefined;
       projectSelectionRef.current = { revision: res.revision, readOnly: false };
       projectModifiedRef.current = false;
       studioProjectRef.current = copy;
@@ -834,7 +885,7 @@ function WorkbenchInner({
         defaultValue: locale === "en-US" ? "Saved this draft as a separate copy." : "已将当前草稿另存为副本。",
       }));
     }
-  }, [locale, saveConflict, saveProjectSnapshot, t]);
+  }, [locale, reportPersistResult, saveConflict, saveProjectSnapshot, t]);
 
   const handleConfirmLexiconUpgrade = useCallback(() => {
     const upgraded = upgradeProjectLexiconRef(
@@ -842,12 +893,8 @@ function WorkbenchInner({
       lexiconMetadataRef.current,
       { bundle: bundleRef.current },
     );
-    studioProjectRef.current = upgraded;
-    setStudioProject(upgraded);
-    projectModifiedRef.current = true;
-    setHasUnsavedChanges(true);
-    void saveProjectSnapshot(upgraded, { confirmLexiconUpgrade: true });
-  }, [saveProjectSnapshot]);
+    void commitProject(studioProjectRef.current, upgraded);
+  }, [commitProject]);
 
   const handleSaveStudioProject = async () => {
     if (projectSelectionRef.current.readOnly) {
@@ -904,7 +951,7 @@ function WorkbenchInner({
         readonly relink?: boolean | undefined;
       },
     ) => {
-      const validated = ProjectSchema.parse(imported);
+      let validated = ProjectSchema.parse(imported);
       const report = meta?.report;
       const isRelink = Boolean(meta?.relink);
       const isCompatibilityMode = Boolean(
@@ -916,13 +963,31 @@ function WorkbenchInner({
               !report.canEditSafely
             : meta?.preservedUnknown !== undefined),
       );
-      if (!isRelink) {
-        projectSelectionRef.current = { revision: 0, readOnly: isCompatibilityMode };
-        setSaveConflict(null);
-      }
       const selection = projectSelectionRef.current;
-      // Unknown fields / legacy / future-version archives must never be silently auto-saved.
-      projectModifiedRef.current = !isCompatibilityMode;
+      let opened: PersistProjectResult | undefined;
+      if (!isCompatibilityMode) {
+        validated = identifyTimelineClips(validated);
+        if (isRelink) {
+          if (studioProjectRef.current !== studioProject) return false;
+          const saved = await commitProject(studioProject, validated);
+          return saved ? undefined : false;
+        }
+        // The first write and the base-revision check must be atomic. Until then the
+        // previous project remains active and no editor can race a revision-zero save.
+        opened = await saveProjectSnapshot(validated, { opening: { preservedUnknown: meta?.preservedUnknown } });
+        if (selection !== projectSelectionRef.current || !mountedRef.current) return false;
+        if (opened.reason === "too_large") throw new ProjectArchiveError("Backup exceeds 25 MiB.", { code: "too_large" });
+        if (!opened.durable && opened.reason !== "stale_revision") {
+          throw new Error(opened.errorMessage ?? opened.reason ?? "storage_unavailable");
+        }
+      }
+      if (!isRelink) {
+        projectSelectionRef.current = { revision: opened?.revision ?? 0, readOnly: isCompatibilityMode };
+        setSaveConflict(opened?.reason === "stale_revision" ? {
+          localProject: validated, latestProject: opened.latestProject, currentRevision: opened.currentRevision,
+        } : null);
+      }
+      projectModifiedRef.current = false;
       projectOriginRef.current = "persisted";
       setHasEngagedStudio(true);
       preservedUnknownRef.current = meta?.preservedUnknown;
@@ -949,30 +1014,18 @@ function WorkbenchInner({
       setStudioSelectedShotId(validated.shots[0]?.id ?? null);
       setStudioHydrationRevision((rev) => rev + 1);
       setStudioResetNonce((n) => n + 1);
-      if (!isCompatibilityMode) {
-        if (isRelink) {
-          writeActiveProjectId(validated.id);
-          await saveProjectSnapshot(validated);
-        } else {
-          const existing = await projectStore.getProjectWithRevision(validated.id);
-          if (projectSelectionRef.current !== selection) return;
-          if (existing) {
-            // R02: never silently overwrite an existing local project with the same id.
-            // Keep the imported draft in memory and surface a conflict so the user can
-            // either save it as a separate copy or reload the persisted local draft.
-            projectModifiedRef.current = false;
-          } else {
-            writeActiveProjectId(validated.id);
-          }
-          await saveProjectSnapshot(validated, { baseRevision: 0 });
-        }
+      if (opened?.durable) {
+        writeActiveProjectId(validated.id);
+        reportPersistResult(opened);
       } else {
         setPersistStatus(null);
         setStudioSaveToast(null);
         setHasUnsavedChanges(true);
+        if (opened?.reason === "stale_revision") return false;
       }
+      return undefined;
     },
-    [projectStore, saveProjectSnapshot],
+    [commitProject, reportPersistResult, saveProjectSnapshot, studioProject],
   );
 
   const handleTopBarImportProjectFile = async (file?: File) => {
@@ -983,7 +1036,7 @@ function WorkbenchInner({
         return;
       }
       const parsed = detailed.project;
-      await handleImportProject(parsed, {
+      const opened = await handleImportProject(parsed, {
         ...(detailed.preservedUnknown !== undefined
           ? { preservedUnknown: detailed.preservedUnknown }
           : {}),
@@ -1000,6 +1053,7 @@ function WorkbenchInner({
         switchRoute({ view: "studio", stageMode: "canvas2d" });
       }
       setStudioImportError(null);
+      if (opened === false) return;
       if (detailed.report.unknownPaths.length > 0) {
         setStudioSaveToast(
           t("projectUnknownFieldsNotice", { count: detailed.report.unknownPaths.length }),
@@ -1013,25 +1067,15 @@ function WorkbenchInner({
       }
     } catch (err) {
       if (err instanceof ProjectArchiveError) {
-        if (err.code === "future_version" && err.rawText) {
-          try {
-            const raw = JSON.parse(err.rawText) as unknown;
-            const safe = ProjectSchema.safeParse(raw);
-            if (safe.success) {
-              const report = inspectProjectCompatibility(raw);
-              await handleImportProject(safe.data, {
-                ...(err.preservedUnknown !== undefined
-                  ? { preservedUnknown: err.preservedUnknown }
-                  : {}),
-                report,
-                readonlyOnly: true,
-              });
-              setStudioImportError(t("projectFutureVersionTitle"));
-              return;
-            }
-          } catch {
-            // Fall through to structured error toast.
-          }
+        if (err.code === "future_version" && err.readOnlyProject && err.report?.kind === "future") {
+          await handleImportProject(err.readOnlyProject, {
+            preservedUnknown: err.preservedUnknown,
+            report: err.report,
+            readonlyOnly: true,
+          });
+          if (viewMode !== "studio") switchRoute({ view: "studio", stageMode: "canvas2d" });
+          setStudioImportError(t("projectFutureVersionTitle"));
+          return;
         }
         if (err.code === "too_large") {
           setStudioImportError(t("fileTooLargeError", { maxMb: 25 }));
@@ -1040,17 +1084,13 @@ function WorkbenchInner({
       }
       setStudioImportError(
         t("exportImportFailed", {
-          reason: err instanceof Error ? err.message : String(err),
+          reason: (err instanceof ProjectArchiveError && err.rawText ? transferFileHint(err.rawText, "project", locale === "en-US") : undefined)
+            ?? (err instanceof Error ? err.message : String(err)),
         }),
       );
     }
   };
 
-  const usesVersionedAssets = Boolean(studioProject.assetVersions?.length);
-  const registry = useMemo(
-    () => usesVersionedAssets ? createC2LexiconRegistry(bundle) : createLexiconRegistry(bundle),
-    [bundle, usesVersionedAssets],
-  );
   const compiler = useMemo(() => createCompiler(registry), [registry]);
 
   const activeElements = useMemo(() => registry.searchElements({}), [registry]);
@@ -1189,32 +1229,19 @@ function WorkbenchInner({
     [registry],
   );
 
-  const primaryRecipeId = activeRecipeIds.find((id): id is RecipeId => id.startsWith("RCP."));
-  // New shots have no media bindings and store only the first recipe. Compare
-  // its mode with the preview before allowing either send path.
-  const wanSelection = useMemo(() => {
+  const orderedRecipes = activeRecipeIds.filter((id): id is RecipeId => id.startsWith("RCP."));
+  const primaryRecipeId = orderedRecipes[0];
+  const wanDuration = useMemo(() => {
     if (targetModel !== "wan") return undefined;
-    const multiple = activeRecipeIds.length > 1;
-    const recipeMode = (recipeIds: string[]) =>
-      expandRecipes({ elementIds: [], recipeIds, specs, targetModel }, registry).specs.input_mode ?? "t2v";
-    const inputMode = activeRecipeIds.length && (multiple || activeModelVersion === WAN_TEXT_VIDEO)
-      ? recipeMode(activeRecipeIds) : specs.input_mode ?? "t2v";
-    const shotMode = multiple && primaryRecipeId ? recipeMode([primaryRecipeId]) : inputMode;
-    return {
-      duration: clampClipDuration(specs.duration_and_fps?.duration_sec ?? 5, targetModel, {
-        modelVersion: activeModelVersion, inputMode,
-      }),
-      conflict: inputMode !== shotMode
-        ? { recipe: primaryRecipeId, from: inputMode.toUpperCase(), to: shotMode.toUpperCase() }
-        : undefined,
-    };
-  }, [activeModelVersion, activeRecipeIds, primaryRecipeId, registry, specs, targetModel]);
-  const wanDuration = wanSelection?.duration;
+    const { specs: expanded } = expandRecipes({ elementIds: [], recipeIds: activeRecipeIds, specs, targetModel }, registry);
+    return clampClipDuration(specs.duration_and_fps?.duration_sec ?? 5, targetModel, {
+      modelVersion: activeModelVersion, inputMode: expanded.input_mode ?? "t2v",
+    });
+  }, [activeModelVersion, activeRecipeIds, registry, specs, targetModel]);
 
   // Authoritative compilation solely through @zsx/compiler
-  const compileResult = useMemo(
-    () =>
-      compiler.compile({
+  const compileInput = useMemo<CompileInput>(
+    () => ({
         elementIds: selectedElementIds,
         ...(selectionState.subjects.length > 0 ? { subjectGroups: selectionState.subjects } : {}),
         recipeIds: activeRecipeIds,
@@ -1238,7 +1265,6 @@ function WorkbenchInner({
     [
       activeModelVersion,
       activeRecipeIds,
-      compiler,
       freeText,
       locale,
       selectedElementIds,
@@ -1248,6 +1274,22 @@ function WorkbenchInner({
       wanDuration,
     ],
   );
+
+  const compileResult = useMemo(() => compiler.compile(compileInput), [compiler, compileInput]);
+  const libraryKey = useMemo(() => JSON.stringify([lexiconMetadata.version, lexiconMetadata.digest,
+    creativeFingerprint(registry, compileInput)]), [compileInput, lexiconMetadata, registry]);
+  const [libraryVersion, setLibraryVersion] = useState<{
+    id: string; refinedPrompt: string; key: string; edit: ReviewedEdit;
+  } | null>(null);
+  const libraryActive = libraryVersion?.key === libraryKey ? libraryVersion : null;
+  useEffect(() => {
+    if (libraryVersion && !libraryActive) setLibraryVersion(null);
+  }, [libraryActive, libraryVersion]);
+  const reviewLibraryText = (raw: string) =>
+    candidatePreview(reviewRefinedPrompt(registry, compileInput, raw), raw);
+  const libraryDelivery = useMemo(() => libraryActive
+    ? { ...reviewRefinedPrompt(registry, compileInput, libraryActive.refinedPrompt), refineAdoptionId: libraryActive.id }
+    : compileResult, [compileInput, compileResult, libraryActive, registry]);
 
   const lockedSlots = compileResult.lockedSlots ?? {};
   const forbiddenIds = compileResult.forbiddenIds ?? [];
@@ -1362,17 +1404,22 @@ function WorkbenchInner({
     [customCategories, selectedElementIds, updateCustomCategoriesState],
   );
 
+  const projectEditQueue = useRef(Promise.resolve());
   const updateAndPersistProject = useCallback(
     (updater: (prev: Project) => Project): Promise<PersistProjectResult> => {
-      // Publish the new draft before another file in the same batch can read the old one.
-      const next = ProjectSchema.parse(updater(studioProjectRef.current));
-      projectModifiedRef.current = true;
-      projectOriginRef.current = "persisted";
-      studioProjectRef.current = next;
-      setStudioProject(next);
-      return saveProjectSnapshot(next);
+      const selection = projectSelectionRef.current;
+      const pending = projectEditQueue.current.then(() => {
+        if (selection !== projectSelectionRef.current) {
+          return { ok: false, durable: false, backend: "memory", reason: "stale_revision" } as const;
+        }
+        const previous = studioProjectRef.current;
+        const next = retireChangedSelections(previous, ProjectSchema.parse(updater(previous)), registry);
+        return saveProjectSnapshot(next, { previous });
+      });
+      projectEditQueue.current = pending.then(() => undefined, () => undefined);
+      return pending;
     },
-    [saveProjectSnapshot],
+    [registry, saveProjectSnapshot],
   );
 
   const activeSubjectPack = useMemo(
@@ -2133,7 +2180,8 @@ function WorkbenchInner({
   };
 
   const useCompiledDuration = usesCompiledDuration(compileResult.model) || compileResult.model === "wan";
-  const sendBlocked = Boolean(wanSelection?.conflict) || (useCompiledDuration && compileResult.blocked.length > 0);
+  const lockConflict = compileResult.blocked.find(issue => issue.ruleId === "RECIPE_LOCK_CONFLICT");
+  const sendBlocked = Boolean(lockConflict) || (useCompiledDuration && compileResult.blocked.length > 0);
   const newShotDuration = () => {
     if (wanDuration && compileResult.model === "wan") return wanDuration.durationSec;
     const compiledDuration = readCompiledDuration(compileResult);
@@ -2148,6 +2196,31 @@ function WorkbenchInner({
       inputMode: specs.input_mode,
       hasReferenceAssets: hasRef,
     }).durationSec;
+  };
+
+  // A new storyboard shot must earn its own adoption. Compare the destination's actual request,
+  // including model, parameters, ordered subject ownership and recipes, before transferring text.
+  const transferLibraryDraft = (next: Project, shot: Shot) => {
+    if (!libraryActive) return next;
+    const language = locale === "zh-CN" ? "zh" : "en";
+    const { built, result } = compileShotWithSpatial(compiler, next, shot, registry, { language });
+    const shape = (input: CompileInput) => canonicalJson({
+      groups: input.subjectGroups?.map(g => [g.anchorId, g.traitIds ?? [], g.lookIds ?? [],
+        g.actionIds ?? [], g.voiceIds ?? [], g.expressionMode ?? "inherit"]) ?? [],
+      recipes: input.recipeIds ?? [], text: input.canonicalOverrides?.freeText,
+      refs: input.canonicalOverrides?.references ?? [], dialogue: input.canonicalOverrides?.dialogue ?? [],
+    });
+    if (productionFailure(result) || result.prompt !== compileResult.prompt || result.negative !== compileResult.negative ||
+        result.model !== compileResult.model || result.modelVersion !== compileResult.modelVersion ||
+        canonicalJson(result.params) !== canonicalJson(compileResult.params) || shape(built.compileInput) !== shape(compileInput)) {
+      return next;
+    }
+    const adoption = recordRefineAdoption(next, {
+      project: next, shotId: shot.id, registry, targetModel: result.model, modelVersion: result.modelVersion,
+      language, baselinePrompt: result.prompt, refinedPrompt: libraryActive.refinedPrompt,
+      source: libraryActive.edit.source, structuredChanges: libraryActive.edit.structuredChanges,
+    });
+    return adoption.ok && adoption.adoption.refinedPrompt === libraryActive.refinedPrompt ? adoption.project : next;
   };
 
   const executeFlatSendToNewShot = () => {
@@ -2215,6 +2288,8 @@ function WorkbenchInner({
         ? { freeText: { zh: trimmedFreeText, en: trimmedFreeText } }
         : {}),
       ...(primaryRecipeId !== undefined ? { recipeId: primaryRecipeId } : {}),
+      ...(orderedRecipes.length > 1 ? { recipeIds: orderedRecipes.slice(1) } : {}),
+      ...(activeModelVersion ? { modelVersion: activeModelVersion } : {}),
       specs: {
         ...(specs.input_mode !== undefined ? { input_mode: specs.input_mode } : {}),
         ...(specs.aspect_ratio !== undefined ? { aspect_ratio: specs.aspect_ratio } : {}),
@@ -2238,7 +2313,7 @@ function WorkbenchInner({
         specs.aspect_ratio && specs.aspect_ratio !== "adaptive"
           ? specs.aspect_ratio
           : prev.timeline.aspectRatio;
-      const nextProject = alignProjectTimeline({
+      const destination = alignProjectTimeline({
         ...prev,
         id: "proj-workbench-studio",
         name: {
@@ -2254,6 +2329,7 @@ function WorkbenchInner({
           clips: [],
         },
       });
+      const nextProject = transferLibraryDraft(destination, firstShot);
       projectSelectionRef.current = { revision: undefined, readOnly: false };
       studioProjectRef.current = nextProject;
       setStudioProject(nextProject);
@@ -2272,10 +2348,11 @@ function WorkbenchInner({
       idx += 1;
     }
     const newShot = buildShot(idx);
-    const nextProject = alignProjectTimeline({
+    const destination = alignProjectTimeline({
       ...prev,
       shots: [...prev.shots, newShot],
     }, useCompiledDuration ? "append" : "align");
+    const nextProject = transferLibraryDraft(destination, newShot);
     studioProjectRef.current = nextProject;
     setStudioProject(nextProject);
     setStudioSelectedShotId(newShot.id);
@@ -2360,6 +2437,8 @@ function WorkbenchInner({
       elements: globalElements,
       characterPackIds: packIds,
       ...(primaryRecipeId !== undefined ? { recipeId: primaryRecipeId } : {}),
+      ...(orderedRecipes.length > 1 ? { recipeIds: orderedRecipes.slice(1) } : {}),
+      ...(activeModelVersion ? { modelVersion: activeModelVersion } : {}),
       specs: {
         ...(specs.input_mode !== undefined ? { input_mode: specs.input_mode } : {}),
         ...(specs.aspect_ratio !== undefined ? { aspect_ratio: specs.aspect_ratio } : {}),
@@ -2396,7 +2475,7 @@ function WorkbenchInner({
         target: firstShot.id,
         portType: "subject",
       }));
-      const nextProject = alignProjectTimeline({
+      const destination = alignProjectTimeline({
         ...prev,
         id: "proj-workbench-studio",
         name: {
@@ -2416,6 +2495,7 @@ function WorkbenchInner({
           clips: [],
         },
       });
+      const nextProject = transferLibraryDraft(destination, firstShot);
       projectSelectionRef.current = { revision: undefined, readOnly: false };
       studioProjectRef.current = nextProject;
       setStudioProject(nextProject);
@@ -2440,7 +2520,7 @@ function WorkbenchInner({
       target: newShot.id,
       portType: "subject",
     }));
-    const nextProject = alignProjectTimeline({
+    const destination = alignProjectTimeline({
       ...prev,
       characters: [...prev.characters, ...createdPacks],
       shots: [...prev.shots, newShot],
@@ -2449,6 +2529,7 @@ function WorkbenchInner({
         edges: [...bindings.edges, ...newEdges],
       },
     }, useCompiledDuration ? "append" : "align");
+    const nextProject = transferLibraryDraft(destination, newShot);
     studioProjectRef.current = nextProject;
     setStudioProject(nextProject);
     setStudioSelectedShotId(newShot.id);
@@ -2491,7 +2572,7 @@ function WorkbenchInner({
     primaryRecipeId !== undefined ||
     freeText.trim().length > 0;
 
-  const canAppendToCurrentShot = Boolean(targetAppendShot && hasAppendableAssets && !(isViduRunwayOrLuma(compileResult.model) && sendBlocked));
+  const canAppendToCurrentShot = Boolean(targetAppendShot && !targetAppendShot.finalized && hasAppendableAssets && !(isViduRunwayOrLuma(compileResult.model) && sendBlocked));
 
   const handleAppendToCurrentShot = () => {
     if (!targetAppendShot || !canAppendToCurrentShot) {
@@ -2594,6 +2675,10 @@ function WorkbenchInner({
           ...(mergedGroups && mergedGroups.length > 0 ? { subjectGroups: mergedGroups } : {}),
           ...(mergedFreeText ? { freeText: mergedFreeText } : {}),
           ...(!shot.recipeId && primaryRecipeId ? { recipeId: primaryRecipeId } : {}),
+          ...(orderedRecipes.length ? {
+            recipeIds: [...new Set([...(shot.recipeIds ?? []), ...orderedRecipes])]
+              .filter(id => id !== (shot.recipeId ?? primaryRecipeId)),
+          } : {}),
         };
       }),
     };
@@ -3186,21 +3271,29 @@ function WorkbenchInner({
                 }
                 onClearAll={clearSelection}
                 compileResult={compileResult}
+                activeRefinement={libraryActive}
+                deliveryWarnings={libraryDelivery.warnings}
+                desktopAiAdapter={getDesktopPlatformBridge()?.aiRefine}
+                refineInput={compileInput}
+                requestKey={libraryKey}
+                reviewCandidate={reviewLibraryText}
+                onAdoptRefinement={(raw, edit) => {
+                  const review = reviewLibraryText(raw);
+                  if (review.reasons.length || edit.baselinePrompt !== compileResult.prompt ||
+                      edit.requestKey !== libraryKey || review.prompt !== edit.finalPrompt) return false;
+                  setLibraryVersion({ key: libraryKey, id: "draft-" + crypto.randomUUID().slice(0, 8),
+                    refinedPrompt: review.prompt, edit });
+                  return true;
+                }}
+                onRestoreBaseline={() => { setLibraryVersion(null); return true; }}
                 onResolveConflicts={handleResolveConflicts}
                 showSemanticIds={userSettings.showSemanticIds}
               />
               <div className="flex flex-col gap-1.5 border-t border-[var(--zsx-border-subtle)] px-3 py-2.5">
-                {wanSelection?.conflict && (
-                  <p id="zsx-wan-recipe-conflict" data-testid="wan-recipe-conflict" role="alert"
-                    className="text-xs leading-relaxed text-[var(--zsx-text-primary)]">
-                    {t("wanRecipeConflict", wanSelection.conflict)}
-                  </p>
-                )}
                 <Button
                   variant="secondary"
                   size="md"
                   data-testid="send-to-studio-btn"
-                  aria-describedby={wanSelection?.conflict ? "zsx-wan-recipe-conflict" : undefined}
                   disabled={sendBlocked}
                   onClick={handleSendToNewShot}
                   className="w-full border-[var(--zsx-accent)] bg-[var(--zsx-accent-soft)] font-semibold hover:bg-[var(--zsx-accent)] hover:text-[var(--zsx-accent-fg)]"
@@ -3241,6 +3334,12 @@ function WorkbenchInner({
               key={studioResetNonce}
               hideToolbar
               hydrationRevision={studioHydrationRevision}
+              refinementReadOnly={projectCompatibility !== null}
+              refinementSaveIssue={
+                saveConflict ? t("refineSaveConflict") :
+                persistStatus?.reason === "too_large" ? t("refineSaveTooLarge") :
+                persistStatus?.reason === "quota_exceeded" ? t("refineSaveQuota") : undefined
+              }
               preservedUnknown={preservedUnknownRef.current}
               stageMode={studioStageMode}
               onStageModeChange={handleStudioStageModeChange}
@@ -3249,7 +3348,9 @@ function WorkbenchInner({
               project={studioProject}
               lexiconMetadata={lexiconMetadata}
               bundle={bundle}
-              onProjectChange={(next) => {
+              onCommitProject={commitProject}
+              onProjectChange={(draft) => {
+                const next = retireChangedSelections(studioProjectRef.current, draft, registry);
                 projectModifiedRef.current = true;
                 projectOriginRef.current = "persisted";
                 setHasEngagedStudio(true);
@@ -3276,6 +3377,8 @@ function WorkbenchInner({
         ) : viewMode === "export" ? (
           <Suspense fallback={<div className="flex flex-1 items-center justify-center p-6 text-xs text-[var(--zsx-text-muted)]">Loading Export…</div>}>
             <LazyExportView
+              compiledLexiconRef={exportLexiconRef}
+              onCommitProject={commitProject}
               locale={locale}
               project={studioProject}
               registry={registry}
@@ -3482,10 +3585,10 @@ function WorkbenchInner({
                 onRenameCustomCategory={handleRenameCustomCategory}
                 onDeleteCustomCategory={handleDeleteCustomCategory}
                 onAddSelectedToCustomCategory={handleAddSelectedToCustomCategory}
-                onUpdateProject={(updater) => {
+                onUpdateProject={async (updater) => {
                   // File reads can outlive this view. Only a different selection invalidates them.
-                  if (projectSelectionRef.current !== renderedSelection) return undefined;
-                  return updateAndPersistProject(updater);
+                  if (projectSelectionRef.current !== renderedSelection) return false;
+                  return (await updateAndPersistProject(updater)).durable;
                 }}
               />
             ) : scope === "RCP" ? (
@@ -3534,7 +3637,7 @@ function WorkbenchInner({
               selectedElementIds={selectedElementIds}
               selectionState={selectionState}
               activeRecipes={activeRecipes}
-              compileResult={compileResult}
+              compileResult={libraryDelivery}
               alwaysVisible={rightCollapsed}
               onRemoveElement={(id, subjectId) => handleAssetAction(id, "remove", subjectId)}
               onRemoveRecipe={(id) =>

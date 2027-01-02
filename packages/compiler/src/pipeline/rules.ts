@@ -2,6 +2,7 @@ import { isMetaAnnotationText } from "@zsx/lexicon";
 import type { CanonicalReference, CanonicalSegment, DialogueLine, Element, Recipe } from "@zsx/spec";
 import type {
   CameraSpeedLevel,
+  CompileInput,
   CompileWarning,
   NegativeHandlingMode,
   NormalizedSlots,
@@ -10,6 +11,7 @@ import type {
   TargetModelId,
 } from "../types.js";
 import { DEFAULT_MODEL_VERSIONS, resolveIgnoredParams } from "./route.js";
+import { bindRecipeInputs, RECIPE_INPUT_SLOTS } from "./recipe-inputs.js";
 import { isHumanAgeElement, isHumanRoleTraitElement } from "./cardinality.js";
 import { buildElementTextBag, pickMsg, pushUniqueWarning, resolveMessageLanguage } from "./helpers.js";
 import {
@@ -133,10 +135,15 @@ const ABSTRACT_TERM_RULES: readonly AbstractReplacementRule[] = [
 ];
 
 // --- R10: Language Resolution ---
+export type PromptContext = Pick<RoutedContext, "model" | "modelVersion" | "ignoredParams"> & {
+  readonly input: Pick<CompileInput, "language" | "canonicalOverrides">;
+};
+
 export function resolvePromptLanguage(
   preferred: PromptLanguage | "bilingual",
-  ctx: RoutedContext,
+  ctx: PromptContext,
 ): PromptLanguage {
+  if (ctx.model === "hailuo" && ctx.ignoredParams.includes("audio")) return "zh";
   const requested = ctx.input.language ?? ctx.input.canonicalOverrides?.language;
   if (preferred === "zh") {
     return "zh";
@@ -341,11 +348,11 @@ const DEDICATED_NEGATIVE_ZH_MAP: Record<string, string> = {
  */
 export function sanitizeStrictlyPositive(text: string): string {
   return text
-    .replace(/\bNo\s+subtitles\.?\s*/gi, "")
-    .replace(/\bNo\s+other\s+text\.?\s*/gi, "")
-    .replace(/\bNo\s+background\s+music\.?\s*/gi, "")
-    .replace(/\bNo\s+music\.?\s*/gi, "")
-    .replace(/\bNo\s+dialogue\.?\s*/gi, "")
+    // An inline exclusion can be either end of a comma-separated list. Keep the sentence boundary.
+    .replace(/,\s*No\s+(?:subtitles|background\s+music|dialogue)(?=[,.]|$)/gi, "")
+    .replace(/\bNo\s+(?:subtitles|background\s+music|dialogue)\b[.,]?\s*/gi, "")
+    .replace(/\bNo\s+other\s+text\b\.?\s*/gi, "")
+    .replace(/\bNo\s+music\b\.?\s*/gi, "")
     .replace(
       /\b(?:no|not|without|never|don't|do\s+not)\s+(?:shaky\s+camera|camera\s+shake|shaky|shake)\b/gi,
       "smooth steady camera motion",
@@ -391,6 +398,68 @@ export interface NormalizedNegatives {
   readonly inlineExclusions: string[];
   readonly positiveAnchors: string[];
   readonly cliNoTerms: string[];
+}
+
+function negativeEntry(hint: string) {
+  return NEGATIVE_REWRITE_TABLE.find((entry) => entry.match.test(hint));
+}
+
+function negativeOutcome(
+  entry: PositiveRewriteEntry,
+  model: TargetModelId | undefined,
+  lang: PromptLanguage,
+  retained: boolean,
+): CompileWarning {
+  const field = "negativeHints";
+  if (!retained || (entry.isAudioOrSubtitle && model !== "pixverse")) {
+    return {
+      code: "R5_EXCLUSION_DROPPED", field,
+      message: pickMsg(lang,
+        `排除项对应的「${entry.zh}」未写入最终正文，请核对。`,
+        `The wording “${entry.en}” for this exclusion is absent from the final prompt. Check the result.`,
+      ),
+    };
+  }
+  if (entry.isAudioOrSubtitle) {
+    return {
+      code: "PIXVERSE_V6_INLINE_EXCLUSION", field,
+      message: pickMsg(lang,
+        `PixVerse 在正文中保留了排除句「${entry.en}」，未写入独立负向字段。`,
+        `PixVerse kept “${entry.en}” as an exclusion in the prompt. There is no separate negative field.`,
+      ),
+    };
+  }
+  return {
+    code: model === "pixverse" ? "PIXVERSE_V6_NEGATIVE_TO_POSITIVE" : "R5_NEGATIVE_REWRITTEN_POSITIVE",
+    field,
+    message: pickMsg(lang,
+      `正文包含由排除项改写的正向描述「${entry.en}」。`,
+      `The prompt includes the positive rewrite “${entry.en}”.`,
+    ),
+  };
+}
+
+/** R12 or a replacement body can remove a phrase that R5 originally emitted. */
+export function reconcileNegativeWarnings(
+  ctx: RoutedContext,
+  prompt: string,
+  warnings: CompileWarning[],
+): CompileWarning[] {
+  const retained = warnings.filter((w) =>
+    w.code !== "R5_NEGATIVE_REWRITTEN_POSITIVE" && w.code !== "PIXVERSE_V6_NEGATIVE_TO_POSITIVE" &&
+    w.code !== "PIXVERSE_V6_INLINE_EXCLUSION" && w.code !== "R5_EXCLUSION_DROPPED",
+  );
+  if (retained.length === warnings.length) return warnings;
+  const msgLang = resolveMessageLanguage(ctx.input);
+  for (const hint of ctx.input.canonicalOverrides?.negativeHints ?? []) {
+    const entry = negativeEntry(hint);
+    if (entry) {
+      // All positive-only renderers and PixVerse use the fixed English phrases in this table.
+      const present = new RegExp("\\b" + entry.en + "\\b", "i").test(prompt);
+      pushUniqueWarning(retained, negativeOutcome(entry, ctx.model, msgLang, present));
+    }
+  }
+  return retained;
 }
 
 export function normalizeNegatives(
@@ -446,8 +515,15 @@ export function normalizeNegatives(
   const positiveAnchors: string[] = [];
 
   for (const hint of hints) {
-    const matched = NEGATIVE_REWRITE_TABLE.find((entry) => entry.match.test(hint));
+    const matched = negativeEntry(hint);
     if (matched) {
+      // Strict adapters would strip a bare exclusion after joining, leaving its separator.
+      // PixVerse keeps the existing mixed phrase order when its dedicated field is ignored.
+      if (effectiveMode === "positive_rewrite") {
+        const retained = !matched.isAudioOrSubtitle || mode === "dedicated_field";
+        pushUniqueWarning(warnings, negativeOutcome(matched, options?.model, options?.msgLang ?? lang, retained));
+        if (!retained) continue;
+      }
       if (effectiveMode === "inline_selective" && matched.isAudioOrSubtitle) {
         const clause = lang === "zh" ? matched.zh : matched.en;
         if (!inlineExclusions.includes(clause)) {
@@ -472,19 +548,6 @@ export function normalizeNegatives(
         field: "negativeHints",
       });
     }
-  }
-
-  if (effectiveMode === "positive_rewrite" && hints.length > 0) {
-    const msgLang = options?.msgLang ?? lang;
-    pushUniqueWarning(warnings, {
-      code: "R5_NEGATIVE_REWRITTEN_POSITIVE",
-      message: pickMsg(
-        msgLang,
-        `模型「${options?.model ?? "target"}」不支持负面词语法，已将负面约束改写为正向锚点描述。`,
-        `Model "${options?.model ?? "target"}" does not support negative phrasing; negative hints were rewritten into positive anchors.`,
-      ),
-      field: "negativeHints",
-    });
   }
 
   return {
@@ -611,6 +674,14 @@ export function formatReferences(
 
   return refs.map((ref, idx) => {
     const num = idx + 1;
+    if (ref.role === "reference_audio" || ref.role === "voice") {
+      const description = ref.role === "voice"
+        ? pickMsg(lang, "音色参考", "voice reference")
+        : pickMsg(lang, "音频参考", "audio reference");
+      const tag = model === "seedance" ? "[音频" + num + "]" :
+        model === "wan" ? pickMsg(lang, "音频 ", "Audio ") + num : "@Audio" + num;
+      return [tag, description, ref.keep, ref.drop].filter(Boolean).join(" ");
+    }
     const keep = ref.keep ?? (lang === "zh" ? "主体特征" : "subject identity");
     const drop = ref.drop ?? (lang === "zh" ? "无关背景" : "original background");
 
@@ -651,9 +722,7 @@ export function formatReferences(
       case "pika": {
         const tag = ref.role.includes("video")
           ? `@Video${num}`
-          : ref.role.includes("audio") || ref.role === "voice"
-            ? `@Audio${num}`
-            : `@Image${num}`;
+          : `@Image${num}`;
         return `${tag}: keep ${keep}, drop ${drop}.`;
       }
       default:
@@ -771,14 +840,14 @@ export function hasVersionedDurationRule(model: TargetModelId): model is Version
 }
 
 export function isExplicitKlingFlash(requestedVersion: string | undefined): boolean {
-  return /flash/i.test(requestedVersion ?? "");
+  const version = requestedVersion?.trim() ?? "";
+  return /flash/i.test(version) && !/[/(),…]|\b(?:latest|legacy|still|GA)\b/i.test(version);
 }
 
 function routedDurationRule(
   model: VersionedDurationModel,
   version: string,
   ignoredParams: readonly string[],
-  requestedVersion?: string,
 ) {
   const base = { model, modality: "video", defaultDurationSec: 5 } as const;
   switch (model) {
@@ -802,27 +871,30 @@ function routedDurationRule(
         maxDurationSec: version.includes("1.") ? 12 : version.includes("2.0") ? 15 : 30,
       } as const;
     case "kling":
-      return { ...base, kind: "range", minDurationSec: 3, maxDurationSec: isExplicitKlingFlash(requestedVersion) ? 20 : 30 } as const;
+      return { ...base, kind: "range", minDurationSec: 3, maxDurationSec: isExplicitKlingFlash(version) ? 20 : 30 } as const;
     default:
       model satisfies never;
       throw new Error("Unsupported versioned duration model: " + String(model));
   }
 }
 
-/** Use the final routed model and keep the explicit input separate from the profile default. */
+/** Use the final routed version, accepting legacy profile labels for timeline callers. */
 export function getVersionedDurationRule(
   model: VersionedDurationModel,
   requestedVersion?: string,
   fallbackVersion = DEFAULT_MODEL_VERSIONS[model],
 ) {
-  const version = requestedVersion ?? fallbackVersion;
-  return routedDurationRule(model, version, resolveIgnoredParams(model, version), requestedVersion);
+  const rawVersion = requestedVersion ?? (model === "kling" ? DEFAULT_MODEL_VERSIONS.kling : fallbackVersion);
+  const version = model === "seedance"
+    ? /\b(?:1|2)\.\d\b/.exec(rawVersion)?.[0] ?? rawVersion
+    : rawVersion;
+  return routedDurationRule(model, version, resolveIgnoredParams(model, version));
 }
 
 export function clampVersionedDuration(
   model: VersionedDurationModel, ctx: RoutedContext, warnings: CompileWarning[], msgLang: PromptLanguage,
 ): number {
-  const rule = routedDurationRule(model, ctx.modelVersion, ctx.ignoredParams, ctx.input.modelVersion);
+  const rule = routedDurationRule(model, ctx.modelVersion, ctx.ignoredParams);
   const seconds = ctx.specs.duration_and_fps?.duration_sec;
   return rule.kind === "discrete"
     ? clampDurationDiscrete(seconds, rule.allowedDurations, rule.defaultDurationSec, warnings, model, msgLang)
@@ -1067,6 +1139,7 @@ export function resolveRecipeFallbackPrompt(
   lang: PromptLanguage,
   warnings: CompileWarning[],
   msgLang: PromptLanguage = lang,
+  ctx?: RoutedContext,
 ): string | null {
   const templates = recipe.native_templates;
   if (!templates) {
@@ -1096,7 +1169,8 @@ export function resolveRecipeFallbackPrompt(
   }
 
   const richer = candidates.find((text) => text !== titleText);
-  let chosen = richer ?? candidates[0] ?? "";
+  if (!richer) return null;
+  let chosen = ctx ? bindRecipeInputs(richer, recipe.id, ctx, lang) : richer;
   if (!chosen) {
     return null;
   }
@@ -1696,12 +1770,20 @@ export function collectNormalizedSlots(
   let consumedSubject = false;
   const recipeActionPrompts: string[] = [];
   for (const recipe of ctx.recipes) {
+    if (!options.supportsAudio && RECIPE_INPUT_SLOTS[recipe.id]?.includes("audio")) {
+      pushUniqueWarning(warnings, {
+        code: "RECIPE_INPUT_UNSUPPORTED", field: recipe.id,
+        message: recipe.id + " · " + ctx.model + " " + ctx.modelVersion + pickMsg(msgLang,
+          " 无法使用口型音频。", " cannot use lip-sync audio."),
+      });
+    }
     const rawRecipePrompt = resolveRecipeFallbackPrompt(
       recipe,
       ctx.model,
       lang,
       warnings,
       msgLang,
+      ctx,
     );
     if (!rawRecipePrompt) {
       continue;
@@ -1711,23 +1793,20 @@ export function collectNormalizedSlots(
     const hasSubject2 = /\{subject2\}/i.test(expanded);
     const hasSubject = /\{subject\}/i.test(expanded);
 
+    if (hasSubject2 && initialSubjects.length < 2) {
+      pushUniqueWarning(warnings, {
+        code: "RECIPE_INPUT_MISSING", field: "subject2",
+        message: recipe.id + pickMsg(msgLang, " 缺少第二主体。", " requires a second subject."),
+      });
+      continue;
+    }
     if (hasSubject || hasSubject2) {
       if (hasSubject2) {
-        const primarySubject =
-          initialSubjects.length > 0
-            ? initialSubjects[0]!
-            : lang === "zh"
-              ? "画面中的主体"
-              : "the subject";
-        const secondarySubject =
-          initialSubjects.length > 1
-            ? initialSubjects.slice(1).join(lang === "zh" ? "、" : ", ")
-            : lang === "zh"
-              ? "另一位主体"
-              : "the second subject";
+        const primarySubject = initialSubjects[0]!;
+        const secondarySubject = initialSubjects.slice(1).join(lang === "zh" ? "、" : ", ");
         expanded = expanded
-          .replace(/\{subject\}/gi, primarySubject)
-          .replace(/\{subject2\}/gi, secondarySubject);
+          .replace(/\{subject\}/gi, () => primarySubject)
+          .replace(/\{subject2\}/gi, () => secondarySubject);
       } else {
         const subjectText =
           initialSubjects.length > 0
@@ -1735,7 +1814,7 @@ export function collectNormalizedSlots(
             : lang === "zh"
               ? "画面中的主体"
               : "the subject";
-        expanded = expanded.replace(/\{subject\}/gi, subjectText);
+        expanded = expanded.replace(/\{subject\}/gi, () => subjectText);
       }
       if (initialSubjects.length > 0 && recipeSubjectIdentities.length <= 1) {
         consumedSubject = true;

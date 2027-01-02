@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import "../test/storage-locks.js";
 import { createCompiler } from "@zsx/compiler";
 import { createLexiconRegistry } from "@zsx/lexicon";
 import type { CharacterPack, Element, Project, SceneSpec, Shot } from "@zsx/spec";

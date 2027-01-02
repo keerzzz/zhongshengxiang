@@ -9,8 +9,10 @@ import type { CompileWarning, ModelAdapter, RoutedContext } from "../types.js";
 import {
   buildAudioParts,
   finalizePromptSections,
+  formatSoundGroup,
   joinNonEmpty,
   resolvePixelSize,
+  resolvePromptLengthLimit,
 } from "./shared.js";
 
 export const WAN_TEXT_VIDEO = "wan2.7-t2v-2026-06-12";
@@ -31,11 +33,7 @@ export const wanAdapter: ModelAdapter = {
     const warnings: CompileWarning[] = [...ctx.warnings];
     const msgLang = resolveMessageLanguage(ctx.input);
     const lang = resolvePromptLanguage("zh", ctx);
-    const maxLen = ctx.modelVersion.includes("2.2")
-      ? 800
-      : ctx.modelVersion.includes("2.6")
-        ? 1500
-        : 5000;
+    const maxLen = resolvePromptLengthLimit(ctx, wanAdapter.maxLengthChars);
 
     const slots = collectNormalizedSlots(
       ctx,
@@ -67,9 +65,7 @@ export const wanAdapter: ModelAdapter = {
     const audioDesc = joinNonEmpty(
       [
         ...audio.dialogue,
-        audio.ambience.length + audio.sfx.length > 0
-          ? `音效：${joinNonEmpty([...audio.sfx, ...audio.ambience], "，")}`
-          : "",
+        formatSoundGroup("音效", [...audio.sfx, ...audio.ambience]),
         audio.music || "无背景音乐",
       ],
       "，",

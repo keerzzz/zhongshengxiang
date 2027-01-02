@@ -309,7 +309,12 @@ const D4_FREETEXT_LEAK_PATTERNS: ReadonlyArray<{ readonly label: string; readonl
   },
   {
     label: "D4 aspect-ratio token",
-    re: /(?:\b(?:16:9|9:16|21:9|9:21|4:3|3:4|1:1)(?:\s*(?:横屏|竖屏|方屏|方图|画幅|比例|widescreen|portrait|vertical|aspect|ratio))?|aspect[_\s-]*ratio\s*[:=]\s*\S+)/i,
+    re: /\b(?:16:9|9:16|21:9|9:21|4:3|3:4|1:1)(?!\d)|aspect[_\s-]*ratio\s*[:=]\s*\S+/i,
+  },
+  {
+    // Other pairs can be scores or times. Require an explicit aspect-ratio label.
+    label: "D4 labeled aspect ratio",
+    re: /(?:画幅|宽高比|纵横比|aspect[_\s-]*ratio)\s*[为:：=]?\s*\d+:\d+|\b\d+:\d+\s*(?:画幅|宽高比|纵横比|aspect[_\s-]*ratio)/i,
   },
 ];
 
@@ -321,8 +326,10 @@ export function detectD4LeakInFreeText(text: string | undefined): string | undef
   if (!text || !text.trim()) {
     return undefined;
   }
+  // Normalize numeric separators for detection only. Keep the author's text intact.
+  const scan = text.replace(/(\d)\s*[:：∶]\s*(?=\d)/g, "$1:");
   for (const entry of D4_FREETEXT_LEAK_PATTERNS) {
-    const m = entry.re.exec(text);
+    const m = entry.re.exec(scan);
     if (m?.[0]) {
       return m[0].trim();
     }

@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { parseProjectArchiveText } from "@zsx/spec";
 import { expect, test, type Page } from "@playwright/test";
 import {
   buildCanonicalProject,
@@ -80,11 +81,13 @@ test.describe("A6 production Web <-> Desktop round-trip, compatibility and failu
     const relinkBanner = page.getByTestId("export-media-relink-banner");
     await expect(relinkBanner).toBeVisible();
     await expect(relinkBanner).toContainText("4");
-    await expect(relinkBanner).toContainText("shot_keyframe");
-    await expect(relinkBanner).toContainText("character_ref");
+    const keyframeLabel = "镜头 · 镜 1：递伞 · 关键帧 2（2.5 秒）";
+    await expect(relinkBanner.locator("li")).toHaveCount(4);
+    await expect(relinkBanner).toContainText(keyframeLabel);
+    await expect(relinkBanner).toContainText("角色 · 甲 · 参考素材 2");
 
     // Relink the blob keyframe slot to a real PNG upload.
-    const keyframeRow = relinkBanner.locator("li", { hasText: "shot_keyframe" });
+    const keyframeRow = relinkBanner.locator("li", { hasText: keyframeLabel });
     await keyframeRow.getByTestId("export-relink-image").click();
     await page.getByTestId("export-relink-file-input").setInputFiles({
       name: "relinked-keyframe.png",
@@ -94,13 +97,18 @@ test.describe("A6 production Web <-> Desktop round-trip, compatibility and failu
     await expect(page.getByTestId("export-relink-preview-img")).toBeVisible();
     await page.getByTestId("export-confirm-relink").click();
     await expect(relinkBanner).toContainText("3");
-    await expect(relinkBanner).not.toContainText("shot_keyframe");
+    await expect(relinkBanner.locator("li")).toHaveCount(3);
+    await expect(relinkBanner).not.toContainText(keyframeLabel);
+    await expect(relinkBanner).toContainText("角色 · 甲 · 参考素材 2");
 
     // Export archive download contains relinked data URL and preserves structured fields.
     await expect(page.getByTestId("export-download-archive")).toBeEnabled();
     const { filename, text } = await readDownload(page, "export-download-archive");
     expect(filename).toMatch(/.zsx\.json$/);
-    const exported = JSON.parse(text) as ReturnType<typeof buildCanonicalProject>;
+    const decoded = parseProjectArchiveText(text);
+    if (!decoded.ok) throw new Error(decoded.error);
+    const exported = decoded.value.project;
+    expect(text.split(SAMPLE_PNG_DATA_URL)).toHaveLength(2);
     expect(exported.id).toBe(canonical.id);
     expect(exported.shots[0]!.keyframes[1]!.imageUri).toBe(SAMPLE_PNG_DATA_URL);
     expect(exported.shots[0]!.subjectGroups?.[0]?.expressionMode).toBe("clear");
@@ -121,7 +129,10 @@ test.describe("A6 production Web <-> Desktop round-trip, compatibility and failu
 
     // Re-import the exported archive through the top bar (Web -> Web round-trip).
     await page.getByTestId("view-tab-studio").click();
-    await importArchive(page, filename, exported);
+    await importArchive(page, filename, JSON.parse(text));
+    await expect(page.getByTestId("studio-save-conflict-warning")).toBeVisible();
+    await page.getByTestId("studio-save-conflict-save-copy-btn").click();
+    await expect(page.getByTestId("studio-save-conflict-warning")).toHaveCount(0);
     await expect(page.getByTestId("studio-view")).toBeVisible();
     await expect(page.getByTestId("studio-project-title")).toContainText("双人雨夜红伞镜头");
     expect(pageErrors).toEqual([]);
@@ -288,7 +299,10 @@ test.describe("A6 production Web <-> Desktop round-trip, compatibility and failu
     // Export view labels render in English.
     await page.getByTestId("view-tab-export").click();
     await expect(page.getByTestId("export-view")).toBeVisible();
-    await expect(page.getByTestId("export-media-relink-banner")).toContainText("media reference");
+    const englishBanner = page.getByTestId("export-media-relink-banner");
+    await expect(englishBanner).toContainText("media reference");
+    await expect(englishBanner).toContainText("Character · Jia · Reference 2");
+    await expect(englishBanner).toContainText("Shot · Shot 1: Umbrella Handover · Keyframe 2 (2.5 s)");
 
     // Reload keeps en-US locale and project persistence.
     await page.reload();
@@ -355,7 +369,11 @@ test.describe("A6 production Web <-> Desktop round-trip, compatibility and failu
     page,
   }) => {
     const pageErrors = attachErrorCollector(page);
-    await page.addInitScript(() => {
+    await page.goto("/");
+    const canonical = buildCanonicalProject();
+    await importArchive(page, "a6-existing.zsx.json", canonical);
+    await expect(page.getByTestId("studio-view")).toBeVisible();
+    await page.evaluate(() => {
       const originalSetItem = Storage.prototype.setItem;
       const originalIdbPut = IDBObjectStore.prototype.put;
       (window as unknown as { __a6RestoreStorage?: () => void }).__a6RestoreStorage = () => {
@@ -372,10 +390,10 @@ test.describe("A6 production Web <-> Desktop round-trip, compatibility and failu
         throw new DOMException("quota", "QuotaExceededError");
       };
     });
-    await page.goto("/");
-    const canonical = buildCanonicalProject();
-    await importArchive(page, "a6-quota.zsx.json", canonical);
-    await expect(page.getByTestId("studio-view")).toBeVisible();
+    // An import that cannot be saved must not replace the last open project.
+    await importArchive(page, "a6-quota.zsx.json", { ...canonical, id: "unsaved-import", name: "unsaved import" });
+    await expect(page.getByTestId("studio-import-error-toast")).toBeVisible();
+    await expect(page.getByTestId("studio-project-title")).toContainText("双人雨夜红伞镜头");
 
     // Saving must fail and surface memory-only warning with retry/backup actions.
     await page.getByTestId("studio-save-project-btn").click();

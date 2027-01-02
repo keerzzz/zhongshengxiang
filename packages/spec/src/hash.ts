@@ -39,16 +39,14 @@ function rotr(x: number, n: number): number {
 
 /** Deterministic SHA-256 hex digest of raw bytes (padding is applied to a copy). */
 export function sha256HexFromBytes(input: Uint8Array): string {
-  const bytes: number[] = Array.from(input);
-  const bitLen = bytes.length * 8;
-  bytes.push(0x80);
-  while (bytes.length % 64 !== 56) {
-    bytes.push(0);
-  }
-  const hi = Math.floor(bitLen / 0x100000000);
-  const lo = bitLen >>> 0;
-  bytes.push((hi >>> 24) & 0xff, (hi >>> 16) & 0xff, (hi >>> 8) & 0xff, hi & 0xff);
-  bytes.push((lo >>> 24) & 0xff, (lo >>> 16) & 0xff, (lo >>> 8) & 0xff, lo & 0xff);
+  // Keep the padded copy byte-sized even for a full archive.
+  const bytes = new Uint8Array(Math.ceil((input.length + 9) / 64) * 64);
+  bytes.set(input);
+  bytes[input.length] = 0x80;
+  const bitLength = input.length * 8;
+  const length = new DataView(bytes.buffer, bytes.length - 8);
+  length.setUint32(0, Math.floor(bitLength / 0x100000000));
+  length.setUint32(4, bitLength >>> 0);
 
   let h0 = 0x6a09e667;
   let h1 = 0xbb67ae85;
@@ -87,7 +85,8 @@ export function sha256HexFromBytes(input: Uint8Array): string {
 
 /** Deterministic SHA-256 hex digest of a UTF-8 string, shared across Web, Desktop and tests. */
 export function sha256Hex(text: string): string {
-  const bytes: number[] = [];
+  const bytes = new Uint8Array(utf8ByteLength(text));
+  let offset = 0;
   for (let i = 0; i < text.length; i += 1) {
     let code = text.charCodeAt(i);
     if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
@@ -98,19 +97,20 @@ export function sha256Hex(text: string): string {
       }
     }
     if (code < 0x80) {
-      bytes.push(code);
+      bytes[offset++] = code;
     } else if (code < 0x800) {
-      bytes.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f));
-    } else if (code < 0x10000) {
-      bytes.push(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
+      bytes[offset++] = 0xc0 | (code >> 6);
+      bytes[offset++] = 0x80 | (code & 0x3f);
     } else {
-      bytes.push(
-        0xf0 | (code >> 18),
-        0x80 | ((code >> 12) & 0x3f),
-        0x80 | ((code >> 6) & 0x3f),
-        0x80 | (code & 0x3f),
-      );
+      if (code < 0x10000) {
+        bytes[offset++] = 0xe0 | (code >> 12);
+      } else {
+        bytes[offset++] = 0xf0 | (code >> 18);
+        bytes[offset++] = 0x80 | ((code >> 12) & 0x3f);
+      }
+      bytes[offset++] = 0x80 | ((code >> 6) & 0x3f);
+      bytes[offset++] = 0x80 | (code & 0x3f);
     }
   }
-  return sha256HexFromBytes(Uint8Array.from(bytes));
+  return sha256HexFromBytes(bytes);
 }

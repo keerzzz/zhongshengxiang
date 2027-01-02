@@ -1,10 +1,7 @@
 import {
   MAX_PROJECT_ARCHIVE_BYTES,
-  ProjectSchema,
-  extractPreservedUnknown,
-  inspectProjectCompatibility,
   parseProjectArchiveText,
-  reattachPreservedUnknown,
+  stringifyProjectArchive,
   sha256Hex,
   utf8ByteLength,
   type NonPortableMediaReference,
@@ -128,6 +125,7 @@ export type ProjectArchiveErrorCode =
 
 export interface ProjectArchiveErrorDetails {
   readonly code: ProjectArchiveErrorCode;
+  readonly readOnlyProject?: Project | undefined;
   readonly report?: ProjectCompatibilityReport | undefined;
   readonly rawText?: string | undefined;
   readonly rawBytes?: number | undefined;
@@ -139,6 +137,7 @@ export interface ProjectArchiveErrorDetails {
 /** Structured failure raised when an archive is corrupt, too large, future-versioned or unsupported. */
 export class ProjectArchiveError extends Error {
   readonly code: ProjectArchiveErrorCode;
+  readonly readOnlyProject: Project | undefined;
   readonly report: ProjectCompatibilityReport | undefined;
   readonly rawText: string | undefined;
   readonly rawBytes: number | undefined;
@@ -150,6 +149,7 @@ export class ProjectArchiveError extends Error {
     super(message);
     this.name = "ProjectArchiveError";
     this.code = details.code;
+    this.readOnlyProject = details.readOnlyProject;
     this.report = details.report;
     this.rawText = details.rawText;
     this.rawBytes = details.rawBytes;
@@ -195,6 +195,11 @@ export function isDesktopNativeRuntime(): boolean {
   return getDesktopPlatformBridge() !== null;
 }
 
+// A native WebView may start without the refinement bridge. Never use a stored browser key there.
+export function isDesktopRefineRuntime(): boolean {
+  return isDesktopNativeRuntime() || (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window);
+}
+
 function toArchiveLoadResult(
   parsed: ParsedProjectArchive,
   path?: string,
@@ -208,36 +213,6 @@ function toArchiveLoadResult(
     ...(parsed.preservedUnknown !== undefined ? { preservedUnknown: parsed.preservedUnknown } : {}),
     ...(path !== undefined ? { path } : {}),
   };
-}
-
-function archiveErrorFromRaw(
-  rawText: string,
-  code: ProjectArchiveErrorCode,
-  message: string,
-  path: string | undefined,
-): ProjectArchiveError {
-  const rawBytes = utf8ByteLength(rawText);
-  const digest = code === "too_large" ? undefined : sha256Hex(rawText);
-  let report: ProjectCompatibilityReport | undefined;
-  let preservedUnknown: Readonly<Record<string, unknown>> | undefined;
-  if (code === "future_version") {
-    try {
-      const raw: unknown = JSON.parse(rawText);
-      report = inspectProjectCompatibility(raw);
-      preservedUnknown = extractPreservedUnknown(raw, report);
-    } catch {
-      // Fall through with no report when raw JSON is unexpectedly invalid.
-    }
-  }
-  return new ProjectArchiveError(message, {
-    code,
-    ...(report !== undefined ? { report } : {}),
-    rawText,
-    rawBytes,
-    ...(digest !== undefined ? { digest } : {}),
-    ...(preservedUnknown !== undefined ? { preservedUnknown } : {}),
-    ...(path !== undefined ? { path } : {}),
-  });
 }
 
 /**
@@ -254,7 +229,17 @@ export function parseProjectArchiveDetailed(
   if (parsed.ok) {
     return toArchiveLoadResult(parsed.value, path);
   }
-  throw archiveErrorFromRaw(rawText, parsed.code, parsed.error, path);
+  const preview = parsed.readOnlyPreview;
+  throw new ProjectArchiveError(parsed.error, {
+    code: parsed.code,
+    readOnlyProject: preview?.project,
+    report: preview?.report,
+    preservedUnknown: preview?.preservedUnknown,
+    rawText,
+    rawBytes: utf8ByteLength(rawText),
+    digest: parsed.code === "too_large" ? undefined : sha256Hex(rawText),
+    path,
+  });
 }
 
 /**
@@ -307,12 +292,7 @@ export function serializeProjectArchive(
   project: Project,
   preservedUnknown?: Readonly<Record<string, unknown>> | undefined,
 ): string {
-  const validated = ProjectSchema.parse(project);
-  const merged = reattachPreservedUnknown(
-    validated,
-    preservedUnknown as Record<string, unknown> | undefined,
-  );
-  const serialized = JSON.stringify(merged, null, 2);
+  const serialized = stringifyProjectArchive(project, preservedUnknown);
   const bytes = utf8ByteLength(serialized);
   if (bytes > MAX_PROJECT_ARCHIVE_BYTES) {
     throw new ProjectArchiveError(

@@ -1,14 +1,246 @@
 import { z } from "zod";
 import { ProjectSchema, type Project } from "./domain.js";
 import { SemverSchema } from "./primitives.js";
-import { sha256Hex, utf8ByteLength } from "./hash.js";
+import { sha256Hex, sha256HexFromBytes, utf8ByteLength } from "./hash.js";
+import { decodeDataUrlBytes } from "./project-media.js";
 
 export const PROJECT_ARCHIVE_FORMAT = "zsx-project" as const;
-export const PROJECT_ARCHIVE_FORMAT_VERSION = 2 as const;
+export const PROJECT_ARCHIVE_FORMAT_VERSION = 3 as const;
 export const MAX_PROJECT_ARCHIVE_BYTES = 25 * 1024 * 1024;
+/** Bound the memory/serialization amplification of a compact, untrusted archive. */
+export const MAX_EXPANDED_PROJECT_ARCHIVE_BYTES = 4 * MAX_PROJECT_ARCHIVE_BYTES;
 export const SUPPORTED_PROJECT_MAJOR_VERSION = 0;
+export const PROJECT_ARCHIVE_EXTENSION = "zsx-project-archive-v3" as const;
 
-const ENVELOPE_ROOT_KEYS = ["format", "formatVersion", "schemaVersion"] as const;
+const ENVELOPE_ROOT_KEYS = ["format", "formatVersion", "schemaVersion", "archiveExtension"] as const;
+type ArchivePath = (string | number)[];
+interface ArchiveMediaGroup {
+  source: ArchivePath;
+  references: ArchivePath[];
+  sha256: string;
+  mimeType: string;
+  sizeBytes: number;
+}
+
+export class ProjectArchiveMediaError extends Error {
+  readonly code = "schema_invalid" as const;
+  constructor(message: string) {
+    super(message);
+    this.name = "ProjectArchiveMediaError";
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function hasArchiveExtension(value: Record<string, unknown>): boolean {
+  const extension = value["archiveExtension"];
+  return value["format"] === PROJECT_ARCHIVE_FORMAT && value["formatVersion"] === 3 &&
+    isRecord(extension) && extension["kind"] === PROJECT_ARCHIVE_EXTENSION;
+}
+
+function hasFutureFormat(obj: Record<string, unknown>): boolean {
+  const format = obj["format"];
+  const version = obj["formatVersion"];
+  return (typeof format === "string" && format !== PROJECT_ARCHIVE_FORMAT) ||
+    (typeof version === "number" && (version > PROJECT_ARCHIVE_FORMAT_VERSION ||
+      (version > 2 && !hasArchiveExtension(obj))));
+}
+
+function mediaReference(index: number, digest: string): string {
+  return `zsx://archive-media/${index}/${digest}`;
+}
+
+function isEmbeddedMedia(value: string): boolean {
+  return new RegExp("^data:(?:image/|audio/|video/|model/|application/(?:octet-stream|gltf|vrm|vnd[.]vrm))", "i").test(value);
+}
+
+// The expansion limit concerns logical content. The separate 25 MiB file limit
+// includes every envelope field and the table of media references.
+function expandedContentBytes(root: Record<string, unknown>): number {
+  const { format: _format, formatVersion: _version, archiveExtension: _bindings, ...content } = root;
+  return utf8ByteLength(JSON.stringify(content, null, 2));
+}
+
+/** These optional semantics require a reader that understands placement and selected versions. */
+function requiresArchiveExtension(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  if (value["pendingExternalReceipts"] !== undefined || value["offlineDeliveries"] !== undefined ||
+      value["refineSelection"] !== undefined ||
+      value["refineClipSelection"] !== undefined) return true;
+  const has = (node: unknown, keys: readonly string[]): boolean => isRecord(node) && keys.some((key) => Object.hasOwn(node, key));
+  const shotNeedsExtension = (shot: unknown): boolean => has(shot, ["modelVersion", "recipeIds", "recipeInputs", "recipeMedia"]);
+  const timeline = value["timeline"];
+  if (isRecord(timeline) && Array.isArray(timeline["clips"]) && timeline["clips"].some((clip) => has(clip, ["clipId"]))) return true;
+  if (Array.isArray(value["shots"]) && value["shots"].some(shotNeedsExtension)) return true;
+  return Array.isArray(value["generationRecords"]) && value["generationRecords"].some((record: unknown) => {
+    if (!isRecord(record)) return false;
+    const request = record["request"];
+    return has(request, ["clipId", "placement", "timebase", "generationDurationSec"]) ||
+      (isRecord(request) && shotNeedsExtension(request["shotSnapshot"])) ||
+      (Array.isArray(record["batches"]) && record["batches"].some((batch: unknown) =>
+        isRecord(batch) && Array.isArray(batch["candidates"]) && batch["candidates"].some((candidate) => has(candidate, ["receiptId"]))));
+  });
+}
+
+/**
+ * Builds the archive representation without changing the runtime Project or frozen requests.
+ * Only identical, decodable data URLs with a verified content SHA are folded. The first
+ * original stays in place. Each later occurrence has an explicit, typed source binding.
+ */
+export function createProjectArchivePayload(
+  project: Project,
+  preservedUnknown?: Readonly<Record<string, unknown>> | undefined,
+): Record<string, unknown> {
+  const validated = ProjectSchema.parse(project);
+  const merged = reattachPreservedUnknown(validated, preservedUnknown);
+  const root = cloneJson(merged);
+  if (!isRecord(root)) throw new ProjectArchiveMediaError("Project archive root must be an object.");
+  const existingExtension = hasArchiveExtension(root);
+  const priorVersion = root["formatVersion"];
+  if ((typeof priorVersion === "number" && priorVersion > 2 && !existingExtension) ||
+      (root["format"] !== undefined && root["format"] !== PROJECT_ARCHIVE_FORMAT)) {
+    throw new ProjectArchiveMediaError("Unsupported project archive envelope. Preserve the original archive.");
+  }
+  if (existingExtension) delete root["archiveExtension"];
+  if (expandedContentBytes(root) > MAX_EXPANDED_PROJECT_ARCHIVE_BYTES) {
+    throw new ProjectArchiveMediaError("Expanded project exceeds the 100 MiB limit. Split the project before archiving.");
+  }
+  const first = new Map<string, { path: ArchivePath; group?: number; checked?: boolean }>();
+  const groups: ArchiveMediaGroup[] = [];
+  const literals: ArchivePath[] = [];
+  const walk = (node: unknown, path: ArchivePath): unknown => {
+    if (typeof node === "string" && node.startsWith("zsx://archive-media/")) literals.push(path);
+    if (typeof node === "string" && isEmbeddedMedia(node)) {
+      const previous = first.get(node);
+      if (!previous) {
+        first.set(node, { path });
+        return node;
+      }
+      if (previous.checked && previous.group === undefined) return node;
+      if (previous.group === undefined) {
+        previous.checked = true;
+        const decoded = decodeDataUrlBytes(node);
+        if (!decoded) return node;
+        const group: ArchiveMediaGroup = {
+          source: previous.path, references: [], sha256: sha256HexFromBytes(decoded.bytes),
+          mimeType: decoded.mimeType, sizeBytes: decoded.bytes.byteLength,
+        };
+        previous.group = groups.length;
+        groups.push(group);
+      }
+      groups[previous.group]!.references.push(path);
+      return mediaReference(previous.group, groups[previous.group]!.sha256);
+    }
+    if (Array.isArray(node)) return node.map((item, index) => walk(item, [...path, index]));
+    if (isRecord(node)) {
+      return Object.fromEntries(Object.entries(node).map(([key, item]) => [key, walk(item, [...path, key])]));
+    }
+    return node;
+  };
+  const compact = walk(root, []);
+  if (!isRecord(compact)) throw new ProjectArchiveMediaError("Project archive root must be an object.");
+  if (groups.length > 0 || existingExtension || requiresArchiveExtension(root)) {
+    if (Object.hasOwn(root, "archiveExtension")) {
+      throw new ProjectArchiveMediaError("The archiveExtension field is already used by unknown project data. Preserve the original archive.");
+    }
+    compact["format"] = PROJECT_ARCHIVE_FORMAT;
+    compact["formatVersion"] = 3;
+    compact["archiveExtension"] = { kind: PROJECT_ARCHIVE_EXTENSION, media: groups, ...(literals.length ? { literals } : {}) };
+  }
+  return compact;
+}
+
+/** Shared final UTF-8 representation for synchronous budget checks and archive writers. */
+export function stringifyProjectArchive(
+  project: Project,
+  preservedUnknown?: Readonly<Record<string, unknown>> | undefined,
+): string {
+  return JSON.stringify(createProjectArchivePayload(project, preservedUnknown), null, 2);
+}
+
+function restoreArchiveMedia(root: Record<string, unknown>): void {
+  const invalid = (message: string): never => { throw new ProjectArchiveMediaError(message); };
+  const extension = root["archiveExtension"];
+  if (!isRecord(extension) || Object.keys(extension).some((key) => key !== "kind" && key !== "media" && key !== "literals") ||
+      !Array.isArray(extension["media"])) return invalid("Invalid archive media extension.");
+  const groups = extension["media"];
+  const usedPaths = new Set<string>();
+  const locate = (path: unknown): { parent: Record<string, unknown> | unknown[]; key: string | number; value: unknown } => {
+    if (!Array.isArray(path) || path.length === 0) return invalid("Invalid archive media path.");
+    let node: unknown = root;
+    for (let index = 0; index < path.length; index += 1) {
+      const key: unknown = path[index];
+      if ((Array.isArray(node) ? typeof key !== "number" || !Number.isSafeInteger(key) || key < 0 : !isRecord(node) || typeof key !== "string") ||
+          (index === 0 && (ENVELOPE_ROOT_KEYS as readonly unknown[]).includes(key))) {
+        return invalid("Archive media path has the wrong container or key type.");
+      }
+      if ((!isRecord(node) && !Array.isArray(node)) || (typeof key !== "string" && typeof key !== "number")) return invalid("Invalid archive media path.");
+      const parent = node;
+      if (!Object.hasOwn(parent, key)) return invalid("Archive media path is missing. Reconnect the original media.");
+      node = Reflect.get(parent, key);
+      if (index === path.length - 1) return { parent, key, value: node };
+    }
+    return invalid("Invalid archive media path.");
+  };
+  const pending: { parent: Record<string, unknown> | unknown[]; key: string | number; value: string }[] = [];
+  const referencePaths = new Set<string>();
+  let expandedBytes = expandedContentBytes(root);
+  for (const [index, group] of groups.entries()) {
+    if (!isRecord(group) || Object.keys(group).length !== 5 ||
+        !["source", "references", "sha256", "mimeType", "sizeBytes"].every((key) => Object.hasOwn(group, key)) ||
+        typeof group["sha256"] !== "string" || !/^[a-f0-9]{64}$/.test(group["sha256"]) ||
+        typeof group["mimeType"] !== "string" || !Number.isSafeInteger(group["sizeBytes"]) ||
+        !Array.isArray(group["references"]) || group["references"].length === 0) {
+      return invalid("Invalid archive media binding.");
+    }
+    const source = locate(group["source"]);
+    if (typeof source.value !== "string" || !isEmbeddedMedia(source.value)) return invalid("Archive media original is missing or has the wrong type. Reconnect the original media.");
+    const decoded = decodeDataUrlBytes(source.value);
+    if (!decoded || decoded.mimeType !== group["mimeType"] || decoded.bytes.byteLength !== group["sizeBytes"] ||
+        sha256HexFromBytes(decoded.bytes) !== group["sha256"]) return invalid("Archive media original does not match its content SHA, size or MIME type.");
+    const sourceKey = JSON.stringify(group["source"]);
+    if (usedPaths.has(sourceKey)) return invalid("Archive media paths overlap.");
+    usedPaths.add(sourceKey);
+    const marker = mediaReference(index, group["sha256"]);
+    const growth = utf8ByteLength(JSON.stringify(source.value)) - utf8ByteLength(JSON.stringify(marker));
+    for (const path of group["references"]) {
+      const pathKey = JSON.stringify(path);
+      if (usedPaths.has(pathKey)) return invalid("Archive media paths overlap.");
+      usedPaths.add(pathKey);
+      const target = locate(path);
+      if (target.value !== marker) return invalid("Archive media reference is missing or has the wrong type or content binding.");
+      referencePaths.add(pathKey);
+      expandedBytes += growth;
+      pending.push({ parent: target.parent, key: target.key, value: source.value });
+    }
+  }
+  if (expandedBytes > MAX_EXPANDED_PROJECT_ARCHIVE_BYTES) return invalid("Expanded project exceeds the 100 MiB limit. Split the archive before reopening.");
+  const literalPaths = extension["literals"] ?? [];
+  if (!Array.isArray(literalPaths)) return invalid("Invalid literal archive media paths.");
+  for (const path of literalPaths) {
+    const target = locate(path);
+    const key = JSON.stringify(path);
+    if (usedPaths.has(key) || referencePaths.has(key) || typeof target.value !== "string" ||
+        !target.value.startsWith("zsx://archive-media/")) return invalid("Invalid literal archive media reference.");
+    referencePaths.add(key);
+  }
+  const checkReferences = (node: unknown, path: ArchivePath): void => {
+    if (typeof node === "string" && node.startsWith("zsx://archive-media/") && !referencePaths.has(JSON.stringify(path))) {
+      invalid("Archive media reference has no original binding. Reconnect the original media.");
+    }
+    if (Array.isArray(node)) node.forEach((item, index) => checkReferences(item, [...path, index]));
+    else if (isRecord(node)) for (const [key, item] of Object.entries(node)) {
+      if (path.length === 0 && key === "archiveExtension") continue;
+      checkReferences(item, [...path, key]);
+    }
+  };
+  checkReferences(root, []);
+  for (const target of pending) Reflect.set(target.parent, target.key, target.value);
+  // Bindings have been consumed. Future exports rebuild them from the restored strings.
+  root["archiveExtension"] = { kind: PROJECT_ARCHIVE_EXTENSION, media: [] };
+}
 
 export interface ProjectEnvelopeMeta {
   readonly format?: string | undefined;
@@ -52,7 +284,13 @@ export interface ParsedProjectArchive {
 
 export type ProjectArchiveParseResult =
   | { readonly ok: true; readonly value: ParsedProjectArchive }
-  | { readonly ok: false; readonly error: string; readonly code: "invalid_json" | "schema_invalid" | "too_large" | "unsupported" | "future_version" };
+  | {
+    readonly ok: false;
+    readonly error: string;
+    readonly code: "invalid_json" | "schema_invalid" | "too_large" | "unsupported" | "future_version";
+    /** Only for a newer project in a known, validated envelope. Editing remains unsupported. */
+    readonly readOnlyPreview?: Pick<ParsedProjectArchive, "project" | "report" | "preservedUnknown">;
+  };
 
 /** Raised when preserved unknown fields cannot be mapped uniquely onto the edited project. */
 export class ProjectArchiveMappingError extends Error {
@@ -97,6 +335,7 @@ interface PreservedEnvelope {
   format?: string | undefined;
   formatVersion?: number | undefined;
   schemaVersion?: string | undefined;
+  archiveExtension?: unknown;
 }
 
 type MappingContext =
@@ -163,28 +402,39 @@ function isOpenSchemaNode(node: JsonSchemaNode, root: JsonSchemaNode): boolean {
 }
 
 /** Stable identity for list items so reordering never misplaces preserved unknown fields. */
-function stableItemKey(item: unknown, index: number): string | undefined {
+function stableItemKey(item: unknown, index: number, knownProperties?: Record<string, JsonSchemaNode>): string | undefined {
   if (item === null || typeof item !== "object" || Array.isArray(item)) {
     return undefined;
   }
   const obj = item as Record<string, unknown>;
-  if (typeof obj["id"] === "string" && obj["id"].trim().length > 0) {
+  const known = (key: string): boolean => knownProperties === undefined || Object.hasOwn(knownProperties, key);
+  if (known("id") && typeof obj["id"] === "string" && obj["id"].trim().length > 0) {
     return `id:${obj["id"]}`;
   }
-  if (typeof obj["actorId"] === "string" && obj["actorId"].trim().length > 0) {
+  // Multiple results can belong to one clip. Receipt identity takes precedence over placement.
+  if (known("receiptId") && typeof obj["receiptId"] === "string" && obj["receiptId"].trim()) {
+    return `receiptId:${obj["receiptId"]}`;
+  }
+  if (known("deliveryId") && typeof obj["deliveryId"] === "string" && Array.isArray(obj["items"])) {
+    return `deliveryId:${obj["deliveryId"]}`;
+  }
+  if (known("clipId") && typeof obj["clipId"] === "string" && obj["clipId"].trim().length > 0) {
+    return `clipId:${obj["clipId"]}`;
+  }
+  if (known("actorId") && typeof obj["actorId"] === "string" && obj["actorId"].trim().length > 0) {
     return `actorId:${obj["actorId"]}`;
   }
-  if (typeof obj["shotId"] === "string" && obj["shotId"].trim().length > 0) {
+  if (known("shotId") && typeof obj["shotId"] === "string" && obj["shotId"].trim().length > 0) {
     const track = typeof obj["trackIndex"] === "number" ? obj["trackIndex"] : 0;
     return `shotId:${obj["shotId"]}:${track}`;
   }
-  if (typeof obj["timeSec"] === "number" && Number.isFinite(obj["timeSec"])) {
+  if (known("timeSec") && typeof obj["timeSec"] === "number" && Number.isFinite(obj["timeSec"])) {
     return `timeSec:${obj["timeSec"]}`;
   }
-  if (typeof obj["speaker"] === "string" && typeof obj["text"] === "string") {
+  if (known("speaker") && known("text") && typeof obj["speaker"] === "string" && typeof obj["text"] === "string") {
     return `dialogue:${obj["speaker"]}:${obj["text"]}`;
   }
-  if (typeof obj["uri"] === "string" && obj["uri"].length > 0) {
+  if (known("uri") && typeof obj["uri"] === "string" && obj["uri"].length > 0) {
     return `uri:${obj["uri"]}`;
   }
   void index;
@@ -209,7 +459,7 @@ function recordUnknown(
   if (!overlay.fields) {
     overlay.fields = {};
   }
-  overlay.fields[key] = cloneJson(value);
+  Object.defineProperty(overlay.fields, key, { value: cloneJson(value), enumerable: true, writable: true, configurable: true });
   state.unknownPaths.push(childPath);
   if (context?.kind === "ambiguous") {
     state.mapping = "ambiguous";
@@ -264,7 +514,7 @@ function analyzeNode(
   if (Array.isArray(value)) {
     if (!resolved.items) return;
     const itemNode = resolved.items;
-    const keys = value.map((item, idx) => stableItemKey(item, idx));
+    const keys = value.map((item, idx) => stableItemKey(item, idx, resolveNode(itemNode, root).properties));
     const counts = new Map<string, number>();
     for (const key of keys) {
       if (key !== undefined) {
@@ -276,7 +526,7 @@ function analyzeNode(
       const key = keys[idx];
       const duplicate = key !== undefined && (counts.get(key) ?? 0) > 1;
       const childOverlay: UnknownOverlayNode = {};
-      const childContext: MappingContext = duplicate
+      const childContext: MappingContext = duplicate || context?.kind === "ambiguous"
         ? { kind: "ambiguous", arrayPath: path }
         : key !== undefined
           ? { kind: "stable", arrayPath: path }
@@ -317,7 +567,8 @@ function analyzeNode(
     (additionalResolved !== undefined && isOpenSchemaNode(additionalResolved, root));
   for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
     const childPath = path ? `${path}.${key}` : key;
-    if (path === "" && (ENVELOPE_ROOT_KEYS as readonly string[]).includes(key)) {
+    if (path === "" && (ENVELOPE_ROOT_KEYS as readonly string[]).includes(key) &&
+        (key !== "archiveExtension" || (isRecord(value) && hasArchiveExtension(value)))) {
       // Archive envelope metadata is handled separately and never reported as an unknown field.
       continue;
     }
@@ -379,6 +630,7 @@ function extractEnvelope(obj: Record<string, unknown>): PreservedEnvelope {
     envelope.formatVersion = obj["formatVersion"];
   }
   if (typeof obj["schemaVersion"] === "string") envelope.schemaVersion = obj["schemaVersion"];
+  if (hasArchiveExtension(obj)) envelope.archiveExtension = { kind: PROJECT_ARCHIVE_EXTENSION, media: [] };
   return envelope;
 }
 
@@ -438,9 +690,7 @@ export function inspectProjectCompatibility(raw: unknown): ProjectCompatibilityR
   const format = typeof obj["format"] === "string" ? obj["format"] : undefined;
   const formatVersion = typeof obj["formatVersion"] === "number" ? obj["formatVersion"] : undefined;
   const schemaVersion = typeof obj["schemaVersion"] === "string" ? obj["schemaVersion"] : undefined;
-  const futureFormat =
-    (format !== undefined && format !== PROJECT_ARCHIVE_FORMAT) ||
-    (formatVersion !== undefined && formatVersion > PROJECT_ARCHIVE_FORMAT_VERSION);
+  const futureFormat = hasFutureFormat(obj);
   const futureMajor = parsedSemver.major > SUPPORTED_PROJECT_MAJOR_VERSION;
   const futureMinor = parsedSemver.major === SUPPORTED_PROJECT_MAJOR_VERSION && parsedSemver.minor > 1;
   const kind: ProjectCompatibilityReport["kind"] = futureMajor || futureMinor || futureFormat
@@ -565,7 +815,7 @@ function mergeOverlay(target: Record<string, unknown>, node: UnknownOverlayNode,
     for (const [key, value] of Object.entries(node.fields)) {
       // Only restore fields that are genuinely absent from the known project; never resurrect deleted known fields.
       if (!Object.prototype.hasOwnProperty.call(target, key)) {
-        target[key] = cloneJson(value);
+        Object.defineProperty(target, key, { value: cloneJson(value), enumerable: true, writable: true, configurable: true });
       }
     }
   }
@@ -586,7 +836,7 @@ function mergeOverlay(target: Record<string, unknown>, node: UnknownOverlayNode,
 }
 
 /** Merges preserved unknown fields back into a known Project before exporting. */
-export function reattachPreservedUnknown(project: Project, preserved: Record<string, unknown> | undefined): unknown {
+export function reattachPreservedUnknown(project: Project, preserved: Readonly<Record<string, unknown>> | undefined): unknown {
   if (!preserved || typeof preserved !== "object" || Array.isArray(preserved)) {
     return project;
   }
@@ -596,8 +846,13 @@ export function reattachPreservedUnknown(project: Project, preserved: Record<str
   const hasOverlay = overlay !== null && typeof overlay === "object" && !Array.isArray(overlay);
   const hasEnvelope = envelope !== null && typeof envelope === "object" && !Array.isArray(envelope);
   if (!hasOverlay && !hasEnvelope) {
-    if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
-      return deepMergeUnknown(project as unknown, raw as unknown);
+    if (isRecord(raw)) {
+      const analysis = analyzeProjectRaw(raw);
+      const restored = cloneJson(project);
+      if (!isRecord(restored)) throw new ProjectArchiveMediaError("Project archive root must be an object.");
+      mergeOverlay(restored, analysis.overlay, "");
+      for (const [key, value] of Object.entries(extractEnvelope(raw))) restored[key] = value;
+      return restored;
     }
     return project;
   }
@@ -617,27 +872,6 @@ export function reattachPreservedUnknown(project: Project, preserved: Record<str
   return base;
 }
 
-/** Legacy fallback for callers that only stored `__raw`; merges unknown keys without overriding known ones. */
-function deepMergeUnknown(known: unknown, raw: unknown): unknown {
-  if (Array.isArray(known) && Array.isArray(raw)) {
-    return known.map((item, idx) => (idx < raw.length ? deepMergeUnknown(item, raw[idx]) : item));
-  }
-  if (known && raw && typeof known === "object" && typeof raw === "object" && !Array.isArray(known) && !Array.isArray(raw)) {
-    const knownObj = known as Record<string, unknown>;
-    const rawObj = raw as Record<string, unknown>;
-    const out: Record<string, unknown> = { ...knownObj };
-    for (const [key, val] of Object.entries(rawObj)) {
-      if (!Object.prototype.hasOwnProperty.call(out, key)) {
-        out[key] = cloneJson(val);
-      } else {
-        out[key] = deepMergeUnknown(out[key], val);
-      }
-    }
-    return out;
-  }
-  return known;
-}
-
 /** Parses raw text once with size, JSON, schema and compatibility checks. */
 export function parseProjectArchiveText(rawText: string): ProjectArchiveParseResult {
   const rawBytes = utf8ByteLength(rawText);
@@ -650,18 +884,30 @@ export function parseProjectArchiveText(rawText: string): ProjectArchiveParseRes
   } catch (err) {
     return { ok: false, code: "invalid_json", error: err instanceof Error ? err.message : "Invalid JSON" };
   }
-  const report = inspectProjectCompatibility(raw);
-  if (report.kind === "future") {
-    // Parse only to validate shape, but do not authorize lossy write-back.
-    const safe = ProjectSchema.safeParse(raw);
-    if (!safe.success) {
-      return { ok: false, code: "schema_invalid", error: safe.error.issues[0]?.message ?? "Schema validation failed" };
+  let report = inspectProjectCompatibility(raw);
+  if (isRecord(raw) && hasArchiveExtension(raw)) {
+    try {
+      restoreArchiveMedia(raw);
+      report = inspectProjectCompatibility(raw);
+    } catch (err) {
+      return { ok: false, code: "schema_invalid", error: err instanceof Error ? err.message : "Invalid archive media." };
     }
-    return { ok: false, code: "future_version", error: report.reason ?? "Future project version is not supported for editing." };
   }
   const parsed = ProjectSchema.safeParse(raw);
   if (!parsed.success) {
     return { ok: false, code: "schema_invalid", error: parsed.error.issues[0]?.message ?? "Schema validation failed" };
+  }
+  if (report.kind === "future") {
+    // Never preview unrecognized media bindings or use truncated on-disk references as runtime values.
+    const knownFormat = isRecord(raw) && !hasFutureFormat(raw);
+    return {
+      ok: false,
+      code: "future_version",
+      error: report.reason ?? "Future project version is not supported for editing.",
+      ...(knownFormat ? { readOnlyPreview: {
+        project: parsed.data, report, preservedUnknown: extractPreservedUnknown(raw, report),
+      } } : {}),
+    };
   }
   const preservedUnknown = extractPreservedUnknown(raw, report);
   return {

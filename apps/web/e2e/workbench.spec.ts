@@ -186,9 +186,16 @@ test.describe("ZhongShengXiang Real-Browser E2E Acceptance", () => {
     await expect(page.getByTestId("copy-params-btn")).toBeDisabled();
     await expect(page.getByRole("button", { name: /复制完整 JSON/ })).toBeDisabled();
 
-    // One-click resolve conflict restores copy buttons
+    // Resolving the lighting conflict does not supply the recipe's required first frame.
     await page.getByRole("button", { name: /一键解除冲突/ }).click();
     await expect(page.locator('[data-compiler-blocked="true"]')).toHaveCount(0);
+    await expect(page.getByTestId("production-missing")).toContainText("first_frame");
+    await expect(page.getByTestId("copy-params-btn")).toBeDisabled();
+    await page.locator('[data-remove-recipe-id="RCP.009"]').click();
+    await expect(page.getByTestId("copy-params-btn")).toBeDisabled();
+    await searchInput.fill("D1.ROLE.ANIMAL.cat_orange");
+    await page.locator('[data-element-id="D1.ROLE.ANIMAL.cat_orange"] button[aria-pressed]').click();
+    await expect(page.getByTestId("compiled-prompt")).toContainText("橘猫");
     await expect(page.getByTestId("copy-params-btn")).toBeEnabled();
 
     expect(pageErrors).toEqual([]);

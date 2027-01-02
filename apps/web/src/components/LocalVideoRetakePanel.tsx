@@ -29,8 +29,10 @@ interface Props {
   locale: Locale;
   project: Project;
   shotId: string;
+  clipId?: string | undefined;
   preservedUnknown?: Readonly<Record<string, unknown>> | undefined;
   onProjectChange: (updater: (prev: Project) => Project) => void;
+  onCommitProject?: ((previous: Project, next: Project) => Promise<boolean>) | undefined;
 }
 
 const field =
@@ -63,6 +65,7 @@ const errors: Record<string, [string, string]> = {
     "Files do not match. Select the MP4 and JSON from this job together.",
   ],
   target: ["片段或版本不匹配，请重新选择。", "Clip or version mismatch. Select it again."],
+  save: ["保存失败或工程已变化，原片与历史保持不变。", "Save failed or the project changed. The original and history are preserved."],
   too_large: ["备份将超过 25 MiB，请拆分工程。", "Backup exceeds 25 MiB. Split the project."],
 };
 
@@ -145,10 +148,14 @@ export function LocalVideoRetakePanel(props: Props) {
   const { project, shotId, locale } = props;
   const en = locale === "en-US";
   const placements = resolveTimelineClips(project).flatMap((clip, index) =>
-    clip.shotId === shotId ? [{ clip, index }] : [],
+    clip.shotId === shotId ? [{ clip, index, key: clip.clipId ? "id:" + clip.clipId : "legacy:" + index }] : [],
   );
-  const [selected, setSelected] = useState<number>();
-  const index = placements.find((item) => item.index === selected)?.index ?? placements[0]?.index;
+  const context = JSON.stringify([project.id, shotId, props.clipId]);
+  const [selected, setSelected] = useState<{ context: string; key: string }>();
+  useLayoutEffect(() => { setSelected(undefined); }, [context]);
+  const key = selected?.context === context ? selected.key
+    : props.clipId !== undefined ? "id:" + props.clipId : placements[0]?.key;
+  const index = placements.find((item) => item.key === key)?.index;
   const target = useMemo(() => {
     if (index === undefined) return undefined;
     try {
@@ -175,18 +182,18 @@ export function LocalVideoRetakePanel(props: Props) {
         <strong>{en ? "Video frame replacement" : "视频区间返修"}</strong>
         <Badge variant="muted">{en ? "Offline post-production" : "离线 · 本地后期"}</Badge>
       </div>
-      {target ? (
-        <>
+      {placements.length > 0 && (
           <label>
             {en ? "Timeline clip" : "时间线片段"}
             <select
               data-testid="video-retake-clip"
               className={field}
-              value={index}
-              onChange={(e) => setSelected(Number(e.target.value))}
+              value={index === undefined ? "" : key}
+              onChange={(e) => setSelected({ context, key: e.target.value })}
             >
-              {placements.map(({ index: i, clip }, ordinal) => (
-                <option key={i} value={i}>
+              {index === undefined && <option value="">{en ? "Select a clip" : "请选择片段"}</option>}
+              {placements.map(({ key: itemKey, index: i, clip }, ordinal) => (
+                <option key={itemKey + ":" + i} value={itemKey}>
                   {en ? "Clip " : "片段 "}
                   {ordinal + 1} · {clip.startSec}s · {en ? "track" : "轨"}{" "}
                   {clip.clipTrackIndex ?? clip.trackIndex ?? 0}
@@ -194,6 +201,9 @@ export function LocalVideoRetakePanel(props: Props) {
               ))}
             </select>
           </label>
+      )}
+      {target ? (
+        <>
           <ClipEditor key={target.targetSha256} {...props} target={target} />
         </>
       ) : (
@@ -208,6 +218,7 @@ function ClipEditor({
   locale,
   target,
   onProjectChange,
+  onCommitProject,
   preservedUnknown,
 }: Props & {
   target: ReturnType<typeof videoTarget>;
@@ -278,13 +289,13 @@ function ClipEditor({
     };
   }, [project, preservedUnknown]);
 
-  async function run(operation: () => Promise<() => void>) {
+  async function run(operation: () => Promise<() => void | Promise<void>>) {
     const token = ++revision.current;
     setBusy(true);
     setError("");
     try {
       const commit = await operation();
-      if (token === revision.current) commit();
+      if (token === revision.current) await commit();
     } catch (reason) {
       if (token !== revision.current) return;
       const code =
@@ -302,6 +313,12 @@ function ClipEditor({
     } finally {
       if (token === revision.current) setBusy(false);
     }
+  }
+
+  async function commitProject(next: Project) {
+    if (onCommitProject) {
+      if (!await onCommitProject(project, next)) throw new Error("save");
+    } else onProjectChange((prev) => (prev === project ? next : prev));
   }
 
   function exportJob() {
@@ -382,7 +399,7 @@ function ClipEditor({
         await previewInfo(resolveVideoVersion(project, history, id).uri);
         next = await selectVideoVersion(project, target, id, preservedUnknown);
       } else throw new Error("target");
-      return () => onProjectChange((prev) => (prev === project ? next : prev));
+      return () => commitProject(next);
     });
   }
 
@@ -403,7 +420,7 @@ function ClipEditor({
         },
         preservedUnknown,
       );
-      return () => onProjectChange((prev) => (prev === project ? next : prev));
+      return () => commitProject(next);
     });
   }
 

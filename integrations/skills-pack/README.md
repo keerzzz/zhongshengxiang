@@ -13,7 +13,7 @@
 
 1. 在目标 Agent 宿主挂载 `@zsx/mcp`（参见 [../mcp/README.md](../mcp/README.md)）。
 2. 将 `integrations/skills-pack/skills/zsx-director/` 拷贝或链接至宿主的 skills 目录。
-3. 运行校验脚本核对 YAML front matter、4 工具一致与成功/硬阻断双样例回放：
+3. 运行校验脚本核对 YAML front matter、4 工具一致与成功、缺首帧草稿、硬阻断三种结果：
 
 ```bash
 node integrations/skills-pack/scripts/validate-pack.mjs

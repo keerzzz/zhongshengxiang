@@ -26,7 +26,12 @@ test.describe("Phase C development E2E (T16–T18)", () => {
     await page.getByTestId("continuity-anchor-select-ns-lookback").selectOption("ns-handover");
     await expect(page.getByTestId("continuity-resolved-ns-lookback")).toHaveText("ns-handover");
 
-    // Task queue: dispatch 2 mock tasks, verify concurrency <= 2, resume after restart.
+    // A finalized placement is read-only. Select the editable neighbor for local dispatch.
+    await expect(page.getByTestId("task-queue-dispatch-btn")).toBeDisabled();
+    for (const target of ["prompt", "params", "full"]) {
+      await expect(page.getByTestId("copy-" + target + "-btn")).toBeDisabled();
+    }
+    await page.getByTestId("task-queue-shot-select").selectOption("shot-2");
     await page.getByTestId("task-queue-dispatch-btn").click();
     await expect(page.getByTestId("task-queue-concurrency")).toContainText("1/2");
     await page.getByTestId("task-queue-resume-btn").click();
@@ -44,10 +49,13 @@ test.describe("Phase C development E2E (T16–T18)", () => {
     // Switch back to shot-1 via Export jump button (stable selector) and click save without edits.
     await page.getByTestId("view-tab-export").click();
     await expect(page.getByTestId("export-view")).toBeVisible();
+    for (const target of ["prompt", "params", "json"]) {
+      await expect(page.getByTestId("export-shot-copy-" + target + "-shot-1")).toBeDisabled();
+    }
     await page.getByTestId("export-shot-jump-studio-shot-1").click();
     await expect(page.getByTestId("studio-inspector")).toContainText(/镜 1/);
     await expect(page.getByTestId("video-in-sec-input")).toHaveValue("0");
-    await page.getByTestId("video-save-timing-btn").click();
+    await expect(page.getByTestId("video-save-timing-btn")).toBeDisabled();
     await expect(page.getByTestId("video-timing-summary")).toContainText("src: 0-96f");
 
     // Verify project archive round-trip preserves C2/C3 persisted fields and finalized bindings.

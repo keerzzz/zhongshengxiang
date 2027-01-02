@@ -11,6 +11,7 @@ import {
   detectStyleEnum,
   finalizePromptSections,
   joinNonEmpty,
+  resolvePromptLengthLimit,
 } from "./shared.js";
 
 const VIDU_ASPECT_RATIOS = ["16:9", "9:16", "3:4", "4:3", "1:1"] as const;
@@ -36,7 +37,7 @@ export const viduAdapter: ModelAdapter = {
     const warnings: CompileWarning[] = [...ctx.warnings];
     const msgLang = resolveMessageLanguage(ctx.input);
     const lang = resolvePromptLanguage("zh", ctx);
-    const maxLen = ctx.modelVersion.toLowerCase().includes("q2") ? 5000 : 20000;
+    const maxLen = resolvePromptLengthLimit(ctx, viduAdapter.maxLengthChars);
     const isSilentDeprecated =
       ctx.ignoredParams.includes("style") ||
       ctx.ignoredParams.includes("movement_amplitude") ||

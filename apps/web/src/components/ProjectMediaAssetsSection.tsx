@@ -1,4 +1,4 @@
-import type { Project } from "@zsx/spec";
+import { decodeDataUrlBytes, type Project } from "@zsx/spec";
 import { Badge, Button, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@zsx/ui";
 import { AlertTriangle, Check, ImagePlus, Link2, Trash2, Upload } from "lucide-react";
 import { useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent } from "react";
@@ -8,11 +8,12 @@ import {
   evaluateExternalMediaLink,
   evaluateLocalMediaIntake,
   extractWebpageImageCandidates,
-  retakeMediaIndex,
+  projectMediaAssetDependencies,
   removeProjectMediaAsset,
   updateProjectMediaAsset,
   type MediaIntakeCandidate,
 } from "../utils/media-intake.js";
+import { buildProjectMediaManifest, replaceProjectMediaWithFile } from "../utils/media-manifest.js";
 
 const ASSET_SLOTS = [
   "subject",
@@ -69,7 +70,7 @@ function readFileAsDataUrl(file: File): Promise<string | null> {
 export interface ProjectMediaAssetsSectionProps {
   readonly locale: Locale;
   readonly project: Project;
-  readonly onProjectChange?: ((updater: (prev: Project) => Project) => Promise<unknown> | void) | undefined;
+  readonly onProjectChange?: ((updater: (prev: Project) => Project) => Promise<boolean> | void) | undefined;
 }
 
 /**
@@ -89,6 +90,12 @@ export function ProjectMediaAssetsSection({
     return fallback ?? (isEn ? "Media intake failed." : "媒体导入失败。");
   };
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const relinkInputRef = useRef<HTMLInputElement | null>(null);
+  const relinkAssetRef = useRef<string | null>(null);
+  const operationRef = useRef(0);
+  // A file read belongs to the selection that started it, even if the library tab closes.
+  const currentProject = useRef(project);
+  currentProject.current = project;
   const [slot, setSlot] = useState<(typeof ASSET_SLOTS)[number]>("subject");
   const [license, setLicense] = useState<(typeof LICENSE_OPTIONS)[number]>("unknown");
   const [urlDraft, setUrlDraft] = useState("");
@@ -99,15 +106,15 @@ export function ProjectMediaAssetsSection({
   const [busy, setBusy] = useState(false);
 
   const assets = project.mediaAssets ?? [];
-  const retakeIds = useMemo(() => retakeMediaIndex(project).byId, [project.shots, project.timeline.clips]);
   const webpageCandidates = useMemo(
     () => (webpageDraft.trim() ? extractWebpageImageCandidates(webpageDraft, urlDraft || undefined) : []),
     [urlDraft, webpageDraft],
   );
 
-  const applyCandidate = (candidate: MediaIntakeCandidate): { added: boolean; message: string } => {
+  const applyCandidate = async (candidate: MediaIntakeCandidate): Promise<{ added: boolean; message: string }> => {
     let result: { added: boolean; message: string } = { added: false, message: "" };
     const updater = (prev: Project): Project => {
+      if (prev.id !== project.id || currentProject.current.id !== project.id) return prev;
       const res = addProjectMediaAsset(prev, candidate, { version: "v1" });
       result = res.added
         ? {
@@ -124,16 +131,15 @@ export function ProjectMediaAssetsSection({
           };
       return res.project;
     };
-    if (onProjectChange) {
-      void onProjectChange(updater);
-    } else {
-      updater(project);
-    }
+    if (!onProjectChange) throw new Error(isEn ? "Project is read-only." : "工程为只读。");
+    if (await onProjectChange(updater) === false) throw new Error(isEn ? "Media was not saved. Current project kept." : "媒体未保存，原工程保持不变。");
     return result;
   };
 
   const handleFiles = async (files: File[]) => {
     if (files.length === 0) return;
+    const operation = ++operationRef.current;
+    const isCurrent = () => operation === operationRef.current && currentProject.current.id === project.id;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -141,6 +147,7 @@ export function ProjectMediaAssetsSection({
     try {
       for (const file of files) {
         const dataUrl = await readFileAsDataUrl(file);
+        if (!isCurrent()) return;
         if (!dataUrl) {
           setError(isEn ? "Failed to read local file; choose the file manually again." : "无法读取本地文件，请手动重新选择。");
           continue;
@@ -157,12 +164,15 @@ export function ProjectMediaAssetsSection({
           setError(issueText(evaluation.issue?.code ?? "corrupt", evaluation.issue?.message));
           continue;
         }
-        const res = applyCandidate(evaluation.candidate);
+        const res = await applyCandidate(evaluation.candidate);
+        if (!isCurrent()) return;
         messages.push(res.message);
       }
       if (messages.length > 0) setNotice(messages.join(" "));
+    } catch (cause) {
+      if (isCurrent()) setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      setBusy(false);
+      if (operation === operationRef.current) setBusy(false);
     }
   };
 
@@ -180,7 +190,7 @@ export function ProjectMediaAssetsSection({
     }
   };
 
-  const handleApplyUrl = () => {
+  const handleApplyUrl = async () => {
     setError(null);
     setNotice(null);
     const evaluation = evaluateExternalMediaLink({
@@ -195,9 +205,56 @@ export function ProjectMediaAssetsSection({
       setError(issueText(evaluation.issue?.code ?? "invalid_uri", evaluation.issue?.message));
       return;
     }
-    const res = applyCandidate(evaluation.candidate);
-    setNotice(res.message);
-    setAuthorized(false);
+    try {
+      const res = await applyCandidate(evaluation.candidate);
+      if (currentProject.current.id !== project.id) return;
+      setNotice(res.message);
+      setAuthorized(false);
+    } catch (cause) {
+      if (currentProject.current.id === project.id) setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
+
+  const handleRelinkFile = async (file: File, assetId: string) => {
+    const snapshot = project;
+    const operation = ++operationRef.current;
+    const isCurrent = () => operation === operationRef.current && currentProject.current === snapshot;
+    setBusy(true);
+    setNotice(null);
+    setError(null);
+    try {
+      if (file.size > 5 * 1024 * 1024) throw new Error(isEn ? "File exceeds 5 MiB." : "文件超过 5 MiB。");
+      const uri = await readFileAsDataUrl(file);
+      if (!isCurrent()) return;
+      const decoded = uri ? decodeDataUrlBytes(uri) : undefined;
+      if (!decoded) throw new Error(isEn ? "Failed to read the local file." : "无法读取本地文件。");
+      const entry = (await buildProjectMediaManifest(snapshot)).find(item => item.ownerKind === "project_media_asset" && item.ownerId === assetId);
+      if (!isCurrent() || !entry) return;
+      const result = await replaceProjectMediaWithFile(snapshot, entry, { name: file.name, mimeType: file.type || decoded.mimeType, bytes: decoded.bytes });
+      if (!isCurrent()) return;
+      if (!result.ok) {
+        const reason = /finalized|history|original media/.test(result.reason)
+          ? (isEn ? "Protected content requires the original matching file." : "受保护内容只能补回匹配的原文件。")
+          : /25 MiB/.test(result.reason) ? (isEn ? "The restored project would exceed 25 MiB." : "重连后工程将超过 25 MiB。")
+          : (isEn ? "The file type or content does not match this slot." : "文件类型或内容与此槽位不符。");
+        throw new Error(reason);
+      }
+      if (!onProjectChange) return;
+      let applied = false;
+      const accepted = await onProjectChange(prev => {
+        if (prev !== snapshot || !isCurrent()) return prev;
+        applied = true;
+        return result.project;
+      });
+      if (operation !== operationRef.current || currentProject.current.id !== snapshot.id) return;
+      if (accepted === false) throw new Error(isEn ? "Media was not saved. Current project kept." : "媒体未保存，原工程保持不变。");
+      if (!applied) throw new Error(isEn ? "The project changed. Nothing was applied. Please try again." : "工程已更新，本次未应用，请重试。");
+      setNotice(isEn ? `Reconnected ${assetId}. Reference version and rights are shown below.` : `已重连 ${assetId}，请核对下方引用版本及许可状态。`);
+    } catch (cause) {
+      if (operation === operationRef.current && currentProject.current.id === snapshot.id) setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      if (operation === operationRef.current) setBusy(false);
+    }
   };
 
   const handlePickCandidate = (url: string) => {
@@ -273,7 +330,7 @@ export function ProjectMediaAssetsSection({
             ref={fileInputRef}
             type="file"
             multiple
-            accept="image/png,image/jpeg,image/webp,image/gif"
+            accept="image/png,image/jpeg,image/webp,image/gif,video/webm,video/mp4,audio/wav,audio/x-wav,audio/mpeg"
             data-testid="media-intake-file-input"
             className="hidden"
             onChange={handleFileInput}
@@ -316,7 +373,7 @@ export function ProjectMediaAssetsSection({
             variant="outline"
             size="xs"
             data-testid="media-intake-url-apply-btn"
-            onClick={handleApplyUrl}
+            onClick={() => void handleApplyUrl()}
           >
             {isEn ? "Apply link" : "应用外链"}
           </Button>
@@ -392,11 +449,31 @@ export function ProjectMediaAssetsSection({
           <span>{notice}</span>
         </div>
       )}
+      <input
+        ref={relinkInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,audio/wav,audio/mpeg"
+        data-testid="project-media-relink-input"
+        className="hidden"
+        onChange={event => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          const assetId = relinkAssetRef.current;
+          if (file && assetId) void handleRelinkFile(file, assetId);
+        }}
+      />
 
       {assets.length > 0 && (
         <div className="flex flex-col gap-2" data-testid="project-media-asset-list">
           {assets.map((asset) => {
             const slotValue = asset.slot ?? "reference";
+            const dependencies = projectMediaAssetDependencies(project, asset.id);
+            const dependencyKinds = {
+              semantic_layer: isEn ? "Semantic layer" : "语义图层",
+              recipe_media: isEn ? "Recipe media" : "配方媒体",
+              image_retake: isEn ? "Image retake history" : "图片返修历史",
+              video_retake: isEn ? "Video retake history" : "视频返修历史",
+            };
             return (
               <div
                 key={asset.id}
@@ -417,8 +494,19 @@ export function ProjectMediaAssetsSection({
                   <span className="text-[var(--zsx-text-muted)]">
                     {isEn ? "purpose" : "用途"}: {asset.purpose ?? slotValue} · {isEn ? "source" : "来源"}: {asset.source ?? "unknown"}
                   </span>
-                  {retakeIds.has(asset.id) && (
-                    <span>{isEn ? "Used by retake history. Cannot remove." : "返修历史正在使用此素材，无法移除。"}</span>
+                  <span className="break-all text-[var(--zsx-text-muted)]">
+                    {isEn ? "Reference version" : "引用版本"} {asset.version ?? "v1"} · {isEn ? "Content fingerprint" : "内容指纹"} {asset.sha256 ?? (isEn ? "unavailable" : "缺失")}
+                  </span>
+                  {asset.relinked_at && <span>{isEn ? "Reconnected" : "重连时间"} {asset.relinked_at} · {isEn ? "Review this file's license status" : "请重新核验此文件的许可状态"}</span>}
+                  {dependencies.length > 0 && (
+                    <div id={"project-media-dependencies-" + asset.id} data-testid={"project-media-dependencies-" + asset.id}>
+                      <span>{isEn ? "Dependencies. Unbind current uses before removal. Retake media must be retained." : "删除依赖。请先解除当前绑定，返修历史素材需保留。"}</span>
+                      <ul className="list-inside list-disc">
+                        {dependencies.map(dependency => <li key={dependency.path.join(".")}>
+                          {dependencyKinds[dependency.kind]} · {dependency.ownerId} · {dependency.detail}
+                        </li>)}
+                      </ul>
+                    </div>
                   )}
                 </div>
                 <Select value={slotValue} onValueChange={(v) => updateAsset(asset.id, { slot: v as never, purpose: v })}>
@@ -449,12 +537,23 @@ export function ProjectMediaAssetsSection({
                   </SelectContent>
                 </Select>
                 <Button
+                  type="button" variant="outline" size="xs"
+                  disabled={busy || !onProjectChange}
+                  data-testid={`project-media-relink-${asset.id}`}
+                  aria-label={(isEn ? "Reconnect media" : "重连媒体") + " · " + asset.id}
+                  onClick={() => { relinkAssetRef.current = asset.id; relinkInputRef.current?.click(); }}
+                >
+                  <Link2 className="h-3 w-3" aria-hidden="true" />
+                  {isEn ? "Reconnect" : "重连"}
+                </Button>
+                <Button
                   type="button"
                   variant="ghost"
                   size="xs"
                   data-testid={`project-media-remove-${asset.id}`}
                   aria-label={isEn ? "Remove media asset" : "移除媒体素材"}
-                  disabled={retakeIds.has(asset.id)}
+                  disabled={busy || !onProjectChange || dependencies.length > 0}
+                  aria-describedby={dependencies.length > 0 ? "project-media-dependencies-" + asset.id : undefined}
                   onClick={() => removeAsset(asset.id)}
                 >
                   <Trash2 className="h-3 w-3" aria-hidden="true" />

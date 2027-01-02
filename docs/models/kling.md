@@ -1,6 +1,6 @@
 # 模型档案：可灵 Kling（快手）
 
-> 目的：记录可灵（`kling-4.0` / `kling-4.0-flash` 及 v2.x/v3 兼容 API）的结构化模板、语言上限、负向处理、版本时长钳制、显式分段空间锚点与防呆规则。 ｜ 最后更新日期：2026-12-28
+> 目的：记录可灵（`kling-4.0` / `kling-4.0-flash` 及 v2.x/v3 兼容 API）的结构化模板、语言上限、负向处理、版本时长钳制、显式分段空间锚点与防呆规则。 ｜ 最后更新日期：2027-01-01
 
 - **模型键名**：`kling`
 - **默认版本代号**：`4.0`（模型标识归一化为 `kling-4.0` / `kling-4.0-flash`；兼容保留 v2.x / v3 旧版参数）
@@ -21,13 +21,13 @@
 
 - **首选语言**：`bilingual`（中英原生皆可，适配器默认跟随输入主语言；台词按目标语言置于引号内，支持中、英、日、韩、西、葡、德、法、印地语及川粤京东北台湾方言）。
 - **长度上限**：
-  - **Kling 4.0 / 4.0 Flash**：非英文安全上限 `≤ 11,000` 字符（纯英文最高 `26,000` 字符，适配器按 `11,000` 字符统一做跨语种预算守卫）。
+  - **Kling 4.0 / 4.0 Flash**：本地编译器按正文目标语言分配预算。中文为 11,000 字符，英文为 26,000 字符。优化预览和最终重编使用相同上限。
   - **旧版 v2.x/v3 API**：`prompt` 与 `negative_prompt` 各 `≤ 2,500` 字符。
 
 ## 3. 负向处理策略（规则 R5）
 
 - **模式**：`inline_selective`。
-- **Kling 4.0**：优先使用正向描述；因模型默认倾向自动叠加字幕与背景音乐，未选配乐或字幕时在 `[Audio]` 末尾注入定向排除句（中文「无字幕、无背景音乐」，英文 `"no subtitles, no background music"`），不堆砌长串画质负面词。
+- **Kling 4.0 和 4.0 Flash** 在本地编译时，显式排除字幕会在 `[Audio]` 中写入「不要字幕」或 `No subtitles`。未选择字幕排除时，模板不补这句话。推镜写入正文，省略旧版 `camera_control`。
 - **旧版 API**：兼容独立 `negative_prompt` 参数。
 
 ## 4. 原生参数与钳制范围（规则 R8）
@@ -36,7 +36,7 @@
 - **`duration` 时长钳制**：
   - `kling-4.0`：**`3–30` 秒**
   - `kling-4.0-flash`：**`3–20` 秒**（传入 `> 20s` 时自动钳制至 `20` 秒并输出 `R8_DURATION_CLAMPED` 告警）
-  - 编译器和时间轴仅在原始显式版本含 Flash 时使用 20 秒上限。档案默认标签中的 Flash 字样不触发此规则，Web 仍只提供 4.0 与 3.0。4.x 保留 settings.duration，旧版保留顶层 duration。
+  - Web 可选 `4.0`、`3.0` 和 `4.0-flash`。编译器和时间轴仅在显式选择 Flash 时使用 20 秒上限。档案默认标签中的 Flash 字样不触发此规则。4.x 保留 `settings.duration`，旧版保留顶层 `duration`。
 - **`aspect_ratio`**：`21:9` / `16:9` / `9:16` / `1:1` / `4:3` / `3:4` / `adaptive`
 - **`resolution`**：`720p` / `1080p` / `4k`；`dynamic_range`：`sdr` / `hdr`
 - **多素材槽约束**：最多 `15` 个参考素材（`≤ 10` 图、`≤ 5` 视频合计 `≤ 30s`、`≤ 3` voice、`≤ 7` element）。
@@ -69,3 +69,9 @@
 - **资产版本继承（C2/T17）**：`buildShotCompileInput` 合并镜头显式绑定的 `Shot.assetVersions` 所指向的不可变资产版本元素（仅合并词条 ID，经既有 `expandRecipes → route → validate → render` 管线编译）；`Shot.finalized` 镜头按已绑定的历史版本编译，不受后续共享资产新版本静默覆盖。
 - **意图与规格解耦（C3/T18）**：`Shot.videoIntent` 中 `borrowMotion`/`borrowCamera`/`changeStyle` 对应的语义说明（`motionNote`/`cameraNote`/`targetStyleNote`）作为自由文本参与编译；`keepOriginalClip`、源入出点（`inSec`/`outSec`）、时间线位置、速度、插值、音量、转场、调色、帧率、画幅与时间基准（`timeline.timebase`，默认 24 fps，`ticksPerSecond` 缺省取 `fps * 1000`，保留显式正整数，按原始秒数分别换算帧和 tick）仅进入结构化 `params`（`keep_original_clip`/`borrow_motion`/`borrow_camera`/`change_style`/`timeline_*_frame`/`source_*_sec`/`speed`/`interpolation`/`volume`/`transition_*`/`color_grade`/`*_track_index`/`timebase`），**严禁写入 `prompt` 或 `negative` 正文**。当项目未启用 C3 时间基准/多轨道元数据时，保持既有 `params` 形态不变。
 - **Golden 回归**：16 个模型适配器模板与既有 Golden 快照未改动；C3 时间基准与 D4 隔离单测见 `packages/compiler/src/c3-media-timing.test.ts` 与 `apps/web/src/c-phase-c-acceptance.test.ts`。
+
+## 生产交付核对
+
+缺省机器版本为 `4.0`，适配器默认请求标识为 `kling-4.0`。模型列表的 `defaultVersion` 可回传，档案展示名只用于展示。普通版的 27 秒请求保留原值。明确选择 `4.0-flash` 生成 `kling-4.0-flash`，同一请求钳制为 20 秒并报告 R8。旧组合名需要重选。退役路由后以最终模型的 `modelVersion` 为准。复制和生产清单同时检查 `blocked`、`productionIssues` 和正文，判定规则见[标准 §5](../STANDARD.md#5-编译防呆规则guardrails)。
+
+本地按版本和语言分配长度。忽略独立负向参数时中文上限为 11,000，英文为 26,000，其余版本为 2,500。按[标准 §8–10](../STANDARD.md#81-采纳与恢复)核对目标片段和选用稿。候选整稿按当前版本重编，裁剪后须重新确认。复制、下载与冻结请求使用同一份最终正文和负向。

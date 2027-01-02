@@ -620,17 +620,22 @@ test.describe("Copy rejection feedback visibility", () => {
     });
     await expect(page.getByTestId("studio-view")).toBeVisible();
 
-    const first = page.getByTestId("shot-node-shot-1").first();
+    const finalized = page.getByTestId("shot-node-shot-1").first();
     const second = page.getByTestId("shot-node-shot-2").first();
+    const third = page.getByTestId("shot-node-shot-3").first();
     const prompt = page.getByTestId("compiled-prompt");
     const copy = page.getByTestId("copy-prompt-btn");
     const success = page.getByText(/^(已复制|Copied)( |$)/);
     const fallback = page.getByRole("textbox", { name: /未能复制|Could not copy/ });
     const alert = page.getByRole("alert").filter({ hasText: /未能复制|Could not copy/ });
 
+    await finalized.click();
+    await expect(copy).toBeDisabled();
+    expect(await copyOpCount(page)).toBe(0);
+
     for (const [from, to, outcome, index] of [
-      [first, second, "ok", 0],
-      [second, first, "fail", 1],
+      [second, third, "ok", 0],
+      [third, second, "fail", 1],
     ] as const) {
       await from.click();
       const previousPrompt = await prompt.innerText();

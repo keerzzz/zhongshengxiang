@@ -1,6 +1,6 @@
 # 模型档案：Google Veo（Veo 3.1 GA）
 
-> 目的：记录 Google Veo 3.1 GA 的五段式英文结构、冒号对白防字幕规则、离散时长/画幅钳制与独立负向参数。 ｜ 最后更新日期：2026-12-25
+> 目的：记录 Google Veo 3.1 GA 的五段式英文结构、冒号对白防字幕规则、离散时长/画幅钳制与独立负向参数。 ｜ 最后更新日期：2027-01-01
 
 - **模型键名**：`veo`
 - **默认版本代号**：`3.1`（`veo-3.1-generate-001` / `fast` / `lite`）
@@ -32,7 +32,7 @@
 ## 5. 对白防字幕、音效与单镜头规则
 
 - **对白冒号规则（R6）**：为避免双引号触发画面底部自动渲染乱码字幕，对白统一采用冒号句式（无引号）：`Character says: Dialogue content.`
-- **音效与环境音标签**：采用 `SFX: ...` 与 `Ambient noise: ...` 明确区分拟音与底噪；无配乐时追加 `No music.`。
+- **音效与环境音标签** 本地编译器分别用 `SFX:` 和 `Ambient noise:` 标注拟音与环境音。每组只写一次标签，保留组内各项声音内容。无配乐时追加 `No music.`。字幕排除仍写入 `params.negativePrompt`。
 - **单镜头约束（R7）**：`supportsMultiShot = false`，单条提示词专注单一连续镜头；多镜序列应在分镜层拆分为独立 Shot 并共享角色锚点与 `seed`。
 
 ## 6. 已知陷阱与退役路由定位
@@ -53,3 +53,9 @@
 - **资产版本继承（C2/T17）**：`buildShotCompileInput` 合并镜头显式绑定的 `Shot.assetVersions` 所指向的不可变资产版本元素（仅合并词条 ID，经既有 `expandRecipes → route → validate → render` 管线编译）；`Shot.finalized` 镜头按已绑定的历史版本编译，不受后续共享资产新版本静默覆盖。
 - **意图与规格解耦（C3/T18）**：`Shot.videoIntent` 中 `borrowMotion`/`borrowCamera`/`changeStyle` 对应的语义说明（`motionNote`/`cameraNote`/`targetStyleNote`）作为自由文本参与编译；`keepOriginalClip`、源入出点（`inSec`/`outSec`）、时间线位置、速度、插值、音量、转场、调色、帧率、画幅与时间基准（`timeline.timebase`，默认 24 fps，`ticksPerSecond` 缺省取 `fps * 1000`，保留显式正整数，按原始秒数分别换算帧和 tick）仅进入结构化 `params`（`keep_original_clip`/`borrow_motion`/`borrow_camera`/`change_style`/`timeline_*_frame`/`source_*_sec`/`speed`/`interpolation`/`volume`/`transition_*`/`color_grade`/`*_track_index`/`timebase`），**严禁写入 `prompt` 或 `negative` 正文**。当项目未启用 C3 时间基准/多轨道元数据时，保持既有 `params` 形态不变。
 - **Golden 回归**：16 个模型适配器模板与既有 Golden 快照未改动；C3 时间基准与 D4 隔离单测见 `packages/compiler/src/c3-media-timing.test.ts` 与 `apps/web/src/c-phase-c-acceptance.test.ts`。
+
+## 生产交付核对
+
+缺省机器版本为 `3.1`，适配器默认请求标识为 `veo-3.1-generate-001`。模型列表的 `defaultVersion` 可回传，档案展示名只用于展示。退役路由后以最终模型的 `modelVersion` 为准。复制和生产清单同时检查 `blocked`、`productionIssues` 和正文，判定规则见[标准 §5](../STANDARD.md#5-编译防呆规则guardrails)。
+
+本地正文长度上限为 2,000。按[标准 §8–10](../STANDARD.md#81-采纳与恢复)核对目标片段和选用稿。候选整稿按当前版本重编，裁剪后须重新确认。复制、下载与冻结请求使用同一份最终正文和负向。

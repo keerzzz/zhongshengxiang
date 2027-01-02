@@ -3,6 +3,7 @@ import type {
   Element,
   ModelProfile,
   Recipe,
+  RecipeInputs,
   SpatialSubjectDirective,
   Spec,
   SupportLevel,
@@ -41,6 +42,11 @@ export interface CompileInput {
   readonly mediaTiming?: Record<string, unknown> | undefined;
   readonly spatialDirectives?: readonly SpatialSubjectDirective[];
   readonly recipeIds?: string[];
+  readonly recipeInputs?: RecipeInputs;
+  /** Issues found when resolving the project's assets and their permitted uses. */
+  readonly bindingIssues?: readonly CompileWarning[];
+  readonly bindingWarnings?: readonly CompileWarning[];
+  readonly protectedText?: readonly string[];
   readonly specs: Spec;
   readonly targetModel: TargetModelId | (string & {});
   readonly modelVersion?: string;
@@ -66,6 +72,9 @@ export interface CompileBlockedIssue {
 
 export interface CompileResult {
   readonly model: TargetModelId;
+  readonly modelVersion?: string;
+  /** Draft may be previewed and saved. Production actions require no outstanding issues. */
+  readonly productionIssues?: readonly CompileWarning[];
   readonly routedFromModel?: string;
   readonly prompt: string;
   readonly negative?: string;

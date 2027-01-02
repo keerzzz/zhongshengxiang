@@ -409,6 +409,37 @@ describe("@zsx/ui components", () => {
     expect(onSelectModel).toHaveBeenCalledWith("veo");
   });
 
+  it("keeps unrated catalog models selectable without inventing a prompt rating", () => {
+    const onSelectModel = vi.fn();
+    const props = {
+      showAll: true,
+      selectedModel: "gpt_image",
+      modelLabels: { kling: "Kling", gpt_image: "GPT Image" },
+      onSelectModel,
+    };
+    const { rerender } = render(
+      <SupportMatrixBadge {...props} support={{ kling: "prompt", legacy: "prompt-weak" }} />,
+    );
+    const buttons = screen.getAllByRole("button");
+    expect(buttons.map((el) => el.getAttribute("data-matrix-model-id"))).toEqual([
+      "kling",
+      "gpt_image",
+      "legacy",
+    ]);
+    expect(screen.getByRole("status", { name: "Kling: 提示词" })).toBeTruthy();
+    expect(screen.getByRole("status", { name: "legacy: 弱支持" })).toBeTruthy();
+    expect(screen.getByRole("status", { name: "GPT Image: 未标注" })).toBeTruthy();
+    const current = screen.getByRole("button", { name: /GPT Image/ });
+    expect(current.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(current);
+    expect(onSelectModel).toHaveBeenCalledWith("gpt_image");
+
+    rerender(<SupportMatrixBadge {...props} locale="en-US" support={{}} />);
+    expect(screen.getAllByRole("button")).toHaveLength(2);
+    expect(screen.getByRole("status", { name: "GPT Image: unannotated" })).toBeTruthy();
+    expect(screen.queryByRole("status", { name: /: prompt/ })).toBeNull();
+  });
+
   it("renders NativeDialog without role=dialog or aria-modal and resets returnValue on close", () => {
     const showModalSpy = vi.fn(function (this: HTMLDialogElement) {
       this.setAttribute("open", "");

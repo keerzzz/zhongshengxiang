@@ -32,7 +32,7 @@ export const DEFAULT_MODEL_VERSIONS: Record<TargetModelId, string> = {
   hailuo: "H3",
   vidu: "Q3",
   wan: "3.0",
-  pixverse: "V6",
+  pixverse: "v6-max",
   veo: "3.1",
   runway: "Gen-4.5",
   luma: "Ray-3.2",
@@ -44,6 +44,58 @@ export const DEFAULT_MODEL_VERSIONS: Record<TargetModelId, string> = {
   flux: "pro-1.1",
   qwen_image: "max",
 };
+
+/** Resolve version aliases without passing descriptive profile labels to adapters. */
+function normalizeModelVersion(model: TargetModelId, raw: string): string {
+  const version = raw.trim();
+  // Machine IDs, including provider subversions and unknown IDs, remain explicit choices.
+  if (/^[a-z0-9]+(?:[._-][a-z0-9]+)*$/i.test(version)) return version;
+  const display = /[/(),…]|\b(?:latest|legacy|still|GA)\b/i.test(version);
+  switch (model) {
+    case "kling": {
+      const number = /\bv?(\d+(?:[._]\d+)?)\b/i.exec(version)?.[1]?.replace("_", ".");
+      return number ? number + (!display && /flash/i.test(version) ? "-flash" : "") : version;
+    }
+    case "seedance": {
+      const number = /\b(2\.5|2\.0|1\.5|1\.0)\b/.exec(version)?.[1];
+      return number ? number + (!display && /flash/i.test(version) ? "-flash" : number === "1.5" ? "-pro" : "") : version;
+    }
+    case "pixverse":
+      return /\b(v6(?:[ -]*max)?|c1|v5(?:\.\d+)?|v4(?:\.\d+)?)\b/i.exec(version)?.[1]?.toLowerCase().replace(/ +/g, "-") ?? version;
+    case "hailuo":
+      return /\bh3\b/i.test(version) ? "H3" : /(?:2[._]3|02|director)/i.test(version) ? "2.3" : version;
+    case "vidu":
+      return /\bq[123]\b/i.exec(version)?.[0]?.toUpperCase() ?? version;
+    case "wan":
+      return /\b(3\.0|2\.7|2\.6|2\.5|2\.2|2\.1)\b/.exec(version)?.[1] ?? version;
+    case "veo":
+      return /\b\d+\.\d+\b/.exec(version)?.[0] ?? version;
+    case "pika":
+      return /2[._]5/.test(version) ? "2.5" : /\bh3\b/i.test(version) ? "H3-Flex" : version;
+    case "runway":
+      return /\bgen[- ]?([0-9.]+)/i.exec(version)?.[1]?.replace(/^/, "Gen-") ?? version;
+    case "luma":
+      return /\bray[- ]?([0-9.]+)/i.exec(version)?.[1]?.replace(/^/, "Ray-") ?? version;
+    default:
+      return version;
+  }
+}
+
+export function resolveModelVersion(
+  registry: LexiconRegistry,
+  model: TargetModelId,
+  requested?: string,
+): string {
+  if (requested === undefined) {
+    const raw = registry.getModelProfile(model)?.versions.find((entry) => entry.isDefault)?.version ?? DEFAULT_MODEL_VERSIONS[model];
+    const version = normalizeModelVersion(model, raw);
+    return model === "kling" || (model === "seedance" && !/^seedance-[a-z0-9._-]+$/i.test(raw))
+      ? version.replace(/-flash$/i, "") : version;
+  }
+  const knownLabel = registry.getModelProfile(model)?.versions.some((entry) => entry.version === requested);
+  const versionAlias = /^(?:v?\d|kling|seedance|pixverse|vidu|wan|veo|hailuo|minimax|pika|gen[- ]|ray[- ])/i.test(requested.trim());
+  return knownLabel || versionAlias ? normalizeModelVersion(model, requested) : requested;
+}
 
 export const RETIRED_LIFECYCLE_FALLBACK: Record<string, readonly TargetModelId[]> = {
   sora_2: ["kling", "veo"],
@@ -77,7 +129,7 @@ export const VERSION_GATES: Partial<Record<TargetModelId, readonly VersionGateCo
       ignores: ["negative_prompt"],
       warningCode: "PIXVERSE_V6_NEGATIVE_TO_POSITIVE",
       warningMessage:
-        "PixVerse V6/C1 does not support negative_prompt; negative constraints were rewritten into positive phrasing.",
+        "PixVerse V6/C1 omits negative_prompt. Check the final prompt for inline exclusions and positive rewrites.",
     },
   ],
     kling: [
@@ -159,7 +211,7 @@ function isRetiredModelId(id: string, profile: ModelProfile | undefined): boolea
 }
 
 /**
- * Stage ③: Resolves retired-model lifecycle fallbacks (`LIFECYCLE_FALLBACK`),
+ * Stage ②: Resolves retired-model lifecycle fallbacks (`LIFECYCLE_FALLBACK`),
  * detects version gates, and builds per-element `supportSummary`.
  */
 export function routeModel(
@@ -247,15 +299,41 @@ export function routeModel(
     });
   }
 
-  const modelVersion =
-    ctx.input.modelVersion ??
-    profile?.versions.find((v) => v.isDefault)?.version ??
-    DEFAULT_MODEL_VERSIONS[model];
+  const requestedVersion = ctx.input.modelVersion;
+  const modelVersion = resolveModelVersion(registry, model, requestedVersion);
+  if (requestedVersion !== undefined && requestedVersion !== modelVersion &&
+      /[/(),…]|\b(?:latest|legacy|still|GA)\b/i.test(requestedVersion)) {
+    const previousVersion = (model === "kling" || model === "seedance") && /flash/i.test(requestedVersion)
+      ? modelVersion.replace(/-flash$/, "") + "-flash"
+      : modelVersion;
+    pushUniqueWarning(warnings, {
+      code: previousVersion !== modelVersion ? "MODEL_VERSION_RESELECT" : "MODEL_VERSION_LABEL_NORMALIZED",
+      message: pickMsg(
+        msgLang,
+        "版本值「" + requestedVersion + "」是档案展示名，现解析为机器版本「" + modelVersion + "」。" + (previousVersion !== modelVersion ? "旧值按显式版本解释会选择「" + previousVersion + "」。请重新选择版本以确认差异。" : "实际请求保持一致。"),
+        "Version value \"" + requestedVersion + "\" is a profile display label, now resolved to machine version \"" + modelVersion + "\". " + (previousVersion !== modelVersion ? "The previous explicit interpretation selected \"" + previousVersion + "\". Reselect a version to confirm the difference." : "The actual request is unchanged."),
+      ),
+      field: "modelVersion",
+    });
+  }
 
   const supportSummary: Record<string, SupportLevel> = {};
+  let unrated = 0;
   for (const el of ctx.elements) {
-    const level = el.support?.[model] ?? "prompt";
-    supportSummary[el.id] = level;
+    const level = el.support?.[model];
+    if (level === undefined) unrated++;
+    supportSummary[el.id] = level ?? "prompt";
+  }
+  if (unrated > 0) {
+    warnings.push({
+      code: "SUPPORT_UNANNOTATED",
+      field: "elementIds",
+      message: pickMsg(
+        msgLang,
+        `${unrated} 个词条未标注对 ${model} 的支持度，请核对输出效果。`,
+        `${unrated} ${unrated === 1 ? "term is" : "terms are"} unrated for ${model}. Check the output.`,
+      ),
+    });
   }
 
   return {

@@ -2,6 +2,8 @@ import type { Element, ElementDimension, Recipe, SupportLevel, Tier } from "@zsx
 
 export type LibraryScope = ElementDimension | "ALL" | "RCP";
 
+export type LibrarySupport = SupportLevel | "unannotated";
+
 export interface TaxonomyLabel {
   readonly key: string;
   readonly labelZh: string;
@@ -43,7 +45,7 @@ export interface LibraryFacetInput {
   readonly l3Key: string | null;
   readonly recipeGroupKey: string | null;
   readonly tierFilter: Tier | "ALL";
-  readonly supportFilter: SupportLevel | "ALL";
+  readonly supportFilter: LibrarySupport | "ALL";
   readonly searchText: string;
 }
 
@@ -54,7 +56,7 @@ export interface LibraryFacetResult {
   readonly l1Tree: readonly TaxonomyL1Node[];
   readonly l3Options: readonly TaxonomyL3Option[];
   readonly tierCounts: Record<Tier, number>;
-  readonly supportCounts: Record<SupportLevel, number>;
+  readonly supportCounts: Record<LibrarySupport, number>;
   readonly recipeGroups: readonly RecipeGroupNode[];
 }
 
@@ -730,10 +732,6 @@ export function buildRecipeTaxonomy(recipes: readonly Recipe[]): readonly Recipe
   }));
 }
 
-function getEffectiveSupportLevel(el: Element, targetModel: string): SupportLevel {
-  return el.support?.[targetModel] ?? "prompt";
-}
-
 function matchesElementSearch(el: Element, tax: ElementTaxonomyInfo, needle: string): boolean {
   if (!needle) {
     return true;
@@ -788,7 +786,7 @@ export function computeLibraryFacets(input: LibraryFacetInput): LibraryFacetResu
   const indexedElements = activeElements.map((el) => ({
     el,
     tax: getElementTaxonomy(el),
-    supportLevel: getEffectiveSupportLevel(el, input.targetModel),
+    supportLevel: el.support?.[input.targetModel] ?? ("unannotated" as const),
   }));
 
   const indexedRecipes = activeRecipes.map((recipe) => ({
@@ -848,11 +846,12 @@ export function computeLibraryFacets(input: LibraryFacetInput): LibraryFacetResu
 
   // Track exclude-own-facet Tier and Support counts
   const tierCounts: Record<Tier, number> = { core: 0, extended: 0 };
-  const supportCounts: Record<SupportLevel, number> = {
+  const supportCounts: Record<LibrarySupport, number> = {
     native: 0,
     prompt: 0,
     "prompt-weak": 0,
     unsupported: 0,
+    unannotated: 0,
   };
 
   const filteredElements: Element[] = [];

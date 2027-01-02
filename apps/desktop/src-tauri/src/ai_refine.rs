@@ -220,16 +220,30 @@ pub fn build_ai_refine_payload(req: &DesktopAiRefineRequest) -> serde_json::Valu
     })
 }
 
-/// Extracts `choices[0].message.content` from an OpenAI-compatible response body.
+/// Check the raw service envelope here. Older desktop bridges only expose text and HTTP status.
 pub fn extract_ai_refine_content(body: &serde_json::Value) -> Option<String> {
-    let content = body
-        .get("choices")?
-        .as_array()?
-        .first()?
-        .get("message")?
-        .get("content")?
-        .as_str()?;
-    Some(content.to_string())
+    let [choice] = body.get("choices")?.as_array()?.as_slice() else {
+        return None;
+    };
+    let message = choice.get("message")?;
+    for part in [body, choice, message] {
+        let event = part["type"].as_str().unwrap_or_default().trim().to_ascii_lowercase();
+        let event = event.strip_prefix("response.").unwrap_or(&event);
+        if !part["error"].is_null()
+            || !part["incomplete_details"].is_null()
+            || !part["function_call"].is_null()
+            || !(part["tool_calls"].is_null() || part["tool_calls"].as_array().is_some_and(Vec::is_empty))
+            || !(part["refusal"].is_null() || part["refusal"] == false || part["refusal"] == "")
+            || !(part["status"].is_null() || part["status"] == "completed")
+            || !(part["finish_reason"].is_null() || part["finish_reason"] == "stop")
+            || matches!(event, "error" | "failed" | "incomplete" | "cancelled" | "canceled"
+                | "refusal" | "refusal.delta" | "refusal.done")
+        {
+            return None;
+        }
+    }
+    let content = message.get("content")?.as_str()?;
+    (!content.trim().is_empty()).then(|| content.to_string())
 }
 
 /// Removes any occurrence of the secret from an error/message string.
@@ -253,9 +267,9 @@ where
     let base = validate_ai_refine_request(req)?;
     let secret = keychain
         .get_api_key(AI_REFINE_PROVIDER)
-        .map_err(|e| DesktopAiRefineError {
+        .map_err(|_| DesktopAiRefineError {
             code: "keychain_unavailable".into(),
-            message: scrub_secret(&e.to_string(), ""),
+            message: "Could not read desktop refinement settings.".into(),
         })?
         .ok_or_else(|| DesktopAiRefineError {
             code: "missing_api_key".into(),
@@ -272,17 +286,14 @@ where
     let url = format!("{base}/chat/completions");
     let timeout_ms = req.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS).min(MAX_TIMEOUT_MS);
     let (status, raw_body) = transport(&secret, &url, &payload, Duration::from_millis(timeout_ms))
-        .map_err(|e| DesktopAiRefineError {
+        .map_err(|_| DesktopAiRefineError {
             code: "transport_error".into(),
-            message: scrub_secret(&e, &secret),
+            message: "Refinement connection failed. Details [redacted].".into(),
         })?;
-    if !(200..300).contains(&status) {
+    if !(200..300).contains(&status) || status == 204 {
         return Err(DesktopAiRefineError {
             code: "upstream_error".into(),
-            message: scrub_secret(
-                &format!("Upstream returned HTTP {status}: {}", raw_body.chars().take(300).collect::<String>()),
-                &secret,
-            ),
+            message: format!("Upstream returned HTTP {status}."),
         });
     }
     let parsed: serde_json::Value = serde_json::from_str(&raw_body).map_err(|_| DesktopAiRefineError {
@@ -291,7 +302,7 @@ where
     })?;
     let content = extract_ai_refine_content(&parsed).ok_or_else(|| DesktopAiRefineError {
         code: "invalid_response".into(),
-        message: "Upstream response did not include choices[0].message.content.".into(),
+        message: "The refinement response failed, was incomplete or did not contain valid text.".into(),
     })?;
     let safe_content = scrub_secret(&content, &secret);
     Ok(DesktopAiRefineResult {
@@ -327,8 +338,12 @@ fn reqwest_transport(
         .send()
         .map_err(|e| format!("Request failed: {e}"))?;
     let status = response.status().as_u16();
-    let body = response.text().map_err(|e| format!("Failed reading response: {e}"))?;
-    Ok((status, body))
+    if !(200..300).contains(&status) || status == 204 {
+        return Ok((status, String::new()));
+    }
+    let bytes = response.bytes().map_err(|_| "Failed reading response.")?;
+    let body = std::str::from_utf8(&bytes).map_err(|_| "Invalid UTF-8 response.")?;
+    Ok((status, body.to_owned()))
 }
 
 /// Runs the controlled request off the async runtime using the OS keychain internally.
@@ -464,6 +479,97 @@ mod tests {
         })
         .unwrap();
         assert!(!scrubbed.content.contains(secret));
+    }
+
+    #[test]
+    fn a_failed_or_partial_completion_cannot_become_a_desktop_candidate() {
+        let kc = MemoryKeychain(Mutex::new(HashMap::new()));
+        kc.set_api_key(AI_REFINE_PROVIDER, "fixture-only").unwrap();
+        let req = sample_request();
+        let complete = serde_json::json!({
+            "choices": [{"message": {"content": "private draft"}, "finish_reason": "stop"}]
+        });
+        for (pointer, value) in [
+            ("/status", "failed"),
+            ("/status", "cancelled"),
+            ("/status", "incomplete"),
+            ("/status", "unknown_state"),
+            ("/type", "response.failed"),
+            ("/error", "failure"),
+            ("/finish_reason", "length"),
+            ("/choices/0/error", "failure"),
+            ("/choices/0/finish_reason", "length"),
+            ("/choices/0/finish_reason", "content_filter"),
+            ("/choices/0/finish_reason", "tool_calls"),
+            ("/choices/0/message/refusal", "declined"),
+            ("/choices/0/message/content", "  "),
+        ] {
+            let mut body = complete.clone();
+            let (parent, field) = pointer.rsplit_once('/').unwrap();
+            body.pointer_mut(parent).unwrap()[field] = value.into();
+            let result = execute_ai_refine_with(&kc, &req, |_, _, _, _| Ok((200, body.to_string())));
+            assert!(result.is_err(), "accepted {pointer} = {value}");
+            let err = result.unwrap_err();
+            assert_eq!(err.code, "invalid_response");
+            assert!(!err.message.contains("private draft"));
+        }
+    }
+
+    #[test]
+    fn response_must_be_a_single_text_completion_without_tool_actions() {
+        use serde_json::json;
+        let message = json!({"content": "a visible draft"});
+        let choice = json!({"message": message});
+        for body in [
+            json!({"choices": [choice, choice]}),
+            json!({"choices": [{"message": {"content": ["not", "text"]}}]}),
+            json!({"choices": [{"message": {"content": "partial", "tool_calls": [{}]}}]}),
+            json!({"choices": [{"message": {"content": "partial", "function_call": {}}}]}),
+            json!({"choices": [choice], "incomplete_details": {"reason": "length"}}),
+            json!({"choices": [choice], "type": "response.refusal.done"}),
+            json!({"choices": [{"message": message, "status": "in_progress"}]}),
+        ] {
+            assert_eq!(extract_ai_refine_content(&body), None);
+        }
+        assert_eq!(
+            extract_ai_refine_content(&json!({"choices": [choice], "tool_calls": []})),
+            Some("a visible draft".to_string())
+        );
+    }
+
+    #[test]
+    fn complete_and_legacy_responses_preserve_creative_text_and_the_bridge_shape() {
+        let kc = MemoryKeychain(Mutex::new(HashMap::new()));
+        kc.set_api_key(AI_REFINE_PROVIDER, "fixture-only").unwrap();
+        let req = sample_request();
+        for complete in [true, false] {
+            let mut body = serde_json::json!({
+                "choices": [{"message": {"content": "failed, incomplete, 纸灯", "refusal": null}}]
+            });
+            if complete {
+                body["status"] = "completed".into();
+                body["choices"][0]["finish_reason"] = "stop".into();
+            }
+            let result = execute_ai_refine_with(&kc, &req, |_, _, payload, _| {
+                assert_eq!(payload["stream"], false);
+                Ok((200, body.to_string()))
+            }).unwrap();
+            assert_eq!(serde_json::to_value(result).unwrap(), serde_json::json!({
+                "model": req.model, "content": "failed, incomplete, 纸灯", "status": 200
+            }));
+        }
+    }
+
+    #[test]
+    fn http_errors_do_not_forward_the_upstream_body_to_the_webview() {
+        let kc = MemoryKeychain(Mutex::new(HashMap::new()));
+        kc.set_api_key(AI_REFINE_PROVIDER, "fixture-only").unwrap();
+        let err = execute_ai_refine_with(&kc, &sample_request(), |_, _, _, _| {
+            Ok((503, "private project text".into()))
+        }).unwrap_err();
+        assert_eq!(err.code, "upstream_error");
+        assert!(err.message.contains("503"));
+        assert!(!err.message.contains("private project text"));
     }
 
     #[test]

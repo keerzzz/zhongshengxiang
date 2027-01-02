@@ -5,6 +5,7 @@ export {
   SINGLE_SLOT_CANVAS_PORTS,
   ZSX_ELEMENT_DRAG_MIME,
   applyCanvasEdgeWithCardinality,
+  clearRemovedFrameBindings,
   isPortCompatibleWithSource,
   resolveAllowedAssetPorts,
   resolveAssetDimensionCategory,

@@ -1,3 +1,4 @@
+import { createOrReuseGenerationRecord as freezeWorkflowRequest } from "./utils/generation-records.js";
 import { createLexiconRegistry } from "@zsx/lexicon";
 import type { Project } from "@zsx/spec";
 import { describe, expect, it } from "vitest";
@@ -197,6 +198,27 @@ describe("B1/T13 media intake", () => {
     expect(ok.candidate?.assetSlot).toBe("scene");
   });
 
+  it.each([
+    ["audio/wav", "RIFF0000WAVEfmt "],
+    ["audio/mpeg", "ID3\u0004\u0000\u0000\u0000\u0000\u0000\u00060audio"],
+    ["video/mp4", "\u0000\u0000\u0000\u0010ftypisom0000"],
+    ["video/webm", "\u001aE\u00df\u00a3webm12345678"],
+  ])("classifies local %s by header and keeps the restricted source on reimport", (mimeType, header) => {
+    const input = { uri: "data:" + mimeType + ";base64," + btoa(header), mimeType,
+      origin: "file" as const, sizeBytes: header.length, licenseStatus: "verified" as const };
+    const candidate = evaluateLocalMediaIntake(input).candidate!;
+    expect(candidate.sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(evaluateLocalMediaIntake({ ...input, sizeBytes: 1, maxBytes: 10 }).issue?.code).toBe("file_too_large");
+    expect(evaluateLocalMediaIntake({ ...input, uri: TINY_PNG_URI }).issue?.code).toBe("format_mismatch");
+    const initial = addProjectMediaAsset(createDefaultStudioProject(), candidate);
+    expect(initial.asset.kind).toBe(mimeType.split("/")[0]);
+    const revoked = addProjectMediaAsset(initial.project, { ...candidate, licenseStatus: "restricted" });
+    expect(revoked.project.mediaAssets).toHaveLength(1);
+    expect(addProjectMediaAsset(revoked.project, candidate).asset).toMatchObject({
+      id: initial.asset.id, license_status: "restricted", license_verified: false,
+    });
+  });
+
   it("dedupes project media assets by content+slot, records origin/purpose/license/metadata, and updates", () => {
     let project = createDefaultStudioProject();
     const evalRes = evaluateLocalMediaIntake({
@@ -254,9 +276,20 @@ describe("B1/T13 media intake", () => {
     const manifest = await buildProjectMediaManifest(other);
     const { pack } = buildPortableMediaPack(other, manifest);
     const applied = applyPortableMediaPack(project, pack);
-    expect(applied.skippedSlotIds).toHaveLength(5);
-    expect(applied.appliedSlotIds).toHaveLength(1);
-    expect(applied.project.mediaAssets?.slice(0,5)).toEqual(project.mediaAssets.slice(0,5));
+    // The sixth slot is editable, but the incoming bytes differ. A pack only restores originals.
+    const unused = manifest.find(entry => entry.ownerId === "unused")!;
+    expect(applied.skippedSlotIds).toHaveLength(6);
+    expect(applied.appliedSlotIds).toEqual([]);
+    expect(applied.slotResults).toContainEqual({ slotId: unused.id, status: "skipped", reason: "fingerprint_mismatch" });
+    expect(applied.project.mediaAssets).toEqual(project.mediaAssets);
+    const relinkable = structuredClone(project);
+    relinkable.mediaAssets![5]!.sha256 = unused.sha256!;
+    relinkable.mediaAssets![5]!.uri = "file:///missing.png";
+    const recovered = applyPortableMediaPack(relinkable, pack);
+    expect(recovered.skippedSlotIds).toHaveLength(5);
+    expect(recovered.appliedSlotIds).toEqual([unused.id]);
+    expect(recovered.project.mediaAssets?.[5]?.uri).toBe(other.mediaAssets[5]!.uri);
+    expect(recovered.project.mediaAssets?.slice(0, 5)).toEqual(project.mediaAssets.slice(0, 5));
     const original = await buildProjectMediaManifest(project);
     const output = original.find((entry) => entry.ownerId === "output")!;
     const replaced = await replaceProjectMediaWithFile(project, output, {name: "new.png", mimeType: "image/png", bytes});
@@ -315,7 +348,7 @@ describe("B1/T13 media intake", () => {
     expect(recovered.project.mediaAssets?.[0]).toEqual({ ...missing, uri: TINY_PNG_URI });
   });
 
-  it("builds/parses/applies portable media pack and rejects sha mismatch", () => {
+  it("builds/parses/applies portable media pack and rejects sha mismatch", async () => {
     let project = createDefaultStudioProject();
     const character = project.characters[0]!;
     project = {
@@ -327,19 +360,20 @@ describe("B1/T13 media intake", () => {
         },
       ],
     };
-    const manifest = [
-      {
-        id: "characters[0].refs[0]",
-        mediaKind: "image" as const,
-        mimeType: "image/png",
-        sha256: "deadbeef",
-        uri: TINY_PNG_URI,
-        relinkStatus: "portable" as const,
-      },
-    ];
-    // Use actual sha from manifest builder to avoid mismatch; skip if id differs.
+    const manifest = await buildProjectMediaManifest(project);
     const built = buildPortableMediaPack(project, manifest);
-    // Pack builds entries only when manifest id matches embedded uri; validate parse handles mismatched sha.
+    const parsed = parsePortableMediaPack(built.pack);
+    expect(parsed.ok).toBe(true);
+    const entry = built.pack.entries.find(item => item.dataUrl === TINY_PNG_URI)!;
+    expect(entry.sha256).toBeTruthy();
+    if (parsed.ok) {
+      const receiving = structuredClone(project);
+      receiving.characters[0]!.refs![0]!.uri = "file:///missing.png";
+      receiving.mediaManifest = manifest;
+      const restored = applyPortableMediaPack(receiving, parsed.pack);
+      expect(restored.appliedSlotIds).toContain(entry.slotId);
+      expect(restored.project.characters[0]!.refs![0]!.uri).toBe(TINY_PNG_URI);
+    }
     const fakePack = {
       kind: "zsx-portable-media-pack",
       schemaVersion: "1.0.0",
@@ -369,9 +403,9 @@ describe("B1/T13 media intake", () => {
         { ...project, characters: [{ ...character, refs: [{ id: "ref-1", kind: "image", uri: "https://example.com/x.png" }] }] },
         parsedOk.pack,
       );
-      expect(applied.skippedSlotIds.length + applied.appliedSlotIds.length).toBeGreaterThanOrEqual(1);
+      expect(applied.appliedSlotIds).toEqual([]);
+      expect(applied.skippedSlotIds).toEqual([fakePack.entries[0]!.slotId]);
     }
-    expect(Array.isArray(built.skipped)).toBe(true);
   });
 });
 
@@ -552,7 +586,12 @@ describe("B3/T15 semantic layers and workflow imports", () => {
     expect(approved.ok).toBe(true);
     expect(approved.project.workflowImports?.[0]?.executionPolicy).toBe("approved_contract_replay");
     expect(approved.project.workflowImports?.[0]?.replayApprovedAt).toBe("2026-12-25T01:00:00.000Z");
-    const backfilled = backfillWorkflowResult(approved.project, {
+    const frozen = freezeWorkflowRequest(approved.project, {
+      project: approved.project, shot: project.shots[0]!, prompt: "红围巾橘猫穿过雪巷",
+      inputMode: "t2v", targetModel: "kling", routedModel: "kling", createdAt: "2026-12-24T11:00:00Z",
+    });
+    const backfilled = backfillWorkflowResult(frozen.project, {
+      recordId: frozen.record.id,
       workflowImportId: first.record.id,
       shotId: project.shots[0]!.id,
       mediaUri: TINY_PNG_URI,

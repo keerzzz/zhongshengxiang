@@ -6,7 +6,6 @@ import type { Locale } from "../i18n.js";
 import { getDesktopPlatformBridge } from "../utils/platform-bridge.js";
 import { prepareOfflineDispatch, type OfflineInput } from "../utils/offline-dispatch.js";
 import { offlineHistory, runOfflineOperation, type RehearsalAction } from "../utils/offline-queue.js";
-import { applyExternalBackfill } from "../utils/task-queue.js";
 import { taskStatusLabel } from "../utils/task-queue-client.js";
 
 interface Props extends Omit<OfflineInput, "copies" | "budgetFen" | "language"> { locale: Locale }
@@ -28,7 +27,7 @@ export function OfflineDispatchPanel(props: Props) {
   const [preview, setPreview] = useState<string>();
   const budgetFen = /^\d+(\.\d{1,2})?$/.test(budget) ? Math.round(Number(budget) * 100) : 0;
   const plan = useMemo(() => prepareOfflineDispatch({ ...props, language: en ? "en" : "zh", copies: 1, budgetFen }),
-    [project, shot, preflight, props.compiledLexicon, props.hasReferences, props.refinement, en, budgetFen]);
+    [project, shot, preflight, props.clipId, props.compiledLexicon, props.hasReferences, props.refinement, en, budgetFen]);
   const digest = "binding" in plan ? plan.binding.requestFingerprint : undefined;
   useEffect(() => { setConfirmation(undefined); setPreview(undefined); }, [digest]);
   useEffect(() => {
@@ -37,6 +36,7 @@ export function OfflineDispatchPanel(props: Props) {
   }, [project.id, shot.id]);
   if (![QWEN_TEXT_IMAGE, WAN_TEXT_VIDEO].some((v) => v === preflight.effectiveVersion) && !history.length) return null;
   const hint = {
+    target: en ? "Select one unambiguous timeline clip." : "请选择一个可唯一识别的时间线片段。",
     blocked: en ? "Resolve compilation or specification issues first." : "请先解决编译阻断、空正文或正文规格泄漏。",
     route: en ? "Select the text-only version and matching mode." : "请选对应的文生图或文生视频版本与模式。",
     media: en ? "Text only. Remove references, links and sensitive data." : "仅限纯文本，请先移除素材引用、链接或敏感信息。",
@@ -109,12 +109,8 @@ export function OfflineDispatchPanel(props: Props) {
               {["result_ready", "download_failed"].includes(task.status) && action("download", en ? "Retrieve simulated result" : "取回模拟结果")}
               {task.status === "archived" && task.result?.mediaUri && task.binding.requestFingerprint === digest && (
                 <Button size="xs" variant="outline" data-testid="offline-backfill-preview" onClick={() => {
-                  const manifest = applyExternalBackfill({
-                    schemaVersion: "1.0.0", projectId: project.id, generatedAt: task.updatedAt, remoteConfigured: false,
-                    items: [{ shotId: shot.id, targetModel: task.binding.targetModel, prompt: task.binding.prompt,
-                      params: task.binding.params, referenceUris: [], requiredMedia: [] }],
-                  }, { shotId: shot.id, recordId: task.id, mediaUri: task.result!.mediaUri!, note: "mock_service" });
-                  setPreview(manifest.items[0]?.externalBackfillEntry?.mediaUri);
+                  // The rehearsal result is a local display value, never a delivery receipt.
+                  setPreview(task.result?.mediaUri);
                 }}>{en ? "Preview mock backfill" : "预览模拟回填"}</Button>
               )}
             </div>

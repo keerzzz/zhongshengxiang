@@ -1,6 +1,6 @@
-import type { PromptCompiler } from "@zsx/compiler";
+import { productionFailure, type PromptCompiler } from "@zsx/compiler";
 import type { LexiconRegistry } from "@zsx/lexicon";
-import type { Element, Recipe, Spec, SupportLevel, TargetModelId } from "@zsx/spec";
+import type { Element, Recipe, Spec, TargetModelId } from "@zsx/spec";
 import {
   Badge,
   Button,
@@ -197,21 +197,6 @@ export function AssetDetailDialog({
     return map;
   }, [effectiveModelVersions, locale]);
 
-  const matrixSupport = useMemo<Record<string, SupportLevel>>(() => {
-    const map: Record<string, SupportLevel> = {};
-    for (const model of MODEL_CATALOG) {
-      map[model.id] = asset?.support?.[model.id] ?? "prompt";
-    }
-    if (asset?.support) {
-      for (const [k, v] of Object.entries(asset.support)) {
-        if (!(k in map)) {
-          map[k] = v;
-        }
-      }
-    }
-    return map;
-  }, [asset?.support]);
-
   const previewModelVersion = effectiveModelVersions[previewModel];
   const previewCompile = useMemo(() => {
     if (!target) {
@@ -227,11 +212,13 @@ export function AssetDetailDialog({
     });
   }, [compiler, locale, previewModel, previewModelVersion, specs, target]);
   const { copyText, copiedKey, failedText } = useCopyFeedback(open ? previewCompile : null);
+  const copyFailure = previewCompile ? productionFailure(previewCompile) : undefined;
 
-  const previewOverride = asset?.overrides?.[previewModel];
-  const previewModelLabel = localizedModelLabels[previewModel] ?? previewModel;
-  const previewSupportLevel: SupportLevel = matrixSupport[previewModel] ?? "prompt";
-  const targetModality = MODEL_CATALOG.find((m) => m.id === previewModel)?.group ?? "video";
+  const effectivePreviewModel = previewCompile?.model ?? previewModel;
+  const previewOverride = asset?.overrides?.[effectivePreviewModel];
+  const previewModelLabel = localizedModelLabels[effectivePreviewModel] ?? effectivePreviewModel;
+  const previewSupportLevel = asset?.support?.[effectivePreviewModel];
+  const targetModality = MODEL_CATALOG.find((m) => m.id === effectivePreviewModel)?.group ?? "video";
   const selectedModelModality = MODEL_CATALOG.find((m) => m.id === selectedModel)?.group ?? "video";
   const showPreviewModalityNotice =
     target?.kind === "element" && !isElementApplicableToModality(target.asset, targetModality);
@@ -588,7 +575,7 @@ export function AssetDetailDialog({
               {t("detailSupportMatrix")}
             </h2>
             <SupportMatrixBadge
-              support={matrixSupport}
+              support={asset?.support ?? {}}
               selectedModel={previewModel}
               modelLabels={localizedModelLabels}
               locale={locale}
@@ -618,17 +605,23 @@ export function AssetDetailDialog({
                 className="flex flex-col gap-2 rounded-lg border border-[var(--zsx-border-strong)] bg-[var(--zsx-bg-panel)] p-3"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Sparkles className="h-3.5 w-3.5 text-[var(--zsx-accent)]" aria-hidden="true" />
                     <span className="text-xs font-semibold text-[var(--zsx-text-primary)]">
                       {previewModelLabel}
                     </span>
-                    <SupportLevelDot
-                      level={previewSupportLevel}
-                      modelName={previewModelLabel}
-                      locale={locale}
-                      showLabel
-                    />
+                    {previewSupportLevel ? (
+                      <SupportLevelDot
+                        level={previewSupportLevel}
+                        modelName={previewModelLabel}
+                        locale={locale}
+                        showLabel
+                      />
+                    ) : (
+                      <span className="text-xs text-[var(--zsx-text-secondary)]">
+                        {t("supportReview", { lng: locale })}
+                      </span>
+                    )}
                     {previewOverride && (
                       <Badge variant="accent" className="text-[10px]">
                         {t("detailOverrideBadge")}
@@ -642,9 +635,9 @@ export function AssetDetailDialog({
                       size="xs"
                       data-testid="detail-copy-compiled-btn"
                       className="disabled:border-[var(--zsx-border-subtle)] disabled:bg-[var(--zsx-bg-muted)] disabled:text-[var(--zsx-text-secondary)] disabled:opacity-100"
-                      disabled={previewCompile.blocked.length > 0 || !previewCompile.prompt}
+                      disabled={copyFailure !== undefined}
                       onClick={() => {
-                        if (!previewCompile.blocked.length) void copyText("compiled", previewCompile.prompt);
+                        if (copyFailure === undefined) void copyText("compiled", previewCompile.prompt);
                       }}
                     >
                       {copiedKey === "compiled" ? (
@@ -686,6 +679,9 @@ export function AssetDetailDialog({
                 <pre className="zsx-scroll max-h-32 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-canvas)] p-2.5 text-xs leading-relaxed text-[var(--zsx-text-primary)]">
                   {previewCompile.prompt || "—"}
                 </pre>
+                {copyFailure && (
+                  <p className="text-xs text-[var(--zsx-warning)]">{copyFailure}</p>
+                )}
 
                 {previewOverride?.notes && (
                   <p className="text-[11px] text-[var(--zsx-text-secondary)]">

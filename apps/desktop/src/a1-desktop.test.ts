@@ -1,5 +1,5 @@
 import { MAX_PROJECT_ARCHIVE_BYTES, sha256Hex, utf8ByteLength, type Project } from "@zsx/spec";
-import { describe, expect, it, vi } from "vitest";
+import { assert, describe, expect, it, vi } from "vitest";
 import {
   createTauriProjectFileBridge,
   DesktopProjectArchiveError,
@@ -47,6 +47,7 @@ describe("A1 desktop archive compatibility and round-trip", () => {
 
     expect(detailed.path).toBe("/authorized/a1.zsx.json");
     expect(detailed.project.id).toBe("PRJ.DESKTOP.A1");
+    assert.isDefined(detailed.report);
     expect(detailed.report.kind).toBe("current");
     expect(detailed.report.unknownPaths).toContain("futureRootField");
     expect(detailed.report.unknownPaths).toContain("shots[0].futureShotField");
@@ -130,8 +131,31 @@ describe("A1 desktop archive compatibility and round-trip", () => {
     );
   });
 
+  it("serializes v3 clip IDs and shares embedded media before applying the backup limit", () => {
+    const opened = parseDesktopProjectArchive(rawWithUnknown());
+    const project = opened.project;
+    project.timeline.clips.push({ clipId: "clip-1", shotId: "shot-1", startSec: 0, durationSec: 5 });
+    expect(JSON.parse(serializeDesktopProjectArchive(project)).formatVersion).toBe(3);
+    const imageUri = "data:image/png;base64," + "AAAA".repeat(990_000);
+    project.shots[0]!.keyframes = Array.from({ length: 7 }, (_, index) => ({ timeSec: index / 2, imageUri }));
+    expect(utf8ByteLength(JSON.stringify(project))).toBeGreaterThan(MAX_PROJECT_ARCHIVE_BYTES);
+    const archive = serializeDesktopProjectArchive(project, opened.preservedUnknown);
+    expect(utf8ByteLength(archive)).toBeLessThan(MAX_PROJECT_ARCHIVE_BYTES);
+    const payload = JSON.parse(archive);
+    expect(payload.formatVersion).toBe(3);
+    expect(payload.archiveExtension.media).toHaveLength(1);
+    expect(payload.futureRootField).toEqual({ keep: [1, 2, 3] });
+    const reopened = parseDesktopProjectArchive(archive);
+    expect(reopened.project.shots[0]!.keyframes[6]!.imageUri).toBe(imageUri);
+    expect(reopened.project.timeline.clips[0]!.clipId).toBe("clip-1");
+    const saved = serializeDesktopProjectArchive(reopened.project, reopened.preservedUnknown);
+    expect(utf8ByteLength(saved)).toBe(utf8ByteLength(archive));
+    expect(JSON.parse(saved)).toStrictEqual(payload);
+  }, 30_000);
+
   it("reads legacy 0.0.x archives with migration notes", () => {
     const legacy = parseDesktopProjectArchiveDetailed(rawWithUnknown({ version: "0.0.1" }));
+    assert.isDefined(legacy.report);
     expect(legacy.report.kind).toBe("legacy");
     expect(legacy.report.needsMigration).toBe(true);
     expect(legacy.project.version).toBe("0.0.1");
