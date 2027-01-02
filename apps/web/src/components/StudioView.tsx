@@ -5825,6 +5825,9 @@ export function StudioView({
                       >
                         {(locale === "en-US" ? (d.labelEn ?? d.label) : d.label)} → {d.destination}
                         {d.handling && d.handling !== "prompt" && d.handling !== "native" ? ` (${d.handling})` : ""}
+                        {d.support === "unannotated" && (
+                          <span className="text-[var(--zsx-text-secondary)]"> · {t("supportUnannotated", { lng: locale })}</span>
+                        )}
                       </span>
                     ))}
                   </div>

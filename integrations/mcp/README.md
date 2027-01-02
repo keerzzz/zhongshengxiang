@@ -18,7 +18,7 @@
 
 使用 `list_models` 的 `defaultVersion` 作为缺省版本的机器值，核对编译结果的 `model` 和 `modelVersion`。原始档案展示名可能包含多个版本。
 
-按[交付规则](../../docs/STANDARD.md#草稿与生产交付)检查结果。若 `blocked` 非空，正文和参数为空。若 `productionIssues` 非空，只能预览或修改草稿。例如图生视频缺首帧时仍可能有正文，须补齐首帧并重新编译后再交付。普通 `warnings` 单独出现时只需提示复核。
+按[交付规则](../../docs/STANDARD.md#草稿与生产交付)检查结果。若 `blocked` 非空，正文和参数为空。若 `productionIssues` 非空，只能预览或修改草稿。例如图生视频缺首帧时仍可能有正文，须补齐首帧并重新编译后再交付。普通 `warnings` 单独出现时只需提示复核。例如 `SUPPORT_UNANNOTATED` 表示有词条未标注对最终模型的支持度，请对照实际输出。此时 `supportSummary` 中的 `prompt` 可能来自默认处理方式。
 
 ## 2. 词库数据加载优先级与安全边界
 

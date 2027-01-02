@@ -30,6 +30,7 @@ Mount `@zsx/mcp` as an MCP stdio server exposing the 4 canonical tools:
    - Put semantic IDs in `elementIds` and bind multi-character attributes via canonical `subjectGroups` buckets (`{ id, anchorId, traitIds, lookIds, actionIds, voiceIds }`).
    - Put all D4 technical specs (`input_mode`, `aspect_ratio`, `duration_and_fps`, `resolution_and_quality`, `rights_and_compliance`) ONLY inside `specs` (`id: "SPC.*"`, `layer: "spec"`, `dimension: "D4"`, `prompt_injection_allowed: false`).
 5. **Present output & respect fail-closed diagnostics**:
+   - When `SUPPORT_UNANNOTATED` appears, ask the user to check the output. A default `prompt` entry in `supportSummary` does not guarantee model support.
    - Always surface `model` (and `routedFromModel` if rerouted), `prompt`, `negative`, structured `params`, `warnings`, and `blocked`.
    - **Hard stop on `blocked`**: When `blocked.length > 0`, `prompt` is empty (`""`) and `params` is `{}`. Explain every `ruleId` and `suggestedFix` to the user and resolve the conflict before retrying.
    - **Draft only**. If `productionIssues` is non-empty, show the missing inputs. Do not copy, adopt, queue or export the draft for production. Resolve the issues and recompile. Ordinary warnings alone do not prevent delivery.

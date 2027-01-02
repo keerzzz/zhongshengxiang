@@ -1,4 +1,4 @@
-import type { SupportLevel, Tier } from "@zsx/spec";
+import type { Tier } from "@zsx/spec";
 import {
   Badge,
   Button,
@@ -27,6 +27,7 @@ import { useTranslation } from "react-i18next";
 import type { Locale } from "../i18n.js";
 import type {
   LibraryScope,
+  LibrarySupport,
   RecipeGroupNode,
   TaxonomyL1Node,
   TaxonomyL3Option,
@@ -44,7 +45,7 @@ export interface LibraryFilterHeaderProps {
   readonly l3Key: string | null;
   readonly recipeGroupKey: string | null;
   readonly tierFilter: Tier | "ALL";
-  readonly supportFilter: SupportLevel | "ALL";
+  readonly supportFilter: LibrarySupport | "ALL";
   readonly targetModality?: "video" | "image" | undefined;
   readonly imageApplicableOnly?: boolean | undefined;
   readonly activeCustomCategory?: { readonly id: string; readonly name: string } | null | undefined;
@@ -59,7 +60,7 @@ export interface LibraryFilterHeaderProps {
   readonly l3Options: readonly TaxonomyL3Option[];
   readonly recipeGroups: readonly RecipeGroupNode[];
   readonly tierCounts: Record<Tier, number>;
-  readonly supportCounts: Record<SupportLevel, number>;
+  readonly supportCounts: Record<LibrarySupport, number>;
   readonly onSelectPrimaryTab: (tab: LibraryPrimaryTab) => void;
   readonly onSearchTextChange: (value: string) => void;
   readonly onClearSearchAndRestore?: (() => void) | undefined;
@@ -69,7 +70,7 @@ export interface LibraryFilterHeaderProps {
   readonly onSelectL3: (l3Key: string | null) => void;
   readonly onSelectRecipeGroup: (groupKey: string | null) => void;
   readonly onTierFilterChange: (tier: Tier | "ALL") => void;
-  readonly onSupportFilterChange: (support: SupportLevel | "ALL") => void;
+  readonly onSupportFilterChange: (support: LibrarySupport | "ALL") => void;
   readonly onImageApplicableOnlyChange?: ((next: boolean) => void) | undefined;
   readonly onClearCustomCategory?: (() => void) | undefined;
   readonly onDensityChange: (density: LibraryViewDensity) => void;
@@ -77,11 +78,12 @@ export interface LibraryFilterHeaderProps {
   readonly onClearAllFilters: () => void;
 }
 
-const SUPPORT_OPTIONS: readonly SupportLevel[] = [
+const SUPPORT_OPTIONS: readonly LibrarySupport[] = [
   "native",
   "prompt",
   "prompt-weak",
   "unsupported",
+  "unannotated",
 ];
 
 const L3_COLLAPSE_LIMIT = 12;
@@ -164,11 +166,12 @@ export function LibraryFilterHeader({
       : activeRecipeGroup.labelZh
     : null;
 
-  const supportLabelMap: Record<SupportLevel, string> = {
+  const supportLabelMap: Record<LibrarySupport, string> = {
     native: t("supportNative"),
     prompt: t("supportPrompt"),
     "prompt-weak": t("supportWeak"),
     unsupported: t("supportUnsupported"),
+    unannotated: t("supportUnannotated"),
   };
 
   const isProjectView = activeTab === "PROJECT";
@@ -196,11 +199,7 @@ export function LibraryFilterHeader({
       : [l1Label, l2Label, l3Label].filter(Boolean).join(" · ");
 
   const l3TotalCount = activeL2?.count ?? 0;
-  const totalSupportCount =
-    supportCounts.native +
-    supportCounts.prompt +
-    supportCounts["prompt-weak"] +
-    supportCounts.unsupported;
+  const totalSupportCount = Object.values(supportCounts).reduce((sum, count) => sum + count, 0);
   const totalTierCount = tierCounts.core + tierCounts.extended;
 
   const hasOverflowL3 = l3Options.length > L3_COLLAPSE_LIMIT;
@@ -457,7 +456,9 @@ export function LibraryFilterHeader({
                               }`}
                             >
                               <span className="flex items-center gap-1.5">
-                                <SupportLevelDot level={level} locale={locale} compact />
+                                {level !== "unannotated" && (
+                                  <SupportLevelDot level={level} locale={locale} compact />
+                                )}
                                 <span>{supportLabelMap[level]}</span>
                               </span>
                               <span className="zsx-mono text-[11px] tabular-nums text-[var(--zsx-text-muted)]">

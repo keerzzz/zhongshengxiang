@@ -29,6 +29,7 @@ import type {
   SupportLevel,
 } from "@zsx/spec";
 import { readCompiledDuration } from "./project-timeline.js";
+import type { LibrarySupport } from "./taxonomy.js";
 
 export const CREATIVE_MODES = ["t2i", "i2i", "t2v", "i2v", "v2v"] as const;
 export type CreativeMode = (typeof CREATIVE_MODES)[number];
@@ -91,7 +92,7 @@ export interface RequirementDisposition {
   /** R13: bilingual labels so EN runtime never shows hard-coded Chinese. */
   readonly labelEn?: string | undefined;
   readonly destination: PreflightDestination;
-  readonly support?: SupportLevel | undefined;
+  readonly support?: LibrarySupport | undefined;
   readonly note?: string | undefined;
   readonly noteEn?: string | undefined;
   /** R07: explicit handling mode, e.g. prompt vs weak vs ignored vs unsupported. */
@@ -358,11 +359,18 @@ function buildRequirementDispositions(
   const negativeText = compileResult.negative ?? "";
   const blocked = compileResult.blocked.length > 0;
   const { language } = resolvePromptFormat(compileResult, options.language ? { language: options.language } : {});
+  const seen = new Set<string>();
   const includeElement = (id: string) => {
     const el: Element | undefined = registry.getElement(id);
-    const support = supportSummary[el?.id ?? id];
+    const elementId = el?.id ?? id;
+    if (seen.has(elementId)) return;
+    seen.add(elementId);
+    // The compiler's default prompt handling does not establish a support rating.
+    const support: LibrarySupport | undefined = el
+      ? el.support?.[compileResult.model] ?? "unannotated"
+      : undefined;
     const item = {
-      elementId: el?.id ?? id,
+      elementId,
       label: el ? `${el.name.zh} (${el.id})` : id,
       labelEn: el ? `${el.name.en} (${el.id})` : id,
       support,
@@ -388,7 +396,7 @@ function buildRequirementDispositions(
       out.push({ ...item, destination: "prompt",
         handling: support === "prompt-weak" ? "prompt_weak" : support === "unsupported" ? "unsupported" : "prompt",
         ...(support === "unsupported" ? {
-          note: "正文包含此词条，档案未声明支持，请核对。", noteEn: "Present in the prompt despite unsupported status. Review manually.",
+          note: "正文包含标为不支持的词条，请核对。", noteEn: "Present in the prompt despite unsupported status. Review manually.",
         } : {}) });
     }
     if (contains(negativeText)) {
@@ -429,9 +437,8 @@ function buildRequirementDispositions(
         noteEn: "No matching phrase or field in the current output. Review any paraphrase manually." });
     }
   };
-  for (const id of elementIds) {
-    includeElement(id);
-  }
+  for (const id of elementIds) includeElement(id);
+  for (const id of Object.keys(supportSummary)) includeElement(id);
   const addSpec = (
     zh: string,
     en: string,

@@ -77,6 +77,46 @@ it.each(["RCP.009", "RCP.001"])("blocks only compiled copies of a non-empty %s d
   expect(writeText.mock.calls).toEqual([[id], [original.zh], [original.en]]);
 });
 
+it.each(["zh-CN", "en-US"] as const)("keeps unrated terms visible and copyable in %s", locale => {
+  const id = "D2.SCENE.CN_OLD_TOWN.stone_alley_lanterns";
+  const elements = STARTER_LEXICON_BUNDLE.elements.map(el =>
+    el.id === id ? { ...el, support: { veo: "prompt" as const } } : el,
+  );
+  const local = createLexiconRegistry({ ...STARTER_LEXICON_BUNDLE, elements });
+  const review = locale === "zh-CN" ? "支持度未标注，请核对" : "Support is unrated. Check the output.";
+  const { unmount } = render(
+    <TooltipProvider>
+      <AssetDetailDialog open locale={locale} registry={local} compiler={createCompiler(local)}
+        specs={specs} selectedModel="kling" target={{ kind: "element", asset: local.getElement(id)! }}
+        selectedElementIds={[id]} activeRecipeIds={[]} onClose={vi.fn()} />
+    </TooltipProvider>,
+  );
+  const preview = screen.getByTestId("detail-model-preview");
+  expect(preview.textContent).toContain(review);
+  expect(button("detail-copy-compiled-btn").disabled).toBe(false);
+  expect(document.querySelectorAll("button[data-matrix-model-id]")).toHaveLength(16);
+  fireEvent.click(document.querySelector('button[data-matrix-model-id="veo"]')!);
+  expect(preview.textContent).not.toContain(review);
+  expect(preview.textContent).toContain(locale === "zh-CN" ? "提示词" : "prompt");
+  unmount();
+
+  render(<TooltipProvider>
+    <StudioView project={createDefaultStudioProject()} locale={locale} registry={local} />
+  </TooltipProvider>);
+  const preflight = screen.getByTestId("studio-mode-preflight");
+  const rows = Array.from(preflight.querySelectorAll('[data-preflight-destination="prompt"]'));
+  const alley = rows.find(row => row.textContent?.includes(id));
+  const missing = locale === "zh-CN" ? "未标注" : "Unannotated";
+  expect(alley?.textContent).toContain(missing);
+  expect(alley?.getAttribute("data-preflight-handling")).toBe("prompt");
+  const cat = rows.find(row => row.textContent?.includes("D1.ROLE.ANIMAL.cat_orange"));
+  expect(cat).toBeDefined();
+  expect(cat?.textContent).not.toContain(missing);
+  expect(screen.getAllByText(locale === "zh-CN" ? /未标注对 kling 的支持度/ : /unrated for kling/))
+    .toHaveLength(1);
+  expect(button("copy-prompt-btn").disabled).toBe(false);
+});
+
 it("copies the exact prompt at both library exits when only a template warning remains", async () => {
   const asset = registry.getElement("D1.ROLE.HUMAN.AGE.young_adult")!;
   const result = library({ kind: "element", asset }, "hailuo");

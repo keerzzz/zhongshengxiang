@@ -52,7 +52,7 @@ This release provides these three alpha integrations as source only, with no pac
 ### Image & Keyframe Models (6 Adapters)
 - [Midjourney v7](./docs/models/midjourney.md) · [Jimeng Seedream 4.0](./docs/models/seedream.md) · [Nano Banana (Gemini Image)](./docs/models/nano_banana.md) · [GPT Image (`gpt-image-1`)](./docs/models/gpt_image.md) · [FLUX (`flux-1.1-pro`)](./docs/models/flux.md) · [Qwen-Image](./docs/models/qwen_image.md)
 
-Support levels per model: `native` (dedicated API parameter/enum) · `prompt` (reliable prose) · `prompt-weak` (unstable prose) · `unsupported` (automatically stripped or downgraded with warnings). Retired models (such as `sora_2`) are automatically routed via `LIFECYCLE_FALLBACK` to `kling` / `veo`.
+A term can be marked `native` (API parameter), `prompt` (prose), `prompt-weak` (inconsistent results), or `unsupported` for a given model. The library lists unrated terms separately. If any ratings are missing, the compiler issues one `SUPPORT_UNANNOTATED` reminder to check the output. This reminder alone does not prevent delivery. Retired models such as `sora_2` route to an available model via `LIFECYCLE_FALLBACK`.
 
 ---
 

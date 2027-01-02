@@ -126,6 +126,44 @@ describe("model version resolution", () => {
   });
 });
 
+describe("support annotations after routing", () => {
+  const elementIds = ["D1.ROLE.HUMAN.AGE.young_adult", "D2.SCENE.NATURE.MOUNTAIN.snow_peak"];
+  const image = { ...specs, input_mode: "t2i" } as const;
+
+  it.each(["zh", "en"] as const)("flags the missing grades once without blocking an image (%s)", language => {
+    const args = { elementIds, specs: image, targetModel: "gpt_image", language };
+    const result = compiler.compile(args);
+    const warnings = result.warnings.filter(w => w.code === "SUPPORT_UNANNOTATED");
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]!.field).toBe("elementIds");
+    expect(warnings[0]!.message).toContain("gpt_image");
+    expect(warnings[0]!.message).toContain("2");
+    expect(warnings[0]!.message).toContain(language === "zh" ? "未标注" : "unrated");
+    expect(result.blocked).toEqual([]);
+    expect(result.productionIssues ?? []).toEqual([]);
+    expect(result.prompt.trim()).not.toBe("");
+    expect(result.supportSummary?.[elementIds[1]!]).toBe("prompt");
+    const rerouted = compiler.compile({
+      ...args, targetModel: "sora_2", specs: {
+        ...image, model_compatibility: {
+          primary_routed_model: "gpt_image", compatible_models: ["gpt_image"],
+          retired_fallback_map: { sora_2: "gpt_image" },
+        },
+      },
+    });
+    expect(rerouted.model).toBe("gpt_image");
+    expect(rerouted.warnings.filter(w => w.code === "SUPPORT_UNANNOTATED")).toEqual(warnings);
+    expect(rerouted.prompt).toBe(result.prompt);
+  });
+
+  it("keeps explicit grades distinct from an unrated fallback", () => {
+    for (const targetModel of ["kling", "runway", "sora_2"]) {
+      const result = compiler.compile({ elementIds: [...elementIds, "SND.AMB.wind"], specs, targetModel });
+      expect(result.warnings.some(w => w.code === "SUPPORT_UNANNOTATED")).toBe(false);
+    }
+  });
+});
+
 describe("prompt settings after routing", () => {
   it.each([
     ["hailuo", "2.3", "en", "zh", 2000],

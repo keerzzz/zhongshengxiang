@@ -53,7 +53,7 @@
 ### 图片与首帧生成模型（6 家）
 - [Midjourney v7](./docs/models/midjourney.md) · [即梦图片 Seedream 4.0](./docs/models/seedream.md) · [Nano Banana (Gemini Image)](./docs/models/nano_banana.md) · [GPT Image (`gpt-image-1`)](./docs/models/gpt_image.md) · [FLUX (`flux-1.1-pro`)](./docs/models/flux.md) · [千问图像 Qwen-Image](./docs/models/qwen_image.md)
 
-每个词条针对各模型标注确定性支持等级：`native`（原生 API 参数/枚举）· `prompt`（提示词稳定可控）· `prompt-weak`（可表达但稳定性受限）· `unsupported`（不支持并自动剥离或路由降级）；已退役模型（如 `sora_2`）支持通过 `LIFECYCLE_FALLBACK` 自动平滑路由至 `kling` / `veo`。
+词条可按模型标注 `native`（原生参数）、`prompt`（正文表达）、`prompt-weak`（表达效果不稳定）或 `unsupported`（不支持）。资产库单列未标注项，编译器汇总提示 `SUPPORT_UNANNOTATED`，请核对输出。该提示本身不影响交付。已退役模型（如 `sora_2`）通过 `LIFECYCLE_FALLBACK` 路由至可用模型。
 
 ---
 

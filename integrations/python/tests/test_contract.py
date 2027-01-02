@@ -281,6 +281,22 @@ def test_compile_prompt_via_explicit_mcp_stdio_provider_parity_and_guardrails() 
     assert d4_sentinel not in ok_res["prompt"]
     assert d4_sentinel not in (ok_res.get("negative") or "")
 
+    image = compile_prompt(
+        {
+            "elementIds": ["D2.SCENE.NATURE.MOUNTAIN.snow_peak"],
+            "targetModel": "gpt_image",
+            "specs": {
+                "id": "SPC.PY.IMAGE",
+                "layer": "spec",
+                "prompt_injection_allowed": False,
+                "input_mode": "t2i",
+            },
+        },
+        provider_command=provider_cmd,
+    )
+    assert image["prompt"].strip() and not image["blocked"] and not image.get("productionIssues")
+    assert sum(w["code"] == "SUPPORT_UNANNOTATED" for w in image["warnings"]) == 1
+
     draft = compile_prompt(
         {
             "elementIds": ["D1.ROLE.HUMAN.AGE.young_adult"],

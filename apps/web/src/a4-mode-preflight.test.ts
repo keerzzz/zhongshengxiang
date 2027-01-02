@@ -1,5 +1,5 @@
 import { createLexiconRegistry } from "@zsx/lexicon";
-import { SpecSchema, type CanonicalReference } from "@zsx/spec";
+import { SpecSchema, type CanonicalReference, type Project } from "@zsx/spec";
 import { describe, expect, it } from "vitest";
 import { STARTER_LEXICON_BUNDLE } from "./data/starter-lexicon.js";
 import { compileProjectSequenceWithSpatial } from "./utils/shot-spatial-compile.js";
@@ -337,6 +337,39 @@ describe("A4 mode preflight: five modes, capabilities, destinations and gates", 
     expect(verified.measuredStatus).toBe("verified");
   });
 
+  it("distinguishes the final model rating from actual output for aliased and routed input", () => {
+    const id = "D2.SCENE.CN_OLD_TOWN.stone_alley_lanterns";
+    const alias = "WLD.SCENE.CN_OLD_TOWN.stone_alley_lanterns";
+    const alley = registry.getElement(id)!;
+    const local = createLexiconRegistry({
+      ...STARTER_LEXICON_BUNDLE,
+      elements: [{ ...alley, alias_ids: [alias], support: { kling: "prompt", sora_2: "native" } }],
+    });
+    const rated = analyzeModePreflight({ ...baseInput, registry: local, elementIds: [alias] });
+    expect(rated.requirementDispositions[0]).toMatchObject({
+      elementId: id, support: "prompt", destination: "prompt",
+    });
+    expect(rated.warnings.some(w => w.code === "SUPPORT_UNANNOTATED")).toBe(false);
+
+    const rerouted = analyzeModePreflight({
+      ...baseInput, registry: local, elementIds: [alias, id], targetModel: "sora_2",
+      specs: makeSpecs({
+        input_mode: "t2i", aspect_ratio: "1:1",
+        model_compatibility: {
+          primary_routed_model: "gpt_image", compatible_models: ["gpt_image"],
+          retired_fallback_map: { sora_2: "gpt_image" },
+        },
+      }),
+    });
+    expect(rerouted.effectiveModel).toBe("gpt_image");
+    expect(rerouted.supportSummary[id]).toBe("prompt");
+    expect(rerouted.requirementDispositions.filter(d => d.elementId === id)).toEqual([
+      expect.objectContaining({ support: "unannotated", destination: "prompt", handling: "prompt" }),
+    ]);
+    expect(rerouted.warnings.filter(w => w.code === "SUPPORT_UNANNOTATED")).toHaveLength(1);
+    expect(resolvePreflightActions(rerouted)).toMatchObject({ canCopy: true, canExportProduction: true });
+  });
+
   it("marks unsupported element support explicitly and keeps warning-only compilations actionable", () => {
     const result = analyzeModePreflight({
       ...baseInput,
@@ -429,21 +462,21 @@ describe("A4 mode preflight: five modes, capabilities, destinations and gates", 
           id: "shot-1",
           elements: ["D1.ROLE.HUMAN.GENDER.woman", "D3.SHOT.STD.medium"],
           freeText: { zh: "16:9 1080p 24fps 的女人", en: "16:9 1080p 24fps woman" },
-          specs: { input_mode: "t2v", aspect_ratio: "16:9" },
+          specs: makeSpecs(),
           durationSec: 5,
           targetModel: "kling",
           keyframes: [],
         },
       ],
       timeline: { fps: 24, aspectRatio: "16:9", tracks: [], clips: [{ shotId: "shot-1", startSec: 0, durationSec: 5, trackIndex: 0 }] },
-    };
+    } satisfies Project;
     const sequence = compileProjectSequenceWithSpatial(project, registry, { language: "zh" });
     const actual = sequence.shots[0]!.compileResult;
     expect(actual.blocked.length).toBeGreaterThan(0);
     const preflight = analyze2({
       registry,
       elementIds: project.shots[0]!.elements,
-      specs: project.shots[0]!.specs as never,
+      specs: project.shots[0]!.specs,
       targetModel: "kling",
       mode: "t2v",
       compileResult: actual,

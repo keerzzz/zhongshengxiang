@@ -27,7 +27,7 @@ description: 当需要把用户选定的元素 ID、角色分组、配方 ID 与
    - 若 `blocked.length > 0`：**必须中止交付或下游 API 调用**（此时 `prompt` 为空字符串 `""`），先向用户展示拦截原因并消除冲突。
    - 若 `warnings.length > 0`：保留并提示调用方被钳制的时长（如 Veo `5s -> 6s`）、被剥离的声音槽位（如 Runway / Luma / 图片模型）或正向改写说明。
    - 以最终 `model` 和 `modelVersion` 核对版本。MCP 列表中的 `defaultVersion` 可回传，组合展示名仅供查看。
-   - 按[草稿与生产交付](../../docs/STANDARD.md#草稿与生产交付)检查 `productionIssues`。例如图生视频遗漏首帧时，`blocked` 可为空且保留正文。列出缺项，补齐并重编前禁止生产复制、采纳、入队或导出。普通警告本身不阻止交付。
+   - 按[草稿与生产交付](../../docs/STANDARD.md#草稿与生产交付)检查 `productionIssues`。例如图生视频遗漏首帧时，`blocked` 可为空且保留正文。列出缺项，补齐并重编前禁止生产复制、采纳、入队或导出。普通警告本身不阻止交付。`SUPPORT_UNANNOTATED` 提醒核对缺少支持度标注的词条。
 
 ## 校验命令
 

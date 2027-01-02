@@ -628,7 +628,7 @@ describe("@zsx/web Studio shared asset bindings to @zsx/compiler (P0)", () => {
   });
 
   it("resolveShotCompileBindings merges linked elements, recipes, and reference images without duplicates", () => {
-    const project = createDefaultStudioProject("zh-CN");
+    const project = createDefaultStudioProject();
     const shot = project.shots[0]!;
     const existingEl = shot.elements[0]!;
     const resolved = resolveShotCompileBindings(
@@ -667,7 +667,7 @@ describe("@zsx/web Studio shared asset bindings to @zsx/compiler (P0)", () => {
           id: "e-recipe",
           source: "asset-recipe",
           target: shot.id,
-          portType: "recipe",
+          portType: "canonical_prompt",
         },
         {
           id: "e-ref",
@@ -1275,10 +1275,39 @@ describe("@zsx/web Stage 3 Plan A + Plan B taxonomy, exclude-own-facet & recipe 
       prompt: 1,
       "prompt-weak": 1,
       unsupported: 0,
+      unannotated: 0,
     });
     expect(facetsExtended.l3Options.map((o) => ({ key: o.key, count: o.count }))).toEqual([
       { key: "现代与当代职业身份", count: 1 },
     ]);
+  });
+
+  it("filters missing support separately from explicit prompt support and keeps both in All", () => {
+    const cat = STARTER_LEXICON_BUNDLE.elements.find((el) => el.id === "D1.ROLE.ANIMAL.cat_orange")!;
+    const bundle: LexiconBundleInput = {
+      ...STARTER_LEXICON_BUNDLE,
+      elements: [
+        { ...cat, support: { kling: "prompt" } },
+        { ...cat, id: "D1.ROLE.ANIMAL.cat_gray", alias_ids: [], support: { veo: "native" } },
+      ],
+    };
+    render(<Workbench skipAutoFetch initialBundle={bundle} initialTargetModel="kling" />);
+    fireEvent.click(screen.getByTestId("facet-filter-btn"));
+    expect(screen.getByTestId("facet-support-option-ALL").textContent).toMatch(/2$/);
+    const prompt = screen.getByTestId("facet-support-option-prompt");
+    expect(prompt.textContent).toMatch(/1$/);
+    const missing = screen.getByTestId("facet-support-option-unannotated");
+    expect(missing.textContent).toBe("未标注1");
+    fireEvent.click(missing);
+    expect(screen.getByTestId("active-chip-support").textContent).toContain("未标注");
+    expect(document.querySelector('[data-element-id="D1.ROLE.ANIMAL.cat_orange"]')).toBeNull();
+    expect(document.querySelector('[data-element-id="D1.ROLE.ANIMAL.cat_gray"]')).toBeTruthy();
+    fireEvent.click(prompt);
+    expect(document.querySelector('[data-element-id="D1.ROLE.ANIMAL.cat_orange"]')).toBeTruthy();
+    expect(document.querySelector('[data-element-id="D1.ROLE.ANIMAL.cat_gray"]')).toBeNull();
+    fireEvent.click(screen.getByTestId("facet-support-option-ALL"));
+    expect(document.querySelector('[data-element-id="D1.ROLE.ANIMAL.cat_gray"]')).toBeTruthy();
+    expect(document.querySelector('[data-element-id="D1.ROLE.ANIMAL.cat_orange"]')).toBeTruthy();
   });
 
   it("supports Plan A taxonomy tree + L3 pills, Plan B facet popovers + chips, density toggle, and RCP recipe browser", async () => {

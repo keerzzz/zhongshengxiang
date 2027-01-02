@@ -27,7 +27,6 @@ import {
   type SceneSpec,
   type Shot,
   type Spec,
-  type SupportLevel,
   type TargetModelId,
   type Tier,
 } from "@zsx/spec";
@@ -138,7 +137,7 @@ import {
   type CustomCategory,
 } from "../utils/custom-categories.js";
 import { alignProjectTimeline, identifyTimelineClips, isViduRunwayOrLuma, readCompiledDuration, usesCompiledDuration, type StudioStageMode } from "../utils/project-timeline.js";
-import { computeLibraryFacets, type LibraryScope } from "../utils/taxonomy.js";
+import { computeLibraryFacets, type LibraryScope, type LibrarySupport } from "../utils/taxonomy.js";
 import {
   readUserSettings,
   resolveModelVersion,
@@ -387,7 +386,7 @@ function WorkbenchInner({
   const [l3Key, setL3Key] = useState<string | null>(null);
   const [recipeGroupKey, setRecipeGroupKey] = useState<string | null>(null);
   const [tierFilter, setTierFilter] = useState<Tier | "ALL">("ALL");
-  const [supportFilter, setSupportFilter] = useState<SupportLevel | "ALL">("ALL");
+  const [supportFilter, setSupportFilter] = useState<LibrarySupport | "ALL">("ALL");
   const [imageApplicableOnly, setImageApplicableOnly] = useState(false);
   const [density, setDensity] = useState<LibraryViewDensity>("grid");
   const [specs, setSpecs] = useState<Spec>(DEFAULT_SPECS);

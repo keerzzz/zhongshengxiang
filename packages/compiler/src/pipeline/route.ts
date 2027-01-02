@@ -211,7 +211,7 @@ function isRetiredModelId(id: string, profile: ModelProfile | undefined): boolea
 }
 
 /**
- * Stage ③: Resolves retired-model lifecycle fallbacks (`LIFECYCLE_FALLBACK`),
+ * Stage ②: Resolves retired-model lifecycle fallbacks (`LIFECYCLE_FALLBACK`),
  * detects version gates, and builds per-element `supportSummary`.
  */
 export function routeModel(
@@ -318,9 +318,22 @@ export function routeModel(
   }
 
   const supportSummary: Record<string, SupportLevel> = {};
+  let unrated = 0;
   for (const el of ctx.elements) {
-    const level = el.support?.[model] ?? "prompt";
-    supportSummary[el.id] = level;
+    const level = el.support?.[model];
+    if (level === undefined) unrated++;
+    supportSummary[el.id] = level ?? "prompt";
+  }
+  if (unrated > 0) {
+    warnings.push({
+      code: "SUPPORT_UNANNOTATED",
+      field: "elementIds",
+      message: pickMsg(
+        msgLang,
+        `${unrated} 个词条未标注对 ${model} 的支持度，请核对输出效果。`,
+        `${unrated} ${unrated === 1 ? "term is" : "terms are"} unrated for ${model}. Check the output.`,
+      ),
+    });
   }
 
   return {
