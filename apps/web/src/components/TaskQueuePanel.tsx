@@ -23,6 +23,7 @@ import type { LexiconRegistry } from "@zsx/lexicon";
 import type { Project } from "@zsx/spec";
 
 export interface TaskQueuePanelProps {
+  readonly compiledLexiconRef?: Project["compiledLexiconRef"];
   readonly locale: Locale;
   readonly project: Project;
   readonly registry: LexiconRegistry;
@@ -39,6 +40,7 @@ const SERVICE_CONFIG: MockServiceConfig = {};
 /** C1/T16 shared task status panel: dispatch to local mock service, cancel (with cancel_pending),
  * failure recovery, restart resume, result download and manual external backfill. */
 export function TaskQueuePanel({
+  compiledLexiconRef,
   locale,
   project,
   registry,
@@ -72,8 +74,10 @@ export function TaskQueuePanel({
   const tasks = client.getTasks().filter((task) => task.projectId === project.id);
   const summary = useMemo(() => summarizeTasks(tasks), [tasks, version]);
   const offlineManifest = useMemo(
-    () => buildOfflineDeliveryManifest(project, registry, undefined, remoteConfigured, sequence),
-    [project, registry, remoteConfigured, sequence],
+    () => buildOfflineDeliveryManifest(
+      compiledLexiconRef ? { ...project, compiledLexiconRef } : project, registry, undefined, remoteConfigured, sequence,
+    ),
+    [compiledLexiconRef, project, registry, remoteConfigured, sequence],
   );
   const deliveries = onCommitProject ? project.offlineDeliveries ?? [] : sessionDeliveries[project.id] ?? project.offlineDeliveries ?? [];
   const manifest = deliveries.find((entry) => deliveryKey(entry) === selectedDelivery) ?? offlineManifest;

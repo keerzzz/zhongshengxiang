@@ -72,6 +72,8 @@ export function deepFreeze<T>(value: T): T {
 /* -------------------------------------------------------------------------- */
 
 export interface ShotRevisionOptions {
+  /** A first save fills in the original requirement for drafts without one. */
+  readonly lexiconRef?: ProjectLexiconRef | undefined;
   readonly clipId?: string | undefined;
   readonly targetModel?: TargetModelId | undefined;
   readonly modelVersion?: string | undefined;
@@ -139,7 +141,7 @@ export function computeShotRevision(
     videoIntent: shot.videoIntent ?? null,
     styleBibleIds: project.styleBibleIds ?? null,
     defaultSpecs: project.defaultSpecs ?? null,
-    lexiconRef: project.lexiconRef ?? null,
+    lexiconRef: project.lexiconRef ?? options?.lexiconRef ?? null,
     timelineClip: timelineClip ?? null,
     characters,
     scenes,
@@ -357,6 +359,7 @@ export function captureGenerationRequest(input: CaptureGenerationRequestInput): 
   };
 
   const shotRevision = computeShotRevision(project, shot, {
+    lexiconRef: input.lexiconRef,
     clipId,
     targetModel: input.targetModel,
     modelVersion: input.modelVersion,

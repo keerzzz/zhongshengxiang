@@ -62,6 +62,7 @@ import { RefImageUploader } from "./RefImageUploader.js";
 import { TaskQueuePanel } from "./TaskQueuePanel.js";
 
 export interface ExportViewProps {
+  readonly compiledLexiconRef?: Project["compiledLexiconRef"];
   readonly onCommitProject?: ((previous: Project, next: Project) => Promise<boolean>) | undefined;
   readonly locale: Locale;
   readonly project: Project;
@@ -207,6 +208,7 @@ export function ExportView({
   onCommitProject,
   locale,
   project,
+  compiledLexiconRef = project.compiledLexiconRef ?? project.availableLexiconRef ?? project.lexiconRef,
   registry,
   modelVersions,
   onBackToStudio,
@@ -310,7 +312,7 @@ export function ExportView({
             language: locale === "en-US" ? "en" : "zh", prompt: item.compileResult.prompt,
             negative: item.compileResult.negative, params: item.compileResult.params,
             references: item.references, refineAdoptionId: item.refineAdoptionId, createdAt: at,
-            lexiconRef: project.compiledLexiconRef ?? project.availableLexiconRef ?? project.lexiconRef,
+            lexiconRef: compiledLexiconRef,
           });
           next = { ...captured.project, generationRecords: captured.project.generationRecords!.map(record =>
             record.id === captured.record.id ? { ...record, events: [...record.events ?? [],
@@ -357,6 +359,7 @@ export function ExportView({
   const [replacement, setReplacement] = useState("");
   const [packNotice, setPackNotice] = useState<string | null>(null);
   const packReadRef = useRef(0);
+  const savingPackRef = useRef<number | null>(null);
   const mediaProjectRef = useRef(project);
   mediaProjectRef.current = project;
   const [relinkBusy, setRelinkBusy] = useState(false);
@@ -389,13 +392,16 @@ export function ExportView({
   const mediaSlots = useMemo(() => new Map(collectProjectMediaSlots(project).map(slot => [slot.id, slot])), [project]);
   const mediaLocationText = (issue: Pick<PortableMediaAuditIssue, "path" | "ownerId" | "field">): string => {
     const en = locale === "en-US";
-    const root = issue.path[0];
+    const [root, , group, index] = issue.path;
     if (root === "mediaAssets") return (en ? "Project media" : "项目媒体") + " · " + issue.ownerId;
     if (root === "characters" || root === "scenes") {
       const owner = root === "characters" ? project.characters[Number(issue.path[1])] : project.scenes[Number(issue.path[1])];
       const name = typeof owner?.name === "string" ? owner.name : owner?.name[en ? "en" : "zh"];
+      const field = group === "refs" && typeof index === "number"
+        ? (en ? "Reference " : "参考素材 ") + (index + 1)
+        : issue.field;
       return (root === "characters" ? (en ? "Character" : "角色") : (en ? "Scene" : "场景")) + " · " +
-        (name ?? owner?.id ?? issue.ownerId) + " · " + issue.field;
+        (name ?? owner?.id ?? issue.ownerId) + " · " + field;
     }
     if (root === "shots") {
       const shot = project.shots[Number(issue.path[1])];
@@ -403,7 +409,14 @@ export function ExportView({
         firstFrameUri: ["首帧", "First frame"], lastFrameUri: ["尾帧", "Last frame"], openPoseUri: ["姿态图", "Pose image"],
         depthMapUri: ["深度图", "Depth map"], imageUri: ["关键帧", "Keyframe"], referenceUri: ["语义图层参考", "Semantic layer reference"],
       };
-      const field = fields[issue.field]?.[en ? 1 : 0] ?? issue.field;
+      let field = fields[issue.field]?.[en ? 1 : 0] ?? issue.field;
+      if (group === "keyframes" && typeof index === "number") {
+        const time = shot?.keyframes[index]?.timeSec;
+        field += " " + (index + 1);
+        if (time !== undefined) field += en ? ` (${time} s)` : `（${time} 秒）`;
+      } else if (group === "semanticLayers" && typeof index === "number") {
+        field += " " + (index + 1);
+      }
       const name = typeof shot?.name === "string" ? shot.name : shot?.name?.[en ? "en" : "zh"];
       return (en ? "Shot" : "镜头") + " · " + (name ?? shot?.id ?? issue.ownerId) + " · " + field;
     }
@@ -1053,7 +1066,15 @@ export function ExportView({
               }
               const reader = new FileReader();
               const applyPack = async () => {
-                if (!isCurrent() || typeof reader.result !== "string") return;
+                if (typeof reader.result !== "string") return;
+                if (!isCurrent()) {
+                  // Report a changed draft or overlapping save, without replacing a completed result.
+                  if (mediaProjectRef.current.id === project.id &&
+                      (readId === packReadRef.current || savingPackRef.current === packReadRef.current)) {
+                    setPackNotice(staleRelinkNotice);
+                  }
+                  return;
+                }
                 try {
                   const parsedPack = parsePortableMediaPack(JSON.parse(reader.result) as unknown);
                   if (!parsedPack.ok) {
@@ -1071,14 +1092,16 @@ export function ExportView({
                     setPackNotice(packReasonText(applied.reason));
                     return;
                   }
-                  if (!isCurrent()) return;
-                  if (applied.appliedSlotIds.length > 0 && await commitRelink(applied.project) === false) {
-                    if (readId === packReadRef.current && mediaProjectRef.current.id === project.id) setPackNotice(staleRelinkNotice);
-                    return;
+                  if (applied.appliedSlotIds.length > 0) {
+                    savingPackRef.current = readId;
+                    if (await commitRelink(applied.project) === false) {
+                      if (readId === packReadRef.current && mediaProjectRef.current.id === project.id) setPackNotice(staleRelinkNotice);
+                      return;
+                    }
                   }
                   // An earlier save may finish after another read has reported a conflict.
                   if (readId !== packReadRef.current || mediaProjectRef.current.id !== project.id) return;
-                  setPackNotice(
+                  setPackNotice(current => current ??
                     (locale === "en-US"
                       ? `Applied portable media pack (${applied.appliedSlotIds.length} applied, ${applied.skippedSlotIds.length} skipped).`
                       : `已应用便携媒体包（应用 ${applied.appliedSlotIds.length} 项，跳过 ${applied.skippedSlotIds.length} 项）。`) +
@@ -1087,6 +1110,8 @@ export function ExportView({
                 } catch (err) {
                   if (!isCurrent()) return;
                   setPackNotice(err instanceof Error ? err.message : String(err));
+                } finally {
+                  if (savingPackRef.current === readId) savingPackRef.current = null;
                 }
               };
               reader.onload = () => void applyPack();
@@ -1137,6 +1162,7 @@ export function ExportView({
       {/* C1/T16: offline delivery manifest, external backfill and task queue */}
       <div data-testid="export-task-queue-section" className="rounded-xl border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-2">
         <TaskQueuePanel
+          compiledLexiconRef={compiledLexiconRef}
           key={project.id}
           locale={locale}
           project={project}

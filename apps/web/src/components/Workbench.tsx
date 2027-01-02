@@ -87,6 +87,7 @@ import {
 } from "../data/starter-lexicon.js";
 import {
   applyProjectLexiconProvenance,
+  resolveCompiledLexiconRef,
   upgradeProjectLexiconRef,
   type LexiconMetadata,
 } from "../utils/lexicon-info.js";
@@ -417,6 +418,9 @@ function WorkbenchInner({
     () => usesVersionedAssets ? createC2LexiconRegistry(bundle) : createLexiconRegistry(bundle),
     [bundle, usesVersionedAssets],
   );
+  const exportLexiconRef = useMemo(() => viewMode === "export"
+    ? resolveCompiledLexiconRef(studioProject, { compiledMetadata: lexiconMetadata, bundle })
+    : undefined, [viewMode, studioProject, lexiconMetadata, bundle]);
   const studioProjectRef = useRef<Project>(studioProject);
   studioProjectRef.current = studioProject;
   const [studioSelectedShotId, setStudioSelectedShotId] = useState<string | null>(
@@ -3374,6 +3378,7 @@ function WorkbenchInner({
         ) : viewMode === "export" ? (
           <Suspense fallback={<div className="flex flex-1 items-center justify-center p-6 text-xs text-[var(--zsx-text-muted)]">Loading Export…</div>}>
             <LazyExportView
+              compiledLexiconRef={exportLexiconRef}
               onCommitProject={commitProject}
               locale={locale}
               project={studioProject}
@@ -3581,10 +3586,10 @@ function WorkbenchInner({
                 onRenameCustomCategory={handleRenameCustomCategory}
                 onDeleteCustomCategory={handleDeleteCustomCategory}
                 onAddSelectedToCustomCategory={handleAddSelectedToCustomCategory}
-                onUpdateProject={(updater) => {
+                onUpdateProject={async (updater) => {
                   // File reads can outlive this view. Only a different selection invalidates them.
-                  if (projectSelectionRef.current !== renderedSelection) return undefined;
-                  return updateAndPersistProject(updater);
+                  if (projectSelectionRef.current !== renderedSelection) return false;
+                  return (await updateAndPersistProject(updater)).durable;
                 }}
               />
             ) : scope === "RCP" ? (

@@ -583,7 +583,7 @@ export function buildOfflineDeliveryManifest(
       const shotRevision = sha256Hex(canonicalJson({
         revision: projectShot ? computeShotRevision(
           project, projectShot,
-          { ...(shot.clipId ? { clipId: shot.clipId } : {}), targetModel: shot.targetModel, ...(shot.modelVersion ? { modelVersion: shot.modelVersion } : {}) },
+          { lexiconRef, ...(shot.clipId ? { clipId: shot.clipId } : {}), targetModel: shot.targetModel, ...(shot.modelVersion ? { modelVersion: shot.modelVersion } : {}) },
         ) : null,
         references, lexiconRef, refineAdoptionId: shot.refineAdoptionId,
       }));

@@ -133,6 +133,38 @@ describe("P4-M visible media dependencies and relink outcomes", () => {
     expect(banner.textContent).toContain("Legacy shot");
   });
 
+  it.each(["zh-CN", "en-US"] as const)("identifies a second reference and relinks only the selected keyframe in %s", async locale => {
+    await webI18n.changeLanguage(locale);
+    const source = project();
+    source.characters = [{ id: "lead", name: { zh: "Ada", en: "Ada" }, elements: [], refs: [
+      { id: "front", kind: "image", uri: "file:///front.png" },
+      { id: "side", kind: "image", uri: "file:///side.png" },
+    ] }];
+    const shot = source.shots[0]!;
+    shot.name = "B1";
+    shot.keyframes = [{ timeSec: 0, imageUri: "file:///a.png" }, { timeSec: 2.5, imageUri: "file:///b.png" }];
+    const value = props(source);
+    render(<ExportView {...value} locale={locale} />);
+    const buttons = screen.getAllByTestId("export-relink-image");
+    const en = locale === "en-US";
+    expect(buttons.map(button => button.getAttribute("aria-label"))).toEqual([
+      expect.stringContaining(en ? "Character · Ada · Reference 1" : "角色 · Ada · 参考素材 1"),
+      expect.stringContaining(en ? "Character · Ada · Reference 2" : "角色 · Ada · 参考素材 2"),
+      expect.stringContaining(en ? "Shot · B1 · Keyframe 1 (0 s)" : "镜头 · B1 · 关键帧 1（0 秒）"),
+      expect.stringContaining(en ? "Shot · B1 · Keyframe 2 (2.5 s)" : "镜头 · B1 · 关键帧 2（2.5 秒）"),
+    ]);
+    fireEvent.click(buttons[3]!);
+    fireEvent.change(screen.getByTestId("export-relink-file-input"), { target: { files: [new File(["png"], "local.png", { type: "image/png" })] } });
+    await act(async () => ControlledReader.readers.at(-1)!.finish(PNG));
+    await screen.findByTestId("export-relink-preview-img");
+    fireEvent.click(screen.getByTestId("export-confirm-relink"));
+    await waitFor(() => expect(value.onImportProject).toHaveBeenCalledTimes(1));
+    const next: Project = value.onImportProject.mock.calls[0]![0];
+    expect(next.characters).toEqual(source.characters);
+    expect(next.shots[0]!.keyframes).toEqual([shot.keyframes[0], { timeSec: 2.5, imageUri: PNG }]);
+    expect(shot.keyframes[1]!.imageUri).toBe("file:///b.png");
+  });
+
   it("explains each omitted export file without fetching an external link", async () => {
     const source = project();
     source.mediaAssets![0]!.uri = "file:///missing.png";
@@ -194,6 +226,24 @@ describe("P4-M media UI async ownership", () => {
     view.rerender(<ExportView {...value} project={{ ...source, name: "New draft" }} />);
     await act(async () => reader.finish(text));
     expect(value.onImportProject).not.toHaveBeenCalled();
+    expect(screen.getByTestId("export-media-pack-notice").textContent).toContain("Please try again");
+  });
+
+  it("keeps a rejected read visible while another pack finishes saving", async () => {
+    const source = project();
+    const text = await packText(source);
+    const value = props(source);
+    let finish!: () => void;
+    value.onImportProject.mockReturnValue(new Promise<void>(resolve => { finish = resolve; }));
+    render(<ExportView {...value} />);
+    const earlier = choosePack();
+    const latest = choosePack();
+    await act(async () => latest.finish(text));
+    await act(async () => earlier.finish(text));
+    expect(value.onImportProject).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("export-media-pack-notice").textContent).toContain("Please try again");
+    await act(async () => finish());
+    expect(screen.getByTestId("export-media-pack-notice").textContent).toContain("Please try again");
   });
 
   it("discards a pack read after unmounting", async () => {
@@ -231,6 +281,7 @@ describe("P4-M media UI async ownership", () => {
     await act(async () => latest.finish(text));
     await act(async () => earlier.finish(text));
     expect(value.onImportProject).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("export-media-pack-notice").textContent).toContain("1 applied");
   });
 
   it("shows the missing slot and how to recover it without importing structure", async () => {
@@ -251,6 +302,19 @@ describe("P4-M media UI async ownership", () => {
     await act(async () => reader.onerror?.());
     expect(screen.getByTestId("export-media-pack-notice").textContent).toMatch(/read|file/i);
     expect(value.onImportProject).not.toHaveBeenCalled();
+  });
+
+  it("finishes an additive file selection when only the library view unmounts", async () => {
+    const source = project();
+    let saved = source;
+    const save = vi.fn((updater: (prev: Project) => Project) => { saved = updater(source); });
+    const view = render(<ProjectMediaAssetsSection locale="en-US" project={source} onProjectChange={save} />);
+    fireEvent.change(screen.getByTestId("media-intake-file-input"), { target: { files: [new File(["gif"], "local.gif", { type: "image/gif" })] } });
+    const reader = ControlledReader.readers.at(-1)!;
+    view.unmount();
+    await act(async () => reader.finish(GIF));
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(saved.mediaAssets?.map(asset => asset.uri)).toEqual([PNG, GIF]);
   });
 
   it("does not add a local file to a project opened while the file was being read", async () => {

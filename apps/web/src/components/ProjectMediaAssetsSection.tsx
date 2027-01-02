@@ -1,7 +1,7 @@
 import { decodeDataUrlBytes, type Project } from "@zsx/spec";
 import { Badge, Button, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@zsx/ui";
 import { AlertTriangle, Check, ImagePlus, Link2, Trash2, Upload } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent } from "react";
+import { useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent } from "react";
 import type { Locale } from "../i18n.js";
 import {
   addProjectMediaAsset,
@@ -70,7 +70,7 @@ function readFileAsDataUrl(file: File): Promise<string | null> {
 export interface ProjectMediaAssetsSectionProps {
   readonly locale: Locale;
   readonly project: Project;
-  readonly onProjectChange?: ((updater: (prev: Project) => Project) => Promise<unknown> | void) | undefined;
+  readonly onProjectChange?: ((updater: (prev: Project) => Project) => Promise<boolean> | void) | undefined;
 }
 
 /**
@@ -93,9 +93,9 @@ export function ProjectMediaAssetsSection({
   const relinkInputRef = useRef<HTMLInputElement | null>(null);
   const relinkAssetRef = useRef<string | null>(null);
   const operationRef = useRef(0);
-  const currentRef = useRef({ project, onProjectChange });
-  currentRef.current = { project, onProjectChange };
-  useEffect(() => () => { operationRef.current += 1; }, []);
+  // A file read belongs to the selection that started it, even if the library tab closes.
+  const currentProject = useRef(project);
+  currentProject.current = project;
   const [slot, setSlot] = useState<(typeof ASSET_SLOTS)[number]>("subject");
   const [license, setLicense] = useState<(typeof LICENSE_OPTIONS)[number]>("unknown");
   const [urlDraft, setUrlDraft] = useState("");
@@ -114,7 +114,7 @@ export function ProjectMediaAssetsSection({
   const applyCandidate = async (candidate: MediaIntakeCandidate): Promise<{ added: boolean; message: string }> => {
     let result: { added: boolean; message: string } = { added: false, message: "" };
     const updater = (prev: Project): Project => {
-      if (prev.id !== project.id || currentRef.current.project.id !== project.id) return prev;
+      if (prev.id !== project.id || currentProject.current.id !== project.id) return prev;
       const res = addProjectMediaAsset(prev, candidate, { version: "v1" });
       result = res.added
         ? {
@@ -131,16 +131,15 @@ export function ProjectMediaAssetsSection({
           };
       return res.project;
     };
-    const change = currentRef.current.onProjectChange;
-    if (!change) throw new Error(isEn ? "Project is read-only." : "工程为只读。");
-    if (await change(updater) === false) throw new Error(isEn ? "Media was not saved. Current project kept." : "媒体未保存，原工程保持不变。");
+    if (!onProjectChange) throw new Error(isEn ? "Project is read-only." : "工程为只读。");
+    if (await onProjectChange(updater) === false) throw new Error(isEn ? "Media was not saved. Current project kept." : "媒体未保存，原工程保持不变。");
     return result;
   };
 
   const handleFiles = async (files: File[]) => {
     if (files.length === 0) return;
     const operation = ++operationRef.current;
-    const isCurrent = () => operation === operationRef.current && currentRef.current.project.id === project.id;
+    const isCurrent = () => operation === operationRef.current && currentProject.current.id === project.id;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -208,18 +207,18 @@ export function ProjectMediaAssetsSection({
     }
     try {
       const res = await applyCandidate(evaluation.candidate);
-      if (currentRef.current.project.id !== project.id) return;
+      if (currentProject.current.id !== project.id) return;
       setNotice(res.message);
       setAuthorized(false);
     } catch (cause) {
-      if (currentRef.current.project.id === project.id) setError(cause instanceof Error ? cause.message : String(cause));
+      if (currentProject.current.id === project.id) setError(cause instanceof Error ? cause.message : String(cause));
     }
   };
 
   const handleRelinkFile = async (file: File, assetId: string) => {
     const snapshot = project;
     const operation = ++operationRef.current;
-    const isCurrent = () => operation === operationRef.current && currentRef.current.project === snapshot;
+    const isCurrent = () => operation === operationRef.current && currentProject.current === snapshot;
     setBusy(true);
     setNotice(null);
     setError(null);
@@ -240,20 +239,19 @@ export function ProjectMediaAssetsSection({
           : (isEn ? "The file type or content does not match this slot." : "文件类型或内容与此槽位不符。");
         throw new Error(reason);
       }
-      const change = currentRef.current.onProjectChange;
-      if (!change) return;
+      if (!onProjectChange) return;
       let applied = false;
-      const accepted = await change(prev => {
+      const accepted = await onProjectChange(prev => {
         if (prev !== snapshot || !isCurrent()) return prev;
         applied = true;
         return result.project;
       });
-      if (operation !== operationRef.current || currentRef.current.project.id !== snapshot.id) return;
+      if (operation !== operationRef.current || currentProject.current.id !== snapshot.id) return;
       if (accepted === false) throw new Error(isEn ? "Media was not saved. Current project kept." : "媒体未保存，原工程保持不变。");
       if (!applied) throw new Error(isEn ? "The project changed. Nothing was applied. Please try again." : "工程已更新，本次未应用，请重试。");
       setNotice(isEn ? `Reconnected ${assetId}. Reference version and rights are shown below.` : `已重连 ${assetId}，请核对下方引用版本及许可状态。`);
     } catch (cause) {
-      if (operation === operationRef.current && currentRef.current.project.id === snapshot.id) setError(cause instanceof Error ? cause.message : String(cause));
+      if (operation === operationRef.current && currentProject.current.id === snapshot.id) setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       if (operation === operationRef.current) setBusy(false);
     }

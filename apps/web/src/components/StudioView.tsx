@@ -149,7 +149,7 @@ import {
   retireChangedSelections,
   resolveActiveRefineAdoption,
 } from "../utils/refine-adoption.js";
-import { applyProjectLexiconProvenance, type LexiconMetadata } from "../utils/lexicon-info.js";
+import { resolveCompiledLexiconRef, type LexiconMetadata } from "../utils/lexicon-info.js";
 import type { LexiconBundleInput } from "@zsx/lexicon";
 import { buildLexiconMetadata } from "../data/starter-lexicon.js";
 import {
@@ -1360,6 +1360,10 @@ export function StudioView({
       language: locale === "zh-CN" ? "zh" : "en",
     }),
     [canvasEdges, compiler, effectiveModelVersions, locale, project, registry, selectedClipId, selectedShotId, sharedCanvasAssetsForCompiler],
+  );
+  const compiledLexiconRef = useMemo(
+    () => resolveCompiledLexiconRef(project, { compiledMetadata: lexiconMetadata, bundle }),
+    [project, lexiconMetadata, bundle],
   );
   const deliverySequence = useMemo(() => compileDeliverySequence(project, registry, {
     language: locale === "zh-CN" ? "zh" : "en", modelVersions: effectiveModelVersions,
@@ -3848,11 +3852,6 @@ export function StudioView({
     try {
       // R08: use the same active verified refinement version as copy/export, and record it.
       const activeRefine = activeRefineAdoption?.recompileResult.valid ? activeRefineAdoption : undefined;
-      // R11: record the lexicon actually used by the compile (current available metadata).
-      const compiledLexiconRef = applyProjectLexiconProvenance(project, lexiconMetadata, {
-        bundle,
-        ...(activeRefine !== undefined ? { compiledMetadata: lexiconMetadata } : {}),
-      }).compiledLexiconRef ?? project.lexiconRef;
       const result = createOrReuseGenerationRecord(project, {
         project,
         shot: selectedShot,
@@ -3870,7 +3869,7 @@ export function StudioView({
         params: effectiveCompileResult.params,
         references: spatialCompileResult?.built.references ?? resolvedBindings?.references ?? [],
         styleBibleIds: project.styleBibleIds,
-        ...(compiledLexiconRef !== undefined ? { lexiconRef: compiledLexiconRef } : {}),
+        lexiconRef: compiledLexiconRef,
         ...(activeRefine !== undefined ? { refineAdoptionId: activeRefine.id } : {}),
         shotSnapshot: selectedShot,
         createdAt: new Date().toISOString(),
@@ -3891,10 +3890,9 @@ export function StudioView({
     }
   }, [
     activeRefineAdoption,
-    bundle,
+    compiledLexiconRef,
     currentStudioMode,
     effectiveCompileResult,
-    lexiconMetadata,
     locale,
     preflightActions,
     project,
@@ -6174,6 +6172,7 @@ export function StudioView({
                 onProjectChange={(updater) => updateProject(updater)}
               />
               <TaskQueuePanel
+                compiledLexiconRef={compiledLexiconRef}
                 sequence={deliverySequence}
                 currentShotId={selectedShotId}
                 currentClipId={selectedClipId}

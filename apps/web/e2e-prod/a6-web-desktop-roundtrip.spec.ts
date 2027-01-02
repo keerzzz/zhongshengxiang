@@ -81,11 +81,13 @@ test.describe("A6 production Web <-> Desktop round-trip, compatibility and failu
     const relinkBanner = page.getByTestId("export-media-relink-banner");
     await expect(relinkBanner).toBeVisible();
     await expect(relinkBanner).toContainText("4");
-    await expect(relinkBanner).toContainText("shot_keyframe");
-    await expect(relinkBanner).toContainText("character_ref");
+    const keyframeLabel = "镜头 · 镜 1：递伞 · 关键帧 2（2.5 秒）";
+    await expect(relinkBanner.locator("li")).toHaveCount(4);
+    await expect(relinkBanner).toContainText(keyframeLabel);
+    await expect(relinkBanner).toContainText("角色 · 甲 · 参考素材 2");
 
     // Relink the blob keyframe slot to a real PNG upload.
-    const keyframeRow = relinkBanner.locator("li", { hasText: "shot_keyframe" });
+    const keyframeRow = relinkBanner.locator("li", { hasText: keyframeLabel });
     await keyframeRow.getByTestId("export-relink-image").click();
     await page.getByTestId("export-relink-file-input").setInputFiles({
       name: "relinked-keyframe.png",
@@ -95,7 +97,9 @@ test.describe("A6 production Web <-> Desktop round-trip, compatibility and failu
     await expect(page.getByTestId("export-relink-preview-img")).toBeVisible();
     await page.getByTestId("export-confirm-relink").click();
     await expect(relinkBanner).toContainText("3");
-    await expect(relinkBanner).not.toContainText("shot_keyframe");
+    await expect(relinkBanner.locator("li")).toHaveCount(3);
+    await expect(relinkBanner).not.toContainText(keyframeLabel);
+    await expect(relinkBanner).toContainText("角色 · 甲 · 参考素材 2");
 
     // Export archive download contains relinked data URL and preserves structured fields.
     await expect(page.getByTestId("export-download-archive")).toBeEnabled();
@@ -295,7 +299,10 @@ test.describe("A6 production Web <-> Desktop round-trip, compatibility and failu
     // Export view labels render in English.
     await page.getByTestId("view-tab-export").click();
     await expect(page.getByTestId("export-view")).toBeVisible();
-    await expect(page.getByTestId("export-media-relink-banner")).toContainText("media reference");
+    const englishBanner = page.getByTestId("export-media-relink-banner");
+    await expect(englishBanner).toContainText("media reference");
+    await expect(englishBanner).toContainText("Character · Jia · Reference 2");
+    await expect(englishBanner).toContainText("Shot · Shot 1: Umbrella Handover · Keyframe 2 (2.5 s)");
 
     // Reload keeps en-US locale and project persistence.
     await page.reload();

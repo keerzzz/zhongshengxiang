@@ -8,7 +8,9 @@ import {
   type Project,
 } from "@zsx/spec";
 import { describe, expect, it } from "vitest";
-import { STARTER_LEXICON_BUNDLE } from "./data/starter-lexicon.js";
+import { buildLexiconMetadata, STARTER_LEXICON_BUNDLE } from "./data/starter-lexicon.js";
+import { computeProjectLexiconUsage, resolveCompiledLexiconRef, toProjectLexiconRef } from "./utils/lexicon-info.js";
+import { buildOfflineDeliveryManifest } from "./utils/task-queue.js";
 import {
   abandonAllGenerationCandidates,
   addManualGenerationCandidate,
@@ -37,6 +39,7 @@ import {
   revokeGenerationAdoption,
   startGenerationBatch,
   type CaptureGenerationRequestInput,
+  type CreateGenerationRecordInput,
 } from "./utils/generation-records.js";
 import {
   adoptRefineProposal,
@@ -192,7 +195,7 @@ function captureInput(project: Project): CaptureGenerationRequestInput {
   return { ...BASE_CAPTURE, project, shot: project.shots[0]! };
 }
 
-function recordFor(project: Project, overrides: Partial<CaptureGenerationRequestInput> = {}): GenerationRecord {
+function recordFor(project: Project, overrides: Partial<CreateGenerationRecordInput> = {}): GenerationRecord {
   return createGenerationRecord({
     ...captureInput(project),
     ...overrides,
@@ -226,6 +229,62 @@ function candidates(count = 4, options: { failed?: boolean; mediaKind?: "image" 
 }
 
 describe("A5 immutable generation request snapshot", () => {
+  it("keeps a first save from splitting the same compiled request but distinguishes a changed lexicon", () => {
+    const project = makeProject();
+    const compiled = project.lexiconRef!;
+    delete project.lexiconRef;
+    const first = createOrReuseGenerationRecord(project, { ...captureInput(project), lexiconRef: compiled });
+    const reopened = { ...first.project, lexiconRef: compiled };
+    const repeat = createOrReuseGenerationRecord(reopened, { ...captureInput(reopened), lexiconRef: compiled });
+    expect(repeat.reused).toBe(true);
+    expect(repeat.record).toEqual(first.record);
+    const updated = { ...compiled, digest: sha256Hex("changed-lexicon") };
+    const changed = createOrReuseGenerationRecord(reopened, { ...captureInput(reopened), lexiconRef: updated });
+    expect(changed.reused).toBe(false);
+    expect(changed.project.generationRecords?.map(r => r.request.lexiconRef)).toEqual([compiled, updated]);
+    expect(changed.project.lexiconRef).toEqual(compiled);
+  });
+
+  it.each([["3.0", "4.0"], ["4.0", "4.0-flash"]])(
+    "keeps profile %s separate from captured version %s across reload and delivery",
+    (required, modelVersion) => {
+      const bundle = STARTER_LEXICON_BUNDLE;
+      const metadata = buildLexiconMetadata(bundle, "starter");
+      const original = { ...toProjectLexiconRef(metadata), modelProfileVersions: { kling: required } };
+      const project = ProjectSchema.parse({
+        id: "profile", name: "雪巷", version: "0.1.0", characters: [], scenes: [], lexiconRef: original,
+        shots: [{
+          id: "alley", name: "巷口", durationSec: 5, keyframes: [], targetModel: "kling", modelVersion,
+          elements: [], specs: { input_mode: "t2v" }, freeText: { zh: "石板上有一道暖光。" },
+        }],
+        timeline: { fps: 24, clips: [{ clipId: "one", shotId: "alley", startSec: 0, durationSec: 5 }] },
+      });
+      const capture = (draft: Project) => {
+        const lexiconRef = resolveCompiledLexiconRef(draft, { compiledMetadata: metadata, bundle });
+        const item = buildOfflineDeliveryManifest({ ...draft, compiledLexiconRef: lexiconRef }, registry).items[0]!;
+        expect(item.modelVersion).toBe(modelVersion);
+        const result = createOrReuseGenerationRecord(draft, {
+          ...captureInput(draft), clipId: "one", modelVersion, lexiconRef, prompt: item.prompt, params: item.params,
+        });
+        return { ...result, deliveryFingerprint: item.requestFingerprint };
+      };
+      const first = capture(project);
+      const reopened = ProjectSchema.parse(first.project);
+      const second = capture(reopened);
+      expect(second.reused).toBe(true);
+      expect(second.project.generationRecords).toEqual([first.record]);
+      expect(second.deliveryFingerprint).toBe(first.deliveryFingerprint);
+      expect(second.project.lexiconRef).toEqual(original);
+      const usage = computeProjectLexiconUsage(reopened, bundle);
+      expect(usage.requiredModelVersions.kling).toBe(required);
+      expect(usage.dependencies).toContainEqual(expect.objectContaining({ ownerKind: "generation", requiredVersion: modelVersion }));
+      if (required === "3.0") {
+        expect(usage.missingModelVersions.kling?.required).toBe(required);
+        expect(usage.affectedOwners.some(owner => owner.ownerId === "alley")).toBe(true);
+      }
+    },
+  );
+
   it("freezes only visible layers and explicitly used media for compiler-backed captures", () => {
     const project = makeProject();
     const shot = project.shots[0]!;
@@ -613,7 +672,7 @@ describe("A5 costs, dedupe, persistence and next-shot derivation", () => {
       ]),
     ).toThrow();
     project = backfillGenerationCandidates(project, "rec-1", "batch-1", [
-      { ...candidates(1)[0], cost: createUnknownGenerationCost("provider did not report") },
+      { ...candidates(1)[0], index: 0, cost: createUnknownGenerationCost("provider did not report") },
       { ...candidates(1)[0], index: 1, cost: createKnownGenerationCost(2.5, "CNY") },
       { ...candidates(1)[0], index: 2, cost: createKnownGenerationCost(1.2, "USD") },
       { ...candidates(1)[0], index: 3, cost: createKnownGenerationCost(1.5, "CNY") },
@@ -629,7 +688,7 @@ describe("A5 costs, dedupe, persistence and next-shot derivation", () => {
     expect(batch.cost.note).toContain("USD 1.2");
     project = addBatch(project, "rec-1", "batch-2");
     project = backfillGenerationCandidates(project, "rec-1", "batch-2", [
-      { ...candidates(1)[0], cost: createKnownGenerationCost(1, "CNY") },
+      { ...candidates(1)[0], index: 0, cost: createKnownGenerationCost(1, "CNY") },
       { ...candidates(1)[0], index: 1, cost: createKnownGenerationCost(2, "CNY") },
       { ...candidates(1)[0], index: 2, cost: createKnownGenerationCost(3, "CNY") },
       { ...candidates(1)[0], index: 3, cost: createKnownGenerationCost(4, "CNY") },
@@ -681,7 +740,7 @@ describe("A5 costs, dedupe, persistence and next-shot derivation", () => {
     let project = withRecord(makeProject());
     project = addBatch(project);
     project = backfillGenerationCandidates(project, "rec-1", "batch-1", [
-      { ...candidates(1)[0], cost: createKnownGenerationCost(2.5, "CNY") },
+      { ...candidates(1)[0], index: 0, cost: createKnownGenerationCost(2.5, "CNY") },
       { ...candidates(1)[0], index: 1, cost: createKnownGenerationCost(1.2, "USD") },
       { ...candidates(1)[0], index: 2, cost: createUnknownGenerationCost("unknown") },
       { ...candidates(1)[0], index: 3, cost: createKnownGenerationCost(1.5, "CNY") },
