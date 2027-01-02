@@ -645,6 +645,18 @@ export interface ExternalBackfillInput {
   readonly cost?: ExternalReceipt["cost"];
 }
 
+/** Legacy delivery identity excludes receipts, selection and download events. */
+export function deliveryKey(manifest: OfflineDeliveryManifest): string {
+  return manifest.deliveryId ?? "legacy-" + sha256Hex(canonicalJson([
+    manifest.projectId, manifest.generatedAt, manifest.items.map((item) => [item.shotId, item.clipId, item.prompt, item.params]),
+  ]));
+}
+
+function hasDuplicateDeliveryKey(project: Project, manifest: OfflineDeliveryManifest): boolean {
+  const key = deliveryKey(manifest);
+  return (project.offlineDeliveries?.filter(entry => deliveryKey(entry) === key).length ?? 0) > 1;
+}
+
 /** Rebuild exactly the request part of the stored item. Selection, receipts and events are separate. */
 function intactRequest(manifest: OfflineDeliveryManifest, item: OfflineDeliveryItem): boolean {
   const {
@@ -663,6 +675,7 @@ function intactRequest(manifest: OfflineDeliveryManifest, item: OfflineDeliveryI
 export function canRepeatDelivery(manifest: OfflineDeliveryManifest, current: OfflineDeliveryManifest, project: Project): boolean {
   if (!manifest.items.length || manifest.productionFailure || current.productionFailure ||
       manifest.projectId !== project.id || current.projectId !== project.id || !manifest.deliveryId ||
+      hasDuplicateDeliveryKey(project, manifest) ||
       manifest.projectRevision !== sha256Hex(canonicalJson(manifest.items.map(item => item.requestFingerprint))) ||
       containsPrivateDeliveryData(manifest)) return false;
   return manifest.items.every(item => {
@@ -694,7 +707,7 @@ export function backfillTarget(
     if (shots.length !== 1 || shots[0]?.finalized) return undefined;
     const clips = project.timeline.clips.filter(c => item.clipId ? c.clipId === item.clipId : c.shotId === item.shotId);
     if (clips.length > 1 || (item.clipId && clips[0]?.shotId !== item.shotId) || (item.timelineClip && !clips.length)) return undefined;
-    if (manifest.deliveryId && (project.offlineDeliveries?.filter(m => m.deliveryId === manifest.deliveryId).length ?? 0) > 1) return undefined;
+    if (hasDuplicateDeliveryKey(project, manifest)) return undefined;
   }
   return item;
 }

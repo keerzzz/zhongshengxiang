@@ -61,6 +61,14 @@ describe("model version resolution", () => {
     expect(result.warnings.some((entry) => entry.code === "MODEL_VERSION_RESELECT")).toBe(false);
   });
 
+  it.each(["1.5-pro", "1.5 Pro", "Seedance 1.5 Pro", "seedance-1.5-pro"])("keeps the Seedance Pro variant for %s", (modelVersion) => {
+    const result = compiler.compile({ elementIds: [bundle.elements[0]!.id], specs, targetModel: "seedance", modelVersion });
+    expect(result.blocked).toEqual([]);
+    expect(result.params).toMatchObject({ model: "seedance-1.5-pro", duration: 12 });
+    expect(result.warnings.filter(w => w.code === "R8_DURATION_CLAMPED")).toHaveLength(1);
+    expect([result.prompt, result.negative].join(" ")).not.toMatch(/24 *fps|duration_sec|SPC\.TEST/);
+  });
+
   it("resolves Seedance display labels without choosing Flash", () => {
     const result = compiler.compile({ elementIds: [], specs, targetModel: "seedance", modelVersion: labels.seedance! });
     expect(result.params.model).toBe("seedance-2.5");

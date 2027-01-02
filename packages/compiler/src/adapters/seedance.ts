@@ -137,10 +137,10 @@ export const seedanceAdapter: ModelAdapter = {
     );
 
     const verNum = /\b(2\.5|2\.0|1\.5|1\.0)\b/.exec(ctx.modelVersion)?.[1] ?? "2.5";
-    const isFlash = /flash/i.test(ctx.modelVersion);
+    const variant = /^1\.5-pro$/i.test(ctx.modelVersion.trim()) ? "-pro" : /flash/i.test(ctx.modelVersion) ? "-flash" : "";
     const seedanceModelId = /^seedance-[a-z0-9._-]+$/i.test(ctx.modelVersion.trim())
       ? ctx.modelVersion.trim()
-      : `seedance-${verNum}${isFlash ? "-flash" : ""}`;
+      : `seedance-${verNum}${variant}`;
 
     const params: Record<string, unknown> = {
       model: seedanceModelId,

@@ -268,7 +268,7 @@ export const MCP_TOOL_DEFINITIONS: readonly Tool[] = [
   {
     name: "compile_prompt",
     description:
-      "Run the 4-stage ZhongShengXiang cross-model prompt compiler (expandRecipes -> routeModel -> validateGuardrails -> renderModel). Enforces strict D4 spec isolation and never bypasses blocked guardrails.",
+      "Run the 4-stage ZhongShengXiang cross-model prompt compiler (expandRecipes -> routeModel -> validateGuardrails -> renderModel). D4 stays in specs. Non-empty blocked means hard failure. A non-empty productionIssues list marks an editable draft that cannot be delivered, even when prompt is non-empty.",
     inputSchema: {
       type: "object",
       required: ["elementIds", "specs", "targetModel"],
@@ -398,7 +398,7 @@ export const MCP_TOOL_DEFINITIONS: readonly Tool[] = [
           type: "string",
           description: "Target video or image model ID (e.g. kling, veo, midjourney, or retired sora_2 for automatic fallback).",
         },
-        modelVersion: { type: "string" },
+        modelVersion: { type: "string", description: "Use the machine version, e.g. defaultVersion from list_models, not a display label." },
         canonicalOverrides: { type: "object" },
         firstFrameShotHint: { type: "string" },
         hasReferenceAssets: { type: "boolean" },

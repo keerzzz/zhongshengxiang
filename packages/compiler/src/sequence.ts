@@ -26,7 +26,7 @@ import {
   type ResolvedTimebase,
   type TimelineClip,
 } from "@zsx/spec";
-import { createCompiler } from "./compile.js";
+import { createCompiler, resolvePromptFormat } from "./compile.js";
 import { productionFailure } from "./pipeline/production.js";
 import { checkShotMedia } from "./pipeline/media.js";
 import { RECIPE_INPUT_SLOTS } from "./pipeline/recipe-inputs.js";
@@ -575,23 +575,45 @@ export function resolveShotContinuityFrameUri(
   allEdges: readonly Pick<CanvasEdgeSpec, "source" | "target" | "portType">[],
   effectiveMode = sourceShot.specs.input_mode,
 ): string | undefined {
+  const frame = selectContinuityFrame(sourceShot, assetsById, allEdges, effectiveMode);
+  return frame && "uri" in frame ? frame.uri : undefined;
+}
+
+/** A first-frame link can lead to another shot. Keep the actual asset ID for media checks. */
+function selectContinuityFrame(
+  sourceShot: Shot,
+  assetsById: ReadonlyMap<string, Pick<CanvasAssetSpec, "kind" | "imageUri">>,
+  allEdges: readonly Pick<CanvasEdgeSpec, "source" | "target" | "portType">[],
+  effectiveMode: InputMode | undefined,
+  compiled?: CompiledSequenceShot,
+): Pick<CanonicalReference, "uri" | "id"> | { shotId: string } | undefined {
   for (const [role, key] of [["last_frame", "lastFrameUri"], ["first_frame", "firstFrameUri"]] as const) {
     if (effectiveMode && !isCanvasPortSupported(role, effectiveMode)) continue;
-    const sources = new Set(allEdges.filter(e => e.target === sourceShot.id && e.portType === role).map(e => e.source));
-    // An explicit, broken or competing binding must never expose a previous frame.
-    if (sources.size > 1) return undefined;
-    if (sources.size) {
-      const asset = assetsById.get([...sources][0]!);
-      return asset?.kind === "image" && isUsableImageUri(asset.imageUri) ? asset.imageUri.trim() : undefined;
+    // Hard blocks skip draft diagnostics. Resolve the original bindings in that case.
+    if (compiled && !compiled.compileResult.blocked.length) {
+      // A broken tail cannot fall back to a first frame. A valid tail stands on its own.
+      if (compiled.compileResult.productionIssues?.some(issue =>
+        issue.code === "FRAME_BINDING_UNRESOLVED" && (!issue.field || issue.field === role),
+      )) return undefined;
+      const frame = compiled.references.find(ref => ref.role === role);
+      if (frame) return frame;
+    } else {
+      const sources = new Set(allEdges.filter(e => e.target === sourceShot.id && e.portType === role).map(e => e.source));
+      // An explicit, broken or competing binding must never expose a previous frame.
+      if (sources.size > 1) return undefined;
+      const id = sources.values().next().value;
+      if (id !== undefined) {
+        const asset = assetsById.get(id);
+        if (!asset && role === "first_frame") return { shotId: id };
+        return asset?.kind === "image" && isUsableImageUri(asset.imageUri)
+          ? { id, uri: asset.imageUri.trim() } : undefined;
+      }
     }
-    const uri = sourceShot.controlPack?.[key];
-    if (isUsableImageUri(uri)) return uri.trim();
+    const uri = (compiled ?? sourceShot).controlPack?.[key];
+    if (isUsableImageUri(uri)) return { uri: uri.trim() };
   }
   const lastKfUri = sourceShot.keyframes.at(-1)?.imageUri;
-  if (isUsableImageUri(lastKfUri)) {
-    return lastKfUri.trim();
-  }
-  return undefined;
+  return isUsableImageUri(lastKfUri) ? { uri: lastKfUri.trim() } : undefined;
 }
 
 function deriveFirstFrameShotHint(
@@ -819,15 +841,15 @@ function buildAlignedShotCompileInput(
   const packExpressionEntries: Array<{ rawId: string; canonicalId: string; packId: string }> = [];
   const elementSources: Record<string, "project" | "pack" | "shot" | "scene" | "canvas"> = {};
   const references: CanonicalReference[] = [];
-  const freeTextPartsZh: string[] = [];
-  const freeTextPartsEn: string[] = [];
+  const freeTextParts: BilingualText[] = [];
+  const bindingIssues: CompileWarning[] = [];
   const semanticLayerWarnings: string[] = [];
   const continuityDependencies: string[] = [];
   const shotUnresolvedUris: string[] = [];
   let firstFrameShotHint: string | undefined;
 
   // 1. Project-wide style bible & shot elements / character packs / sceneSpecId
-  const appliedCharacterIds = new Set<string>();
+  const boundCharacterIds = new Set<string>();
   const appliedSceneIds = new Set<string>();
   const uses = new Map<CanonicalReference, CanvasAssetSpec | ReferenceAsset | undefined>();
   const pushReferenceUnique = (ref: CanonicalReference, source?: CanvasAssetSpec | ReferenceAsset) => {
@@ -836,11 +858,21 @@ function buildAlignedShotCompileInput(
       uses.set(ref, source);
     }
   };
-  const applyCharacterPack = (charPack: Project["characters"][number]) => {
-    if (appliedCharacterIds.has(charPack.id)) {
+  const applyCharacterPack = (id: string) => {
+    if (boundCharacterIds.has(id)) return;
+    boundCharacterIds.add(id);
+    const charPack = charactersById.get(id);
+    if (!charPack) {
+      bindingIssues.push({ code: "MISSING_SUBJECT", field: id,
+        message: shot.id + "/" + id + (preferEn ? " · Missing character pack." : " · 缺少角色卡。") });
       return;
     }
-    appliedCharacterIds.add(charPack.id);
+    const tier = charPack.specs?.rights_and_compliance?.commercial_license_tier;
+    if (charPack.safety?.likeness || charPack.safety?.nsfw ||
+        (tier && tier !== "commercial" && specs.rights_and_compliance?.commercial_license_tier === "commercial")) {
+      bindingIssues.push({ code: "CHARACTER_LICENSE_RESTRICTED", field: id,
+        message: shot.id + "/" + id + (preferEn ? " · Character use is restricted." : " · 角色授权不适用。") });
+    }
     for (const packElementId of charPack.elements) {
       const canonical = registry.getElement(packElementId)?.id ?? packElementId;
       if (canonical.startsWith("D1.ACT.EXPR.")) {
@@ -887,10 +919,7 @@ function buildAlignedShotCompileInput(
   }
   pushUnique(elementIds, project.styleBibleIds);
   for (const charId of shot.characterPackIds ?? []) {
-    const charPack = charactersById.get(charId);
-    if (charPack) {
-      applyCharacterPack(charPack);
-    }
+    applyCharacterPack(charId);
   }
   if (shot.sceneSpecId) {
     const sceneSpec = scenesById.get(shot.sceneSpecId);
@@ -918,28 +947,33 @@ function buildAlignedShotCompileInput(
     elementSources[shotElementId] = "shot";
   }
   pushUnique(elementIds, shot.elements);
-  if (shot.freeText?.zh?.trim()) {
-    freeTextPartsZh.push(shot.freeText.zh.trim());
-  }
-  if (shot.freeText?.en?.trim()) {
-    freeTextPartsEn.push(shot.freeText.en.trim());
-  }
+  // Fall back per authored part. A translation in one layer must not hide a
+  // single-language story or lock in another.
+  const protectedText: string[] = [];
+  let lockLanguage: keyof BilingualText | undefined;
+  const appendFreeText = (value: string | Shot["freeText"], locked = false) => {
+    const text = typeof value === "string" ? { zh: value, en: value } : value;
+    const zh = text?.zh?.trim() ?? "";
+    const en = text?.en?.trim() ?? "";
+    if (!zh && !en) return;
+    const part = { zh, en };
+    freeTextParts.push(part);
+    if (locked) {
+      lockLanguage ??= resolvePromptFormat(
+        { model: targetModel, modelVersion: effectiveVersion },
+        options?.language ? { language: options.language } : {},
+      ).language;
+      protectedText.push(resolveBilingualLabel(part, "", lockLanguage === "en"));
+    }
+  };
+  appendFreeText(shot.freeText);
   // C3/T18: decoupled video edit intent. Only semantic intent text enters the prompt;
   // keep-original / source in-out / speed / ratio / fps stay in structured params below.
   if (shot.videoIntent) {
     const vi = shot.videoIntent;
-    if (vi.borrowMotion && vi.motionNote?.trim()) {
-      freeTextPartsZh.push(vi.motionNote.trim());
-      freeTextPartsEn.push(vi.motionNote.trim());
-    }
-    if (vi.borrowCamera && vi.cameraNote?.trim()) {
-      freeTextPartsZh.push(vi.cameraNote.trim());
-      freeTextPartsEn.push(vi.cameraNote.trim());
-    }
-    if (vi.changeStyle && vi.targetStyleNote?.trim()) {
-      freeTextPartsZh.push(vi.targetStyleNote.trim());
-      freeTextPartsEn.push(vi.targetStyleNote.trim());
-    }
+    if (vi.borrowMotion) appendFreeText(vi.motionNote);
+    if (vi.borrowCamera) appendFreeText(vi.cameraNote);
+    if (vi.changeStyle) appendFreeText(vi.targetStyleNote);
   }
   // B3: layered semantic prompts. Hidden layers are excluded; locked layers remain
   // included (lock protects from edits, not from compilation). Order is deterministic.
@@ -948,17 +982,10 @@ function buildAlignedShotCompileInput(
     .filter(({ layer }) => layer.hidden !== true)
     .sort((a, b) => (a.layer.order - b.layer.order) || (a.index - b.index));
   for (const { layer } of orderedSemanticLayers) {
-    const zh = layer.prompt?.zh?.trim();
-    const en = layer.prompt?.en?.trim();
     if (layer.referenceUri && !layer.referenceAssetId) {
       semanticLayerWarnings.push(layer.id);
     }
-    if (zh) {
-      freeTextPartsZh.push(zh);
-    }
-    if (en) {
-      freeTextPartsEn.push(en);
-    }
+    appendFreeText(layer.prompt, layer.locked);
   }
 
   // 2. Canvas bindings targeting this shot
@@ -998,30 +1025,24 @@ function buildAlignedShotCompileInput(
         continue;
       }
 
-      const linkedCharPack = charactersById.get(asset.characterPackId ?? asset.id);
-      if (linkedCharPack) {
-        applyCharacterPack(linkedCharPack);
-      }
+      const linkedCharId = asset.characterPackId ?? (charactersById.has(asset.id) ? asset.id : undefined);
+      if (linkedCharId) applyCharacterPack(linkedCharId);
       const linkedSceneSpec = scenesById.get(asset.sceneSpecId ?? asset.id);
       if (linkedSceneSpec) {
         applySceneSpec(linkedSceneSpec);
       }
-      if (!linkedCharPack && !linkedSceneSpec) {
+      if (!linkedCharId && !linkedSceneSpec) {
         const filteredAssetElementIds = (asset.elementIds ?? []).filter((eid) =>
           isElementAllowedForPort(eid, edge.portType, registry),
         );
         pushUnique(elementIds, filteredAssetElementIds);
       }
-      if (asset.kind === "prompt" && asset.promptText?.trim()) {
-        freeTextPartsZh.push(asset.promptText.trim());
-        freeTextPartsEn.push(asset.promptText.trim());
-      }
+      if (asset.kind === "prompt") appendFreeText(asset.promptText);
       continue;
     }
 
-    const directCharPack = charactersById.get(edge.source);
-    if (directCharPack) {
-      applyCharacterPack(directCharPack);
+    if (charactersById.has(edge.source)) {
+      applyCharacterPack(edge.source);
       continue;
     }
     const directSceneSpec = scenesById.get(edge.source);
@@ -1031,58 +1052,45 @@ function buildAlignedShotCompileInput(
     }
 
     const sourceShot = shotsById.get(edge.source);
-    if (sourceShot) {
-      if (edge.portType === "first_frame") {
-        const compiledUpstream = options?.compiledUpstreamShots?.get(sourceShot.id);
-        const derivedHint = deriveFirstFrameShotHint(
-          sourceShot,
-          registry,
-          compiledUpstream,
-          project.styleBibleIds,
-        );
-        if (derivedHint) {
-          firstFrameShotHint = derivedHint;
-        }
-        if (isCanvasPortSupported("first_frame", inputMode)) {
-          const upstreamFrame = compiledUpstream?.references.find(ref => ref.role === "last_frame")
-            ?? compiledUpstream?.references.find(ref => ref.role === "first_frame");
-          const unresolved = compiledUpstream?.compileResult.productionIssues?.some(
-            issue => issue.code === "FRAME_BINDING_UNRESOLVED",
-          );
-          const continuityUri = unresolved ? undefined : compiledUpstream
-            ? (compiledUpstream.references.find(ref => ref.role === "last_frame")?.uri ??
-               compiledUpstream.controlPack?.lastFrameUri ?? upstreamFrame?.uri ??
-               compiledUpstream.controlPack?.firstFrameUri ?? sourceShot.keyframes.at(-1)?.imageUri)
-            : resolveShotContinuityFrameUri(sourceShot, assetsById, allEdges,
-                resolveShotInputMode(project, sourceShot, registry, options).inputMode);
-          if (continuityUri && !references.some((r) => r.role === "first_frame")) {
-            pushReferenceUnique({
-              role: "first_frame",
-              uri: continuityUri,
-              label: `continuity:${sourceShot.id}`,
-            }, upstreamFrame?.id && upstreamFrame.uri === continuityUri ? assetsById.get(upstreamFrame.id) : undefined);
-          }
-        }
-      } else if (edge.portType === "canonical_prompt") {
-        pushUnique(continuityDependencies, [sourceShot.id]);
+    if (!sourceShot) continue;
+    if (edge.portType === "canonical_prompt") {
+      pushUnique(continuityDependencies, [sourceShot.id]);
+      continue;
+    }
+    if (edge.portType !== "first_frame") continue;
+
+    let compiledUpstream = options?.compiledUpstreamShots?.get(sourceShot.id);
+    const derivedHint = deriveFirstFrameShotHint(sourceShot, registry, compiledUpstream, project.styleBibleIds);
+    if (derivedHint) firstFrameShotHint = derivedHint;
+    if (!isCanvasPortSupported("first_frame", inputMode) || references.some(r => r.role === "first_frame")) {
+      continue;
+    }
+
+    const visited = new Set([shot.id]);
+    let upstream: Shot | undefined = sourceShot;
+    while (upstream && !visited.has(upstream.id)) {
+      visited.add(upstream.id);
+      const mode = compiledUpstream?.inputMode ?? resolveShotInputMode(project, upstream, registry, options).inputMode;
+      const frame = selectContinuityFrame(upstream, assetsById, allEdges, mode, compiledUpstream);
+      if (!frame) break;
+      if ("shotId" in frame) {
+        upstream = shotsById.get(frame.shotId);
+        compiledUpstream = options?.compiledUpstreamShots?.get(frame.shotId);
+        continue;
       }
+      pushReferenceUnique({
+        role: "first_frame",
+        uri: frame.uri,
+        label: `continuity:${sourceShot.id}`,
+      }, frame.id ? assetsById.get(frame.id) : undefined);
+      break;
     }
   }
 
   const controlPack = shot.controlPack && { ...shot.controlPack };
-  const bindingIssues: CompileWarning[] = [];
   if (shotUnresolvedUris.length) {
     bindingIssues.push({ code: "MEDIA_RELINK_REQUIRED", field: "references",
       message: shot.id + (preferEn ? " · Relink the missing media." : " · 请重连缺失的媒体。") });
-  }
-  for (const id of appliedCharacterIds) {
-    const card = charactersById.get(id);
-    const tier = card?.specs?.rights_and_compliance?.commercial_license_tier;
-    if (card?.safety?.likeness || card?.safety?.nsfw ||
-        (tier && tier !== "commercial" && specs.rights_and_compliance?.commercial_license_tier === "commercial")) {
-      bindingIssues.push({ code: "CHARACTER_LICENSE_RESTRICTED", field: id,
-        message: shot.id + "/" + id + (preferEn ? " · Character use is restricted." : " · 角色授权不适用。") });
-    }
   }
   for (const [role, field] of [["first_frame", "firstFrameUri"], ["last_frame", "lastFrameUri"]] as const) {
     // The draft retains inactive control frames. Only the effective mode can activate one.
@@ -1118,10 +1126,6 @@ function buildAlignedShotCompileInput(
   const media = checkShotMedia(project, shot, assetsList, uses, controlPack,
     specs.rights_and_compliance?.commercial_license_tier === "commercial", preferEn ? "en" : "zh");
   bindingIssues.push(...media.issues);
-  const protectedText = orderedSemanticLayers.flatMap(({ layer }) => {
-    const text = layer.prompt?.[preferEn ? "en" : "zh"]?.trim();
-    return layer.locked && text ? [text] : [];
-  });
 
   if (boundAssetIds.size > 0) {
     const superseded = new Set<string>();
@@ -1148,13 +1152,14 @@ function buildAlignedShotCompileInput(
   if (references.length > 0) {
     canonicalOverrides.references = references;
   }
-  if (freeTextPartsZh.length > 0 || freeTextPartsEn.length > 0) {
-    const zhJoined = freeTextPartsZh.join("；");
-    const enJoined = freeTextPartsEn.join("; ");
-    canonicalOverrides.freeText = {
-      ...(zhJoined ? { zh: zhJoined } : enJoined ? { zh: enJoined } : {}),
-      ...(enJoined ? { en: enJoined } : zhJoined ? { en: zhJoined } : {}),
-    };
+  if (freeTextParts.length) {
+    // Keep the source punctuation when the entire prompt uses one language.
+    const join = (lang: keyof BilingualText) => freeTextParts.some(part => part[lang])
+      ? freeTextParts.map(part => resolveBilingualLabel(part, "", lang === "en")).join(lang === "en" ? "; " : "；")
+      : "";
+    const zh = join("zh");
+    const en = join("en");
+    canonicalOverrides.freeText = { zh: zh || en, en: en || zh };
   }
 
   const hasReferenceAssets = references.some(

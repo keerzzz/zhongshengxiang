@@ -5,7 +5,7 @@ description: 当需要把用户选定的元素 ID、角色分组、配方 ID 与
 
 # 跨模型编译提示词（compile-prompt）
 
-> 目的：指导开发者与智能体按四步编译管线调用 `@zsx/compiler`（或 MCP 工具 `compile_prompt`）生成合规的目标模型输出报文。 ｜ 最后更新日期：2026-12-04
+> 目的：指导开发者与智能体按四步编译管线调用 `@zsx/compiler`（或 MCP 工具 `compile_prompt`）生成合规的目标模型输出报文。 ｜ 最后更新日期：2027-01-02
 
 ## 何时使用
 
@@ -26,6 +26,8 @@ description: 当需要把用户选定的元素 ID、角色分组、配方 ID 与
 3. **处理输出结构 `CompileResult`**：
    - 若 `blocked.length > 0`：**必须中止交付或下游 API 调用**（此时 `prompt` 为空字符串 `""`），先向用户展示拦截原因并消除冲突。
    - 若 `warnings.length > 0`：保留并提示调用方被钳制的时长（如 Veo `5s -> 6s`）、被剥离的声音槽位（如 Runway / Luma / 图片模型）或正向改写说明。
+   - 以最终 `model` 和 `modelVersion` 核对版本。MCP 列表中的 `defaultVersion` 可回传，组合展示名仅供查看。
+   - 按[草稿与生产交付](../../docs/STANDARD.md#草稿与生产交付)检查 `productionIssues`。例如图生视频遗漏首帧时，`blocked` 可为空且保留正文。列出缺项，补齐并重编前禁止生产复制、采纳、入队或导出。普通警告本身不阻止交付。
 
 ## 校验命令
 
@@ -42,7 +44,7 @@ pnpm --filter @zsx/mcp test
 import type { CompileInput } from "@zsx/compiler";
 
 const baseSpecs: CompileInput["specs"] = {
-  id: "SPC.DEMO.SNOW_CAT",
+  id: "SPC.DEMO.PORTRAIT",
   layer: "spec",
   dimension: "D4",
   prompt_injection_allowed: false,
@@ -54,16 +56,16 @@ const baseSpecs: CompileInput["specs"] = {
 
 const klingInput: CompileInput = {
   elementIds: [
-    "D1.ROLE.ANIMAL.MAMMAL.cat_orange",
+    "D1.ROLE.HUMAN.AGE.young_adult",
     "D3.MOVE.DOLLY.push_in",
-    "SND.AMB.NATURE.wind_chimes",
+    "SND.AMB.wind",
   ],
   specs: baseSpecs,
   targetModel: "kling",
   language: "zh",
 };
 // 预期结果摘要：
-// - targetModel: "kling"  -> model="kling", 四段式正文, params 含 model="kling-4.0", duration=5, aspect_ratio="9:16"
-// - targetModel: "veo"    -> 英文五段式正文, params.durationSeconds=6（触发 DURATION_CLAMPED warning）
-// - targetModel: "runway" -> 英文零否定词正文, SND 元素自动剥离并输出 warning, params.ratio="720:1280"
+// - targetModel: "kling"  -> model="kling", params.model="kling-4.0", params.settings 中 duration=5, aspect_ratio="9:16"
+// - targetModel: "veo"    -> 英文正文, params.durationSeconds=6（触发 R8_DURATION_CLAMPED warning）
+// - targetModel: "runway" -> 英文正文, SND 元素自动剥离并输出 warning, params.ratio="720:1280"
 ```

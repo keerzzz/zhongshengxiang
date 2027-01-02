@@ -1,4 +1,4 @@
-import { createCompiler, type CompileResult, type TargetModelId } from "@zsx/compiler";
+import { createCompiler, getModelAdapter, type CompileResult, type TargetModelId } from "@zsx/compiler";
 import type { LexiconRegistry } from "@zsx/lexicon";
 import type { Element, Project, Recipe } from "@zsx/spec";
 import { findActiveClipAtTime, getTotalDurationSec, TimelinePlayer } from "@zsx/timeline";
@@ -155,7 +155,7 @@ export function MobileShellApp({
           layer: "spec",
           dimension: "D4",
           prompt_injection_allowed: false,
-          input_mode: "t2v",
+          input_mode: getModelAdapter(targetModel).modality === "image" ? "t2i" : "t2v",
           aspect_ratio: "9:16",
           duration_and_fps: { duration_sec: 5 },
         },
@@ -244,7 +244,7 @@ export function MobileShellApp({
     event.target.value = "";
     if (!file) return;
     try {
-      const parsed = parseMobileReadonlyProject(JSON.parse(await file.text()));
+      const parsed = parseMobileReadonlyProject(await file.text());
       bridge.openProjectSummary(parsed);
       setProject(parsed);
       setFailedUris(new Set());
@@ -535,7 +535,7 @@ export function MobileShellApp({
               })}
             </div>
 
-            {compiled.blocked.length > 0 && (
+            {!copyGate.allowed && (
               <div
                 role="alert"
                 data-testid="mobile-blocked-alert"
@@ -543,7 +543,9 @@ export function MobileShellApp({
               >
                 <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                 <div>
-                  {compiled.blocked.map((b) => `${b.ruleId}: ${b.message}`).join(" · ")}
+                  {compiled.blocked.length
+                    ? compiled.blocked.map((b) => `${b.ruleId}: ${b.message}`).join(" · ")
+                    : copyGate.reason}
                 </div>
               </div>
             )}

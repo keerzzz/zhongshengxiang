@@ -15,7 +15,7 @@
 | 工具名 | 用途 | 核心输入 | 核心输出 |
 |---|---|---|---|
 | `search_elements` | 检索 D1/D2/D3/SND 标准化元素 | `query` / `text`, `dimension?`, `tier?`, `model?`, `field?`, `includeDeprecated?`, `limit?` | `{ total, returned, items }`（已剥离 `sources`/`examples`/`overrides`） |
-| `compile_prompt` | 执行四步编译并强制防呆拦截 | `elementIds`, `subjectGroups?`, `recipeIds?`, `specs`, `targetModel`, `canonicalOverrides?`, `language?` | `{ model, routedFromModel?, prompt, negative?, params, warnings, blocked, lockedSlots?, forbiddenIds?, supportSummary? }` |
+| `compile_prompt` | 执行四步编译并强制防呆拦截 | `elementIds`, `subjectGroups?`, `recipeIds?`, `specs`, `targetModel`, `modelVersion?`, `canonicalOverrides?`, `language?` | `{ model, modelVersion?, routedFromModel?, prompt, negative?, params, warnings, blocked, productionIssues?, lockedSlots?, forbiddenIds?, supportSummary? }` |
 | `get_recipe` | 获取配方详情与锁/禁规则 | `recipeIdOrAlias` | `{ found, recipe, resolvedElements, conflictRules }`（已剥离 `sources` 内部溯源字段） |
 | `list_models` | 列出 16 个支持模型及退役降级提示 | `includeRetired?` | `{ total, models }`（10 视频 + 6 图片模型，`includeRetired: true` 时含 `sora_2`） |
 

@@ -1933,8 +1933,14 @@ describe("@zsx/web Stage 3 cardinality, /settings, interactive AssetDetailDialog
     expect(removeMoonBtn).toBeTruthy();
     fireEvent.click(removeMoonBtn);
     expect(screen.queryByTestId("dock-blocked-badge")).toBeNull();
-    expect(dockCopyBtn.disabled).toBe(false);
     expect(screen.getByTestId("dock-overflow-count").textContent).toBe("+1");
+
+    // RCP.001 still requires an input frame after the lighting conflict is resolved.
+    expect(dockCopyBtn.disabled).toBe(true);
+    expect(dock.textContent).toContain("first_frame");
+    fireEvent.click(dock.querySelector<HTMLButtonElement>('button[data-dock-remove-id="RCP.001"]')!);
+    expect(screen.queryByTestId("dock-overflow-count")).toBeNull();
+    expect(dockCopyBtn.disabled).toBe(false);
 
     // Clicking dock-open-compiler-btn restores the right compiler panel
     fireEvent.click(screen.getByTestId("dock-open-compiler-btn"));

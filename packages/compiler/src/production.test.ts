@@ -18,6 +18,9 @@ const registry = createLexiconRegistry({
   recipes: RecipeSchema.array().parse(rawBundle.recipes),
   models: ModelProfileSchema.array().parse(rawBundle.models),
 });
+const specFields = {
+  id: "SPC.TEST.PRODUCTION", layer: "spec", dimension: "D4", prompt_injection_allowed: false,
+} as const;
 const first = "https://example.invalid/current.png";
 const old = "https://example.invalid/previous.png";
 function projectFor(shot: Partial<Shot> = {}): Project {
@@ -44,6 +47,27 @@ function check(project: Project) {
 }
 
 describe("production qualification", () => {
+  it.each(["画幅 9：16", "画幅 9∶16", "画幅 3:2", "3:2 画幅", "aspect ratio 5:4", "9 ∶ 16"])(
+    "prevents explicit aspect ratios in final text and negative fields (%s)", (token) => {
+      const text = "后巷，" + token;
+      const shot = check(projectFor({ freeText: { zh: text, en: text } }));
+      expect(shot.ok).toBe(false);
+      expect(shot.compileResult.prompt).toBe("");
+      const negative = createCompiler(registry).compile({
+        targetModel: "veo", specs: { ...specFields, input_mode: "t2v" }, elementIds: ["D2.SCENE.NATURE.MOUNTAIN.snow_peak"],
+        canonicalOverrides: { negativeHints: [token] },
+      });
+      expect(negative.blocked.length).toBeGreaterThan(0);
+      expect([negative.prompt, negative.negative, negative.params]).toEqual(["", undefined, {}]);
+    },
+  );
+
+  it("keeps scores, times and quantities in the story", () => {
+    const zh = "比分 3:2。9点17分，3只猫跑到9号门。";
+    const en = "The score is 3:2. At 09:17 three cats run to door 9.";
+    expect(check(projectFor({ freeText: { zh, en } })).ok).toBe(true);
+  });
+
   it("retains finalized drafts for viewing and omits production files until derived", () => {
     const project = projectFor({ finalized: true });
     const compiled = compileProjectSequence(project, registry);
@@ -60,7 +84,7 @@ describe("production qualification", () => {
       const compiler = createCompiler(registry);
       for (const overrides of [{ freeText: { zh: "巷子 " + privateValue, en: "Alley " + privateValue } }, { negativeHints: [privateValue] }]) {
         const actual = compiler.compile({ targetModel: "kling", elementIds: ["D2.SCENE.NATURE.MOUNTAIN.snow_peak"],
-          specs: { input_mode: "t2v" }, canonicalOverrides: overrides });
+          specs: { ...specFields, input_mode: "t2v" }, canonicalOverrides: overrides });
         expect(actual.blocked.map(issue => issue.ruleId)).toContain("SENSITIVE_MEDIA_IN_TEXT");
         expect([actual.prompt, actual.negative, actual.params]).toEqual(["", undefined, {}]);
         expect(JSON.stringify(actual)).not.toContain(privateValue);
@@ -89,7 +113,7 @@ describe("production qualification", () => {
       expect(check(project).ok).toBe(false);
       for (const key of ["9:16", "240fps", "1997年7月1日"]) {
         const result = createCompiler(registry).compile({
-          targetModel: id, specs: { input_mode: mode }, elementIds: [shot.elements[0]!],
+          targetModel: id, specs: { ...specFields, input_mode: mode }, elementIds: [shot.elements[0]!],
           canonicalOverrides: { negativeHints: [key] },
         });
         if (key.includes("年")) {

@@ -187,13 +187,13 @@ describe("v1.2 offline delivery requests and manual receipts", () => {
 
   it.each([
     "https://cdn.example.com/result.mp4?sig=secret", "https://user:password@cdn.example.com/result.mp4",
-    "file:///home/keer/private/result.mp4", "/home/keer/private/result.mp4", "blob:local-only", "javascript:alert(1)",
+    "file:///home/example/private/result.mp4", "/home/example/private/result.mp4", "blob:local-only", "javascript:alert(1)",
   ])("rejects sensitive or non-portable result URI %s", (mediaUri) => {
     const manifest = build();
     expect(applyExternalBackfill(manifest, { shotId: "shot-1", itemId: manifest.items[1]!.itemId!, mediaUri })).toBe(manifest);
   });
 
-  it.each(["https://cdn.example.com/ref.png?token=secret", "file:///home/keer/private/ref.png"]) (
+  it.each(["https://cdn.example.com/ref.png?token=secret", "file:///home/example/private/ref.png"]) (
     "does not leak a sensitive URI hidden in adapter parameters %s", (uri) => {
       const project = twoClips();
       const sequence = compileProjectSequenceWithSpatial(project, registry);

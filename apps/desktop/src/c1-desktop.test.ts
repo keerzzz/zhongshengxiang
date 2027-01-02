@@ -117,6 +117,23 @@ describe("C1/T16 desktop task queue bridge (Rust IPC contract)", () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
+  it("refuses a non-empty draft before IPC but allows an ordinary warning", async () => {
+    const invoke = vi.fn().mockResolvedValue({ taskId: "task-1" });
+    const bridge = createTauriTaskQueueBridge(invoke);
+    const job = { projectId: "p1", shotId: "s1", idempotencyKey: "draft-test", targetModel: "kling" } as const;
+    const issue = { code: "REQUIRED_INPUT_MISSING", message: "i2v requires first_frame" };
+    const compiled: CompileResult = {
+      model: "kling", prompt: "雨夜递伞", params: {}, warnings: [issue], blocked: [], productionIssues: [issue],
+    };
+    await expect(bridge.submit({ ...job, compiled })).rejects.toMatchObject({ code: "dispatch_blocked" });
+    expect(invoke).not.toHaveBeenCalled();
+    await bridge.submit({
+      ...job,
+      compiled: { ...compiled, productionIssues: [], warnings: [{ code: "R8_DURATION_CLAMPED", message: "5s → 6s" }] },
+    });
+    expect(invoke).toHaveBeenCalledOnce();
+  });
+
   it("allows canonical local drive paths but rejects shares, devices and traversal before IPC", async () => {
     const invoke = vi.fn().mockResolvedValue({ available: false });
     const bridge = createTauriTaskQueueBridge(invoke);

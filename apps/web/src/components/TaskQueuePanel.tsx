@@ -15,7 +15,7 @@ import {
   type MockTaskQueueClient,
 } from "../utils/task-queue-client.js";
 import { canonicalJson } from "../utils/generation-records.js";
-import { canRepeatDelivery, receiptSelectionKey, selectExternalBackfillReceipt, type MockServiceConfig } from "../utils/task-queue.js";
+import { canRepeatDelivery, deliveryKey, receiptSelectionKey, selectExternalBackfillReceipt, type MockServiceConfig } from "../utils/task-queue.js";
 import { ExternalReceiptPanel } from "./ExternalReceiptPanel.js";
 import { ExternalResultComparison, ReceiptTemplateButton } from "./ExternalResultComparison.js";
 import { triggerFileDownload } from "../utils/download.js";
@@ -73,14 +73,31 @@ export function TaskQueuePanel({
   const bump = () => setVersion((v) => v + 1);
   const tasks = client.getTasks().filter((task) => task.projectId === project.id);
   const summary = useMemo(() => summarizeTasks(tasks), [tasks, version]);
+  const sessionHistory = onCommitProject ? undefined : sessionDeliveries[project.id];
+  const deliveryProject = useMemo(() => sessionHistory ? { ...project, offlineDeliveries: sessionHistory } : project,
+    [project, sessionHistory]);
   const offlineManifest = useMemo(
     () => buildOfflineDeliveryManifest(
-      compiledLexiconRef ? { ...project, compiledLexiconRef } : project, registry, undefined, remoteConfigured, sequence,
+      compiledLexiconRef ? { ...deliveryProject, compiledLexiconRef } : deliveryProject, registry, undefined, remoteConfigured, sequence,
     ),
-    [compiledLexiconRef, project, registry, remoteConfigured, sequence],
+    [compiledLexiconRef, deliveryProject, registry, remoteConfigured, sequence],
   );
-  const deliveries = onCommitProject ? project.offlineDeliveries ?? [] : sessionDeliveries[project.id] ?? project.offlineDeliveries ?? [];
-  const manifest = deliveries.find((entry) => deliveryKey(entry) === selectedDelivery) ?? offlineManifest;
+  const deliveries = deliveryProject.offlineDeliveries ?? [];
+  const deliveryOptions = useMemo(() => {
+    const seen = new Set<string>();
+    return deliveries.map((entry, index) => {
+      const key = deliveryKey(entry);
+      // IDs are trimmed. A leading space reserves a view-only option for each extra occurrence.
+      const value = seen.has(key) ? ` ${index}:${key}` : key;
+      seen.add(key);
+      return { entry, index, key, value };
+    });
+  }, [deliveries]);
+  const selected = deliveryOptions.find(option => option.value === selectedDelivery);
+  const manifest = selected?.entry ?? offlineManifest;
+  const manifestKey = selected?.key ?? offlineManifest.deliveryId;
+  const deliveryConflict = Boolean(selectedDelivery && !selected) ||
+    deliveryOptions.some(option => option !== selected && option.key === manifestKey);
   const matchingItems = manifest.items.filter((item) => item.shotId === backfillShotId);
   const selectedItem = matchingItems.find(item => item.itemId === selectedItemId) ??
     (matchingItems.length === 1 ? matchingItems[0] : manifest === offlineManifest && currentClipId
@@ -88,9 +105,10 @@ export function TaskQueuePanel({
   const selectedReceipt = selectedItem?.externalBackfillEntry;
   const receiptHistory = selectedItem?.externalBackfillEntries ?? (selectedReceipt ? [selectedReceipt] : []);
   const protectedSelection = Boolean(selectedItem?.finalized || project.shots.find((shot) => shot.id === selectedItem?.shotId)?.finalized);
-  const manifestReadOnly = useMemo(() => !canRepeatDelivery(manifest, offlineManifest, project),
-    [manifest, offlineManifest, project]);
-  const dispatchDisabled = !selectedItem || protectedSelection || manifest !== offlineManifest || Boolean(offlineManifest.productionFailure);
+  const receiptDisabled = busy || protectedSelection || deliveryConflict;
+  const manifestReadOnly = useMemo(() => deliveryConflict || !canRepeatDelivery(manifest, offlineManifest, deliveryProject),
+    [deliveryConflict, manifest, offlineManifest, deliveryProject]);
+  const dispatchDisabled = !selectedItem || protectedSelection || Boolean(selectedDelivery) || Boolean(offlineManifest.productionFailure);
 
   const clearBackfillInputs = () => {
     setBackfillUri("");
@@ -109,11 +127,13 @@ export function TaskQueuePanel({
   }, [currentShotId, currentClipId]);
 
   const persistManifest = async (next: OfflineDeliveryManifest): Promise<boolean> => {
-    if (commitPending.current || next.productionFailure || !next.items.length) return false;
+    if (commitPending.current || deliveryConflict || next.productionFailure || !next.items.length) return false;
     const previous = project;
     const key = deliveryKey(next);
-    const exists = deliveries.some((entry) => deliveryKey(entry) === key);
-    const nextDeliveries = exists ? deliveries.map((entry) => deliveryKey(entry) === key ? next : entry) : [...deliveries, next];
+    if (key !== manifestKey) return false;
+    const nextDeliveries = [...deliveries];
+    if (selected) nextDeliveries[selected.index] = next;
+    else nextDeliveries.push(next);
     if (!onCommitProject) {
       setSessionDeliveries((current) => ({ ...current, [previous.id]: nextDeliveries }));
       setSelectedDelivery(key);
@@ -232,7 +252,7 @@ export function TaskQueuePanel({
       ...(receiptId.trim() ? { receiptId: receiptId.trim() } : {}),
       mediaUri: backfillUri.trim(),
       cost: costAmount.trim() ? { known: true, amount: Number(costAmount), currency: costCurrency.trim() } : { known: false },
-    }, { ...project, offlineDeliveries: deliveries });
+    }, deliveryProject);
     if (next === manifest) {
       setNotice(isEn ? "Receipt already recorded, invalid, or segment association is ambiguous. History retained." : "回执已记录、格式无效或片段关联有歧义，已保留原历史。");
       return;
@@ -248,7 +268,7 @@ export function TaskQueuePanel({
       shotId: selectedItem.shotId,
       ...(selectedItem.itemId ? { itemId: selectedItem.itemId } : {}),
       ...(nextReceiptId ? { receiptId: nextReceiptId } : {}),
-    }, project);
+    }, deliveryProject);
     if (next === manifest) {
       setNotice(isEn ? "Cannot associate this receipt with a unique editable segment." : "无法将回执关联到唯一的可编辑片段，已保留原历史。");
       return;
@@ -367,7 +387,11 @@ export function TaskQueuePanel({
           {manifest.items.length} {isEn ? "segment(s)" : "段"} · remote: {remoteConfigured ? "configured" : "unconfigured"} · backfilled: {manifest.items.filter((i) => Boolean(i.externalBackfillEntry?.mediaUri)).length}
         </p>
         {offlineManifest.productionFailure && <p data-testid="offline-production-failure" className="text-[var(--zsx-warning)]">{offlineManifest.productionFailure}</p>}
-        {manifest !== offlineManifest && manifestReadOnly && !protectedSelection && (
+        {deliveryConflict ? (
+          <p data-testid="offline-redelivery-blocked" className="text-[var(--zsx-warning)]">{isEn
+            ? "Duplicate or missing delivery ID. This entry is view-only. Select a unique delivery to make changes."
+            : "交付标识重复或所选记录已不存在，仅可查看。请选择标识唯一的交付单再操作。"}</p>
+        ) : manifest !== offlineManifest && manifestReadOnly && !protectedSelection && (
           <p data-testid="offline-redelivery-blocked" className="text-[var(--zsx-warning)]">{isEn
             ? "Cannot repeat this delivery. Verify the original request, current clip selection and media permissions."
             : "无法再次交付，请核对原请求、当前选段和素材许可。"}</p>
@@ -378,13 +402,15 @@ export function TaskQueuePanel({
             const key = event.target.value;
             setSelectedDelivery(key);
             setSelectedItemId("");
-            const first = deliveries.find((entry) => deliveryKey(entry) === key)?.items[0] ?? offlineManifest.items[0];
+            const first = deliveryOptions.find(option => option.value === key)?.entry.items[0] ?? offlineManifest.items[0];
             if (first) setBackfillShotId(first.shotId);
             clearBackfillInputs();
             setNotice(null);
           }}>
             <option value="">{isEn ? "Current compilation preview" : "当前编译预览"}</option>
-            {deliveries.map((entry) => <option key={deliveryKey(entry)} value={deliveryKey(entry)}>{entry.deliveryId ?? entry.generatedAt}</option>)}
+            {deliveryOptions.map(({ entry, index, key, value }) => <option key={value} value={value}>
+              {entry.deliveryId ?? entry.generatedAt}{value !== key && ` · #${index + 1}`}
+            </option>)}
           </select>
         </label>
         <label className="flex flex-col gap-1">
@@ -401,7 +427,7 @@ export function TaskQueuePanel({
           <Button variant="outline" size="xs" data-testid="offline-delivery-save-btn" disabled={busy || !manifest.items.length || manifestReadOnly || Boolean(manifest.productionFailure)} onClick={() => { void handleSaveDelivery(false); }}>{isEn ? "Save delivery" : "保存交付单"}</Button>
           <Button variant="outline" size="xs" data-testid="offline-delivery-download-btn" disabled={busy || !manifest.items.length || manifestReadOnly || Boolean(manifest.productionFailure)} onClick={() => { void handleSaveDelivery(true); }}>{isEn ? "Download JSON" : "下载 JSON"}</Button>
         </div>
-        {onCommitProject && manifest !== offlineManifest && selectedItem?.itemId && manifest.deliveryId && (
+        {onCommitProject && selected && !deliveryConflict && selectedItem?.itemId && manifest.deliveryId && (
           <ReceiptTemplateButton isEn={isEn} target={{ kind: "delivery", manifest, item: selectedItem }} />
         )}
         {onCommitProject && <ExternalReceiptPanel key={project.id} isEn={isEn} busy={busy} project={project}
@@ -444,18 +470,18 @@ export function TaskQueuePanel({
             placeholder={isEn ? "external result media URI" : "外部结果媒体 URI"}
             className="min-w-0 flex-1 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-1.5 py-0.5"
           />
-          <Button variant="outline" size="xs" data-testid="offline-backfill-btn" disabled={busy || protectedSelection || !selectedItem} onClick={() => { void handleBackfill(); }}>
+          <Button variant="outline" size="xs" data-testid="offline-backfill-btn" disabled={receiptDisabled || !selectedItem} onClick={() => { void handleBackfill(); }}>
             {isEn ? "Record backfill" : "记录回填"}
           </Button>
         </div>
         <label className="flex flex-col gap-1">
           {isEn ? "Receipt history" : "回执历史"}
-          <select data-testid="offline-backfill-receipt-select" disabled={busy || protectedSelection} value={selectedReceipt ? receiptSelectionKey(selectedReceipt) : selectedItem?.activeBackfillReceiptId ?? ""} onChange={(event) => { void handleReceiptSelection(event.target.value || undefined); }}>
+          <select data-testid="offline-backfill-receipt-select" disabled={receiptDisabled} value={selectedReceipt ? receiptSelectionKey(selectedReceipt) : selectedItem?.activeBackfillReceiptId ?? ""} onChange={(event) => { void handleReceiptSelection(event.target.value || undefined); }}>
             <option value="">{isEn ? "No selected receipt" : "未选择回执"}</option>
             {receiptHistory.map((receipt, index) => <option key={index} value={receiptSelectionKey(receipt)}>{receipt.receiptId ?? receipt.mediaUri} · {receipt.cost?.known ? `${receipt.cost.amount} ${receipt.cost.currency}` : (isEn ? "Unknown cost" : "费用未知")}</option>)}
           </select>
         </label>
-        <Button variant="outline" size="xs" data-testid="offline-backfill-undo-btn" disabled={busy || protectedSelection || !selectedItem?.externalBackfillEntry} onClick={() => { void handleReceiptSelection(); }}>{isEn ? "Undo receipt selection" : "撤销回执选择"}</Button>
+        <Button variant="outline" size="xs" data-testid="offline-backfill-undo-btn" disabled={receiptDisabled || !selectedItem?.externalBackfillEntry} onClick={() => { void handleReceiptSelection(); }}>{isEn ? "Undo receipt selection" : "撤销回执选择"}</Button>
       </div>
       <textarea
         data-testid="task-queue-restart-json"
@@ -466,12 +492,6 @@ export function TaskQueuePanel({
       />
     </section>
   );
-}
-
-function deliveryKey(manifest: OfflineDeliveryManifest): string {
-  return manifest.deliveryId ?? "legacy-" + sha256Hex(canonicalJson([
-    manifest.projectId, manifest.generatedAt, manifest.items.map((item) => [item.shotId, item.clipId, item.prompt, item.params]),
-  ]));
 }
 
 function summarizeTasks(tasks: readonly TaskRecord[]) {

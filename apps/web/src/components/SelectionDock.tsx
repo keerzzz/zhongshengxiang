@@ -1,4 +1,4 @@
-import type { AssetSelectionState, CompileResult } from "@zsx/compiler";
+import { productionFailure, type AssetSelectionState, type CompileResult } from "@zsx/compiler";
 import type { LexiconRegistry } from "@zsx/lexicon";
 import type { DimensionKind, Recipe } from "@zsx/spec";
 import { Badge, Button, DimensionBadge } from "@zsx/ui";
@@ -81,6 +81,7 @@ export function SelectionDock({
   }
 
   const isBlocked = compileResult.blocked.length > 0;
+  const copyFailure = productionFailure(compileResult);
   const previewItems: DockPreviewItem[] = [
     ...activeRecipes.map((recipe) => ({
       kind: "recipe" as const,
@@ -107,7 +108,7 @@ export function SelectionDock({
   const overflowCount = Math.max(0, totalCount - 4);
 
   const handleCopyPrompt = () => {
-    if (isBlocked || !compileResult.prompt) {
+    if (copyFailure !== undefined) {
       return;
     }
     void copyText("prompt", compileResult.prompt);
@@ -215,7 +216,7 @@ export function SelectionDock({
             variant="default"
             size="xs"
             data-testid="dock-copy-prompt-btn"
-            disabled={isBlocked || !compileResult.prompt}
+            disabled={copyFailure !== undefined}
             onClick={handleCopyPrompt}
             className="font-semibold text-[var(--zsx-accent-on-solid)] disabled:border-[var(--zsx-border-subtle)] disabled:bg-[var(--zsx-bg-muted)] disabled:text-[var(--zsx-text-secondary)] disabled:opacity-100"
           >
@@ -257,7 +258,10 @@ export function SelectionDock({
             <span>{t("selectionDockClear")}</span>
           </Button>
         </div>
-        {!isBlocked && failedText && <CopyFallback text={failedText} />}
+        {!isBlocked && copyFailure && (
+          <p className="basis-full text-xs text-[var(--zsx-warning)]">{copyFailure}</p>
+        )}
+        {copyFailure === undefined && failedText && <CopyFallback text={failedText} />}
       </div>
     </div>
   );

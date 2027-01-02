@@ -1,6 +1,6 @@
 # `@zsx/mcp`（众生相 MCP Server）
 
-> 目的：说明众生相 MCP Server 暴露的 4 个核心工具、词库加载与脱敏机制、独立 `npx` 运行方式及外部 AI 宿主（Claude Desktop / Antigravity / Cursor）的 stdio 配置示例。 ｜ 最后更新日期：2026-12-04
+> 目的：说明众生相 MCP Server 暴露的 4 个核心工具、词库加载与脱敏机制、独立 `npx` 运行方式及外部 AI 宿主（Claude Desktop / Antigravity / Cursor）的 stdio 配置示例。 ｜ 最后更新日期：2027-01-02
 
 基于 Model Context Protocol（stdio 传输）向外部 AI Agent 暴露众生相标准词库检索、配方查询、16 模型能力目录与跨模型提示词编译能力。严格遵守**语义与结构解耦（D4 规格层严禁进入提示词正文）**、**防呆拦截不绕过**与**宿主机路径/溯源信息零泄漏**红线。
 
@@ -12,9 +12,13 @@
 | 工具名 | 用途 | 关键入参 | 返回摘要 |
 |---|---|---|---|
 | `search_elements` | 检索 D1/D2/D3/SND 标准化元素 | `query` / `text`, `dimension?`, `tier?`, `model?`, `field?`, `includeDeprecated?`, `limit?` | `{ total, returned, items }`（精简元信息与 `support`，剥离内部 `sources`） |
-| `compile_prompt` | 执行四步编译与防呆拦截 | `elementIds`, `subjectGroups?`, `recipeIds?`, `specs`, `targetModel`, `canonicalOverrides?`, `language?` | 完整透传 `model`, `routedFromModel`, `prompt`, `negative`, `params`, `warnings`, `blocked`, `lockedSlots`, `forbiddenIds`, `supportSummary` |
+| `compile_prompt` | 执行四步编译与防呆拦截 | `elementIds`, `subjectGroups?`, `recipeIds?`, `specs`, `targetModel`, `modelVersion?`, `canonicalOverrides?`, `language?` | 完整透传 `model`, `modelVersion`, `productionIssues`, `routedFromModel`, `prompt`, `negative`, `params`, `warnings`, `blocked`, `lockedSlots`, `forbiddenIds`, `supportSummary` |
 | `get_recipe` | 获取配方详情与锁/禁规则 | `recipeIdOrAlias` | `{ found, recipe, resolvedElements, conflictRules }`（剥离内部 `sources`） |
 | `list_models` | 列出 16 个支持模型及能力摘要 | `includeRetired?` | `{ total, models }`（10 视频 + 6 图片模型；`includeRetired: true` 时补充 `sora_2` 退役降级提示） |
+
+使用 `list_models` 的 `defaultVersion` 作为缺省版本的机器值，核对编译结果的 `model` 和 `modelVersion`。原始档案展示名可能包含多个版本。
+
+按[交付规则](../../docs/STANDARD.md#草稿与生产交付)检查结果。若 `blocked` 非空，正文和参数为空。若 `productionIssues` 非空，只能预览或修改草稿。例如图生视频缺首帧时仍可能有正文，须补齐首帧并重新编译后再交付。普通 `warnings` 单独出现时只需提示复核。
 
 ## 2. 词库数据加载优先级与安全边界
 

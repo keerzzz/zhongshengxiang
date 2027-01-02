@@ -1,4 +1,4 @@
-import type { PromptCompiler } from "@zsx/compiler";
+import { productionFailure, type PromptCompiler } from "@zsx/compiler";
 import type { LexiconRegistry } from "@zsx/lexicon";
 import type { Element, Recipe, Spec, SupportLevel, TargetModelId } from "@zsx/spec";
 import {
@@ -227,6 +227,7 @@ export function AssetDetailDialog({
     });
   }, [compiler, locale, previewModel, previewModelVersion, specs, target]);
   const { copyText, copiedKey, failedText } = useCopyFeedback(open ? previewCompile : null);
+  const copyFailure = previewCompile ? productionFailure(previewCompile) : undefined;
 
   const previewOverride = asset?.overrides?.[previewModel];
   const previewModelLabel = localizedModelLabels[previewModel] ?? previewModel;
@@ -642,9 +643,9 @@ export function AssetDetailDialog({
                       size="xs"
                       data-testid="detail-copy-compiled-btn"
                       className="disabled:border-[var(--zsx-border-subtle)] disabled:bg-[var(--zsx-bg-muted)] disabled:text-[var(--zsx-text-secondary)] disabled:opacity-100"
-                      disabled={previewCompile.blocked.length > 0 || !previewCompile.prompt}
+                      disabled={copyFailure !== undefined}
                       onClick={() => {
-                        if (!previewCompile.blocked.length) void copyText("compiled", previewCompile.prompt);
+                        if (copyFailure === undefined) void copyText("compiled", previewCompile.prompt);
                       }}
                     >
                       {copiedKey === "compiled" ? (
@@ -686,6 +687,9 @@ export function AssetDetailDialog({
                 <pre className="zsx-scroll max-h-32 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-canvas)] p-2.5 text-xs leading-relaxed text-[var(--zsx-text-primary)]">
                   {previewCompile.prompt || "—"}
                 </pre>
+                {copyFailure && (
+                  <p className="text-xs text-[var(--zsx-warning)]">{copyFailure}</p>
+                )}
 
                 {previewOverride?.notes && (
                   <p className="text-[11px] text-[var(--zsx-text-secondary)]">

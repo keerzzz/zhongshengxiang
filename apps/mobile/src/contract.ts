@@ -1,5 +1,5 @@
-import type { CompileResult, TargetModelId } from "@zsx/compiler";
-import { ProjectSchema, type Project, type Shot } from "@zsx/spec";
+import { productionFailure, type CompileResult, type TargetModelId } from "@zsx/compiler";
+import { parseProjectArchiveText, type Project, type Shot } from "@zsx/spec";
 import { toTimelineKeyframe, type TimelineClip } from "@zsx/timeline";
 import { mobileI18n } from "./i18n.js";
 
@@ -51,36 +51,23 @@ export interface MobileShotMediaStatus {
   readonly message: string;
 }
 
-/**
- * Validates a project document loaded into the mobile readonly preview shell
- * against `@zsx/spec`'s canonical `ProjectSchema`.
- */
+/** File imports use the original text for byte limits. Keep object callers compatible. */
 export function parseMobileReadonlyProject(rawProject: unknown): Project {
-  return ProjectSchema.parse(rawProject);
+  const parsed = parseProjectArchiveText(
+    typeof rawProject === "string" ? rawProject : JSON.stringify(rawProject),
+  );
+  if (parsed.ok) return parsed.value.project;
+  if (parsed.readOnlyPreview) return parsed.readOnlyPreview.project;
+  throw new Error(parsed.error);
 }
 
-/**
- * Deterministic copy gate for mobile: refuses copying when `@zsx/compiler`
- * returned any `blocked` guardrail or an empty prompt.
- */
+/** Keep draft previews visible and apply the compiler’s delivery rules to copying. */
 export function canCopyMobileCompiledResult(compiled: CompileResult): {
   readonly allowed: boolean;
   readonly reason?: string;
 } {
-  if (compiled.blocked.length > 0) {
-    const codes = compiled.blocked.map((b) => b.ruleId).join(", ");
-    return {
-      allowed: false,
-      reason: `Blocked by compiler guardrails: ${codes}`,
-    };
-  }
-  if (compiled.prompt.trim().length === 0) {
-    return {
-      allowed: false,
-      reason: "Compiled prompt is empty.",
-    };
-  }
-  return { allowed: true };
+  const reason = productionFailure(compiled);
+  return reason === undefined ? { allowed: true } : { allowed: false, reason };
 }
 
 function decodeBase64PrefixBytes(b64: string): Uint8Array | null {

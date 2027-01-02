@@ -4,7 +4,7 @@
  * 1. Manifest JSON schema, license, and relative entrySkill existence.
  * 2. YAML front matter (name, description) and zero private-archive references.
  * 3. Exact 4-tool parity with live @zsx/mcp tools/list.
- * 4. End-to-end replay of both success and hard-blocked examples against @zsx/mcp.
+ * 4. End-to-end replay of success, draft and hard-blocked outcomes against @zsx/mcp.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -93,7 +93,7 @@ if (JSON.stringify(manifestTools) !== JSON.stringify(liveToolNames)) {
 const registry = mcp.createDefaultRegistry({ fallbackOnly: true });
 const handlers = mcp.createMcpToolHandlers(registry);
 
-// Extract JSON example blocks from SKILL.md and replay both
+// Replay the two examples and the missing-frame variation from SKILL.md.
 const jsonBlocks = [...skillMd.matchAll(/```json\r?\n([\s\S]*?)\r?\n```/g)].map((m) =>
   JSON.parse(m[1]),
 );
@@ -105,8 +105,24 @@ const okExample = jsonBlocks[0];
 const blockedExample = jsonBlocks[1];
 
 const okRes = await handlers.compile_prompt(okExample.arguments);
-if (okRes.blocked.length !== 0 || !okRes.prompt.includes("嘴角轻轻上扬")) {
+if (
+  okRes.blocked.length !== 0 ||
+  okRes.productionIssues?.length ||
+  !okRes.prompt.includes("嘴角轻轻上扬")
+) {
   fail(`Success example failed verification: ${JSON.stringify(okRes)}`);
+}
+
+const draft = await handlers.compile_prompt({
+  ...okExample.arguments,
+  specs: { ...okExample.arguments.specs, input_mode: "i2v" },
+});
+if (
+  draft.blocked.length !== 0 ||
+  !draft.prompt.trim() ||
+  !draft.productionIssues?.some((issue) => issue.code === "REQUIRED_INPUT_MISSING")
+) {
+  fail("The missing first frame must produce an editable draft that cannot be delivered.");
 }
 
 const blockedRes = await handlers.compile_prompt(blockedExample.arguments);
@@ -118,5 +134,5 @@ if (
 }
 
 console.log(
-  `[validate-pack] PASS: skill=${manifest.skillName}, tools=${liveToolNames.join(",")}, examples=2 (1 ok, 1 blocked)`,
+  `[validate-pack] PASS: skill=${manifest.skillName}, tools=${liveToolNames.join(",")}, examples=3 (1 ok, 1 draft, 1 blocked)`,
 );

@@ -19,6 +19,7 @@ Mount `@zsx/mcp` as an MCP stdio server exposing the 4 canonical tools:
 
 1. **Discover target model constraints (`list_models`)**:
    - Call `list_models` (optionally with `{ "includeRetired": true }` when migrating legacy projects) to inspect supported video/image models, default versions, language preferences, and retired fallback targets (e.g. `sora_2 -> kling / veo`).
+   - Use `defaultVersion` for an explicit default. Compare the returned `model` and `modelVersion` with the requested target. A display label can name multiple versions.
 2. **Search standardized elements (`search_elements`)**:
    - Query D1 (subject/action), D2 (world/time/weather), D3 (aesthetics/camera), and SND (audio) elements using `query`, `dimension`, and `model`.
    - Use returned immutable semantic IDs (e.g. `D1.ROLE.HUMAN.AGE.young_adult`, `D1.ACT.EXPR.BASIC.JOY.smile_soft`, `D3.MOVE.DOLLY.push_in`). Never invent unregistered IDs.
@@ -31,6 +32,7 @@ Mount `@zsx/mcp` as an MCP stdio server exposing the 4 canonical tools:
 5. **Present output & respect fail-closed diagnostics**:
    - Always surface `model` (and `routedFromModel` if rerouted), `prompt`, `negative`, structured `params`, `warnings`, and `blocked`.
    - **Hard stop on `blocked`**: When `blocked.length > 0`, `prompt` is empty (`""`) and `params` is `{}`. Explain every `ruleId` and `suggestedFix` to the user and resolve the conflict before retrying.
+   - **Draft only**. If `productionIssues` is non-empty, show the missing inputs. Do not copy, adopt, queue or export the draft for production. Resolve the issues and recompile. Ordinary warnings alone do not prevent delivery.
 
 ## Mandatory Safety & Guardrail Rules
 
@@ -70,7 +72,9 @@ Mount `@zsx/mcp` as an MCP stdio server exposing the 4 canonical tools:
 }
 ```
 
-Expected outcome: `blocked: []`, non-empty `prompt` containing both the young adult anchor and gentle smile action, and structured `params` containing `aspect_ratio: "16:9"` and `duration: 5`.
+Expected outcome: `blocked: []`, no production issues, non-empty `prompt` containing both the young adult anchor and gentle smile action, and `params.settings` containing `aspect_ratio: "16:9"` and `duration: 5`.
+
+Change only `input_mode` to `i2v` with no first frame. The text stays available for preview and `blocked` stays empty. Expect `REQUIRED_INPUT_MISSING` in `productionIssues` and stop delivery.
 
 ### Example 2: D4 Spec Leaked into `elementIds` (Fail-Closed Block)
 

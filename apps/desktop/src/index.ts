@@ -1,14 +1,13 @@
 import type { CompileResult, TargetModelId } from "@zsx/compiler";
 import {
   MAX_PROJECT_ARCHIVE_BYTES,
-  ProjectSchema,
   SpecSchema,
   extractPreservedUnknown,
   findNonPortableMedia,
   inspectProjectCompatibility,
   parseProjectArchiveText,
-  reattachPreservedUnknown,
   sha256Hex,
+  stringifyProjectArchive,
   utf8ByteLength,
   validateLayerIsolation,
   type NonPortableMediaReference,
@@ -170,7 +169,7 @@ export class DesktopAiRefineError extends Error {
 
 /**
  * Deterministic gate required before dispatching any paid BYOK API request
- * in the desktop runner: rejects blocked compilations or empty prompts.
+ * in the desktop runner: refuse blocked results, unfinished drafts and empty prompts.
  */
 export function canDispatchCompiledJob(compiled: CompileResult): {
   readonly allowed: boolean;
@@ -182,6 +181,9 @@ export function canDispatchCompiledJob(compiled: CompileResult): {
       allowed: false,
       reason: `Blocked by compiler guardrails: ${codes}`,
     };
+  }
+  if (compiled.productionIssues?.length) {
+    return { allowed: false, reason: compiled.productionIssues.map((issue) => issue.message).join(" · ") };
   }
   if (compiled.prompt.trim().length === 0) {
     return {
@@ -283,12 +285,7 @@ export function serializeDesktopProjectArchive(
   project: Project,
   preservedUnknown?: Readonly<Record<string, unknown>> | undefined,
 ): string {
-  const validated = ProjectSchema.parse(project);
-  const merged = reattachPreservedUnknown(
-    validated,
-    preservedUnknown as Record<string, unknown> | undefined,
-  );
-  const serialized = JSON.stringify(merged, null, 2);
+  const serialized = stringifyProjectArchive(project, preservedUnknown);
   const bytes = utf8ByteLength(serialized);
   if (bytes > MAX_PROJECT_ARCHIVE_BYTES) {
     throw new DesktopProjectArchiveError(

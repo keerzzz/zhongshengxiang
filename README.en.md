@@ -46,7 +46,7 @@ This release provides these three alpha integrations as source only, with no pac
 ## Supported Models Matrix (16 Adapters · v0.1 Ready)
 
 ### Video Generation Models (10 Adapters)
-- [Kling 4.0 / 4.0 Flash](./docs/models/kling.md) · [Jimeng / Seedance 2.5](./docs/models/seedance.md) · [Hailuo / MiniMax H3](./docs/models/hailuo.md) · [Vidu Q3](./docs/models/vidu.md) · [Alibaba Wan 3.0](./docs/models/wan.md)
+- [Kling 4.0 / 4.0 Flash](./docs/models/kling.md) · [Jimeng / Seedance 2.5 / 1.5 Pro](./docs/models/seedance.md) · [Hailuo / MiniMax H3](./docs/models/hailuo.md) · [Vidu Q3](./docs/models/vidu.md) · [Alibaba Wan 3.0](./docs/models/wan.md)
 - [PixVerse V6-max / V6](./docs/models/pixverse.md) · [Google Veo 3.1](./docs/models/veo.md) · [Runway Gen-4.5](./docs/models/runway.md) · [Luma Ray 3.2](./docs/models/luma.md) · [Pika H3 Flex](./docs/models/pika.md)
 
 ### Image & Keyframe Models (6 Adapters)

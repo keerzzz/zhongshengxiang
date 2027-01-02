@@ -14,6 +14,8 @@ SDK 软件采用 MIT。随包的 `fixtures/sample-lexicon.json` 由[众生相](h
 - **离线词库查询（零 Node 依赖）**：`LexiconStore` / `search_elements` 默认仅加载内置公开 Golden 夹具（`sample-lexicon.json`，`data_coverage="public_fixture"`）；可通过 `lexicon_path` 显式传入同版本词库文件或目录（路径缺失直接报错，不静默回退）。
 - **显式 MCP stdio 编译桥（需外部 Node / `zsx-mcp`）**：`compile_prompt` 仅在显式传入 `provider_command` 或配置环境变量 `ZSX_MCP_COMMAND` 时调用 `@zsx/mcp`；不默认执行 `npx`，不回退到 Python 拼词。
 
+编译桥保留 [MCP 的交付诊断](../mcp/README.md#1-暴露工具清单)。先核对 `model` 和 `modelVersion`。若 `result["blocked"]` 或 `result.get("productionIssues")` 非空，停止交付。即使有正文，缺少首帧等草稿也要补齐后重新编译。
+
 ## 开发与校验
 
 ```bash

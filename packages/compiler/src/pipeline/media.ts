@@ -8,6 +8,18 @@ import { pickMsg } from "./helpers.js";
 
 type Source = ReferenceAsset | CanvasAssetSpec;
 
+export function commercialUseIssue(
+  sources: readonly Pick<CanonicalReference, "purpose">[], field: string, language: PromptLanguage,
+): CompileWarning | undefined {
+  if (!sources.some(({ purpose }) => /^(?:non_commercial|internal_only|editorial)$/.test(purpose?.trim() ?? ""))) {
+    return undefined;
+  }
+  return {
+    code: "MEDIA_USE_RESTRICTED", field,
+    message: field + " · " + pickMsg(language, "许可范围不含商用。", "This license excludes commercial use."),
+  };
+}
+
 function address(asset: Source) {
   return "uri" in asset ? asset.uri : asset.imageUri;
 }
@@ -56,12 +68,12 @@ export function checkShotMedia(
     if (visited.has(id)) return source;
     visited.add(id);
     const restricted = same.find(item => status(item) === "restricted");
-    const limited = same.find(item => /^(?:non_commercial|internal_only|editorial)$/.test(item.purpose ?? ""));
+    const limited = commercial && commercialUseIssue(same, field, language);
     const conflicting = same.some(item => item.sha256 && (hash ?? source?.sha256)?.toLowerCase() !== item.sha256.toLowerCase());
     if (restricted) {
       flag("MEDIA_RESTRICTED", "该素材或同内容来源 " + restricted.id + " 受限。", "Media or matching source " + restricted.id + " is restricted.");
-    } else if (commercial && limited) {
-      flag("MEDIA_USE_RESTRICTED", "许可范围不含商用。", "This license excludes commercial use.");
+    } else if (limited) {
+      issues.push(limited);
     } else if (source?.sha256 && hash && source.sha256.toLowerCase() !== hash) {
       flag("MEDIA_CONTENT_CHANGED", "内容与许可记录不符，请重连并复核。", "Content changed. Relink and verify permission.");
     } else if (!source || status(source) !== "verified" ||

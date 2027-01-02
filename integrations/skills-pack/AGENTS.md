@@ -12,7 +12,7 @@
 
 - [`manifest.json`](./manifest.json) 声明 `skillName`、`version`、`license`、`specVersion` 和 `entrySkill`。当前技能版本为 `0.2.0-alpha.1`，对应标准版本 `0.1.0`。
 - `targetAgents` 列出 `antigravity`、`claude-code`、`codex`、`openclaw`。各自的 `hostVerificationStatus` 均为 `experimental`，仍待逐一安装验收。
-- `requiresMcpTools` 对应 [MCP 的四个工具](../mcp/src/handlers.ts)。`list_models` 列出模型能力，`search_elements` 查询元素，`get_recipe` 读取锁禁规则，`compile_prompt` 返回编译结果与诊断。遇到 `blocked` 非空时停止下发，保留空正文、空参数和拦截原因。
+- `requiresMcpTools` 对应 [MCP 的四个工具](../mcp/src/handlers.ts)。`list_models` 列出模型能力，`search_elements` 查询元素，`get_recipe` 读取锁禁规则，`compile_prompt` 返回编译结果与诊断。遇到 `blocked` 非空时停止下发，保留空正文、空参数和拦截原因。`productionIssues` 非空时保留草稿并提示补齐，停止交付。
 
 ## 3. 依赖白名单
 - `@zsx/mcp`（stdio）是当前技能使用的入口。[本地安装](./README.md)需配置 MCP 并将技能目录复制或链接到宿主。原定的备选入口 `integrations/python` CLI 仍为规划项。
@@ -24,7 +24,7 @@
 
 ## 5. 测试要求
 - 校验所有导出技能文件均具备合法 YAML front matter（`name`、`description`）且引用工具名与 `@zsx/mcp` 100% 一致。
-- 构建 MCP 及其上游包后，从仓库根目录运行 `node integrations/skills-pack/scripts/validate-pack.mjs`。[校验脚本](./scripts/validate-pack.mjs)检查清单、入口和头部字段，核对工具名与 `MCP_TOOL_DEFINITIONS`，再用公开词库样例直接调用本地处理函数，回放成功和 `SPEC_IN_ELEMENTS_FORBIDDEN` 阻断两例。宿主安装和 stdio 传输不在该脚本的验证范围内。
+- 构建 MCP 及其上游包后，从仓库根目录运行 `node integrations/skills-pack/scripts/validate-pack.mjs`。[校验脚本](./scripts/validate-pack.mjs)检查清单、入口和头部字段，核对工具名与 `MCP_TOOL_DEFINITIONS`，再用公开词库样例直接调用本地处理函数，回放成功、缺首帧草稿和 `SPEC_IN_ELEMENTS_FORBIDDEN` 硬阻断。宿主安装和 stdio 传输不在该脚本的验证范围内。
 
 ## 6. 交付状态与待办（v0.2 Alpha）
 - [x] 已提供 `zsx-director` 技能、分发清单和本地校验脚本。

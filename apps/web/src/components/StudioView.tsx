@@ -687,7 +687,11 @@ function deriveCanvasEdges(project: Project): CanvasEdgeRecord[] {
     }
     const shotElSet = new Set(shot.elements);
     for (const scene of project.scenes) {
-      if (scene.elements.some((elId) => shotElSet.has(elId))) {
+      // A partial match (e.g. weather alone) must not add the rest of a scene to the inspector copy.
+      const linked = shot.sceneSpecId
+        ? scene.id === shot.sceneSpecId
+        : scene.elements.length > 0 && scene.elements.every((elId) => shotElSet.has(elId));
+      if (linked) {
         edges.push({
           id: `edge:${scene.id}->${shot.id}:world`,
           source: scene.id,
@@ -3423,32 +3427,39 @@ export function StudioView({
     return true;
   };
 
+  // Focus preview and clipboard must refer to the same delivered clip, including its active edit.
+  const resolveCopyItem = useCallback((shotId: string) => {
+    const results = deliverySequence.shots.filter(shot => shot.shotId === shotId);
+    return results.length === 1 ? results[0] : results.find(shot =>
+      shotId === selectedShotId && selectedClipId && shot.clipId === selectedClipId);
+  }, [deliverySequence, selectedClipId, selectedShotId]);
+  const focusedCopyItem = focusedShotId ? resolveCopyItem(focusedShotId) : undefined;
   const handleCopyShotPrompt = useCallback(
-    async (shotId: string) => {
+    async (shotId: string): Promise<boolean> => {
       if (project.shots.some(shot => shot.id === shotId && shot.finalized)) {
         setCameraSyncToast(locale === "en-US" ? "Derive an editable draft first." : "已定版，请先派生可编辑草稿。");
-        return;
+        return false;
       }
-      const results = deliverySequence.shots.filter(shot => shot.shotId === shotId);
-      const item = results.length === 1 ? results[0] : results.find(shot =>
-        shotId === selectedShotId && selectedClipId && shot.clipId === selectedClipId);
+      const item = resolveCopyItem(shotId);
       if (!item) {
         setCameraSyncToast(locale === "en-US" ? "Select the timeline clip to copy." : "请选定要复制的时间线片段。");
-        return;
+        return false;
       }
       const failure = productionFailure(item.compileResult);
-      if (failure) { setCameraSyncToast(failure); return; }
+      if (failure !== undefined) { setCameraSyncToast(failure); return false; }
       if (containsPrivateDeliveryData(item)) {
         setCameraSyncToast(locale === "en-US" ? "Remove private details before copying." : "复制前请移除私人信息。");
-        return;
+        return false;
       }
       try {
         await navigator.clipboard.writeText(item.compileResult.prompt);
         setCameraSyncToast(t("studioShotCopiedToast", { title: item.name }));
+        return true;
       } catch {
         setCameraSyncToast(t("exportCopyFailed"));
+        return false;
       }
-    }, [deliverySequence, locale, project.shots, selectedClipId, selectedShotId, t],
+    }, [locale, project.shots, resolveCopyItem, t],
   );
 
   const handleDuplicateShot = useCallback(
@@ -6446,7 +6457,7 @@ export function StudioView({
         targetModel={selectedShotModel}
         effectiveAspect={currentStudioAspect}
         effectiveMode={currentStudioMode}
-        compileResult={deliveryResult}
+        compileResult={focusedCopyItem?.compileResult ?? deliveryResult}
         linkedAssetLabels={resolvedBindings?.linkedAssets.map((a) => a.label) ?? []}
         linkedAssets={resolvedBindings?.linkedAssets ?? []}
         canInheritPrevFrame={selectedShotIndex > 0}
@@ -6525,7 +6536,7 @@ export function StudioView({
         onSaveRetake={handleSaveRetake}
         onRestoreRetake={handleRestoreRetake}
         onDeleteRetake={handleDeleteRetake}
-        onCopyPrompt={(shotId) => void handleCopyShotPrompt(shotId)}
+        onCopyPrompt={focusedCopyItem ? handleCopyShotPrompt : undefined}
         onOpenStage3D={handleOpenShotStage3D}
       />
     </div>

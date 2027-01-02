@@ -47,7 +47,7 @@
 ## 支持的模型矩阵（16 个模型适配器 · v0.1 已就绪）
 
 ### 视频生成模型（10 家）
-- [可灵 Kling 4.0 / 4.0 Flash](./docs/models/kling.md) · [即梦 / Seedance 2.5](./docs/models/seedance.md) · [海螺 Hailuo / MiniMax H3](./docs/models/hailuo.md) · [Vidu Q3](./docs/models/vidu.md) · [通义万相 Wan 3.0](./docs/models/wan.md)
+- [可灵 Kling 4.0 / 4.0 Flash](./docs/models/kling.md) · [即梦 / Seedance 2.5 / 1.5 Pro](./docs/models/seedance.md) · [海螺 Hailuo / MiniMax H3](./docs/models/hailuo.md) · [Vidu Q3](./docs/models/vidu.md) · [通义万相 Wan 3.0](./docs/models/wan.md)
 - [PixVerse V6-max / V6](./docs/models/pixverse.md) · [Google Veo 3.1](./docs/models/veo.md) · [Runway Gen-4.5](./docs/models/runway.md) · [Luma Ray 3.2](./docs/models/luma.md) · [Pika H3 Flex](./docs/models/pika.md)
 
 ### 图片与首帧生成模型（6 家）

@@ -1,7 +1,9 @@
 import type { CanonicalReference, InputMode } from "@zsx/spec";
 import { classifyProjectMediaUri, containsPrivateDeliveryData } from "@zsx/spec";
+import { getModelAdapter } from "../adapters/index.js";
 import type { CompileResult, CompileWarning, RoutedContext } from "../types.js";
 import { detectD4LeakInFreeText, pickMsg, resolveMessageLanguage } from "./helpers.js";
+import { commercialUseIssue } from "./media.js";
 import { selectElementPhrase } from "./rules.js";
 import { recipeProductionIssues } from "./recipe-inputs.js";
 
@@ -40,6 +42,31 @@ export function renderedTextIssue(result: Pick<CompileResult, "prompt" | "negati
   return undefined;
 }
 
+function hasCreativeContent(ctx: RoutedContext, prompt: string): boolean {
+  if (!prompt.replace(/\[[^\]\n]+\]/g, "").trim()) return false;
+  const { references, segments, freeText, dialogue, ...rest } = ctx.input.canonicalOverrides ?? {};
+  if (references?.length) return true;
+  if (!segments?.length) {
+    if (freeText?.zh?.trim() || freeText?.en?.trim() || ctx.recipes.length ||
+        ctx.elements.some(el => el.dimension !== "SND")) return true;
+    if (!ctx.elements.length && !dialogue?.length) return false;
+  }
+
+  // Audio may be dropped and segments may replace other slots. Compare with the same
+  // adapter's empty template, keeping timing, language, negative hints and track settings.
+  const template = getModelAdapter(ctx.model).render({
+    ...ctx, elements: [], recipes: [],
+    input: {
+      ...ctx.input, elementIds: [], subjectGroups: [], spatialDirectives: [],
+      canonicalOverrides: {
+        ...rest,
+        segments: segments?.map(({ index, startSec, endSec }) => ({ index, startSec, endSec })),
+      },
+    },
+  });
+  return prompt !== template.prompt;
+}
+
 export function qualifyDraft(ctx: RoutedContext, result: CompileResult, image: boolean): CompileWarning[] {
   const { input, specs } = ctx;
   const issues = [...(input.bindingIssues ?? []), ...recipeProductionIssues(ctx, result)];
@@ -49,7 +76,7 @@ export function qualifyDraft(ctx: RoutedContext, result: CompileResult, image: b
   const mode = specs.input_mode ?? (image ? "t2i" : "t2v");
   const refs = input.canonicalOverrides?.references ?? [];
   const caps = ctx.profile?.nativeCapabilities;
-  const overrides = input.canonicalOverrides;
+  const commercial = specs.rights_and_compliance?.commercial_license_tier === "commercial";
   const missing = MODE_REQUIRED_ROLES[mode].filter(role => !refs.some(r => r.role === role && r.uri.trim()));
   for (const role of missing) {
     issue("REQUIRED_INPUT_MISSING", mode + " 缺少 " + role, mode + " requires " + role);
@@ -62,10 +89,16 @@ export function qualifyDraft(ctx: RoutedContext, result: CompileResult, image: b
         issue("MEDIA_RELINK_REQUIRED", "请重连 " + name, "Relink " + name);
       }
     }
-    if (ref.licenseStatus === "restricted" && !issues.some(i => i.code === "MEDIA_RESTRICTED")) {
+    const field = ref.id ? ref.role + "/" + ref.id : ref.role;
+    // Project bindings already account for matching sources and identify the shot as well.
+    if (input.bindingIssues?.some(i => i.code.startsWith("MEDIA_") &&
+        (ref.id ? i.field?.endsWith("/" + field) : i.field?.includes("/" + ref.role + "/")))) continue;
+    const limited = commercial && commercialUseIssue([ref], field, lang);
+    if (ref.licenseStatus === "restricted") {
       issue("MEDIA_RESTRICTED", "素材受限 " + name, "Restricted media " + name);
-    } else if (specs.rights_and_compliance?.commercial_license_tier === "commercial" &&
-        ref.licenseStatus !== "verified" && !issues.some(i => i.code.startsWith("MEDIA_"))) {
+    } else if (limited) {
+      issues.push(limited);
+    } else if (commercial && ref.licenseStatus !== "verified") {
       issue("MEDIA_LICENSE_UNCONFIRMED", "请核实商用许可 " + name, "Verify commercial permission for " + name);
     }
   }
@@ -74,10 +107,7 @@ export function qualifyDraft(ctx: RoutedContext, result: CompileResult, image: b
       (mode === "r2v" && caps?.referenceAssets === false)) {
     issue("UNSUPPORTED_INPUT_MODE", ctx.model + " 未提供 " + mode + " 生产通道", ctx.model + " cannot deliver " + mode);
   }
-  const hasIntent = ctx.elements.length || refs.length || overrides?.dialogue?.length ||
-    overrides?.segments?.length || overrides?.freeText?.zh?.trim() || overrides?.freeText?.en?.trim() ||
-    ctx.recipes.length;
-  if (!hasIntent || !result.prompt.replace(/\[[^\]\n]+\]/g, "").trim()) {
+  if (!hasCreativeContent(ctx, result.prompt)) {
     issue("MISSING_CREATIVE_CONTENT", "请补充创作内容。", "Add creative content before delivery.");
   }
   if (/\{[a-z][a-z0-9_]*\}/i.test(result.prompt + (result.negative ?? ""))) {
