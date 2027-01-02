@@ -66,7 +66,8 @@ function expandedContentBytes(root: Record<string, unknown>): number {
 /** These optional semantics require a reader that understands placement and selected versions. */
 function requiresArchiveExtension(value: unknown): boolean {
   if (!isRecord(value)) return false;
-  if (value["offlineDeliveries"] !== undefined || value["refineSelection"] !== undefined ||
+  if (value["pendingExternalReceipts"] !== undefined || value["offlineDeliveries"] !== undefined ||
+      value["refineSelection"] !== undefined ||
       value["refineClipSelection"] !== undefined) return true;
   const has = (node: unknown, keys: readonly string[]): boolean => isRecord(node) && keys.some((key) => Object.hasOwn(node, key));
   const shotNeedsExtension = (shot: unknown): boolean => has(shot, ["modelVersion", "recipeIds", "recipeInputs", "recipeMedia"]);
@@ -409,6 +410,13 @@ function stableItemKey(item: unknown, index: number, knownProperties?: Record<st
   const known = (key: string): boolean => knownProperties === undefined || Object.hasOwn(knownProperties, key);
   if (known("id") && typeof obj["id"] === "string" && obj["id"].trim().length > 0) {
     return `id:${obj["id"]}`;
+  }
+  // Multiple results can belong to one clip. Receipt identity takes precedence over placement.
+  if (known("receiptId") && typeof obj["receiptId"] === "string" && obj["receiptId"].trim()) {
+    return `receiptId:${obj["receiptId"]}`;
+  }
+  if (known("deliveryId") && typeof obj["deliveryId"] === "string" && Array.isArray(obj["items"])) {
+    return `deliveryId:${obj["deliveryId"]}`;
   }
   if (known("clipId") && typeof obj["clipId"] === "string" && obj["clipId"].trim().length > 0) {
     return `clipId:${obj["clipId"]}`;

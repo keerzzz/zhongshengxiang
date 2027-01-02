@@ -15,7 +15,9 @@ import {
   type MockTaskQueueClient,
 } from "../utils/task-queue-client.js";
 import { canonicalJson } from "../utils/generation-records.js";
-import { canRepeatDelivery, selectExternalBackfillReceipt, type MockServiceConfig } from "../utils/task-queue.js";
+import { canRepeatDelivery, receiptSelectionKey, selectExternalBackfillReceipt, type MockServiceConfig } from "../utils/task-queue.js";
+import { ExternalReceiptPanel } from "./ExternalReceiptPanel.js";
+import { ExternalResultComparison, ReceiptTemplateButton } from "./ExternalResultComparison.js";
 import { triggerFileDownload } from "../utils/download.js";
 import type { LexiconRegistry } from "@zsx/lexicon";
 import type { Project } from "@zsx/spec";
@@ -79,6 +81,8 @@ export function TaskQueuePanel({
   const selectedItem = matchingItems.find(item => item.itemId === selectedItemId) ??
     (matchingItems.length === 1 ? matchingItems[0] : manifest === offlineManifest && currentClipId
       ? matchingItems.find(item => item.clipId === currentClipId) : undefined);
+  const selectedReceipt = selectedItem?.externalBackfillEntry;
+  const receiptHistory = selectedItem?.externalBackfillEntries ?? (selectedReceipt ? [selectedReceipt] : []);
   const protectedSelection = Boolean(selectedItem?.finalized || project.shots.find((shot) => shot.id === selectedItem?.shotId)?.finalized);
   const manifestReadOnly = useMemo(() => !canRepeatDelivery(manifest, offlineManifest, project),
     [manifest, offlineManifest, project]);
@@ -111,16 +115,23 @@ export function TaskQueuePanel({
       setSelectedDelivery(key);
       return true;
     }
+    const saved = await persistProject({ ...previous, offlineDeliveries: nextDeliveries });
+    if (saved) setSelectedDelivery(key);
+    return saved;
+  };
+
+  const persistProject = async (next: Project): Promise<boolean> => {
+    if (commitPending.current || !onCommitProject) return false;
+    const previous = project;
     commitPending.current = true;
     setBusy(true);
     try {
-      const saved = await onCommitProject(previous, { ...previous, offlineDeliveries: nextDeliveries });
+      const saved = await onCommitProject(previous, next);
       if (liveProject.current.id !== previous.id) return false;
       if (!saved) {
         setNotice(isEn ? "Save failed or project changed. Original project retained." : "保存失败或工程修订冲突，已保留原工程。");
         return false;
       }
-      setSelectedDelivery(key);
       return true;
     } catch {
       if (liveProject.current.id === previous.id) setNotice(isEn ? "Save failed. Original project retained." : "保存失败，已保留原工程。");
@@ -386,10 +397,32 @@ export function TaskQueuePanel({
           <Button variant="outline" size="xs" data-testid="offline-delivery-save-btn" disabled={busy || !manifest.items.length || manifestReadOnly || Boolean(manifest.productionFailure)} onClick={() => { void handleSaveDelivery(false); }}>{isEn ? "Save delivery" : "保存交付单"}</Button>
           <Button variant="outline" size="xs" data-testid="offline-delivery-download-btn" disabled={busy || !manifest.items.length || manifestReadOnly || Boolean(manifest.productionFailure)} onClick={() => { void handleSaveDelivery(true); }}>{isEn ? "Download JSON" : "下载 JSON"}</Button>
         </div>
+        {onCommitProject && manifest !== offlineManifest && selectedItem?.itemId && manifest.deliveryId && (
+          <ReceiptTemplateButton isEn={isEn} target={{ kind: "delivery", manifest, item: selectedItem }} />
+        )}
+        {onCommitProject && <ExternalReceiptPanel key={project.id} isEn={isEn} busy={busy} project={project}
+          current={offlineManifest} onSave={async (next, target) => {
+            if (!await persistProject(next)) return false;
+            if (target?.kind === "delivery") {
+              setSelectedDelivery(deliveryKey(target.manifest));
+              setBackfillShotId(target.item.shotId);
+              setSelectedItemId(target.item.itemId ?? "");
+              clearBackfillInputs();
+            }
+            setNotice(null);
+            return true;
+          }} />}
         {showManifest && <pre data-testid="offline-delivery-json" className="max-h-64 overflow-auto whitespace-pre-wrap break-all">{JSON.stringify(manifest, null, 2)}</pre>}
         <p data-testid="offline-backfill-cost-summary">{isEn ? "Selected receipt cost" : "当前回执费用"} · {selectedItem?.externalBackfillEntry?.cost?.known
           ? `${selectedItem.externalBackfillEntry.cost.amount} ${selectedItem.externalBackfillEntry.cost.currency}`
           : (isEn ? "Unknown" : "未知")}</p>
+        {selectedItem?.externalBackfillEntry && (
+          <details className="min-w-0" data-testid="offline-receipt-details">
+            <summary className="cursor-pointer">{isEn ? "Compare selected receipt" : "对照已选回执"}</summary>
+            <ExternalResultComparison isEn={isEn} original={selectedItem} reported={selectedItem.externalBackfillEntry}
+              current={offlineManifest.items.find(item => item.shotId === selectedItem.shotId && item.clipId === selectedItem.clipId)} />
+          </details>
+        )}
         {protectedSelection && <p data-testid="offline-finalized-notice">{isEn ? "Finalized shot. Viewing only." : "镜头已定版，仅可查看。"}</p>}
         <label className="flex flex-col gap-1">
           {isEn ? "External receipt ID (optional, generated from result URI when empty)" : "外部回执号（可选，留空按结果引用生成）"}
@@ -413,9 +446,9 @@ export function TaskQueuePanel({
         </div>
         <label className="flex flex-col gap-1">
           {isEn ? "Receipt history" : "回执历史"}
-          <select data-testid="offline-backfill-receipt-select" disabled={busy || protectedSelection} value={selectedItem?.activeBackfillReceiptId ?? ""} onChange={(event) => { void handleReceiptSelection(event.target.value || undefined); }}>
+          <select data-testid="offline-backfill-receipt-select" disabled={busy || protectedSelection} value={selectedReceipt ? receiptSelectionKey(selectedReceipt) : selectedItem?.activeBackfillReceiptId ?? ""} onChange={(event) => { void handleReceiptSelection(event.target.value || undefined); }}>
             <option value="">{isEn ? "No selected receipt" : "未选择回执"}</option>
-            {selectedItem?.externalBackfillEntries?.map((receipt, index) => <option key={receipt.receiptId ?? index} value={receipt.receiptId ?? ""}>{receipt.receiptId ?? receipt.mediaUri} · {receipt.cost?.known ? `${receipt.cost.amount} ${receipt.cost.currency}` : (isEn ? "Unknown cost" : "费用未知")}</option>)}
+            {receiptHistory.map((receipt, index) => <option key={index} value={receiptSelectionKey(receipt)}>{receipt.receiptId ?? receipt.mediaUri} · {receipt.cost?.known ? `${receipt.cost.amount} ${receipt.cost.currency}` : (isEn ? "Unknown cost" : "费用未知")}</option>)}
           </select>
         </label>
         <Button variant="outline" size="xs" data-testid="offline-backfill-undo-btn" disabled={busy || protectedSelection || !selectedItem?.externalBackfillEntry} onClick={() => { void handleReceiptSelection(); }}>{isEn ? "Undo receipt selection" : "撤销回执选择"}</Button>

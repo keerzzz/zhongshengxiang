@@ -276,9 +276,20 @@ describe("B1/T13 media intake", () => {
     const manifest = await buildProjectMediaManifest(other);
     const { pack } = buildPortableMediaPack(other, manifest);
     const applied = applyPortableMediaPack(project, pack);
-    expect(applied.skippedSlotIds).toHaveLength(5);
-    expect(applied.appliedSlotIds).toHaveLength(1);
-    expect(applied.project.mediaAssets?.slice(0,5)).toEqual(project.mediaAssets.slice(0,5));
+    // The sixth slot is editable, but the incoming bytes differ. A pack only restores originals.
+    const unused = manifest.find(entry => entry.ownerId === "unused")!;
+    expect(applied.skippedSlotIds).toHaveLength(6);
+    expect(applied.appliedSlotIds).toEqual([]);
+    expect(applied.slotResults).toContainEqual({ slotId: unused.id, status: "skipped", reason: "fingerprint_mismatch" });
+    expect(applied.project.mediaAssets).toEqual(project.mediaAssets);
+    const relinkable = structuredClone(project);
+    relinkable.mediaAssets![5]!.sha256 = unused.sha256!;
+    relinkable.mediaAssets![5]!.uri = "file:///missing.png";
+    const recovered = applyPortableMediaPack(relinkable, pack);
+    expect(recovered.skippedSlotIds).toHaveLength(5);
+    expect(recovered.appliedSlotIds).toEqual([unused.id]);
+    expect(recovered.project.mediaAssets?.[5]?.uri).toBe(other.mediaAssets[5]!.uri);
+    expect(recovered.project.mediaAssets?.slice(0, 5)).toEqual(project.mediaAssets.slice(0, 5));
     const original = await buildProjectMediaManifest(project);
     const output = original.find((entry) => entry.ownerId === "output")!;
     const replaced = await replaceProjectMediaWithFile(project, output, {name: "new.png", mimeType: "image/png", bytes});
@@ -337,7 +348,7 @@ describe("B1/T13 media intake", () => {
     expect(recovered.project.mediaAssets?.[0]).toEqual({ ...missing, uri: TINY_PNG_URI });
   });
 
-  it("builds/parses/applies portable media pack and rejects sha mismatch", () => {
+  it("builds/parses/applies portable media pack and rejects sha mismatch", async () => {
     let project = createDefaultStudioProject();
     const character = project.characters[0]!;
     project = {
@@ -349,19 +360,20 @@ describe("B1/T13 media intake", () => {
         },
       ],
     };
-    const manifest = [
-      {
-        id: "characters[0].refs[0]",
-        mediaKind: "image" as const,
-        mimeType: "image/png",
-        sha256: "deadbeef",
-        uri: TINY_PNG_URI,
-        relinkStatus: "portable" as const,
-      },
-    ];
-    // Use actual sha from manifest builder to avoid mismatch; skip if id differs.
+    const manifest = await buildProjectMediaManifest(project);
     const built = buildPortableMediaPack(project, manifest);
-    // Pack builds entries only when manifest id matches embedded uri; validate parse handles mismatched sha.
+    const parsed = parsePortableMediaPack(built.pack);
+    expect(parsed.ok).toBe(true);
+    const entry = built.pack.entries.find(item => item.dataUrl === TINY_PNG_URI)!;
+    expect(entry.sha256).toBeTruthy();
+    if (parsed.ok) {
+      const receiving = structuredClone(project);
+      receiving.characters[0]!.refs![0]!.uri = "file:///missing.png";
+      receiving.mediaManifest = manifest;
+      const restored = applyPortableMediaPack(receiving, parsed.pack);
+      expect(restored.appliedSlotIds).toContain(entry.slotId);
+      expect(restored.project.characters[0]!.refs![0]!.uri).toBe(TINY_PNG_URI);
+    }
     const fakePack = {
       kind: "zsx-portable-media-pack",
       schemaVersion: "1.0.0",
@@ -391,9 +403,9 @@ describe("B1/T13 media intake", () => {
         { ...project, characters: [{ ...character, refs: [{ id: "ref-1", kind: "image", uri: "https://example.com/x.png" }] }] },
         parsedOk.pack,
       );
-      expect(applied.skippedSlotIds.length + applied.appliedSlotIds.length).toBeGreaterThanOrEqual(1);
+      expect(applied.appliedSlotIds).toEqual([]);
+      expect(applied.skippedSlotIds).toEqual([fakePack.entries[0]!.slotId]);
     }
-    expect(Array.isArray(built.skipped)).toBe(true);
   });
 });
 

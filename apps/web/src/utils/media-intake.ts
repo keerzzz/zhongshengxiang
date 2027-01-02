@@ -1,12 +1,17 @@
 import {
-  ProjectSchema,
+  MAX_PROJECT_ARCHIVE_BYTES,
   classifyProjectMediaUri,
   collectProjectMediaSlots,
   contentSha256OfDataUrl,
   decodeDataUrlBytes,
+  extractPreservedUnknown,
+  inspectProjectCompatibility,
   resolveMediaFingerprint,
+  resolveProjectMediaPath,
   sha256Hex,
   setProjectMediaSlotUri,
+  stringifyProjectArchive,
+  utf8ByteLength,
   type MediaAssetSlot,
   type MediaIntakeOrigin,
   type Project,
@@ -474,10 +479,13 @@ export function addProjectMediaAsset(
     return { project, added: false, asset: existing, duplicateOf: existing.id };
   }
   const asset = mediaAssetFromCandidate(candidate, options);
-  const next = ProjectSchema.parse({
+  const next = {
     ...project,
     mediaAssets: [...(project.mediaAssets ?? []), asset],
-  });
+  };
+  if (mediaProjectArchiveBytes(next) > MAX_PROJECT_ARCHIVE_BYTES) {
+    throw new Error("Media would exceed the 25 MiB project archive limit. Split the project or reconnect smaller files.");
+  }
   return { project: next, added: true, asset };
 }
 
@@ -488,13 +496,13 @@ export function updateProjectMediaAsset(
 ): Project {
   const assets = project.mediaAssets ?? [];
   if (!assets.some((asset) => asset.id === assetId)) return project;
-  return ProjectSchema.parse({
+  return {
     ...project,
     mediaAssets: assets.map((asset) => (asset.id === assetId ? {
       ...asset, ...patch,
       ...(patch.license_status ? { license_verified: patch.license_status === "verified" } : {}),
     } : asset)),
-  });
+  };
 }
 
 /** Keep all claims. Conflicts block restoration, but each hash still carries restrictions. */
@@ -576,14 +584,62 @@ export function restoreVideoMetadata(copy: Project, slot: ProjectMediaSlot, sha2
   }
 }
 
+/** Historical snapshots keep their media pointers and any unknown receipt state verbatim. */
+export function isImmutableMediaSlot(slot: Pick<ProjectMediaSlot, "path">): boolean {
+  return ["generationRecords", "offlineDeliveries", "pendingExternalReceipts"].includes(String(slot.path[0])) ||
+    slot.path.includes("retakes");
+}
+
+export interface ProjectMediaAssetDependency {
+  readonly kind: "semantic_layer" | "recipe_media" | "image_retake" | "video_retake";
+  readonly ownerId: string;
+  readonly detail: string;
+  readonly path: readonly (string | number)[];
+}
+
+/** Enumerates ID bindings. Equal bytes in another slot are independent assets. */
+export function projectMediaAssetDependencies(project: Project, assetId: string): ProjectMediaAssetDependency[] {
+  const dependencies: ProjectMediaAssetDependency[] = [];
+  project.shots.forEach((shot, shotIndex) => {
+    shot.semanticLayers?.forEach((layer, layerIndex) => {
+      if (layer.referenceAssetId === assetId) dependencies.push({ kind: "semantic_layer", ownerId: shot.id,
+        detail: layer.name, path: ["shots", shotIndex, "semanticLayers", layerIndex, "referenceAssetId"] });
+    });
+    for (const [field, id] of Object.entries(shot.recipeMedia ?? {})) {
+      if (id === assetId) dependencies.push({ kind: "recipe_media", ownerId: shot.id, detail: field,
+        path: ["shots", shotIndex, "recipeMedia", field] });
+    }
+    shot.localImageRetakes?.forEach((edit, editIndex) => {
+      for (const field of ["sourceAssetId", "baseImageAssetId", "overlayAssetId", "maskAssetId", "outputAssetId"] as const) {
+        if (edit[field] === assetId) dependencies.push({ kind: "image_retake", ownerId: shot.id, detail: edit.id + "." + field,
+          path: ["shots", shotIndex, "localImageRetakes", editIndex, field] });
+      }
+    });
+  });
+  project.timeline.clips.forEach((clip, clipIndex) => {
+    const history = clip.localVideoRetake;
+    if (!history) return;
+    const ownerId = clip.clipId ?? clip.shotId;
+    if (history.sourceAssetId === assetId) dependencies.push({ kind: "video_retake", ownerId, detail: "sourceAssetId",
+      path: ["timeline", "clips", clipIndex, "localVideoRetake", "sourceAssetId"] });
+    history.versions.forEach((version, versionIndex) => {
+      for (const field of ["replacementAssetId", "outputAssetId"] as const) {
+        if (version[field] === assetId) dependencies.push({ kind: "video_retake", ownerId, detail: version.id + "." + field,
+          path: ["timeline", "clips", clipIndex, "localVideoRetake", "versions", versionIndex, field] });
+      }
+    });
+  });
+  return dependencies;
+}
+
 export function removeProjectMediaAsset(project: Project, assetId: string): Project {
-  if (retakeMediaIndex(project).byId.has(assetId)) return project;
+  if (projectMediaAssetDependencies(project, assetId).length) return project;
   const assets = project.mediaAssets ?? [];
   if (!assets.some((asset) => asset.id === assetId)) return project;
-  return ProjectSchema.parse({
+  return {
     ...project,
     mediaAssets: assets.filter((asset) => asset.id !== assetId),
-  });
+  };
 }
 
 export interface WebpageImageCandidate {
@@ -695,37 +751,40 @@ export function buildPortableMediaPack(
   project: Project,
   manifest: readonly ProjectMediaManifestEntry[],
   options: { readonly now?: string | undefined; readonly maxBytes?: number | undefined } = {},
-): { readonly pack: PortableMediaPack; readonly skipped: readonly string[] } {
+): { readonly pack: PortableMediaPack; readonly skipped: readonly string[]; readonly skippedEntries: readonly { readonly slotId: string; readonly reason: string }[] } {
   const maxBytes = options.maxBytes ?? MAX_PORTABLE_MEDIA_PACK_BYTES;
   const entries: PortableMediaPackEntry[] = [];
   const skipped: string[] = [];
-  let totalBytes = 0;
+  const skippedEntries: { slotId: string; reason: string }[] = [];
+  const pack: PortableMediaPack = {
+    kind: PORTABLE_MEDIA_PACK_KIND,
+    schemaVersion: PORTABLE_MEDIA_PACK_SCHEMA_VERSION,
+    projectId: project.id,
+    generatedAt: options.now ?? new Date().toISOString(),
+    entries,
+  };
+  let totalBytes = utf8ByteLength(JSON.stringify(pack, null, 2));
+  const skip = (slotId: string, reason: string) => { skipped.push(slotId); skippedEntries.push({ slotId, reason }); };
   // Resolve embedded URIs from characters/scenes/mediaAssets/shots/canvas via manifest fingerprint + project traversal.
   const embeddedUris = collectEmbeddedUris(project);
   for (const entry of manifest) {
     const relativeRef = entry.relativeRef ?? portableRelativeRefForEntry(entry);
     const uri = embeddedUris.get(entry.id);
     if (!uri || !uri.startsWith("data:")) {
-      skipped.push(entry.id);
+      skip(entry.id, "not_embedded");
       continue;
     }
     const decoded = decodeDataUrlBytes(uri);
     if (!decoded) {
-      skipped.push(entry.id);
+      skip(entry.id, "invalid_content");
       continue;
     }
     const sha = contentSha256OfDataUrl(uri);
-    if (entry.sha256 && sha && entry.sha256 !== sha) {
-      skipped.push(entry.id);
+    if (entry.sha256 && sha && entry.sha256.toLowerCase() !== sha) {
+      skip(entry.id, "fingerprint_mismatch");
       continue;
     }
-    const payloadBytes = Math.ceil(uri.length * 0.75);
-    if (totalBytes + payloadBytes > maxBytes) {
-      skipped.push(entry.id);
-      continue;
-    }
-    totalBytes += payloadBytes;
-    entries.push({
+    const candidate: PortableMediaPackEntry = {
       slotId: entry.id,
       relativeRef,
       mediaKind: entry.mediaKind,
@@ -737,17 +796,21 @@ export function buildPortableMediaPack(
       mimeType: decoded.mimeType,
       ...(entry.licenseStatus !== undefined ? { licenseStatus: entry.licenseStatus } : {}),
       dataUrl: uri,
-    });
+    };
+    // Same pretty JSON as the download, including base64, metadata and indentation.
+    const entryBytes = utf8ByteLength(JSON.stringify(candidate, null, 2).replace(/^/gm, "    "));
+    const addedBytes = entryBytes + (entries.length ? 2 : 4);
+    if (totalBytes + addedBytes > maxBytes) {
+      skip(entry.id, "pack_too_large");
+      continue;
+    }
+    totalBytes += addedBytes;
+    entries.push(candidate);
   }
   return {
-    pack: {
-      kind: PORTABLE_MEDIA_PACK_KIND,
-      schemaVersion: PORTABLE_MEDIA_PACK_SCHEMA_VERSION,
-      projectId: project.id,
-      generatedAt: options.now ?? new Date().toISOString(),
-      entries,
-    },
+    pack,
     skipped,
+    skippedEntries,
   };
 }
 
@@ -820,10 +883,65 @@ export function parsePortableMediaPack(raw: unknown): { readonly ok: true; reado
 }
 
 export interface PortablePackApplyResult {
-  readonly reason?: "project_mismatch";
+  readonly reason?: "project_mismatch" | "archive_too_large";
   readonly project: Project;
   readonly appliedSlotIds: readonly string[];
   readonly skippedSlotIds: readonly string[];
+  /** Local diagnostics only. The portable pack format is unchanged. */
+  readonly slotResults: readonly { readonly slotId: string; readonly status: "applied" | "skipped"; readonly reason: string }[];
+}
+
+/** Use the shared archive encoding and its existing unknown-field overlay for media preflight. */
+export function mediaProjectArchiveBytes(project: Project): number {
+  const preserved = extractPreservedUnknown(project, inspectProjectCompatibility(project));
+  return utf8ByteLength(stringifyProjectArchive(project, preserved));
+}
+
+/** A sender cannot supply the receiving project's evidence of the original bytes. */
+export function receivingMediaFingerprint(project: Project, slot: ProjectMediaSlot): string | undefined {
+  const metadata = withCanvasMediaMetadata(project, slot);
+  const current = resolveMediaFingerprint(slot.uri, { sha256: metadata.declaredSha256 });
+  if (current.declaredSha256Matches === false) return undefined;
+  const hashes = new Set<string>();
+  if (current.sha256) hashes.add(current.sha256.toLowerCase());
+  for (const entry of project.mediaManifest ?? []) {
+    if (entry.id !== slot.id || entry.ownerKind !== slot.ownerKind || entry.ownerId !== slot.ownerId ||
+      entry.field !== slot.field || entry.mediaKind !== slot.mediaKind) continue;
+    if (entry.version && metadata.version && entry.version !== metadata.version) continue;
+    if (entry.sha256) hashes.add(entry.sha256.toLowerCase());
+  }
+  return hashes.size === 1 ? hashes.values().next().value : undefined;
+}
+
+/** The existing canvas schema carries these fields even when its slot traversal omits them. */
+export function withCanvasMediaMetadata(project: Project, slot: ProjectMediaSlot): ProjectMediaSlot {
+  if (slot.ownerKind !== "canvas_asset") return slot;
+  const asset = project.canvasBindings?.assets[slot.ownerIndex];
+  if (!asset) return slot;
+  return { ...slot, version: asset.version, declaredSha256: asset.sha256,
+    declaredSizeBytes: asset.size_bytes, declaredMimeType: asset.mime_type,
+    licenseStatus: asset.license_status ?? slot.licenseStatus };
+}
+
+/** Finds actual finalized consumers of a shared slot as well as shot-owned media. */
+export function mediaSlotHasFinalizedConsumer(project: Project, slot: ProjectMediaSlot): boolean {
+  if (slot.path[0] === "shots") return project.shots[slot.ownerIndex]?.finalized === true;
+  const characterId = slot.path[0] === "characters" ? project.characters[slot.ownerIndex]?.id : undefined;
+  const sceneId = slot.path[0] === "scenes" ? project.scenes[slot.ownerIndex]?.id : undefined;
+  return project.shots.some(shot => {
+    if (!shot.finalized) return false;
+    if (characterId && (shot.characterPackIds?.includes(characterId) ||
+      shot.subjectGroups?.some(group => group.characterPackId === characterId) ||
+      shot.stageBlocking?.some(actor => actor.characterPackId === characterId))) return true;
+    if (sceneId && shot.sceneSpecId === sceneId) return true;
+    if (slot.ownerKind === "project_media_asset" && (
+      shot.semanticLayers?.some(layer => layer.referenceAssetId === slot.ownerId) ||
+      Object.values(shot.recipeMedia ?? {}).includes(slot.ownerId))) return true;
+    return (project.canvasBindings?.edges ?? []).some(edge => edge.target === shot.id && (
+      edge.source === slot.ownerId || project.canvasBindings?.assets.some(asset => asset.id === edge.source && (
+        (characterId !== undefined && asset.characterPackId === characterId) ||
+        (sceneId !== undefined && asset.sceneSpecId === sceneId)))));
+  });
 }
 
 /** Applies embedded entries from a portable media pack to matching slots (by id + sha256). */
@@ -834,60 +952,101 @@ export function applyPortableMediaPack(project: Project, pack: PortableMediaPack
       reason: "project_mismatch",
       appliedSlotIds: [],
       skippedSlotIds: pack.entries.map((entry) => entry.slotId),
+      slotResults: pack.entries.map(entry => ({ slotId: entry.slotId, status: "skipped", reason: "project_mismatch" })),
     };
   }
   let working = project;
   const index = retakeMediaIndex(project);
   const applied: string[] = [];
   const skipped: string[] = [];
+  const slotResults: { slotId: string; status: "applied" | "skipped"; reason: string }[] = [];
+  const slots = collectProjectMediaSlots(project).map(slot => withCanvasMediaMetadata(project, slot));
+  const seen = new Set<string>();
+  const firstEntry = new Map<string, PortableMediaPackEntry>();
+  const conflicting = new Set<string>();
   for (const entry of pack.entries) {
+    const first = firstEntry.get(entry.slotId);
+    if (first && (first.dataUrl !== entry.dataUrl || first.mediaKind !== entry.mediaKind ||
+      first.sha256?.toLowerCase() !== entry.sha256?.toLowerCase())) conflicting.add(entry.slotId);
+    else firstEntry.set(entry.slotId, entry);
+  }
+  const skip = (slotId: string, reason: string) => {
+    skipped.push(slotId);
+    slotResults.push({ slotId, status: "skipped", reason });
+  };
+  for (const entry of pack.entries) {
+    if (conflicting.has(entry.slotId)) { skip(entry.slotId, "conflicting_entries"); continue; }
+    if (seen.has(entry.slotId)) { skip(entry.slotId, "duplicate_entry"); continue; }
+    seen.add(entry.slotId);
     if (!entry.dataUrl) {
-      skipped.push(entry.slotId);
+      skip(entry.slotId, "missing_content");
       continue;
     }
-    const slot = collectProjectMediaSlots(working).find((item) => item.id === entry.slotId);
+    const slot = slots.find((item) => item.id === entry.slotId);
     if (!slot) {
-      skipped.push(entry.slotId);
+      skip(entry.slotId, "slot_missing");
       continue;
     }
+    if (isImmutableMediaSlot(slot)) {
+      skip(entry.slotId, "immutable_history"); continue;
+    }
+    if (entry.mediaKind !== slot.mediaKind) { skip(entry.slotId, "media_kind_mismatch"); continue; }
     const actualSha = contentSha256OfDataUrl(entry.dataUrl);
     const required = retakeMediaRequirement(index, slot);
     const video = required && required !== "conflict" && required.mime === "video/mp4";
     // A pack digest identifies incoming bytes. It cannot establish the receiving slot's
     // existing fingerprint or verified rights. Retakes use the recorded history below.
-    if (!required && (slot.declaredSha256 || slot.licenseStatus === "verified")) {
-      const original = resolveMediaFingerprint(slot.uri, { sha256: slot.declaredSha256 });
-      if (!actualSha || original.declaredSha256Matches === false || actualSha !== original.sha256?.toLowerCase()) {
-        skipped.push(entry.slotId);
-        continue;
-      }
-    }
-    const expected = entry.sha256 ?? (video ? required.sha256 : contentSha256OfDataUrl(slot.uri));
-    if ((expected && actualSha !== expected) || !preservesRetakeMedia(required, actualSha, entry.dataUrl)) {
-      skipped.push(entry.slotId);
+    const expected = required && required !== "conflict" ? required.sha256 : receivingMediaFingerprint(project, slot);
+    if (!expected) { skip(entry.slotId, "fingerprint_missing"); continue; }
+    if (!actualSha || (entry.sha256 && actualSha !== entry.sha256.toLowerCase()) ||
+      actualSha !== expected.toLowerCase() || !preservesRetakeMedia(required, actualSha, entry.dataUrl)) {
+      skip(entry.slotId, "fingerprint_mismatch");
       continue;
     }
-    if (slot.ownerKind === "generation_candidate" || slot.path[0] === "generationRecords") {
-      skipped.push(entry.slotId);
+    const decoded = decodeDataUrlBytes(entry.dataUrl);
+    if (!decoded || decoded.bytes.length > MAX_LOCAL_MEDIA_FILE_BYTES) {
+      skip(entry.slotId, "invalid_content");
       continue;
+    }
+    const kind = decoded.mimeType.startsWith("image/") ? "image" : decoded.mimeType.startsWith("video/") ? "video" : decoded.mimeType.startsWith("audio/") ? "audio" : "vrm";
+    if (kind !== slot.mediaKind || (entry.mimeType && entry.mimeType !== decoded.mimeType)) {
+      skip(entry.slotId, "media_kind_mismatch"); continue;
     }
     const updated = setProjectMediaSlotUri(working, entry.slotId, entry.dataUrl);
     if (!updated) {
-      skipped.push(entry.slotId);
+      skip(entry.slotId, "slot_missing");
       continue;
     }
     if (video) {
-      const decoded = decodeDataUrlBytes(entry.dataUrl);
-      if (!decoded || !actualSha || decoded.bytes.length > MAX_LOCAL_MEDIA_FILE_BYTES) {
-        skipped.push(entry.slotId);
-        continue;
-      }
       restoreVideoMetadata(updated, slot, actualSha, decoded.bytes.length);
     }
+    if (["project_media_asset", "character_ref", "scene_ref", "canvas_asset"].includes(slot.ownerKind)) {
+      const target = resolveProjectMediaPath(updated, slot.path);
+      if (target && !Array.isArray(target.parent)) {
+        const metadata = { sha256: actualSha, size_bytes: decoded.bytes.length, mime_type: decoded.mimeType, source: "embedded" };
+        for (const [key, value] of Object.entries(metadata)) {
+          if (Object.hasOwn(target.parent, key)) target.parent[key] = value;
+        }
+        delete target.parent["missing_reason"];
+      }
+    }
+    if (updated.mediaManifest) updated.mediaManifest = updated.mediaManifest.map(item => {
+      if (item.id !== slot.id) return item;
+      const next = { ...item, source: "embedded" as const, relinkStatus: "relinked" as const,
+        sha256: actualSha, sizeBytes: decoded.bytes.length, mimeType: decoded.mimeType, licenseStatus: slot.licenseStatus };
+      delete next.uri;
+      delete next.missingReason;
+      return next;
+    });
     working = updated;
     applied.push(entry.slotId);
+    slotResults.push({ slotId: entry.slotId, status: "applied", reason: "restored" });
   }
-  return { project: working, appliedSlotIds: applied, skippedSlotIds: skipped };
+  if (applied.length && mediaProjectArchiveBytes(working) > MAX_PROJECT_ARCHIVE_BYTES) {
+    return { project, reason: "archive_too_large", appliedSlotIds: [], skippedSlotIds: pack.entries.map(entry => entry.slotId),
+      slotResults: pack.entries.map(entry => ({ slotId: entry.slotId, status: "skipped", reason: "archive_too_large" })) };
+  }
+  return { project: working, appliedSlotIds: applied, skippedSlotIds: skipped, slotResults };
 }
 
 export function classifyIntakeOriginFromUri(uri: string | undefined): MediaIntakeOrigin {

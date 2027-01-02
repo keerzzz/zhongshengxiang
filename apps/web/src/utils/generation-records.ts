@@ -513,7 +513,7 @@ export function getGenerationRecord(
 
 // Recheck the immutable target when writing to imported history. A changed
 // current prompt or placement is allowed, a different project or clip is not.
-function requireRecord(project: Project, recordId: string, operation: "edit" | "derive" = "edit"): GenerationRecord {
+export function requireRecord(project: Project, recordId: string, operation: "edit" | "derive" = "edit"): GenerationRecord {
   const records = project.generationRecords?.filter(record => record.id === recordId);
   const record = records?.length === 1 ? records[0] : undefined;
   if (!record) throw new Error("Generation record was not found or has an ambiguous ID.");
@@ -538,7 +538,11 @@ function requireRecord(project: Project, recordId: string, operation: "edit" | "
 }
 
 function requireBatch(record: GenerationRecord, batchId: string): GenerationBatch {
-  const batch = record.batches.find((item) => item.id === batchId);
+  const matches = record.batches.filter(item => item.id === batchId);
+  const batch = matches[0];
+  if (matches.length > 1 || (batch && new Set(batch.candidates.map(item => item.id)).size !== batch.candidates.length)) {
+    throw new Error("Ambiguous batch or candidate ID. Original history retained.");
+  }
   if (!batch) {
     throw new Error(`Generation batch "${batchId}" was not found in record "${record.id}".`);
   }
@@ -1121,6 +1125,7 @@ export function revokeGenerationAdoption(
   if (!active) {
     throw new Error(`No active adoption to revoke in generation record "${recordId}".`);
   }
+  requireBatch(record, active.batchId);
   const revokedAt = options.revokedAt ?? new Date().toISOString();
   const adoptionHistory: GenerationAdoption[] = record.adoptionHistory.map((entry) => {
     if (entry.adoptedAt === active.adoptedAt && entry.candidateId === active.candidateId && entry.revokedAt === undefined) {
@@ -1583,15 +1588,13 @@ function parseExternalModifications(
     raw.externalModifications !== undefined && raw.externalModifications !== null
       ? asRecord(raw.externalModifications)
       : {};
-  const prompt = optionalTrimmedString(
-    nested.prompt ?? raw.externalPrompt ?? raw.actualPrompt ?? raw.prompt,
-  );
-  const negative = optionalTrimmedString(
-    nested.negative ?? raw.externalNegative ?? raw.actualNegative ?? raw.negative,
-  );
-  const note = optionalTrimmedString(
-    nested.note ?? raw.externalNote ?? raw.platformNote ?? raw.note,
-  );
+  // An empty reported field is an explicit deletion. Preserve the exact external text.
+  const prompt = typeof nested.prompt === "string" ? nested.prompt :
+    optionalTrimmedString(raw.externalPrompt ?? raw.actualPrompt ?? raw.prompt);
+  const negative = typeof nested.negative === "string" ? nested.negative :
+    optionalTrimmedString(raw.externalNegative ?? raw.actualNegative ?? raw.negative);
+  const note = typeof nested.note === "string" ? nested.note :
+    optionalTrimmedString(raw.externalNote ?? raw.platformNote ?? raw.note);
   let params: Record<string, unknown> | undefined;
   const paramsRaw = nested.params ?? raw.externalParams ?? raw.actualParams ?? raw.params;
   if (paramsRaw !== undefined && paramsRaw !== null && paramsRaw !== "") {
@@ -1830,12 +1833,9 @@ function mergeBatchCostFromCandidates(
       costBasis: "explicit",
     };
   }
-  const baseCosts: GenerationCost[] = [];
-  if (!placeholder && batch.cost.known === false && batch.cost.amountsByCurrency === undefined) {
-    baseCosts.push(batch.cost);
-  }
+  // A previous candidate total (including an unknown count) is not an additional bill.
   return {
-    cost: aggregateGenerationCosts([...baseCosts, ...candidateCosts]),
+    cost: candidateCosts.length || placeholder ? aggregateGenerationCosts(candidateCosts) : batch.cost,
     costBasis: "candidates",
   };
 }
@@ -1862,6 +1862,17 @@ export interface AddManualGenerationCandidateResult {
   readonly preserved: boolean;
 }
 
+export function hasDeliveryReceipt(deliveries: Project["offlineDeliveries"], receiptId: string): boolean {
+  return Boolean(deliveries?.some(delivery => delivery.items.some(item =>
+    item.externalBackfillEntry?.receiptId === receiptId ||
+    item.externalBackfillEntries?.some(entry => entry.receiptId === receiptId))));
+}
+
+export function hasGenerationReceipt(project: Project, receiptId: string): boolean {
+  return Boolean(project.generationRecords?.some(record => record.batches.some(batch =>
+    batch.candidates.some(candidate => candidate.receiptId === receiptId))));
+}
+
 /**
  * Adds one manual/external candidate to a real batch without overwriting any existing
  * candidate status, reason or known cost. Duplicate imports are idempotent (same
@@ -1880,6 +1891,10 @@ export function addManualGenerationCandidate(
   let workingProject = project;
   let record = requireRecord(workingProject, recordId);
   if (input.receiptId !== undefined) {
+    if (hasDeliveryReceipt(project.offlineDeliveries, input.receiptId) ||
+        project.pendingExternalReceipts?.some(entry => entry.receiptId === input.receiptId)) {
+      throw new Error("Receipt already belongs to a delivery or is pending review.");
+    }
     for (const existingRecord of project.generationRecords ?? []) {
       for (const existingBatch of existingRecord.batches) {
         const candidate = existingBatch.candidates.find((entry) => entry.receiptId === input.receiptId);

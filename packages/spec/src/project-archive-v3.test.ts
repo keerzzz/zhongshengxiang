@@ -37,6 +37,40 @@ function roundTrip(project: Project) {
 }
 
 describe("version 3 media archive contract", () => {
+  it("keeps unresolved results separate from confirmed deliveries and original requests", () => {
+    const receipt = {
+      receiptId: "import-one", mediaUri: "https://example.com/return.mp4",
+      externalModifications: { prompt: "Actual scene", negative: "", params: { seed: 47 } },
+      cost: { known: false },
+    };
+    const project = ProjectSchema.parse({ ...makeProject(), pendingExternalReceipts: [receipt] });
+    expect(project.pendingExternalReceipts).toEqual([receipt]);
+    expect(createProjectArchivePayload(project).formatVersion).toBe(3);
+    const restored = roundTrip(project).project;
+    expect(restored.generationRecords).toBeUndefined();
+    expect(restored.offlineDeliveries).toBeUndefined();
+    expect(ProjectSchema.safeParse({ ...project, pendingExternalReceipts: [{ mediaUri: "foo" }] }).success).toBe(false);
+  });
+
+  it("keeps reported differences and unknown fields with the correct receipt on one clip", () => {
+    const results = ["one", "two"].map((receiptId) => ({
+      receiptId, clipId: "same", mediaUri: "https://example.com/" + receiptId, futureNote: receiptId,
+      externalModifications: { prompt: "Actual " + receiptId, params: { seed: 42 } },
+    }));
+    const raw = { ...makeProject(), offlineDeliveries: [{
+      projectId: "archive-v3", schemaVersion: "1.0.0", generatedAt: "2027-01-01", deliveryId: "d",
+      items: [{ shotId: "shot", prompt: "original", targetModel: "kling", externalBackfillEntries: results }],
+    }] };
+    const parsed = parseProjectArchiveText(JSON.stringify(raw));
+    if (!parsed.ok) throw new Error(parsed.error);
+    const { project, preservedUnknown } = parsed.value;
+    const item = project.offlineDeliveries![0]!.items[0]!;
+    expect(item.externalBackfillEntries![1]!.externalModifications?.prompt).toBe("Actual two");
+    item.externalBackfillEntries!.reverse();
+    const again = JSON.parse(stringifyProjectArchive(project, preservedUnknown));
+    expect(again.offlineDeliveries[0].items[0].externalBackfillEntries).toEqual([...results].reverse());
+  });
+
   it("retains the first original and restores exact data URLs without changing runtime values", () => {
     const project = mediaProject();
     const before = JSON.stringify(project);

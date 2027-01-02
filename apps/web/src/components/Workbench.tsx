@@ -97,6 +97,7 @@ import {
   webI18n,
   type Locale,
 } from "../i18n.js";
+import { transferFileHint } from "../utils/workflow-import.js";
 import {
   MAX_IMPORT_JSON_BYTES,
   createDefaultStudioProject,
@@ -1080,7 +1081,8 @@ function WorkbenchInner({
       }
       setStudioImportError(
         t("exportImportFailed", {
-          reason: err instanceof Error ? err.message : String(err),
+          reason: (err instanceof ProjectArchiveError && err.rawText ? transferFileHint(err.rawText, "project", locale === "en-US") : undefined)
+            ?? (err instanceof Error ? err.message : String(err)),
         }),
       );
     }

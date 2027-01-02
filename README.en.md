@@ -115,6 +115,8 @@ A shot can appear more than once on the timeline. Select a clip and check its ef
 
 Configure the text service separately from the generation model. Check the destination and exact text before sending. Region reference images stay on your device. Write observations yourself or request help organizing your notes. Select the observations, inferences and goals to include, then request a rewrite separately. The compiler checks the text before you confirm it for delivery. Failed, truncated or cancelled requests preserve the previous version. See [text review and connection settings](./apps/web/README.md#文字审阅和通道设置).
 
+To continue on another device, open the project backup first. A portable media pack can restore originals whose fingerprints match. Workflow diagnostics open read-only. To export a workflow copy, reselect the source file. Import a receipt JSON to compare the original request, reported changes and current draft. You can keep unmatched results for review. See [handoff and receipts](./apps/web/README.md#跨端交付与回执) (Chinese).
+
 Backups have a 25 MiB limit. Projects that use features such as clip IDs, saved prompt selections or deduplicated embedded media use the v3 archive format. Keep the original file for older versions, which reject v3 archives they cannot read safely. See the [project compatibility and delivery rules](./docs/STANDARD.md#8-主体表情与兼容性补充a1a6-闭环升级).
 
 If IndexedDB is unavailable, only the tab with exclusive write access can save to localStorage. If your changes are in memory only, download a backup or close the other writing tab and retry.

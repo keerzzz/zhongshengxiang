@@ -172,9 +172,11 @@ import {
   restoreGenerationAdoption,
   retryGenerationBatch,
   revokeGenerationAdoption,
+  revokeManualGenerationCandidate,
   startGenerationBatch,
   type ManualCandidateStatus,
 } from "../utils/generation-records.js";
+import { ExternalResultComparison } from "./ExternalResultComparison.js";
 import {
   deriveActorExpressionsForShot,
   isHumanSubjectPack,
@@ -3821,10 +3823,10 @@ export function StudioView({
       ),
     [placements.length, project.generationRecords, project.id, selectedClipId, selectedShot?.id],
   );
-  const latestGenerationRecord =
-    selectedGenerationRecords.length > 0
-      ? selectedGenerationRecords[selectedGenerationRecords.length - 1]
-      : undefined;
+  const [historyRecordId, setHistoryRecordId] = useState("");
+  useEffect(() => { setHistoryRecordId(""); }, [project.id, selectedShot?.id, selectedClipId]);
+  const selectedGenerationRecord = selectedGenerationRecords.find(record => record.id === historyRecordId)
+    ?? selectedGenerationRecords.at(-1);
   const [generationNotice, setGenerationNotice] = useState<string | null>(null);
   const saveGenerationEdit = useCallback(async (next: Project) => {
     if (!await commitSnapshot(project, next)) {
@@ -3874,6 +3876,7 @@ export function StudioView({
         createdAt: new Date().toISOString(),
       });
       if (!result.reused) await saveGenerationEdit(result.project);
+      setHistoryRecordId(result.record.id);
       setGenerationNotice(
         result.reused
           ? locale === "en-US"
@@ -3906,9 +3909,9 @@ export function StudioView({
     saveGenerationEdit,
   ]);
   const handleStartGenerationBatch = useCallback(async () => {
-    if (!latestGenerationRecord || selectedShot?.finalized) return;
+    if (!selectedGenerationRecord || selectedShot?.finalized) return;
     try {
-      await saveGenerationEdit(startGenerationBatch(project, latestGenerationRecord.id));
+      await saveGenerationEdit(startGenerationBatch(project, selectedGenerationRecord.id));
       setGenerationNotice(
         locale === "en-US"
           ? "Queued a new batch; backfill external candidates after generation completes."
@@ -3917,7 +3920,7 @@ export function StudioView({
     } catch (err) {
       setGenerationNotice(err instanceof Error ? err.message : String(err));
     }
-  }, [selectedShot?.finalized, latestGenerationRecord, locale, project, saveGenerationEdit]);
+  }, [selectedShot?.finalized, selectedGenerationRecord, locale, project, saveGenerationEdit]);
   // R05: manual candidate entry state (no sample/example writes). Supports local image/video,
   // external prompt/negative/params edits, status, reason, currency and estimated/paid cost.
   const [manualCandidateOpen, setManualCandidateOpen] = useState(false);
@@ -3944,9 +3947,9 @@ export function StudioView({
     return createKnownGenerationCost(value, currency.trim().toUpperCase() || "CNY");
   };
 
-  const manualOwner = useRef(latestGenerationRecord);
-  manualOwner.current = latestGenerationRecord;
+  const manualRead = useRef(0);
   useEffect(() => {
+    ++manualRead.current;
     setManualCandidateOpen(false);
     setManualMediaUri("");
     setManualExternalPrompt("");
@@ -3954,12 +3957,13 @@ export function StudioView({
     setManualPaidAmount("");
     setManualEstimatedAmount("");
     setManualReason("");
-  }, [latestGenerationRecord?.id, project.id, selectedClipId]);
+  }, [selectedGenerationRecord?.id, project.id, selectedClipId]);
   const handleManualCandidateFile = (file: File | undefined) => {
     if (!file) return;
+    const readId = ++manualRead.current;
     const reader = new FileReader();
     reader.onload = () => {
-      if (manualOwner.current !== latestGenerationRecord) return;
+      if (readId !== manualRead.current) return;
       const dataUrl = typeof reader.result === "string" ? reader.result : "";
       if (!dataUrl) return;
       setManualMediaUri(dataUrl);
@@ -3972,7 +3976,7 @@ export function StudioView({
   };
 
   const handleAddManualCandidate = useCallback(async () => {
-    if (!latestGenerationRecord || selectedShot?.finalized) return;
+    if (!selectedGenerationRecord || selectedShot?.finalized) return;
     try {
       const paidCost = parseAmountToCost(manualPaidAmount, manualCurrency);
       const estimatedCost = parseAmountToCost(manualEstimatedAmount, manualCurrency);
@@ -3982,7 +3986,7 @@ export function StudioView({
           : undefined;
       const result = addManualGenerationCandidate(
         project,
-        latestGenerationRecord.id,
+        selectedGenerationRecord.id,
         manualBatchId || undefined,
         {
           status: manualStatus,
@@ -4005,6 +4009,7 @@ export function StudioView({
         return;
       }
       await saveGenerationEdit(result.project);
+      ++manualRead.current;
       setGenerationNotice(
         locale === "en-US"
           ? `Recorded candidate #${result.candidate.index + 1} (${result.candidate.status}).`
@@ -4020,7 +4025,7 @@ export function StudioView({
     }
   }, [
     selectedShot?.finalized,
-    latestGenerationRecord,
+    selectedGenerationRecord,
     locale,
     manualBatchId,
     manualCurrency,
@@ -4036,17 +4041,17 @@ export function StudioView({
   ]);
 
   const handleRevokeAdoption = useCallback(async () => {
-    if (!latestGenerationRecord || selectedShot?.finalized) return;
+    if (!selectedGenerationRecord || selectedShot?.finalized) return;
     try {
-      await saveGenerationEdit(revokeGenerationAdoption(project, latestGenerationRecord.id));
+      await saveGenerationEdit(revokeGenerationAdoption(project, selectedGenerationRecord.id));
       setGenerationNotice(locale === "en-US" ? "Revoked the active adoption." : "已撤销定版。");
     } catch (err) {
       setGenerationNotice(err instanceof Error ? err.message : String(err));
     }
-  }, [selectedShot?.finalized, latestGenerationRecord, locale, project, saveGenerationEdit]);
+  }, [selectedShot?.finalized, selectedGenerationRecord, locale, project, saveGenerationEdit]);
 
   const handleRestoreAdoption = useCallback(async () => {
-    if (!latestGenerationRecord || selectedShot?.finalized) return;
+    if (!selectedGenerationRecord || selectedShot?.finalized) return;
     if (preflightActions && !preflightActions.canAdopt) {
       setGenerationNotice(
         locale === "en-US"
@@ -4057,17 +4062,17 @@ export function StudioView({
     }
     try {
       await saveGenerationEdit(
-        restoreGenerationAdoption(project, latestGenerationRecord.id, { confirmedByUser: true }),
+        restoreGenerationAdoption(project, selectedGenerationRecord.id, { confirmedByUser: true }),
       );
       setGenerationNotice(locale === "en-US" ? "Restored the revoked adoption." : "已恢复撤销前的定版。");
     } catch (err) {
       setGenerationNotice(err instanceof Error ? err.message : String(err));
     }
-  }, [selectedShot?.finalized, latestGenerationRecord, locale, preflightActions, project, saveGenerationEdit]);
+  }, [selectedShot?.finalized, selectedGenerationRecord, locale, preflightActions, project, saveGenerationEdit]);
 
   const handleAdoptCandidate = useCallback(
     async (batchId: string, candidateId: string) => {
-      if (!latestGenerationRecord || selectedShot?.finalized) return;
+      if (!selectedGenerationRecord || selectedShot?.finalized) return;
       if (preflightActions && !preflightActions.canAdopt) {
         setGenerationNotice(
           locale === "en-US"
@@ -4078,7 +4083,7 @@ export function StudioView({
       }
       try {
         await saveGenerationEdit(
-          adoptGenerationCandidate(project, latestGenerationRecord.id, batchId, candidateId, {
+          adoptGenerationCandidate(project, selectedGenerationRecord.id, batchId, candidateId, {
             confirmedByUser: true,
           }),
         );
@@ -4089,37 +4094,46 @@ export function StudioView({
         setGenerationNotice(err instanceof Error ? err.message : String(err));
       }
     },
-    [selectedShot?.finalized, latestGenerationRecord, locale, preflightActions, project, saveGenerationEdit],
+    [selectedShot?.finalized, selectedGenerationRecord, locale, preflightActions, project, saveGenerationEdit],
   );
+  const handleRevokeManualResult = async (batchId: string, candidateId: string) => {
+    if (!selectedGenerationRecord || selectedShot?.finalized) return;
+    try {
+      await saveGenerationEdit(revokeManualGenerationCandidate(project, selectedGenerationRecord.id, batchId, candidateId));
+      setGenerationNotice(locale === "en-US" ? "Result withdrawn. Receipt and cost retained." : "已撤回结果，回执和费用记录仍保留。");
+    } catch (err) {
+      setGenerationNotice(err instanceof Error ? err.message : String(err));
+    }
+  };
   const handleRetryLatestBatch = useCallback(async () => {
-    if (!latestGenerationRecord || selectedShot?.finalized) return;
-    const batch = latestGenerationRecord.batches[latestGenerationRecord.batches.length - 1];
+    if (!selectedGenerationRecord || selectedShot?.finalized) return;
+    const batch = selectedGenerationRecord.batches[selectedGenerationRecord.batches.length - 1];
     if (!batch) return;
     try {
-      await saveGenerationEdit(retryGenerationBatch(project, latestGenerationRecord.id, batch.id));
+      await saveGenerationEdit(retryGenerationBatch(project, selectedGenerationRecord.id, batch.id));
       setGenerationNotice(
         locale === "en-US" ? "Created retry batch with 4 pending candidates." : "已创建重试批次（4 个待生成候选）。",
       );
     } catch (err) {
       setGenerationNotice(err instanceof Error ? err.message : String(err));
     }
-  }, [selectedShot?.finalized, latestGenerationRecord, locale, project, saveGenerationEdit]);
+  }, [selectedShot?.finalized, selectedGenerationRecord, locale, project, saveGenerationEdit]);
   const handleAbandonAllCandidates = useCallback(async () => {
-    if (!latestGenerationRecord || selectedShot?.finalized) return;
+    if (!selectedGenerationRecord || selectedShot?.finalized) return;
     try {
-      await saveGenerationEdit(abandonAllGenerationCandidates(project, latestGenerationRecord.id));
+      await saveGenerationEdit(abandonAllGenerationCandidates(project, selectedGenerationRecord.id));
       setGenerationNotice(
         locale === "en-US" ? "Abandoned all candidates and revoked adoption." : "已放弃全部候选并撤销定版。",
       );
     } catch (err) {
       setGenerationNotice(err instanceof Error ? err.message : String(err));
     }
-  }, [selectedShot?.finalized, latestGenerationRecord, locale, project, saveGenerationEdit]);
+  }, [selectedShot?.finalized, selectedGenerationRecord, locale, project, saveGenerationEdit]);
   const handleDeriveNextShot = useCallback(async () => {
-    if (!latestGenerationRecord) return;
+    if (!selectedGenerationRecord) return;
     const nextId = `shot-${Date.now()}`;
     try {
-      const nextProject = deriveNextShotFromAdoption(project, latestGenerationRecord.id, {
+      const nextProject = deriveNextShotFromAdoption(project, selectedGenerationRecord.id, {
         newShotId: nextId,
       });
       await saveGenerationEdit(nextProject);
@@ -4130,7 +4144,7 @@ export function StudioView({
     } catch (err) {
       setGenerationNotice(err instanceof Error ? err.message : String(err));
     }
-  }, [handleSelectShot, latestGenerationRecord, locale, project, saveGenerationEdit]);
+  }, [handleSelectShot, selectedGenerationRecord, locale, project, saveGenerationEdit]);
 
   const stage3dSuspenseFallback = (
     <div
@@ -5865,10 +5879,19 @@ export function StudioView({
                       {generationNotice}
                     </p>
                   )}
-                  {latestGenerationRecord ? (
+                  {selectedGenerationRecord ? (
                     <>
+                      {selectedGenerationRecords.length > 1 && <label className="grid min-w-0 gap-1">
+                        {locale === "en-US" ? "Request history for this segment" : "本片段的生成记录"}
+                        <select data-testid="generation-record-select" className="min-w-0 max-w-full" value={selectedGenerationRecord.id}
+                          onChange={event => { setHistoryRecordId(event.target.value); setGenerationNotice(null); }}>
+                          {selectedGenerationRecords.map(record => (
+                            <option key={record.id} value={record.id}>{record.createdAt} · {record.request.modelVersion ?? record.request.routedModel} · {record.fingerprint.slice(0, 10)} · {record.batches.length} {locale === "en-US" ? "batches" : "批"}</option>
+                          ))}
+                        </select>
+                      </label>}
                       <p data-testid="generation-record-id" className="zsx-mono text-[10px] text-[var(--zsx-text-secondary)]">
-                        {latestGenerationRecord.id} · {latestGenerationRecord.request.targetModel}@{latestGenerationRecord.request.modelVersion ?? "-"}
+                        {selectedGenerationRecord.id} · {selectedGenerationRecord.request.targetModel}@{selectedGenerationRecord.request.modelVersion ?? "-"}
                       </p>
                       <div className="flex flex-wrap gap-1.5">
                         <Button variant="outline" size="xs" data-testid="generation-start-batch-btn" onClick={handleStartGenerationBatch}>
@@ -5879,7 +5902,7 @@ export function StudioView({
                           size="xs"
                           data-testid="generation-manual-entry-toggle"
                           aria-expanded={manualCandidateOpen}
-                          onClick={() => setManualCandidateOpen((v) => !v)}
+                          onClick={() => { ++manualRead.current; setManualCandidateOpen((v) => !v); }}
                         >
                           {locale === "en-US" ? "Add manual candidate" : "手工录入候选"}
                         </Button>
@@ -5893,7 +5916,7 @@ export function StudioView({
                           variant="outline"
                           size="xs"
                           data-testid="generation-revoke-btn"
-                          disabled={!getActiveAdoption(latestGenerationRecord)}
+                          disabled={!getActiveAdoption(selectedGenerationRecord)}
                           onClick={handleRevokeAdoption}
                         >
                           {locale === "en-US" ? "Revoke adoption" : "撤销定版"}
@@ -5903,7 +5926,7 @@ export function StudioView({
                           size="xs"
                           data-testid="generation-restore-btn"
                           disabled={
-                            !latestGenerationRecord.adoptionHistory.some((a) => a.revokedAt !== undefined) ||
+                            !selectedGenerationRecord.adoptionHistory.some((a) => a.revokedAt !== undefined) ||
                             (preflightActions ? !preflightActions.canAdopt : false)
                           }
                           onClick={handleRestoreAdoption}
@@ -5914,7 +5937,7 @@ export function StudioView({
                           variant="outline"
                           size="xs"
                           data-testid="generation-derive-next-btn"
-                          disabled={!getActiveAdoption(latestGenerationRecord)}
+                          disabled={!getActiveAdoption(selectedGenerationRecord)}
                           onClick={handleDeriveNextShot}
                         >
                           {locale === "en-US" ? "Derive next shot" : "派生下一镜"}
@@ -5944,11 +5967,11 @@ export function StudioView({
                               <select
                                 data-testid="manual-candidate-batch"
                                 value={manualBatchId}
-                                onChange={(e) => setManualBatchId(e.target.value)}
+                                onChange={(e) => { ++manualRead.current; setManualBatchId(e.target.value); }}
                                 className="max-w-[150px] rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-1 py-0.5"
                               >
                                 <option value="">{locale === "en-US" ? "latest" : "最新批次"}</option>
-                                {latestGenerationRecord.batches.map((b) => (
+                                {selectedGenerationRecord.batches.map((b) => (
                                   <option key={b.id} value={b.id}>{b.id}</option>
                                 ))}
                               </select>
@@ -5979,7 +6002,7 @@ export function StudioView({
                               data-testid="manual-candidate-uri"
                               placeholder={locale === "en-US" ? "media URI or data URL" : "媒体 URI 或 data URL"}
                               value={manualMediaUri}
-                              onChange={(e) => setManualMediaUri(e.target.value)}
+                              onChange={(e) => { ++manualRead.current; setManualMediaUri(e.target.value); }}
                               className="min-w-0 flex-1 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-elevated)] px-1 py-0.5"
                             />
                           </div>
@@ -6040,7 +6063,7 @@ export function StudioView({
                           </div>
                         </div>
                       )}
-                      {latestGenerationRecord.batches.map((batch) => (
+                      {selectedGenerationRecord.batches.map((batch) => (
                         <div key={batch.id} data-testid={`generation-batch-${batch.id}`} className="flex flex-col gap-1 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-1.5">
                           <div className="flex items-center justify-between gap-2 text-[10px] text-[var(--zsx-text-secondary)]">
                             <span className="zsx-mono">{batch.id}</span>
@@ -6049,7 +6072,7 @@ export function StudioView({
                             </span>
                           </div>
                           {batch.candidates.map((candidate) => (
-                            <div key={candidate.id} data-testid={`generation-candidate-${candidate.id}`} className="flex items-center justify-between gap-2 text-[10px]">
+                            <div key={candidate.id} data-testid={`generation-candidate-${candidate.id}`} className="flex min-w-0 flex-wrap items-center justify-between gap-2 text-[10px]">
                               <span className="zsx-mono">
                                 #{candidate.index + 1} · {candidate.status}
                                 {candidate.cost?.known ? ` · ${candidate.cost.amount} ${candidate.cost.currency}` : ""}
@@ -6059,6 +6082,7 @@ export function StudioView({
                                 size="xs"
                                 data-testid={`generation-adopt-${candidate.id}`}
                                 disabled={
+                                  selectedShot.finalized ||
                                   (candidate.status !== "generated" && candidate.status !== "adopted") ||
                                   !candidate.mediaUri ||
                                   (preflightActions ? !preflightActions.canAdopt : false)
@@ -6067,13 +6091,26 @@ export function StudioView({
                               >
                                 {candidate.status === "adopted" ? (locale === "en-US" ? "Adopted" : "已定版") : (locale === "en-US" ? "Adopt" : "定版")}
                               </Button>
+                              {candidate.receiptId && candidate.source !== "provider" && candidate.status === "generated" && !selectedShot.finalized && (
+                                <Button variant="outline" size="xs" data-testid={"generation-withdraw-" + candidate.id}
+                                  onClick={() => { void handleRevokeManualResult(batch.id, candidate.id); }}>
+                                  {locale === "en-US" ? "Withdraw result" : "撤回结果"}
+                                </Button>
+                              )}
+                              {(candidate.receiptId || candidate.externalModifications) && (
+                                <details className="min-w-0 basis-full" data-testid={"generation-receipt-" + candidate.id}>
+                                  <summary className="cursor-pointer break-all">{locale === "en-US" ? "Compare result" : "对照结果"} · {candidate.receiptId}</summary>
+                                  <ExternalResultComparison isEn={locale === "en-US"} original={selectedGenerationRecord.request}
+                                    reported={candidate} current={effectiveCompileResult ?? undefined} />
+                                </details>
+                              )}
                             </div>
                           ))}
                         </div>
                       ))}
-                      {getAdoptedCandidate(latestGenerationRecord) && (
+                      {getAdoptedCandidate(selectedGenerationRecord) && (
                         <p data-testid="generation-adopted-summary" className="text-[10px] text-[var(--zsx-support-native)]">
-                          {locale === "en-US" ? "Adopted: " : "已定版："}{getAdoptedCandidate(latestGenerationRecord)?.id}
+                          {locale === "en-US" ? "Adopted: " : "已定版："}{getAdoptedCandidate(selectedGenerationRecord)?.id}
                         </p>
                       )}
                       {(() => {
@@ -6081,8 +6118,8 @@ export function StudioView({
                         return (
                           <p data-testid="generation-metrics" className="zsx-mono text-[10px] text-[var(--zsx-text-muted)]">
                             {locale === "en-US"
-                              ? `first-round adoption ${metrics.firstRoundDirectAdoptionRate === null ? "n/a" : Math.round(metrics.firstRoundDirectAdoptionRate * 100) + "%"} · candidates/finalized ${metrics.candidatesPerFinalizedShot ?? "n/a"} · known cost ${Object.entries(metrics.knownCostByCurrency).map(([c, a]) => `${a} ${c}`).join(", ") || "0"} · coverage ${metrics.knownCostCoverage === null ? "n/a" : `${metrics.knownCostBatchCount}/${metrics.totalBillGroupCount}`}`
-                              : `首轮直接采用率 ${metrics.firstRoundDirectAdoptionRate === null ? "无" : Math.round(metrics.firstRoundDirectAdoptionRate * 100) + "%"} · 每定版镜头候选 ${metrics.candidatesPerFinalizedShot ?? "无"} · 已知成本 ${Object.entries(metrics.knownCostByCurrency).map(([c, a]) => `${a} ${c}`).join("、") || "0"} · 费用覆盖 ${metrics.knownCostCoverage === null ? "无" : `${metrics.knownCostBatchCount}/${metrics.totalBillGroupCount}`}`}
+                              ? `first-round adoption ${metrics.firstRoundDirectAdoptionRate === null ? "n/a" : Math.round(metrics.firstRoundDirectAdoptionRate * 100) + "%"} · candidates/finalized ${metrics.candidatesPerFinalizedShot ?? "n/a"} · known cost ${Object.entries(metrics.knownCostByCurrency).map(([c, a]) => `${a} ${c}`).join(", ") || "unknown"} · coverage ${metrics.knownCostCoverage === null ? "n/a" : `${metrics.knownCostBatchCount}/${metrics.totalBillGroupCount}`}`
+                              : `首轮直接采用率 ${metrics.firstRoundDirectAdoptionRate === null ? "无" : Math.round(metrics.firstRoundDirectAdoptionRate * 100) + "%"} · 每定版镜头候选 ${metrics.candidatesPerFinalizedShot ?? "无"} · 已知成本 ${Object.entries(metrics.knownCostByCurrency).map(([c, a]) => `${a} ${c}`).join("、") || "未知"} · 费用覆盖 ${metrics.knownCostCoverage === null ? "无" : `${metrics.knownCostBatchCount}/${metrics.totalBillGroupCount}`}`}
                           </p>
                         );
                       })()}

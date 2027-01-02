@@ -11,6 +11,7 @@ import {
   contentSha256OfDataUrl,
   stripSensitiveSignaturesFromText,
   validateDispatchBinding,
+  type ExternalReceipt,
   type OfflineDeliveryManifest,
   type OfflineDeliveryItem,
   type Project,
@@ -20,7 +21,7 @@ import {
   type TaskRecord,
   type TaskStatus,
 } from "@zsx/spec";
-import { canonicalJson, computeShotRevision, deepFreeze } from "./generation-records.js";
+import { canonicalJson, computeShotRevision, deepFreeze, hasDeliveryReceipt, hasGenerationReceipt } from "./generation-records.js";
 import { productionFailure, type ProjectSequenceCompileResult } from "@zsx/compiler";
 import { compileProjectSequenceWithSpatial } from "./shot-spatial-compile.js";
 import { readCompiledDuration } from "./project-timeline.js";
@@ -636,11 +637,12 @@ export interface ExternalBackfillInput {
   readonly requestFingerprint?: string;
   readonly receiptId?: string;
   readonly receivedAt?: string;
+  readonly externalModifications?: ExternalReceipt["externalModifications"];
   readonly mediaUri: string;
   readonly note?: string;
   readonly recordId?: string;
   readonly batchId?: string;
-  readonly cost?: { readonly known: boolean; readonly amount?: number; readonly currency?: string };
+  readonly cost?: ExternalReceipt["cost"];
 }
 
 /** Rebuild exactly the request part of the stored item. Selection, receipts and events are separate. */
@@ -671,7 +673,7 @@ export function canRepeatDelivery(manifest: OfflineDeliveryManifest, current: Of
   });
 }
 
-function backfillTarget(
+export function backfillTarget(
   manifest: OfflineDeliveryManifest,
   input: Pick<ExternalBackfillInput, "shotId" | "itemId" | "clipId" | "deliveryId" | "requestFingerprint">,
   project?: Project,
@@ -710,9 +712,9 @@ export function applyExternalBackfill(
     manifest.deliveryId, item.itemId, item.shotId, item.requestFingerprint, input.mediaUri.trim(), input.recordId, input.batchId,
   ]));
   const receipts = item.externalBackfillEntries ?? (item.externalBackfillEntry ? [item.externalBackfillEntry] : []);
-  if ([manifest, ...project?.offlineDeliveries ?? []].some(delivery => delivery.items.some(entry =>
-      entry.externalBackfillEntry?.receiptId === receiptId ||
-      entry.externalBackfillEntries?.some(receipt => receipt.receiptId === receiptId)))) return manifest;
+  if (hasDeliveryReceipt([manifest, ...project?.offlineDeliveries ?? []], receiptId) ||
+      (project && hasGenerationReceipt(project, receiptId)) ||
+      project?.pendingExternalReceipts?.some(entry => entry.receiptId === receiptId)) return manifest;
   const receipt = OfflineBackfillReceiptSchema.safeParse({
     receiptId,
     receivedAt: input.receivedAt ?? new Date().toISOString(),
@@ -724,6 +726,7 @@ export function applyExternalBackfill(
     ...(input.batchId !== undefined ? { batchId: input.batchId } : {}),
     mediaUri: input.mediaUri.trim(),
     ...(input.note !== undefined ? { note: stripSensitiveSignaturesFromText(input.note) } : {}),
+    externalModifications: input.externalModifications,
     cost: input.cost ?? { known: false },
   });
   if (!receipt.success) return manifest;
@@ -736,6 +739,11 @@ export function applyExternalBackfill(
   }));
 }
 
+/** Legacy receipts have no ID. Use their unchanged content only as a local selector. */
+export function receiptSelectionKey(receipt: NonNullable<OfflineDeliveryItem["externalBackfillEntry"]>): string {
+  return receipt.receiptId ?? "legacy-" + sha256Hex(canonicalJson(receipt));
+}
+
 /** Changes the selected receipt only. Frozen requests and receipt history remain intact. */
 export function selectExternalBackfillReceipt(
   manifest: OfflineDeliveryManifest,
@@ -744,12 +752,15 @@ export function selectExternalBackfillReceipt(
 ): OfflineDeliveryManifest {
   const item = backfillTarget(manifest, input, project);
   if (!item) return manifest;
-  const selected = input.receiptId ? item.externalBackfillEntries?.find((receipt) => receipt.receiptId === input.receiptId) : undefined;
-  if (input.receiptId && !selected) return manifest;
+  const receipts = item.externalBackfillEntries ?? (item.externalBackfillEntry ? [item.externalBackfillEntry] : []);
+  const matches = input.receiptId ? receipts.filter(receipt => receiptSelectionKey(receipt) === input.receiptId) : [];
+  if (input.receiptId && matches.length !== 1) return manifest;
+  const selected = matches[0];
   const { activeBackfillReceiptId: _active, externalBackfillEntry: _entry, ...rest } = item;
   return deepFreeze(structuredClone({ ...manifest, items: manifest.items.map((entry) => entry !== item ? entry : {
-    ...rest, externalBackfillEntries: item.externalBackfillEntries ?? (item.externalBackfillEntry ? [item.externalBackfillEntry] : []),
-    ...(selected ? { activeBackfillReceiptId: input.receiptId, externalBackfillEntry: selected } : {}),
+    ...rest, externalBackfillEntries: receipts,
+    ...(selected ? { externalBackfillEntry: selected } : {}),
+    ...(selected?.receiptId ? { activeBackfillReceiptId: selected.receiptId } : {}),
   }) }));
 }
 

@@ -7,7 +7,7 @@ import {
 } from "@zsx/compiler";
 import type { LexiconRegistry } from "@zsx/lexicon";
 import type { Project, ProjectCompatibilityReport } from "@zsx/spec";
-import { containsPrivateDeliveryData } from "@zsx/spec";
+import { collectProjectMediaSlots, containsPrivateDeliveryData, decodeDataUrlBytes } from "@zsx/spec";
 import { Badge, Button } from "@zsx/ui";
 import {
   AlertTriangle,
@@ -28,15 +28,15 @@ import {
   ShieldAlert,
   Upload,
 } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Locale } from "../i18n.js";
+import { transferFileHint } from "../utils/workflow-import.js";
 import { triggerFileDownload } from "../utils/download.js";
 import {
   auditProjectPortableMedia,
   getDesktopPlatformBridge,
   openProjectArchiveDetailed,
-  relinkProjectImage,
   serializeProjectArchive,
   ProjectArchiveError,
   type PortableMediaAuditIssue,
@@ -54,6 +54,8 @@ import {
   applyPortableMediaPack,
   buildPortableMediaPack,
   parsePortableMediaPack,
+  isImmutableMediaSlot,
+  MAX_PORTABLE_MEDIA_PACK_BYTES,
 } from "../utils/media-intake.js";
 import { MODEL_VERSIONS_BY_MODEL } from "../utils/user-settings.js";
 import { RefImageUploader } from "./RefImageUploader.js";
@@ -355,11 +357,66 @@ export function ExportView({
   const [replacement, setReplacement] = useState("");
   const [packNotice, setPackNotice] = useState<string | null>(null);
   const packReadRef = useRef(0);
+  const mediaProjectRef = useRef(project);
+  mediaProjectRef.current = project;
+  const [relinkBusy, setRelinkBusy] = useState(false);
+  useEffect(() => () => { packReadRef.current += 1; }, []);
   const selectedIssue = relinking && unportableMediaIssues.includes(relinking) ? relinking : null;
 
   const staleRelinkNotice = locale === "en-US"
     ? "The project changed. Nothing was applied. Please try again."
     : "工程已更新，本次未应用，请重试。";
+  const packReasonText = (reason: string): string => {
+    const reasons: Record<string, readonly [string, string]> = {
+      restored: ["已按接收工程指纹补回原件", "Restored the original file using this project's fingerprint"],
+      project_mismatch: ["工程不匹配，请先打开原工程", "Different project. Open the original project first"],
+      slot_missing: ["当前工程没有此槽位，请先打开配套工程；需要新素材时请从项目媒体导入", "Slot missing. Open the matching project or add a new asset in Project media"],
+      fingerprint_missing: ["接收工程缺少原件指纹，请在页面中的重连位置手动选择文件并核验许可", "Original fingerprint unavailable. Choose the file manually at its relink location and review rights"],
+      fingerprint_mismatch: ["内容与接收工程原件不符，保留原槽位；换图请手动重连并核验许可", "Content differs from the original. Slot kept. Replace manually and review rights"],
+      duplicate_entry: ["重复槽位和文件，已跳过重复项", "Duplicate slot and file skipped"],
+      conflicting_entries: ["同一槽位对应多个不同文件，本槽未应用", "Conflicting files for this slot. Nothing applied to it"],
+      missing_content: ["包内没有此文件，请选择本地原件", "File absent from pack. Choose the local original"],
+      media_kind_mismatch: ["媒体类型不符，保留原槽位", "Media type differs. Original slot kept"],
+      immutable_history: ["历史记录保持不变，请在当前草稿重连", "History kept intact. Relink the current draft"],
+      invalid_content: ["文件无效或超出单文件限制，保留原槽位", "Invalid file or file size limit exceeded. Original slot kept"],
+      archive_too_large: ["补包后工程将超过 25 MiB，原工程保持不变", "Restored project would exceed 25 MiB. Current project kept"],
+      not_embedded: ["本机路径或外链未打包，未抓取文件，请在接收端选择本地原件", "Local paths and external links are not embedded or fetched. Choose the local original on the receiving device"],
+      pack_too_large: ["加入此文件将使媒体包超过 25 MiB，请分批补料", "This file would exceed the 25 MiB media pack limit. Restore files in smaller batches"],
+    };
+    const text = reasons[reason];
+    return text ? text[locale === "en-US" ? 1 : 0] : reason;
+  };
+  const mediaSlots = useMemo(() => new Map(collectProjectMediaSlots(project).map(slot => [slot.id, slot])), [project]);
+  const mediaLocationText = (issue: Pick<PortableMediaAuditIssue, "path" | "ownerId" | "field">): string => {
+    const en = locale === "en-US";
+    const root = issue.path[0];
+    if (root === "mediaAssets") return (en ? "Project media" : "项目媒体") + " · " + issue.ownerId;
+    if (root === "characters" || root === "scenes") {
+      const owner = root === "characters" ? project.characters[Number(issue.path[1])] : project.scenes[Number(issue.path[1])];
+      const name = typeof owner?.name === "string" ? owner.name : owner?.name[en ? "en" : "zh"];
+      return (root === "characters" ? (en ? "Character" : "角色") : (en ? "Scene" : "场景")) + " · " +
+        (name ?? owner?.id ?? issue.ownerId) + " · " + issue.field;
+    }
+    if (root === "shots") {
+      const shot = project.shots[Number(issue.path[1])];
+      const fields: Record<string, readonly [string, string]> = {
+        firstFrameUri: ["首帧", "First frame"], lastFrameUri: ["尾帧", "Last frame"], openPoseUri: ["姿态图", "Pose image"],
+        depthMapUri: ["深度图", "Depth map"], imageUri: ["关键帧", "Keyframe"], referenceUri: ["语义图层参考", "Semantic layer reference"],
+      };
+      const field = fields[issue.field]?.[en ? 1 : 0] ?? issue.field;
+      const name = typeof shot?.name === "string" ? shot.name : shot?.name?.[en ? "en" : "zh"];
+      return (en ? "Shot" : "镜头") + " · " + (name ?? shot?.id ?? issue.ownerId) + " · " + field;
+    }
+    const roots: Record<string, readonly [string, string]> = {
+      generationRecords: ["生成历史", "Generation history"], offlineDeliveries: ["离线交付历史", "Offline delivery history"],
+      pendingExternalReceipts: ["待核对回执", "Pending external receipts"], canvasBindings: ["画布媒体", "Canvas media"],
+    };
+    return (roots[String(root)]?.[en ? 1 : 0] ?? (en ? "Project extension" : "工程扩展")) + " · " + issue.ownerId + " · " + issue.field;
+  };
+  const packSlotText = (slotId: string) => {
+    const slot = mediaSlots.get(slotId);
+    return slot ? mediaLocationText(slot) + " · " + slotId : slotId;
+  };
   // Both media paths must preserve the compatibility context of the open draft.
   const commitRelink = (nextProject: Project) => onImportProject(nextProject, {
     ...(preservedUnknown !== undefined ? { preservedUnknown } : {}),
@@ -370,44 +427,47 @@ export function ExportView({
   });
 
   const applyReplacement = async () => {
-    if (!selectedIssue || !replacement.startsWith("data:image/")) return;
+    if (!selectedIssue || !replacement.startsWith("data:image/") || relinkBusy) return;
+    const readId = ++packReadRef.current;
+    const isCurrent = () => readId === packReadRef.current && mediaProjectRef.current === project;
+    setRelinkBusy(true);
     try {
       // R04: replacement must create a NEW reference version (recomputed sha256/size/mime,
       // license reset to unknown, original_uri/relinked_at recorded) and must not inherit the
       // previous verified fingerprint. Use the manifest-aware replace when the slot is known.
-      let nextProject: Project;
       const existingEntry = (project.mediaManifest ?? []).find((item) => item.id === selectedIssue.id);
       const entry =
         existingEntry ??
         (await buildProjectMediaManifest(project)).find((item) => item.id === selectedIssue.id);
-      if (entry) {
-        const bytes = (() => {
-          const comma = replacement.indexOf(",");
-          const bin = atob(comma >= 0 ? replacement.slice(comma + 1) : replacement);
-          return Uint8Array.from(bin, (c) => c.charCodeAt(0));
-        })();
+      const decoded = decodeDataUrlBytes(replacement);
+      if (!isCurrent()) return;
+      if (entry && decoded) {
         const result = await replaceProjectMediaWithFile(project, entry, {
-          name: `relink.${replacement.startsWith("data:image/png") ? "png" : "jpg"}`,
-          mimeType: replacement.slice(5, replacement.indexOf(";")) || "image/png",
-          bytes,
+          name: `relink.${decoded.mimeType.split("/")[1] ?? "png"}`,
+          mimeType: decoded.mimeType,
+          bytes: decoded.bytes,
         });
+        if (!isCurrent()) return;
         if (!result.ok) {
-          showToast("error", t("exportRelinkFailed"));
+          showToast("error", t("exportRelinkFailed") + " · " + result.reason);
           return;
         }
-        nextProject = result.project;
+        if (await commitRelink(result.project) === false) {
+          if (readId === packReadRef.current) showToast("error", staleRelinkNotice);
+          return;
+        }
       } else {
-        nextProject = relinkProjectImage(project, selectedIssue, replacement);
-      }
-      if (await commitRelink(nextProject) === false) {
-        showToast("error", staleRelinkNotice);
+        showToast("error", t("exportRelinkFailed"));
         return;
       }
+      if (readId !== packReadRef.current || mediaProjectRef.current.id !== project.id) return;
       setRelinking(null);
       setReplacement("");
       showToast("success", t("exportRelinked"));
     } catch {
-      showToast("error", t("exportRelinkFailed"));
+      if (isCurrent()) showToast("error", t("exportRelinkFailed"));
+    } finally {
+      setRelinkBusy(false);
     }
   };
 
@@ -503,7 +563,8 @@ export function ExportView({
       showToast(
         "error",
         t("exportImportFailed", {
-          reason: err instanceof Error ? err.message : String(err),
+          reason: (err instanceof ProjectArchiveError && err.rawText ? transferFileHint(err.rawText, "project", locale === "en-US") : undefined)
+            ?? (err instanceof Error ? err.message : String(err)),
         }),
       );
     }
@@ -734,16 +795,20 @@ export function ExportView({
           <ul className="max-h-48 overflow-y-auto text-[11px] text-[var(--zsx-text-secondary)]">
             {unportableMediaIssues.map((issue, index) => (
               <li key={index} className="flex items-center justify-between gap-3 py-1">
-                <span className="zsx-mono break-all">{issue.ownerKind} · {issue.ownerId}.{issue.field}</span>
-                {issue.mediaKind === "image" && (
+                <span className="break-all">
+                  {mediaLocationText(issue)}
+                  <span className="block text-[var(--zsx-text-muted)]">{isImmutableMediaSlot(issue) ? packReasonText("immutable_history") : (locale === "en-US" ? "This file needs local reconnection" : "此文件需要在本机重新连接")}</span>
+                </span>
+                {issue.mediaKind === "image" && !isImmutableMediaSlot(issue) && (
                   <Button
                     type="button"
                     size="sm"
                     variant="outline"
                     data-testid="export-relink-image"
                     aria-expanded={selectedIssue === issue}
-                    aria-label={t("exportRelinkImage") + " · " + issue.ownerId + "." + issue.field}
+                    aria-label={t("exportRelinkImage") + " · " + mediaLocationText(issue)}
                     onClick={() => {
+                      packReadRef.current += 1;
                       setReplacement("");
                       setRelinking(selectedIssue === issue ? null : issue);
                     }}
@@ -756,7 +821,11 @@ export function ExportView({
           </ul>
           {selectedIssue && (
             <div className="flex flex-col items-start gap-2">
-              <span>{selectedIssue.ownerId}.{selectedIssue.field}</span>
+              <span>{mediaLocationText(selectedIssue)}</span>
+              <span className="text-[11px] text-[var(--zsx-text-secondary)]">
+                {locale === "en-US" ? "Choose the original file to reconnect. Different content creates a new reference version and requires a rights review. Retake history and finalized content accept matching originals only."
+                  : "选择原文件重连。内容变化会建立新引用版本，需重新核验许可。返修历史和定版内容只接受匹配的原件。"}
+              </span>
               <RefImageUploader
                 key={unportableMediaIssues.indexOf(selectedIssue)}
                 value={replacement}
@@ -764,7 +833,7 @@ export function ExportView({
                 testIdPrefix="export-relink"
                 localOnly
               />
-              <Button size="sm" disabled={!replacement} data-testid="export-confirm-relink" onClick={() => void applyReplacement()}>
+              <Button size="sm" disabled={!replacement || relinkBusy} data-testid="export-confirm-relink" onClick={() => void applyReplacement()}>
                 {t("exportConfirmRelink")}
               </Button>
             </div>
@@ -935,8 +1004,8 @@ export function ExportView({
         <div className="flex flex-wrap items-center gap-2 border-t border-[var(--zsx-border-subtle)] pt-2">
           <span className="text-[11px] text-[var(--zsx-text-secondary)]">
             {locale === "en-US"
-              ? "Portable media packs include local images and retake videos. Only matching files can restore retake history."
-              : "便携媒体包内嵌本地图片和返修视频。恢复返修历史时只接受摘要匹配的原文件。"}
+              ? "Open the project backup first to continue editing. This media pack only restores existing slots with matching content fingerprints. It does not import a project or create new assets."
+              : "续编请先打开工程备份。便携媒体包只按已有槽位和接收工程内容指纹补回文件，不导入工程或创建新素材。"}
           </span>
           <Button
             size="sm"
@@ -945,21 +1014,16 @@ export function ExportView({
             onClick={() => {
               void (async () => {
                 try {
-                  const manifest = (await buildProjectMediaManifest(project)).map((entry) => ({
-                    ...entry,
-                    relativeRef: entry.relativeRef,
-                  }));
+                  const manifest = await buildProjectMediaManifest(project);
                   const built = buildPortableMediaPack(project, manifest);
                   triggerFileDownload(
                     `${fileSlug}.zsx-media-pack.json`,
                     JSON.stringify(built.pack, null, 2),
                     "application/json;charset=utf-8",
                   );
-                  setPackNotice(
-                    locale === "en-US"
+                  setPackNotice((locale === "en-US"
                       ? `Exported portable media pack (${built.pack.entries.length} embedded, ${built.skipped.length} skipped).`
-                      : `已导出便携媒体包（内嵌 ${built.pack.entries.length} 项，跳过 ${built.skipped.length} 项）。`,
-                  );
+                      : `已导出便携媒体包（内嵌 ${built.pack.entries.length} 项，跳过 ${built.skipped.length} 项）。`) + "\n" + built.skippedEntries.map(item => packSlotText(item.slotId) + " · " + packReasonText(item.reason)).join("\n"));
                 } catch (err) {
                   setPackNotice(err instanceof Error ? err.message : String(err));
                 }
@@ -980,14 +1044,20 @@ export function ExportView({
               const file = e.target.files?.[0];
               e.target.value = "";
               if (!file) return;
+              const readId = ++packReadRef.current;
+              const isCurrent = () => readId === packReadRef.current && mediaProjectRef.current === project;
+              setPackNotice(null);
+              if (file.size > MAX_PORTABLE_MEDIA_PACK_BYTES) {
+                setPackNotice(locale === "en-US" ? "Media pack exceeds 25 MiB. Current project kept." : "媒体包超过 25 MiB，原工程保持不变。");
+                return;
+              }
               const reader = new FileReader();
               const applyPack = async () => {
-                if (typeof reader.result !== "string") return;
-                const readId = ++packReadRef.current;
+                if (!isCurrent() || typeof reader.result !== "string") return;
                 try {
                   const parsedPack = parsePortableMediaPack(JSON.parse(reader.result) as unknown);
                   if (!parsedPack.ok) {
-                    setPackNotice(parsedPack.error);
+                    setPackNotice(transferFileHint(reader.result, "pack", locale === "en-US") ?? parsedPack.error);
                     return;
                   }
                   const applied = applyPortableMediaPack(project, parsedPack.pack);
@@ -997,23 +1067,32 @@ export function ExportView({
                       : "此媒体包属于其他工程，请打开原工程后再应用。");
                     return;
                   }
+                  if (applied.reason === "archive_too_large") {
+                    setPackNotice(packReasonText(applied.reason));
+                    return;
+                  }
+                  if (!isCurrent()) return;
                   if (applied.appliedSlotIds.length > 0 && await commitRelink(applied.project) === false) {
-                    setPackNotice(staleRelinkNotice);
+                    if (readId === packReadRef.current && mediaProjectRef.current.id === project.id) setPackNotice(staleRelinkNotice);
                     return;
                   }
                   // An earlier save may finish after another read has reported a conflict.
-                  if (readId !== packReadRef.current) return;
+                  if (readId !== packReadRef.current || mediaProjectRef.current.id !== project.id) return;
                   setPackNotice(
-                    locale === "en-US"
+                    (locale === "en-US"
                       ? `Applied portable media pack (${applied.appliedSlotIds.length} applied, ${applied.skippedSlotIds.length} skipped).`
-                      : `已应用便携媒体包（应用 ${applied.appliedSlotIds.length} 项，跳过 ${applied.skippedSlotIds.length} 项）。`,
+                      : `已应用便携媒体包（应用 ${applied.appliedSlotIds.length} 项，跳过 ${applied.skippedSlotIds.length} 项）。`) +
+                    "\n" + applied.slotResults.map(item => packSlotText(item.slotId) + " · " + packReasonText(item.reason)).join("\n"),
                   );
                 } catch (err) {
-                  if (readId !== packReadRef.current) return;
+                  if (!isCurrent()) return;
                   setPackNotice(err instanceof Error ? err.message : String(err));
                 }
               };
               reader.onload = () => void applyPack();
+              reader.onerror = () => {
+                if (isCurrent()) setPackNotice(locale === "en-US" ? "Failed to read media pack file. Current project kept." : "无法读取媒体包文件，原工程保持不变。");
+              };
               reader.readAsText(file);
             }}
           />
@@ -1032,7 +1111,7 @@ export function ExportView({
           </Button>
         </div>
         {packNotice && (
-          <div data-testid="export-media-pack-notice" role="status" className="text-[11px] text-[var(--zsx-text-secondary)]">
+          <div data-testid="export-media-pack-notice" role="status" className="whitespace-pre-wrap break-all text-[11px] text-[var(--zsx-text-secondary)]">
             {packNotice}
           </div>
         )}

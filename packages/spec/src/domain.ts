@@ -16,7 +16,7 @@ import {
 } from "./primitives.js";
 import { InputModeSchema, SpecMetadataSchema } from "./spec-metadata.js";
 import { MediaTimebaseSchema } from "./timebase.js";
-import { OfflineDeliveryManifestSchema } from "./task.js";
+import { ExternalModificationsSchema, ExternalReceiptSchema, OfflineDeliveryManifestSchema } from "./task.js";
 
 export { ElementIdSchema, RecipeIdSchema, SpecIdSchema };
 export type { ElementId, RecipeId, SpecId };
@@ -767,12 +767,7 @@ export const GenerationRequestSchema = z.object({
     keyframes: z.array(ShotKeyframeSchema).optional(),
     controlDigest: z.string().optional(),
   }).default({}),
-  externalModifications: z.object({
-    prompt: z.string().optional(),
-    negative: z.string().optional(),
-    params: z.record(z.string(), z.unknown()).optional(),
-    note: z.string().optional(),
-  }).optional(),
+  externalModifications: ExternalModificationsSchema.optional(),
   /** R06: structural shot snapshot at capture time; derive-next reads this, never the live draft. */
   shotSnapshot: ShotSchema.optional(),
   /** R08: refinement adoption version actually used for this captured request. */
@@ -803,12 +798,7 @@ export const GenerationCandidateSchema = z.object({
   parentCandidateId: z.string().trim().min(1).optional(),
   cost: GenerationCostSchema.optional(),
   /** R05: what the external platform actually changed for this candidate. */
-  externalModifications: z.object({
-    prompt: z.string().optional(),
-    negative: z.string().optional(),
-    params: z.record(z.string(), z.unknown()).optional(),
-    note: z.string().optional(),
-  }).optional(),
+  externalModifications: ExternalModificationsSchema.optional(),
   estimatedCost: GenerationCostSchema.optional(),
   paidCost: GenerationCostSchema.optional(),
   source: z.enum(["manual", "external", "provider", "import"]).optional(),
@@ -1093,6 +1083,8 @@ export const ProjectSchema = z.object({
   /** Repeated placements have independent choices even when their prompts and timings match. */
   refineClipSelection: z.record(z.string(), z.string().trim().min(1).nullable()).optional(),
   offlineDeliveries: z.array(OfflineDeliveryManifestSchema).optional(),
+  /** Unlinked external results never count as a candidate, a selected receipt or a cost. */
+  pendingExternalReceipts: z.array(ExternalReceiptSchema).optional(),
   /** B3: imported workflow diagnostics and result association (never auto-executed). */
   workflowImports: z.array(WorkflowImportRecordSchema).optional(),
   /** B1: project-level media asset library mapped to asset slots (subject/action/scene/prop/wardrobe/style/voice). */

@@ -9191,6 +9191,28 @@
                     "note": {
                       "type": "string"
                     },
+                    "externalModifications": {
+                      "type": "object",
+                      "properties": {
+                        "prompt": {
+                          "type": "string"
+                        },
+                        "negative": {
+                          "type": "string"
+                        },
+                        "params": {
+                          "type": "object",
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "additionalProperties": {}
+                        },
+                        "note": {
+                          "type": "string"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
                     "cost": {
                       "type": "object",
                       "properties": {
@@ -9256,6 +9278,28 @@
                       },
                       "note": {
                         "type": "string"
+                      },
+                      "externalModifications": {
+                        "type": "object",
+                        "properties": {
+                          "prompt": {
+                            "type": "string"
+                          },
+                          "negative": {
+                            "type": "string"
+                          },
+                          "params": {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string"
+                            },
+                            "additionalProperties": {}
+                          },
+                          "note": {
+                            "type": "string"
+                          }
+                        },
+                        "additionalProperties": false
                       },
                       "cost": {
                         "type": "object",
@@ -9328,6 +9372,128 @@
           "generatedAt",
           "remoteConfigured",
           "items"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "pendingExternalReceipts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "receiptId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "receivedAt": {
+            "type": "string",
+            "minLength": 1
+          },
+          "deliveryId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "itemId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "clipId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "requestFingerprint": {
+            "type": "string",
+            "minLength": 1
+          },
+          "recordId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "mediaUri": {
+            "type": "string",
+            "minLength": 1
+          },
+          "note": {
+            "type": "string"
+          },
+          "externalModifications": {
+            "type": "object",
+            "properties": {
+              "prompt": {
+                "type": "string"
+              },
+              "negative": {
+                "type": "string"
+              },
+              "params": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {}
+              },
+              "note": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "cost": {
+            "type": "object",
+            "properties": {
+              "known": {
+                "type": "boolean"
+              },
+              "amount": {
+                "type": "number",
+                "minimum": 0
+              },
+              "currency": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "known"
+            ],
+            "additionalProperties": false
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "projectRevision": {
+            "type": "string",
+            "minLength": 1
+          },
+          "shotId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "shotRevision": {
+            "type": "string",
+            "minLength": 1
+          },
+          "targetModel": {
+            "type": "string",
+            "minLength": 1
+          },
+          "modelVersion": {
+            "type": "string",
+            "minLength": 1
+          },
+          "refineAdoptionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "workflowImportId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "receiptId",
+          "mediaUri"
         ],
         "additionalProperties": false
       }

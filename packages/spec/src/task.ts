@@ -231,6 +231,14 @@ export function validateDispatchBinding(binding: TaskDispatchBinding): SubmitDis
   return { allowed: true };
 }
 
+/** Values reported by the external tool, separate from the frozen request. */
+export const ExternalModificationsSchema = z.object({
+  prompt: z.string().optional(),
+  negative: z.string().optional(),
+  params: z.record(z.string(), z.unknown()).optional(),
+  note: z.string().optional(),
+});
+
 /** A manual receipt records an external result. Unknown cost never means zero cost. */
 export const OfflineBackfillReceiptSchema = z.object({
   receiptId: z.string().trim().min(1).optional(),
@@ -243,6 +251,7 @@ export const OfflineBackfillReceiptSchema = z.object({
   batchId: z.string().trim().min(1).optional(),
   mediaUri: z.string().optional(),
   note: z.string().optional(),
+  externalModifications: ExternalModificationsSchema.optional(),
   cost: z.object({
     known: z.boolean(),
     amount: z.number().nonnegative().optional(),
@@ -253,6 +262,21 @@ export const OfflineBackfillReceiptSchema = z.object({
     }
   }).optional(),
 });
+
+/** Receipt files can be retained for review without creating a delivery or a generation batch. */
+export const ExternalReceiptSchema = OfflineBackfillReceiptSchema.omit({ batchId: true }).extend({
+  receiptId: z.string().trim().min(1),
+  mediaUri: z.string().trim().min(1),
+  projectId: z.string().trim().min(1).optional(),
+  projectRevision: z.string().trim().min(1).optional(),
+  shotId: z.string().trim().min(1).optional(),
+  shotRevision: z.string().trim().min(1).optional(),
+  targetModel: z.string().trim().min(1).optional(),
+  modelVersion: z.string().trim().min(1).optional(),
+  refineAdoptionId: z.string().trim().min(1).optional(),
+  workflowImportId: z.string().trim().min(1).optional(),
+});
+export type ExternalReceipt = z.infer<typeof ExternalReceiptSchema>;
 
 /** Optional additions preserve legacy single-shot delivery manifests. */
 export const OfflineDeliveryItemSchema = z.object({
