@@ -2,6 +2,7 @@ import { isMetaAnnotationText } from "@zsx/lexicon";
 import type { CanonicalReference, CanonicalSegment, DialogueLine, Element, Recipe } from "@zsx/spec";
 import type {
   CameraSpeedLevel,
+  CompileInput,
   CompileWarning,
   NegativeHandlingMode,
   NormalizedSlots,
@@ -134,10 +135,15 @@ const ABSTRACT_TERM_RULES: readonly AbstractReplacementRule[] = [
 ];
 
 // --- R10: Language Resolution ---
+export type PromptContext = Pick<RoutedContext, "model" | "modelVersion" | "ignoredParams"> & {
+  readonly input: Pick<CompileInput, "language" | "canonicalOverrides">;
+};
+
 export function resolvePromptLanguage(
   preferred: PromptLanguage | "bilingual",
-  ctx: RoutedContext,
+  ctx: PromptContext,
 ): PromptLanguage {
+  if (ctx.model === "hailuo" && ctx.ignoredParams.includes("audio")) return "zh";
   const requested = ctx.input.language ?? ctx.input.canonicalOverrides?.language;
   if (preferred === "zh") {
     return "zh";
@@ -342,11 +348,11 @@ const DEDICATED_NEGATIVE_ZH_MAP: Record<string, string> = {
  */
 export function sanitizeStrictlyPositive(text: string): string {
   return text
-    .replace(/\bNo\s+subtitles\.?\s*/gi, "")
-    .replace(/\bNo\s+other\s+text\.?\s*/gi, "")
-    .replace(/\bNo\s+background\s+music\.?\s*/gi, "")
-    .replace(/\bNo\s+music\.?\s*/gi, "")
-    .replace(/\bNo\s+dialogue\.?\s*/gi, "")
+    // An inline exclusion can be either end of a comma-separated list. Keep the sentence boundary.
+    .replace(/,\s*No\s+(?:subtitles|background\s+music|dialogue)(?=[,.]|$)/gi, "")
+    .replace(/\bNo\s+(?:subtitles|background\s+music|dialogue)\b[.,]?\s*/gi, "")
+    .replace(/\bNo\s+other\s+text\b\.?\s*/gi, "")
+    .replace(/\bNo\s+music\b\.?\s*/gi, "")
     .replace(
       /\b(?:no|not|without|never|don't|do\s+not)\s+(?:shaky\s+camera|camera\s+shake|shaky|shake)\b/gi,
       "smooth steady camera motion",
@@ -392,6 +398,68 @@ export interface NormalizedNegatives {
   readonly inlineExclusions: string[];
   readonly positiveAnchors: string[];
   readonly cliNoTerms: string[];
+}
+
+function negativeEntry(hint: string) {
+  return NEGATIVE_REWRITE_TABLE.find((entry) => entry.match.test(hint));
+}
+
+function negativeOutcome(
+  entry: PositiveRewriteEntry,
+  model: TargetModelId | undefined,
+  lang: PromptLanguage,
+  retained: boolean,
+): CompileWarning {
+  const field = "negativeHints";
+  if (!retained || (entry.isAudioOrSubtitle && model !== "pixverse")) {
+    return {
+      code: "R5_EXCLUSION_DROPPED", field,
+      message: pickMsg(lang,
+        `排除项对应的「${entry.zh}」未写入最终正文，请核对。`,
+        `The wording “${entry.en}” for this exclusion is absent from the final prompt. Check the result.`,
+      ),
+    };
+  }
+  if (entry.isAudioOrSubtitle) {
+    return {
+      code: "PIXVERSE_V6_INLINE_EXCLUSION", field,
+      message: pickMsg(lang,
+        `PixVerse 在正文中保留了排除句「${entry.en}」，未写入独立负向字段。`,
+        `PixVerse kept “${entry.en}” as an exclusion in the prompt. There is no separate negative field.`,
+      ),
+    };
+  }
+  return {
+    code: model === "pixverse" ? "PIXVERSE_V6_NEGATIVE_TO_POSITIVE" : "R5_NEGATIVE_REWRITTEN_POSITIVE",
+    field,
+    message: pickMsg(lang,
+      `正文包含由排除项改写的正向描述「${entry.en}」。`,
+      `The prompt includes the positive rewrite “${entry.en}”.`,
+    ),
+  };
+}
+
+/** R12 or a replacement body can remove a phrase that R5 originally emitted. */
+export function reconcileNegativeWarnings(
+  ctx: RoutedContext,
+  prompt: string,
+  warnings: CompileWarning[],
+): CompileWarning[] {
+  const retained = warnings.filter((w) =>
+    w.code !== "R5_NEGATIVE_REWRITTEN_POSITIVE" && w.code !== "PIXVERSE_V6_NEGATIVE_TO_POSITIVE" &&
+    w.code !== "PIXVERSE_V6_INLINE_EXCLUSION" && w.code !== "R5_EXCLUSION_DROPPED",
+  );
+  if (retained.length === warnings.length) return warnings;
+  const msgLang = resolveMessageLanguage(ctx.input);
+  for (const hint of ctx.input.canonicalOverrides?.negativeHints ?? []) {
+    const entry = negativeEntry(hint);
+    if (entry) {
+      // All positive-only renderers and PixVerse use the fixed English phrases in this table.
+      const present = new RegExp("\\b" + entry.en + "\\b", "i").test(prompt);
+      pushUniqueWarning(retained, negativeOutcome(entry, ctx.model, msgLang, present));
+    }
+  }
+  return retained;
 }
 
 export function normalizeNegatives(
@@ -447,8 +515,15 @@ export function normalizeNegatives(
   const positiveAnchors: string[] = [];
 
   for (const hint of hints) {
-    const matched = NEGATIVE_REWRITE_TABLE.find((entry) => entry.match.test(hint));
+    const matched = negativeEntry(hint);
     if (matched) {
+      // Strict adapters would strip a bare exclusion after joining, leaving its separator.
+      // PixVerse keeps the existing mixed phrase order when its dedicated field is ignored.
+      if (effectiveMode === "positive_rewrite") {
+        const retained = !matched.isAudioOrSubtitle || mode === "dedicated_field";
+        pushUniqueWarning(warnings, negativeOutcome(matched, options?.model, options?.msgLang ?? lang, retained));
+        if (!retained) continue;
+      }
       if (effectiveMode === "inline_selective" && matched.isAudioOrSubtitle) {
         const clause = lang === "zh" ? matched.zh : matched.en;
         if (!inlineExclusions.includes(clause)) {
@@ -473,19 +548,6 @@ export function normalizeNegatives(
         field: "negativeHints",
       });
     }
-  }
-
-  if (effectiveMode === "positive_rewrite" && hints.length > 0) {
-    const msgLang = options?.msgLang ?? lang;
-    pushUniqueWarning(warnings, {
-      code: "R5_NEGATIVE_REWRITTEN_POSITIVE",
-      message: pickMsg(
-        msgLang,
-        `模型「${options?.model ?? "target"}」不支持负面词语法，已将负面约束改写为正向锚点描述。`,
-        `Model "${options?.model ?? "target"}" does not support negative phrasing; negative hints were rewritten into positive anchors.`,
-      ),
-      field: "negativeHints",
-    });
   }
 
   return {

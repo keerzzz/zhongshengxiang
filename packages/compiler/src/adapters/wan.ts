@@ -9,6 +9,7 @@ import type { CompileWarning, ModelAdapter, RoutedContext } from "../types.js";
 import {
   buildAudioParts,
   finalizePromptSections,
+  formatSoundGroup,
   joinNonEmpty,
   resolvePixelSize,
   resolvePromptLengthLimit,
@@ -64,9 +65,7 @@ export const wanAdapter: ModelAdapter = {
     const audioDesc = joinNonEmpty(
       [
         ...audio.dialogue,
-        audio.ambience.length + audio.sfx.length > 0
-          ? `音效：${joinNonEmpty([...audio.sfx, ...audio.ambience], "，")}`
-          : "",
+        formatSoundGroup("音效", [...audio.sfx, ...audio.ambience]),
         audio.music || "无背景音乐",
       ],
       "，",

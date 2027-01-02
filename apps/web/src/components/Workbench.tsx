@@ -9,6 +9,7 @@ import {
 } from "../utils/platform-bridge.js";
 import type { ProjectCompatibilityReport } from "@zsx/spec";
 import { createCompiler, expandRecipes, productionFailure, reviewRefinedPrompt, type CompileInput } from "@zsx/compiler";
+import type { ReviewedEdit } from "../utils/refine-review.js";
 import { candidatePreview, creativeFingerprint, recordRefineAdoption, retireChangedSelections } from "../utils/refine-adoption.js";
 import { canonicalJson } from "../utils/generation-records.js";
 import { compileShotWithSpatial } from "../utils/shot-spatial-compile.js";
@@ -16,7 +17,6 @@ import { createC2LexiconRegistry } from "../utils/episodic-assets.js";
 import { createLexiconRegistry, type LexiconBundleInput } from "@zsx/lexicon";
 import {
   ProjectSchema,
-  inspectProjectCompatibility,
   type CanvasAssetSpec,
   type CanvasBindings,
   type CanvasEdgeSpec,
@@ -1063,25 +1063,15 @@ function WorkbenchInner({
       }
     } catch (err) {
       if (err instanceof ProjectArchiveError) {
-        if (err.code === "future_version" && err.rawText) {
-          try {
-            const raw = JSON.parse(err.rawText) as unknown;
-            const safe = ProjectSchema.safeParse(raw);
-            if (safe.success) {
-              const report = inspectProjectCompatibility(raw);
-              await handleImportProject(safe.data, {
-                ...(err.preservedUnknown !== undefined
-                  ? { preservedUnknown: err.preservedUnknown }
-                  : {}),
-                report,
-                readonlyOnly: true,
-              });
-              setStudioImportError(t("projectFutureVersionTitle"));
-              return;
-            }
-          } catch {
-            // Fall through to structured error toast.
-          }
+        if (err.code === "future_version" && err.readOnlyProject && err.report?.kind === "future") {
+          await handleImportProject(err.readOnlyProject, {
+            preservedUnknown: err.preservedUnknown,
+            report: err.report,
+            readonlyOnly: true,
+          });
+          if (viewMode !== "studio") switchRoute({ view: "studio", stageMode: "canvas2d" });
+          setStudioImportError(t("projectFutureVersionTitle"));
+          return;
         }
         if (err.code === "too_large") {
           setStudioImportError(t("fileTooLargeError", { maxMb: 25 }));
@@ -1281,9 +1271,10 @@ function WorkbenchInner({
   );
 
   const compileResult = useMemo(() => compiler.compile(compileInput), [compiler, compileInput]);
-  const libraryKey = useMemo(() => creativeFingerprint(registry, compileInput), [compileInput, registry]);
+  const libraryKey = useMemo(() => JSON.stringify([lexiconMetadata.version, lexiconMetadata.digest,
+    creativeFingerprint(registry, compileInput)]), [compileInput, lexiconMetadata, registry]);
   const [libraryVersion, setLibraryVersion] = useState<{
-    id: string; refinedPrompt: string; key: string;
+    id: string; refinedPrompt: string; key: string; edit: ReviewedEdit;
   } | null>(null);
   const libraryActive = libraryVersion?.key === libraryKey ? libraryVersion : null;
   useEffect(() => {
@@ -1291,9 +1282,9 @@ function WorkbenchInner({
   }, [libraryActive, libraryVersion]);
   const reviewLibraryText = (raw: string) =>
     candidatePreview(reviewRefinedPrompt(registry, compileInput, raw), raw);
-  const libraryDelivery = libraryActive
-    ? { ...compileResult, prompt: libraryActive.refinedPrompt, refineAdoptionId: libraryActive.id }
-    : compileResult;
+  const libraryDelivery = useMemo(() => libraryActive
+    ? { ...reviewRefinedPrompt(registry, compileInput, libraryActive.refinedPrompt), refineAdoptionId: libraryActive.id }
+    : compileResult, [compileInput, compileResult, libraryActive, registry]);
 
   const lockedSlots = compileResult.lockedSlots ?? {};
   const forbiddenIds = compileResult.forbiddenIds ?? [];
@@ -2221,7 +2212,8 @@ function WorkbenchInner({
     }
     const adoption = recordRefineAdoption(next, {
       project: next, shotId: shot.id, registry, targetModel: result.model, modelVersion: result.modelVersion,
-      language, baselinePrompt: result.prompt, refinedPrompt: libraryActive.refinedPrompt, source: "llm",
+      language, baselinePrompt: result.prompt, refinedPrompt: libraryActive.refinedPrompt,
+      source: libraryActive.edit.source, structuredChanges: libraryActive.edit.structuredChanges,
     });
     return adoption.ok && adoption.adoption.refinedPrompt === libraryActive.refinedPrompt ? adoption.project : next;
   };
@@ -3275,12 +3267,17 @@ function WorkbenchInner({
                 onClearAll={clearSelection}
                 compileResult={compileResult}
                 activeRefinement={libraryActive}
+                deliveryWarnings={libraryDelivery.warnings}
+                desktopAiAdapter={getDesktopPlatformBridge()?.aiRefine}
+                refineInput={compileInput}
                 requestKey={libraryKey}
                 reviewCandidate={reviewLibraryText}
-                onAdoptRefinement={(raw, baseline) => {
+                onAdoptRefinement={(raw, edit) => {
                   const review = reviewLibraryText(raw);
-                  if (review.reasons.length || baseline !== compileResult.prompt) return false;
-                  setLibraryVersion({ key: libraryKey, id: "draft-" + crypto.randomUUID().slice(0, 8), refinedPrompt: review.prompt });
+                  if (review.reasons.length || edit.baselinePrompt !== compileResult.prompt ||
+                      edit.requestKey !== libraryKey || review.prompt !== edit.finalPrompt) return false;
+                  setLibraryVersion({ key: libraryKey, id: "draft-" + crypto.randomUUID().slice(0, 8),
+                    refinedPrompt: review.prompt, edit });
                   return true;
                 }}
                 onRestoreBaseline={() => { setLibraryVersion(null); return true; }}
@@ -3332,6 +3329,12 @@ function WorkbenchInner({
               key={studioResetNonce}
               hideToolbar
               hydrationRevision={studioHydrationRevision}
+              refinementReadOnly={projectCompatibility !== null}
+              refinementSaveIssue={
+                saveConflict ? t("refineSaveConflict") :
+                persistStatus?.reason === "too_large" ? t("refineSaveTooLarge") :
+                persistStatus?.reason === "quota_exceeded" ? t("refineSaveQuota") : undefined
+              }
               preservedUnknown={preservedUnknownRef.current}
               stageMode={studioStageMode}
               onStageModeChange={handleStudioStageModeChange}

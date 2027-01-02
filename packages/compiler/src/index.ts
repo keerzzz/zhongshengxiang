@@ -71,7 +71,7 @@ export {
 } from "./pipeline/rules.js";
 export { getModelAdapter, listModelAdapters, MODEL_ADAPTERS } from "./adapters/index.js";
 
-export { createCompiler, renderModel, reviewRefinedPrompt } from "./compile.js";
+export { createCompiler, renderModel, resolvePromptFormat, reviewRefinedPrompt } from "./compile.js";
 export { MODE_REQUIRED_ROLES, productionFailure, renderedTextIssue } from "./pipeline/production.js";
 export { RECIPE_INPUT_SLOTS, RECIPE_MEDIA_ROLES, type RecipeInputSlot } from "./pipeline/recipe-inputs.js";
 export {

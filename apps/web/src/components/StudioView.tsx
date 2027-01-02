@@ -145,6 +145,7 @@ import {
   candidatePreview,
   compileDeliverySequence,
   recordRefineAdoption,
+  refineSelectionId,
   retireChangedSelections,
   resolveActiveRefineAdoption,
 } from "../utils/refine-adoption.js";
@@ -180,6 +181,8 @@ import {
   toMutableShotSubjectGroup,
 } from "../utils/actor-expressions.js";
 import { MODEL_VERSIONS_BY_MODEL, type AiRefineSettings } from "../utils/user-settings.js";
+import { localReviewMedia } from "../utils/refine-media.js";
+import type { ReviewedEdit } from "../utils/refine-review.js";
 import { CompilerPanel } from "./CompilerPanel.js";
 import { validateRefImageFile, verifyDecodableImageFile } from "./RefImageUploader.js";
 import { getDesktopPlatformBridge } from "../utils/platform-bridge.js";
@@ -221,6 +224,8 @@ export interface StudioViewProps {
   readonly registry?: LexiconRegistry | undefined;
   readonly project?: Project | undefined;
   readonly hydrationRevision?: number | undefined;
+  readonly refinementReadOnly?: boolean | undefined;
+  readonly refinementSaveIssue?: string | undefined;
   readonly preservedUnknown?: Readonly<Record<string, unknown>> | undefined;
   readonly onProjectChange?: ((next: Project) => void) | undefined;
   readonly selectedShotId?: string | null | undefined;
@@ -860,6 +865,8 @@ export function StudioView({
   registry: providedRegistry,
   project: controlledProject,
   hydrationRevision = 0,
+  refinementReadOnly = false,
+  refinementSaveIssue,
   preservedUnknown,
   onProjectChange,
   selectedShotId: controlledSelectedShotId,
@@ -3351,8 +3358,11 @@ export function StudioView({
   }, [onCommitProject, project, projectStore, t]);
 
   const [sharedRefinementKey, setSharedRefinementKey] = useState("");
+  const localMedia = useMemo(() => selectedShot
+    ? localReviewMedia(project, selectedShot, spatialCompileResult?.built.references ?? [], locale === "en-US")
+    : undefined, [locale, project, selectedShot, spatialCompileResult?.built.references]);
   const refinement = useMemo(() => {
-    if (!selectedShot) return undefined;
+    if (!selectedShot || !localMedia) return undefined;
     const baseline = {
       project, shotId: selectedShot.id, clipId: selectedClipId, registry, targetModel: selectedShotModel,
       language: locale === "zh-CN" ? "zh" as const : "en" as const, modelVersion: selectedShotVersion,
@@ -3361,28 +3371,44 @@ export function StudioView({
     const affected = placements.flatMap((clip, index) =>
       live.liveFingerprint && computeRefineBaselineFingerprint({ ...baseline, clipId: clip.clipId }) === live.liveFingerprint
         ? [{ id: clip.clipId, label: "#" + (index + 1) + " (" + clip.durationSec + "s)" }] : []);
-    return { ...live, baseline, affected, key: JSON.stringify([project.id, hydrationRevision, selectedShot.id,
-      selectedClipId, live.liveFingerprint, selectedShot.finalized, live.adoption?.id, affected.map(c => c.id)]) };
-  }, [hydrationRevision, locale, placements, project, registry, selectedClipId, selectedShot, selectedShotModel, selectedShotVersion]);
+    const media = localMedia;
+    const key = JSON.stringify({
+      project: project.id, hydrationRevision, shot: selectedShot.id, clip: selectedClipId,
+      lexicon: [lexiconMetadata.version, lexiconMetadata.digest], language: baseline.language,
+      model: selectedShotModel, version: selectedShotVersion, fingerprint: live.liveFingerprint,
+      finalized: selectedShot.finalized, refinementReadOnly, media: media.key, active: live.adoption?.id,
+      selection: refineSelectionId(project, selectedShot.id, selectedClipId),
+      affected: affected.map(clip => ({ id: clip.id, selection: refineSelectionId(project, selectedShot.id, clip.id) })),
+    });
+    return { ...live, baseline, affected, key, media };
+  }, [hydrationRevision, lexiconMetadata, localMedia, locale, placements, project, registry, selectedClipId,
+    refinementReadOnly, selectedShot, selectedShotModel, selectedShotVersion]);
   const activeRefineAdoption = refinement?.adoption;
+  const deliveryResult = useMemo(() => {
+    const reviewed = refinement?.reviewed;
+    if (!effectiveCompileResult || !reviewed) return effectiveCompileResult;
+    // Keep the original duration adjustment notice until the user edits the timing.
+    const timing = effectiveCompileResult.warnings.filter(w => !rawCompileResult?.warnings.includes(w));
+    return { ...effectiveCompileResult, prompt: reviewed.prompt, warnings: [...reviewed.warnings, ...timing] };
+  }, [effectiveCompileResult, rawCompileResult, refinement?.reviewed]);
   const shareRefinement = sharedRefinementKey === refinement?.key;
-  const adoptText = async (raw: string, baselinePrompt: string,
-    structured?: import("./ReverseInferenceDialog.js").ReverseInferenceAdoptPayload) => {
-    if (!refinement || !selectedShot || selectedShot.finalized || baselinePrompt !== effectiveCompileResult?.prompt ||
-        (structured?.requestKey && structured.requestKey !== refinement.key) ||
-        (structured?.baselinePrompt && structured.baselinePrompt !== baselinePrompt)) return false;
+  const refinementKey = JSON.stringify([refinement?.key, shareRefinement]);
+  const adoptText = async (raw: string, edit: ReviewedEdit) => {
+    if (refinementReadOnly || !refinement || !selectedShot || selectedShot.finalized || edit.baselinePrompt !== effectiveCompileResult?.prompt ||
+        edit.requestKey !== refinementKey || !refinement.liveFingerprint) return false;
     const targets = shareRefinement ? refinement.affected.map(clip => clip.id) : [selectedClipId];
     let next = project;
     for (const clipId of targets) {
       const result = recordRefineAdoption(next, {
-        ...refinement.baseline, project: next, clipId, baselineFingerprint: refinement.liveFingerprint, baselinePrompt,
-        refinedPrompt: raw, source: structured?.source ?? "llm",
-        ...(structured ? { structuredChanges: structured.structuredChanges, regionAnalysis: structured.regionAnalysis } : {}),
+        ...refinement.baseline, project: next, clipId, baselineFingerprint: refinement.liveFingerprint,
+        baselinePrompt: edit.baselinePrompt, refinedPrompt: raw, source: edit.source,
+        structuredChanges: edit.structuredChanges, regionAnalysis: edit.regionAnalysis,
       });
       if (!result.ok) {
         setExpressionEditNotice(result.reasons.join(" · "));
         return false;
       }
+      if (result.adoption.refinedPrompt !== edit.finalPrompt) return false;
       next = result.project;
     }
     if (!targets.length || !await commitSnapshot(project, next)) return false;
@@ -3737,7 +3763,7 @@ export function StudioView({
   // A4: five-mode preflight reusing the authoritative compile result the user sees
   // (same final route/prompt/params/warnings/blocked) and the real effective inputs.
   const modePreflight = useMemo<ModePreflightResult | null>(() => {
-    if (!selectedShot || !selectedShotEffectiveSpecs || !resolvedBindings || !effectiveCompileResult) {
+    if (!selectedShot || !selectedShotEffectiveSpecs || !resolvedBindings || !deliveryResult) {
       return null;
     }
     const built = spatialCompileResult?.built;
@@ -3750,7 +3776,7 @@ export function StudioView({
       modelVersion: built ? built.modelVersion : selectedShotVersion,
       mode: currentStudioMode,
       requestedMode: (selectedShot.specs.input_mode as InputMode | undefined) ?? selectedShotEffectiveSpecs.inputMode,
-      compileResult: activeRefineAdoption ? { ...effectiveCompileResult, prompt: activeRefineAdoption.refinedPrompt } : effectiveCompileResult,
+      compileResult: deliveryResult,
       references: spatialCompileResult?.built.references ?? resolvedBindings.references,
       hasReferenceAssets:
         spatialCompileResult?.built.compileInput.hasReferenceAssets ??
@@ -3769,9 +3795,8 @@ export function StudioView({
       capabilities: resolvePreflightCapabilities("web"),
     });
   }, [
-    activeRefineAdoption,
     currentStudioMode,
-    effectiveCompileResult,
+    deliveryResult,
     locale,
     registry,
     resolvedBindings,
@@ -6236,18 +6261,29 @@ export function StudioView({
                 aiRefineSettings={aiRefineSettings}
                 onOpenAiSettings={onOpenAiSettings}
                 persistedRefineAdoptions={(project.refineAdoptions ?? []).filter(
-                  (a) => a.shotId === selectedShot.id,
+                  (a) => a.shotId === selectedShot.id && (!a.clipId || a.clipId === selectedClipId),
                 )}
                 project={project}
                 desktopAiAdapter={getDesktopPlatformBridge()?.aiRefine}
-                requestKey={refinement?.key}
+                requestKey={refinementKey}
+                refinementSaveIssue={refinementSaveIssue}
+                refineInput={spatialCompileResult?.built.compileInput}
+                baselineFingerprint={refinement?.liveFingerprint}
+                localMedia={refinement?.media.items}
+                renderLocalPreview={id => {
+                  const uri = refinement?.media.previews.get(id);
+                  return uri ? <img data-testid="reverse-inference-local-preview" src={uri}
+                    className="max-h-36 max-w-full rounded object-contain"
+                    alt={locale === "en-US" ? "Selected local frame" : "选中的本地图像"} /> : null;
+                }}
                 activeRefinement={activeRefineAdoption ?? null}
+                deliveryWarnings={deliveryResult?.warnings}
                 deliveryContext={{ projectId: project.id, shotId: selectedShot.id, clipId: selectedClipId,
                   references: spatialCompileResult?.built.references }}
                 affectedClips={placements.length > 1 && refinement && <>
                   {locale === "en-US" ? "Apply to " : "本次采纳用于片段 "}
                   {refinement.affected.filter(c => shareRefinement || c.id === selectedClipId).map(c => c.label).join("、")}
-                  {refinement.affected.length > 1 && !selectedShot.finalized && (
+                  {refinement.affected.length > 1 && !refinementReadOnly && !selectedShot.finalized && (
                     <label className="ml-2">
                       <input type="checkbox" checked={shareRefinement} data-testid="compiler-share-refinement"
                         onChange={event => setSharedRefinementKey(event.target.checked ? refinement.key : "")} />
@@ -6261,9 +6297,8 @@ export function StudioView({
                   }
                   return candidatePreview(reviewRefinedPrompt(registry, spatialCompileResult.built.compileInput, raw), raw);
                 }}
-                onAdoptReverseInference={(payload, baselinePrompt) => adoptText(payload.refinedPrompt, baselinePrompt, payload)}
-                onAdoptRefinement={adoptText}
-                onRestoreBaseline={selectedShot.finalized ? undefined : () => commitSnapshot(project,
+                onAdoptRefinement={refinementReadOnly ? undefined : adoptText}
+                onRestoreBaseline={refinementReadOnly || selectedShot.finalized ? undefined : () => commitSnapshot(project,
                   chooseRefinement(project, selectedShot.id, selectedClipId, null))}
               />
             </div>
@@ -6375,7 +6410,7 @@ export function StudioView({
         targetModel={selectedShotModel}
         effectiveAspect={currentStudioAspect}
         effectiveMode={currentStudioMode}
-        compileResult={effectiveCompileResult}
+        compileResult={deliveryResult}
         linkedAssetLabels={resolvedBindings?.linkedAssets.map((a) => a.label) ?? []}
         linkedAssets={resolvedBindings?.linkedAssets ?? []}
         canInheritPrevFrame={selectedShotIndex > 0}

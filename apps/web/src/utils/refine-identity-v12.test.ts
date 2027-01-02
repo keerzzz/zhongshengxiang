@@ -1,3 +1,4 @@
+import { localReviewMedia } from "./refine-media.js";
 import { createLexiconRegistry } from "@zsx/lexicon";
 import { ProjectSchema, RecipeSchema, type Project } from "@zsx/spec";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -337,4 +338,122 @@ describe("v1.2 refinement ownership across repeated timeline clips", () => {
     expect(result.project).toBe(project);
     expect(project.refineAdoptions ?? []).toEqual([]);
   });
+});
+
+describe("selection identity is independent of the creative fingerprint", () => {
+  it.each(["restore", "same text, different selection"] as const)(
+    "rejects a proposal after %s without mutating the old records",
+    (mode) => {
+      const first = adopt(fixture());
+      const pending = propose(first.project);
+      const project = reopen(first.project);
+      const other = { ...first.adoption, id: "refine:other-history:v8", usedVersion: "refine:other-history:v8" };
+      if (mode !== "restore") project.refineAdoptions!.push(other);
+      const changed = chooseRefinement(project, shotId, clipId, mode === "restore" ? null : other.id);
+      expect(propose(changed).baselineFingerprint).toBe(pending.baselineFingerprint);
+      const before = JSON.stringify(changed);
+      const result = adoptRefineProposal(changed, pending, { adoptedAt: now });
+      expect(result.ok).toBe(false);
+      expect(result.project).toBe(changed);
+      expect(JSON.stringify(changed)).toBe(before);
+    },
+  );
+
+  it("distinguishes no choice from an explicit restore on the selected clip", () => {
+    const project = repeatedClips(true);
+    const pending = propose(project, "clip-five");
+    const restored = chooseRefinement(project, shotId, "clip-five", null);
+    expect(adoptRefineProposal(restored, pending).ok).toBe(false);
+    const unrelated = chooseRefinement(project, shotId, "clip-other", null);
+    expect(adoptRefineProposal(unrelated, pending).ok).toBe(true);
+  });
+});
+
+describe("local review media belongs to the current shot only", () => {
+  it("never picks the first image, an invisible layer, inactive controls or a remote path", () => {
+    const project = withCanvas();
+    const shot = project.shots[0]!;
+    const other = project.shots[1]!;
+    other.keyframes = [{ timeSec: 0, imageUri: frameA }];
+    shot.controlPack = { width: 16, height: 16, aspectRatio: "1:1", firstFrameUri: frameA };
+    shot.semanticLayers = [
+      { id: "secret", name: "Hidden A", hidden: true, order: 0, referenceUri: frameA },
+      { id: "local", name: "Visible B", order: 1, referenceAssetId: "asset-b" },
+      { id: "remote", name: "No network", order: 2, referenceUri: "https://example.invalid/photo.png" },
+    ];
+    project.mediaAssets = [{ id: "asset-b", kind: "image", uri: frameB, license_status: "verified" }];
+    const before = JSON.stringify(project);
+    const result = localReviewMedia(project, shot, [{ role: "first_frame", uri: frameB }], false);
+    expect(result.items.map(item => item.label)).toEqual(["首帧 · 1", "图层参考 2"]);
+    expect([...result.previews.values()]).toEqual([frameB, frameB]);
+    expect(JSON.stringify(result.items)).not.toContain("data:");
+    expect(result.key).not.toContain("data:");
+    expect(JSON.stringify(project)).toBe(before);
+    shot.semanticLayers = [];
+    expect(localReviewMedia(project, shot, [], true).items).toEqual([]);
+  });
+
+  it("invalidates a selection on change of bytes, permissions, purpose or relink, ignoring unrelated media", () => {
+    const project = fixture();
+    const shot = project.shots[0]!;
+    shot.keyframes = [{ timeSec: 0, imageUri: frameB }];
+    project.mediaAssets = [{ id: "frame", kind: "image", uri: frameB, license_status: "verified" }];
+    const resolve = () => localReviewMedia(project, shot, [], true);
+    const active = resolve();
+    expect(active.items[0]!.label).toContain("Keyframe");
+    project.mediaAssets.push({ id: "other", kind: "image", uri: frameA, license_status: "restricted" });
+    expect(resolve().key).toBe(active.key);
+    const source = project.mediaAssets[0]!;
+    source.license_verified = false;
+    const unverified = resolve();
+    source.license_verified = true;
+    expect(new Set([active.key, unverified.key, resolve().key]).size).toBe(3);
+    delete source.license_verified;
+    expect(resolve().key).toBe(active.key);
+    source.purpose = "editorial";
+    const limited = resolve();
+    expect(limited.key).not.toBe(active.key);
+    source.relinked_at = now;
+    const relinked = resolve();
+    expect(relinked.key).not.toBe(limited.key);
+    source.license_status = "unverified";
+    expect(resolve().key).not.toBe(relinked.key);
+    source.license_status = "restricted";
+    expect(resolve().items).toEqual([]);
+    project.mediaAssets = [];
+    shot.keyframes[0]!.imageUri = frameA;
+    expect(resolve().key).not.toBe(active.key);
+  });
+});
+
+describe("current prompt diagnostics follow the reviewed delivery", () => {
+  it.each([["hailuo", "H3"], ["pika", "H3-Flex"]] as const)(
+    "does not export stale template sounds after accepting an edit in %s", (targetModel, modelVersion) => {
+      const project = fixture();
+      const shot = project.shots[0]!;
+      shot.targetModel = targetModel;
+      shot.modelVersion = modelVersion;
+      const { prompt, warnings, params } = delivery(project).compileResult;
+      expect(warnings.map(w => w.code)).toContain("TEMPLATE_AMBIENCE_IN_PROMPT");
+      const refinedPrompt = prompt.replace(/^(?:overall_soundscape: Natural subtle ambience\.|Sound: subtle natural ambience\.)\n?/m, "").trim();
+      expect(refinedPrompt).not.toBe(prompt);
+      const proposal = createRefineAdoptionProposal({
+        project, shotId, clipId, registry, targetModel, modelVersion,
+        language: "en", baselinePrompt: prompt, refinedPrompt, source: "manual", now,
+      });
+      expect(proposal.valid, proposal.blockedReasons.join(", ")).toBe(true);
+      const result = adoptRefineProposal(project, proposal, {
+        adoptedAt: now, confirmedBaselineFingerprint: proposal.baselineFingerprint,
+      });
+      if (!result.ok) throw new Error(result.reasons.join(", "));
+      const saved = reopen(result.project);
+      saved.refineAdoptions![0]!.recompileResult.warnings.push({ code: "OBSOLETE", message: "stale" });
+      const item = delivery(saved);
+      expect(item.compileResult.prompt).toBe(refinedPrompt);
+      expect(item.compileResult.params).toEqual(params);
+      expect(item.compileResult.warnings.map(w => w.code)).not.toContain("TEMPLATE_AMBIENCE_IN_PROMPT");
+      expect(item.compileResult.warnings.map(w => w.code)).not.toContain("OBSOLETE");
+      expect(delivery(useBaseline(saved)).compileResult.warnings).toEqual(warnings);
+      expect(saved.refineAdoptions![0]!.recompileResult.warnings.at(-1)?.code).toBe("OBSOLETE");
+    });
 });

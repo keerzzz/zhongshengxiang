@@ -6,8 +6,9 @@ import {
   formatDialogueLine,
   resolvePromptLanguage,
   sanitizeStrictlyPositive,
+  type PromptContext,
 } from "../pipeline/rules.js";
-import { elementMatchesToken, resolveMessageLanguage } from "../pipeline/helpers.js";
+import { elementMatchesToken, pickMsg, resolveMessageLanguage } from "../pipeline/helpers.js";
 import type {
   AdapterRenderOutput,
   CompileWarning,
@@ -25,8 +26,41 @@ export function joinNonEmpty(parts: readonly string[], separator: string): strin
     .join(separator);
 }
 
+// Wan and Veo label the whole group. Some SND phrases already carry that same label.
+export function formatSoundGroup(
+  label: "音效" | "SFX" | "Ambient noise",
+  parts: readonly string[],
+): string {
+  const prefix = new RegExp("^" + label + "\\s*[:：]\\s*", "i");
+  const body = joinNonEmpty(parts.map((part) => part.replace(prefix, "")), label === "音效" ? "，" : ", ");
+  return body ? label + (label === "音效" ? "：" : ": ") + body : "";
+}
+
+export const TEMPLATE_AMBIENCE = {
+  hailuo: "overall_soundscape: Natural subtle ambience.",
+  pika: "Sound: subtle natural ambience.",
+};
+
+function isAudioMuted(ctx: RoutedContext): boolean {
+  const audio = ctx.specs.audio_track_spec;
+  return audio?.enabled === false || audio?.mode === "mute";
+}
+
+export function templateAmbienceWarning(ctx: RoutedContext): CompileWarning {
+  const muted = isAudioMuted(ctx);
+  return {
+    code: "TEMPLATE_AMBIENCE_IN_PROMPT",
+    message: pickMsg(resolveMessageLanguage(ctx.input),
+      muted ? "已选静音，正文仍保留模板的环境音描述，请核对。" : "模板在正文中补入了环境音描述。",
+      muted ? "Mute is selected. The prompt still includes the template's ambience description. Check the result."
+        : "The template supplied the ambience description in the prompt.",
+    ),
+    field: "sound",
+  };
+}
+
 /** The renderer and complete-body review must apply the same versioned budget. */
-export function resolvePromptLengthLimit(ctx: RoutedContext, defaultLimit: number): number {
+export function resolvePromptLengthLimit(ctx: PromptContext, defaultLimit: number): number {
   switch (ctx.model) {
     case "kling":
       return ctx.ignoredParams.includes("negative_prompt")
@@ -157,9 +191,7 @@ export function buildAudioParts(
   readonly music: string;
 } {
   const audioSpec = ctx.specs.audio_track_spec;
-  const isMuted = audioSpec?.enabled === false || audioSpec?.mode === "mute";
-
-  if (isMuted) {
+  if (isAudioMuted(ctx)) {
     return {
       dialogue: [],
       sfx: [],

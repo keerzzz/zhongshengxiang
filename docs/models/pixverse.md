@@ -1,6 +1,6 @@
 # 模型档案：PixVerse / 拍我AI
 
-> 目的：记录 PixVerse（`V6` / `V6-max` / `C1` 及 `V5.x`）的原生风格与运镜枚举、版本负向差异与互斥防呆规则。 ｜ 最后更新日期：2026-12-27
+> 目的：记录 PixVerse（`V6` / `V6-max` / `C1` 及 `V5.x`）的原生风格与运镜枚举、版本负向差异与互斥防呆规则。 ｜ 最后更新日期：2027-01-01
 
 - **模型键名**：`pixverse`
 - **默认版本代号**为 `v6-max`（支持 `V6`、`C1`、`V5.6`、`V5`、`V4.5`）
@@ -14,13 +14,14 @@
 
 ## 2. 语言与长度限制（规则 R10 / R12）
 
-- **首选语言**：`bilingual`（API 英文表现最稳，中文站「拍我AI」亦原生支持中文）。
+- **本地编译语言** 适配器选用英文词条。中英文界面均可在正文中看到英文排除句，提示消息跟随界面语言。
 - **长度上限**：`prompt ≤ 5,000` 字符。
 
 ## 3. 负向处理策略（规则 R5）
 
 - **模式**：`dedicated_field`（按版本自适应）。
-- V5.x 原生消费独立 `negative_prompt`；针对不支持独立负向字段的 V6 子端点，适配器同时提供正向约束回退并在 `warnings` 提示。
+- 本地编译到 V5.x 时，排除项写入独立 `negative_prompt`。编译到 `v6-max`、`V6`、`C1` 时，该字段省略。字幕排除在自动底稿中保留为 `No subtitles`，提示 `PIXVERSE_V6_INLINE_EXCLUSION`。排除模糊时使用 `sharp focus with crisp detail`，提示 `PIXVERSE_V6_NEGATIVE_TO_POSITIVE`。
+- 整稿复核沿用正向净化规则。字幕与模糊同选时，复核会去掉字幕排除句及其分隔逗号，保留清晰度描述。对净化或裁剪后未保留的语句，编译器改报 `R5_EXCLUSION_DROPPED`，请核对最终正文。
 
 ## 4. 原生参数与钳制范围（规则 R8）
 
@@ -34,9 +35,9 @@
 
 ## 5. 运镜、风格与多镜头规则
 
-- **运镜（R1）**：单枚举槽位；复合运镜取主运镜写入 `params.camera_movement`，其余运镜及速度细节写入 prose。
+- **运镜（R1）** 本地编译器只写一个 `params.camera_movement`。当推镜 `D3.MOVE.DOLLY.push_in` 实际映射为 `smooth_zoom_in` 时，正文描述机位推进，参数使用平滑变焦近似，编译器报告 `PIXVERSE_CAMERA_APPROXIMATION`。
 - **多镜头（R7）**：通过 `generate_multi_clip_switch: true` 开启多片段叙事。
-- **音频（R6）**：开启音频开关后消费 `SND.*` 槽位。
+- **音频（R6）** 拟音和环境音有内容时，适配器将其写入正文和 `params.sound_effect_content`。核对时还要查看 `generate_audio_switch` 和 `sound_effect_switch`。
 
 ## 6. 已知陷阱与防呆硬规则
 

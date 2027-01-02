@@ -12,6 +12,8 @@ import {
   productionFailure,
   detectD4LeakInFreeText,
   resolveModelVersion,
+  resolvePromptFormat,
+  selectElementPhrase,
   resolveEffectiveShotSpecs,
   type CompileResult,
   type CompileWarning,
@@ -355,92 +357,77 @@ function buildRequirementDispositions(
   const params = compileResult.params ?? {};
   const negativeText = compileResult.negative ?? "";
   const blocked = compileResult.blocked.length > 0;
-  const warningCodes = new Set((compileResult.warnings ?? []).map((w) => w.code));
-  const ignoredByImage =
-    warningCodes.has("CAMERA_MOVE_IGNORED_FOR_IMAGE") ||
-    warningCodes.has("IMAGE_MODEL_CAMERA_MOVE_IGNORED") ||
-    warningCodes.has("IMAGE_MODEL_VIDEO_ONLY_DROPPED");
-  const supportByElement = new Map<string, SupportLevel>();
-  for (const el of registry.searchElements({})) {
-    if (supportSummary[el.id] !== undefined) {
-      supportByElement.set(el.id, supportSummary[el.id]!);
-    }
-  }
-  const includeElement = (id: string, labelOverride?: { zh: string; en: string }) => {
+  const { language } = resolvePromptFormat(compileResult, options.language ? { language: options.language } : {});
+  const includeElement = (id: string) => {
     const el: Element | undefined = registry.getElement(id);
-    const support = supportByElement.get(el?.id ?? id);
-    const zh = labelOverride?.zh ?? (el ? el.name.zh : id);
-    const en = labelOverride?.en ?? (el ? el.name.en : id);
-    const label = el ? `${zh} (${el.id})` : zh;
-    const labelEn = el ? `${en} (${el.id})` : en;
-    // R07: destination is derived from what the compiler ACTUALLY emitted, not from input guesses.
-    let destination: PreflightDestination;
-    let handling: RequirementDisposition["handling"];
-    let note: string | undefined;
-    let noteEn: string | undefined;
-    if (blocked) {
-      destination = "blocked";
-      handling = "unsupported";
-      note = "主编译被防呆规则阻断，不产生生产输出。";
-      noteEn = "Main compile is blocked by guardrails; no production output is produced.";
-    } else if (support === "unsupported" && ignoredByImage) {
-      destination = "preview_only";
-      handling = "ignored";
-      note = "模型档案标注 unsupported，当前模型/模式已忽略该元素。";
-      noteEn = "Marked unsupported by the model profile; ignored for this model/mode.";
-    } else if (support === "prompt-weak") {
-      destination = "prompt";
-      handling = "prompt_weak";
-      note = "该模型仅弱提示支持此元素。";
-      noteEn = "This model only weakly supports this element in prompt text.";
-    } else if (support === "unsupported") {
-      destination = "prompt";
-      handling = "unsupported";
-      note = "该模型档案标注为 unsupported：编译器仍可能写入正文，需人工复核。";
-      noteEn = "Profile marks this unsupported; the compiler may still include it in prompt text; review manually.";
-    } else {
-      // Inspect the actual output to classify where the requirement landed.
-      // Rendered prompts use `el.prompt.{zh,en}` (not always `el.name.{zh,en}`), so match both.
-      const candidates = [
-        el?.name.zh,
-        el?.name.en,
-        el?.prompt?.zh,
-        el?.prompt?.en,
-      ]
-        .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
-        .map((s) => s.trim());
-      if (candidates.length === 0) {
-        candidates.push(id);
-      }
-      const promptLower = promptText.toLowerCase();
-      const negativeLower = negativeText.toLowerCase();
-      const inPrompt = candidates.some((c) => promptLower.includes(c.toLowerCase()));
-      const inNegative = candidates.some((c) => negativeLower.includes(c.toLowerCase()));
-      if (inNegative) {
-        destination = "negative";
-        handling = "prompt";
-        note = "已进入负向约束字段。";
-        noteEn = "Emitted into the negative constraint field.";
-      } else if (inPrompt) {
-        destination = "prompt";
-        handling = support === "native" ? "native" : "prompt";
-      } else {
-        destination = "preview_only";
-        handling = "ignored";
-        note = "正文未包含该元素（未输出或被模型忽略），仅保留在预演/草稿。";
-        noteEn = "Prompt text does not contain this element (not emitted or ignored); preview/draft only.";
-      }
-    }
-    out.push({
+    const support = supportSummary[el?.id ?? id];
+    const item = {
       elementId: el?.id ?? id,
-      label,
-      labelEn,
-      destination,
-      ...(support !== undefined ? { support } : {}),
-      ...(handling !== undefined ? { handling } : {}),
-      ...(note !== undefined ? { note } : {}),
-      ...(noteEn !== undefined ? { noteEn } : {}),
-    });
+      label: el ? `${el.name.zh} (${el.id})` : id,
+      labelEn: el ? `${el.name.en} (${el.id})` : id,
+      support,
+    };
+    if (blocked) {
+      out.push({ ...item, destination: "blocked", handling: "unsupported",
+        note: "主编译被防呆规则阻断，不产生生产输出。",
+        noteEn: "Main compile is blocked by guardrails. No production output is available." });
+      return;
+    }
+    const binding = el?.api_param_bindings?.[compileResult.model];
+    const move = el?.id.startsWith("D3.MOVE.");
+    const sound = el?.id.startsWith("SND.");
+    // Use the compiler's chosen phrase. A profile's native support is not proof of an emitted field.
+    const candidates = el ? [selectElementPhrase(el, compileResult.model, language, []),
+      ...(!move && !sound ? [el.name.zh, el.name.en, el.prompt.zh, el.prompt.en] : []),
+      ...(move && typeof binding === "string" && /^\[[^\]]+\]$/.test(binding) ? [binding] : []),
+    ] : [id];
+    const contains = (text: unknown) => typeof text === "string" && candidates.some(phrase =>
+      phrase.trim() && text.toLowerCase().includes(phrase.trim().toLowerCase()));
+    const before = out.length;
+    if (contains(promptText)) {
+      out.push({ ...item, destination: "prompt",
+        handling: support === "prompt-weak" ? "prompt_weak" : support === "unsupported" ? "unsupported" : "prompt",
+        ...(support === "unsupported" ? {
+          note: "正文包含此词条，档案未声明支持，请核对。", noteEn: "Present in the prompt despite unsupported status. Review manually.",
+        } : {}) });
+    }
+    if (contains(negativeText)) {
+      out.push({ ...item, destination: "negative", handling: "prompt" });
+    }
+    // Only name a structured field when its final value matches this element's binding.
+    let field: string | undefined;
+    if (move && el) {
+      const camera: unknown = params.camera_control;
+      const movement = params.camera_movement;
+      if (typeof binding === "string" && camera && typeof camera === "object" &&
+          "type" in camera && camera.type === binding) {
+        field = "camera_control.type";
+      } else if (typeof movement === "string" && movement && (typeof binding === "string"
+        ? binding.split(/\s+/).includes("camera_movement=" + movement)
+        : binding && typeof binding === "object" && "camera_movement" in binding && binding.camera_movement === movement)) {
+        field = "camera_movement=" + movement;
+      } else if (Array.isArray(params.concepts)) {
+        const key = typeof binding === "string" ? binding.replace(/^key\s*=\s*/i, "").trim().replace(/\s+/g, "_") : undefined;
+        const concept = params.concepts.find((c: unknown) => c && typeof c === "object" &&
+          "key" in c && typeof c.key === "string" && (c.key === key || el.id.endsWith("." + c.key)));
+        if (concept) field = "concepts · " + concept.key;
+      }
+    } else if (sound && contains(params.sound_effect_content)) {
+      field = "sound_effect_content";
+    }
+    if (field) {
+      const approximate = el?.id === "D3.MOVE.DOLLY.push_in" &&
+        compileResult.warnings.some(w => w.code === "PIXVERSE_CAMERA_APPROXIMATION");
+      out.push({ ...item, destination: "params", handling: "structured",
+        label: item.label + " · " + field + (approximate ? "（近似）" : ""),
+        labelEn: item.labelEn + " · " + field + (approximate ? " (approximate)" : ""),
+        note: "结构化参数 " + field, noteEn: "Structured field " + field });
+    }
+    if (out.length === before) {
+      out.push({ ...item, destination: "preview_only", handling: "ignored",
+        note: "当前输出中未匹配到词条短语或对应参数，改写后请人工核对。",
+        noteEn: "No matching phrase or field in the current output. Review any paraphrase manually." });
+    }
   };
   for (const id of elementIds) {
     includeElement(id);
@@ -476,8 +463,8 @@ function buildRequirementDispositions(
       noteEn: "This spec was not emitted into structured params for the current model (not output or ignored).",
     };
   };
-  // Qwen and earlier Wan adapters encode both dimensions in one W*H parameter.
-  const hasPixelSize = typeof params.size === "string" && /^\d+\*\d+$/.test(params.size);
+  // Some adapters encode both dimensions in one W*H or WxH parameter.
+  const hasPixelSize = typeof params.size === "string" && /^\d+[*x]\d+$/i.test(params.size);
   if (specs.aspect_ratio !== undefined) {
     const emitted = paramsHas("aspect_ratio") || paramsHas("aspectRatio") || paramsHas("ratio") || hasPixelSize;
     const r = specRoutingNote("aspect_ratio", emitted, "D4 仅进入结构化 params/路由，不进入正文。", "D4 only enters structured params/routing, never prompt text.");

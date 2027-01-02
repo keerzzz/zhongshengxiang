@@ -6,6 +6,7 @@ import {
   type CompileResult,
   type CompileInput,
 } from "@zsx/compiler";
+import { replayableChanges } from "./refine-review.js";
 import { canonicalJson, deepFreeze, computeShotRevision } from "./generation-records.js";
 import { compileProjectSequenceWithSpatial, resolveShotSpatialCompileInput } from "./shot-spatial-compile.js";
 import type { LexiconRegistry } from "@zsx/lexicon";
@@ -42,6 +43,8 @@ export interface RecompileRefinedPromptInput extends ShotBaseline {
 export interface RefineAdoptionProposal {
   readonly projectId: string;
   readonly clipId?: string | undefined;
+  /** Transient. An explicit restore (null) differs from no selection (undefined). */
+  readonly selectionAtRequest?: string | null | undefined;
   /** Deterministic versioned id: `refine:<shotId>:v<n>`. */
   readonly id: string;
   readonly version: number;
@@ -220,6 +223,11 @@ function hasClipSelection(project: Project, shotId: string, clipId: string): boo
     project.timeline.clips.filter(clip => clip.shotId === shotId).length > 1;
 }
 
+export function refineSelectionId(project: Project, shotId: string, clipId?: string): string | null | undefined {
+  return clipId && hasClipSelection(project, shotId, clipId)
+    ? project.refineClipSelection?.[clipId] : project.refineSelection?.[shotId];
+}
+
 export function chooseRefinement(project: Project, shotId: string, clipId: string | undefined, id: string | null): Project {
   return clipId && hasClipSelection(project, shotId, clipId)
     ? { ...project, refineClipSelection: { ...project.refineClipSelection, [clipId]: id } }
@@ -228,13 +236,15 @@ export function chooseRefinement(project: Project, shotId: string, clipId: strin
 
 /** A history item cannot choose itself. Recheck imported selections against the actual final text. */
 export function resolveActiveRefineAdoption(input: ShotBaseline): {
-  readonly adoption?: RefineAdoption | undefined; readonly stale: boolean; readonly liveFingerprint: string;
+  readonly adoption?: RefineAdoption | undefined;
+  readonly reviewed?: CompileResult | undefined;
+  readonly stale: boolean;
+  readonly liveFingerprint: string;
 } {
   const { project, shotId } = input;
   const liveFingerprint = computeRefineBaselineFingerprint(input);
   const clipId = input.clipId ?? project.timeline.clips.find(c => c.shotId === shotId)?.clipId;
-  const id = clipId && hasClipSelection(project, shotId, clipId)
-    ? project.refineClipSelection?.[clipId] : project.refineSelection?.[shotId];
+  const id = refineSelectionId(project, shotId, clipId);
   if (!id) return { stale: id === undefined && !!getLatestRefineAdoption(project, shotId), liveFingerprint };
   const matches = project.refineAdoptions?.filter(a => a.shotId === shotId && a.id === id);
   const active = matches?.length === 1 ? matches[0] : undefined;
@@ -242,9 +252,13 @@ export function resolveActiveRefineAdoption(input: ShotBaseline): {
       active.usedVersion !== id || !active.recompileResult.valid ||
       active.recompileResult.prompt !== active.refinedPrompt || active.language !== input.language ||
       active.targetModel !== input.targetModel) return { stale: true, liveFingerprint };
-  const checked = recompileRefinedPrompt({ ...input, refinedPrompt: active.refinedPrompt });
-  if (!checked.valid || checked.prompt !== active.refinedPrompt) return { stale: true, liveFingerprint };
-  return { adoption: active, stale: false, liveFingerprint };
+  const resolved = resolveBaseline(input);
+  if (!resolved || !active.refinedPrompt.trim()) return { stale: true, liveFingerprint };
+  const reviewed = reviewRefinedPrompt(input.registry, resolved.compileInput, active.refinedPrompt);
+  if (productionFailure(reviewed) || reviewed.model !== input.targetModel || reviewed.prompt !== active.refinedPrompt) {
+    return { stale: true, liveFingerprint };
+  }
+  return { adoption: active, reviewed, stale: false, liveFingerprint };
 }
 
 /** Keep an invalidated selection inactive even when the user later undoes a creative edit. */
@@ -277,12 +291,12 @@ export function compileDeliverySequence(project: Project, registry: LexiconRegis
   const shots = sequence.shots.map(item => {
     if ((!project.refineSelection?.[item.shotId] && !(item.clipId && project.refineClipSelection?.[item.clipId])) ||
         productionFailure(item.compileResult)) return item;
-    const adoption = resolveActiveRefineAdoption({
+    const { adoption, reviewed } = resolveActiveRefineAdoption({
       project, registry, shotId: item.shotId, clipId: item.clipId, language: options.language,
       targetModel: item.targetModel, modelVersion: item.modelVersion,
-    }).adoption;
-    return adoption ? { ...item, refineAdoptionId: adoption.id,
-      compileResult: { ...item.compileResult, prompt: adoption.refinedPrompt } } : item;
+    });
+    return adoption && reviewed ? { ...item, refineAdoptionId: adoption.id,
+      compileResult: { ...item.compileResult, prompt: reviewed.prompt, warnings: reviewed.warnings } } : item;
   });
   return { ...sequence, shots };
 }
@@ -291,7 +305,8 @@ export function compileDeliverySequence(project: Project, registry: LexiconRegis
 export function candidatePreview(result: CompileResult, raw: string) {
   const reasons = [...result.blocked.map(i => i.ruleId + " · " + i.message),
     ...(result.productionIssues ?? []).map(i => i.code + " · " + i.message)];
-  return { prompt: reasons.length ? raw : result.prompt, reasons, requiresConfirmation: true };
+  const warnings = result.warnings.map(issue => issue.code + " · " + issue.message);
+  return { prompt: reasons.length ? raw : result.prompt, reasons, warnings, requiresConfirmation: true };
 }
 
 /** Rebinds a stale proposal to the current baseline after explicit user reconfirmation. */
@@ -438,8 +453,10 @@ export function createRefineAdoptionProposal(
   if (input.baselineShotRevision && baselineShotRevision !== input.baselineShotRevision) {
     blockedReasons.push("REFINE_REVISION_CHANGED");
   }
+  const changes = replayableChanges(input.baselinePrompt, refinedPrompt, input.structuredChanges, input.regionAnalysis);
   const proposal: RefineAdoptionProposal = {
     projectId: input.project.id,
+    selectionAtRequest: refineSelectionId(input.project, input.shotId, input.clipId),
     clipId: input.clipId,
     id,
     version,
@@ -457,7 +474,7 @@ export function createRefineAdoptionProposal(
     baselineFingerprint,
     ...(baselineShotRevision !== undefined ? { baselineShotRevision } : {}),
     ...(input.modelVersion !== undefined ? { targetModelVersion: input.modelVersion } : {}),
-    ...(input.structuredChanges !== undefined ? { structuredChanges: input.structuredChanges } : {}),
+    ...(changes ? { structuredChanges: changes } : {}),
     ...(input.regionAnalysis !== undefined ? { regionAnalysis: input.regionAnalysis } : {}),
   };
   return deepFreeze(proposal);
@@ -537,6 +554,9 @@ export function adoptRefineProposal(
       project,
       reasons: [`REFINE_ADOPTION_DUPLICATE_ID: "${proposal.id}" already exists.`],
     };
+  }
+  if (proposal.selectionAtRequest !== refineSelectionId(project, proposal.shotId, proposal.clipId)) {
+    return { ok: false, project, reasons: ["REFINE_SELECTION_CHANGED"] };
   }
   const adoptedAt = options.adoptedAt ?? new Date().toISOString();
   const adoption = deepFreeze(toAdoption(proposal, adoptedAt));

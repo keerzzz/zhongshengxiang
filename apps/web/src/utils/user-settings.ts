@@ -2,7 +2,7 @@ import { DEFAULT_MODEL_VERSIONS, QWEN_TEXT_IMAGE, WAN_TEXT_VIDEO } from "@zsx/co
 import type { TargetModelId } from "@zsx/spec";
 import { MODEL_CATALOG, type ModelCatalogEntry } from "../data/starter-lexicon.js";
 import type { Locale } from "../i18n.js";
-import { isDesktopNativeRuntime } from "./platform-bridge.js";
+import { isDesktopRefineRuntime } from "./platform-bridge.js";
 
 export const USER_SETTINGS_STORAGE_KEY = "zsx-user-settings";
 export const SESSION_API_KEY_STORAGE_KEY = "zsx-session-ai-api-key";
@@ -31,6 +31,8 @@ export type AiRefineMode = "proxy" | "direct";
 
 export interface AiRefineSettings {
   readonly mode: AiRefineMode;
+  /** Without a preference, ordinary refinement streams and region steps request JSON. */
+  readonly protocol?: "sse" | "json" | undefined;
   readonly proxyEndpoint: string;
   readonly directBaseUrl: string;
   readonly model: string;
@@ -128,7 +130,7 @@ export function readUserSettings(): UserSettings {
     return DEFAULT_USER_SETTINGS;
   }
   try {
-    const desktopNative = isDesktopNativeRuntime();
+    const desktopNative = isDesktopRefineRuntime();
     let sessionKey = "";
     try {
       if (!desktopNative) sessionKey = window.sessionStorage?.getItem(SESSION_API_KEY_STORAGE_KEY) ?? "";
@@ -184,6 +186,9 @@ export function readUserSettings(): UserSettings {
       const persistedKey = !desktopNative && typeof ar["apiKey"] === "string" ? ar["apiKey"] : "";
       aiRefine = {
         mode: ar["mode"] === "direct" ? "direct" : "proxy",
+        ...(ar["protocol"] === "json" || ar["protocol"] === "sse"
+          ? { protocol: ar["protocol"] }
+          : {}),
         proxyEndpoint:
           typeof ar["proxyEndpoint"] === "string" && ar["proxyEndpoint"].trim().length > 0
             ? ar["proxyEndpoint"].trim()
@@ -196,7 +201,7 @@ export function readUserSettings(): UserSettings {
           typeof ar["model"] === "string" && ar["model"].trim().length > 0
             ? ar["model"].trim()
             : DEFAULT_AI_REFINE_SETTINGS.model,
-        apiKey: rememberApiKey ? persistedKey : sessionKey || persistedKey,
+        apiKey: rememberApiKey ? persistedKey : sessionKey,
         rememberApiKey,
       };
     }
@@ -220,7 +225,7 @@ export function saveUserSettings(next: UserSettings): void {
   if (typeof window === "undefined") {
     return;
   }
-  const desktopNative = isDesktopNativeRuntime();
+  const desktopNative = isDesktopRefineRuntime();
   const rememberKey = !desktopNative && next.aiRefine.rememberApiKey === true;
   try {
     if (desktopNative || rememberKey) {

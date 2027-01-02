@@ -3,9 +3,9 @@ import { createLexiconRegistry } from "@zsx/lexicon";
 import { ElementSchema, ModelProfileSchema, RecipeSchema, SpecItemSchema, SpecSchema } from "@zsx/spec";
 import { describe, expect, it } from "vitest";
 import { listModelAdapters } from "./adapters/index.js";
-import { createCompiler } from "./compile.js";
+import { createCompiler, resolvePromptFormat, reviewRefinedPrompt } from "./compile.js";
 import { DEFAULT_MODEL_VERSIONS, resolveModelVersion } from "./pipeline/route.js";
-import { getVersionedDurationRule } from "./pipeline/rules.js";
+import { getVersionedDurationRule, sanitizeStrictlyPositive } from "./pipeline/rules.js";
 
 const rawBundle: unknown = JSON.parse(readFileSync(new URL("../../lexicon/fixtures/sample-lexicon.json", import.meta.url), "utf8"));
 if (typeof rawBundle !== "object" || rawBundle === null
@@ -115,5 +115,28 @@ describe("model version resolution", () => {
   it("uses the same normalized duration for legacy labels and machine values", () => {
     expect(getVersionedDurationRule("kling", labels.kling)).toEqual(getVersionedDurationRule("kling", "4.0"));
     expect(getVersionedDurationRule("kling", "4.0-flash")).toMatchObject({ maxDurationSec: 20 });
+  });
+});
+
+describe("prompt settings after routing", () => {
+  it.each([
+    ["hailuo", "2.3", "en", "zh", 2000],
+    ["hailuo", "H3", "zh", "en", 7000],
+    ["kling", "4.0", "zh", "zh", 11000],
+    ["kling", "4.0-flash", "en", "en", 26000],
+    ["kling", "3.0", "en", "en", 2500],
+  ] as const)("reports %s %s (%s) in the same language and budget as complete-body review",
+    (targetModel, modelVersion, language, expectedLanguage, maxLengthChars) => {
+      const input = { elementIds: [bundle.elements[0]!.id], targetModel, modelVersion, language,
+        specs: { ...specs, duration_and_fps: { duration_sec: 6 } } };
+      const result = compiler.compile(input);
+      expect(result.blocked).toEqual([]);
+      expect(resolvePromptFormat(result, input)).toEqual({ language: expectedLanguage, maxLengthChars });
+      const reviewed = reviewRefinedPrompt(registry, input, result.prompt + " atmospheric");
+      expect(reviewed.prompt).toContain(expectedLanguage === "zh" ? "空气透视感" : "layered aerial perspective");
+    });
+  it("never splits longer words into stray suffixes when stripping a negative", () => {
+    expect(sanitizeStrictlyPositive("Street, no dialogues, quiet street")).toBe("Street, quiet street");
+    expect(sanitizeStrictlyPositive("Hall, no musicians, open doors")).toBe("Hall, open doors");
   });
 });

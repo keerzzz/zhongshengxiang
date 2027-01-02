@@ -1,6 +1,6 @@
 # 模型档案：Runway（Gen-4.5 / Aleph 2.0）
 
-> 目的：记录 Runway Gen-4.5（T2V / I2V）与 Aleph 2.0 的严格零否定词正向重写规则、1,000 字符裁剪、比例映射（含 `9:21` 超竖屏）、单镜空间约束分工与无音频降级机制。 ｜ 最后更新日期：2026-12-25
+> 目的：记录 Runway Gen-4.5（T2V / I2V）与 Aleph 2.0 的严格零否定词正向重写规则、1,000 字符裁剪、比例映射（含 `9:21` 超竖屏）、单镜空间约束分工与无音频降级机制。 ｜ 最后更新日期：2027-01-01
 
 - **模型键名**：`runway`
 - **默认版本代号**：`Gen-4.5`（含 `Aleph-2.0` 视频编辑、`Gen-4` / `Gen-4-Turbo`）
@@ -21,7 +21,7 @@
 ## 3. 负向处理策略（规则 R5，严格正向重写红线）
 
 - **模式**：`positive_rewrite`（**无 `negative_prompt` 字段，且正文严禁出现 `no` / `not` / `without` / `never` 等否定词**）。
-- 官方明确声明否定词会引发反向生成或画面崩坏；适配器将所有排除规则自动重写为正向肯定句（如将防抖负向转为 `"smooth, steady camera movement"`，单主体防重影转为 `"a single clearly defined subject"`），并在 `warnings` 中透明记录改写动作。
+- 本地编译时，字幕排除没有对应的正向写法。仅选 `subtitles` 或「字幕」时，正文和参数与未选时相同，返回 `R5_EXCLUSION_DROPPED`。与 `blurry` 同选时，两种顺序都只写入 `sharp focus with crisp detail`，并仅对这项报告 `R5_NEGATIVE_REWRITTEN_POSITIVE`。
 
 ## 4. 原生参数与画幅映射（规则 R8）
 

@@ -1,4 +1,4 @@
-import { getModelAdapter, productionFailure, type CompileResult } from "@zsx/compiler";
+import { resolvePromptFormat, selectElementPhrase, productionFailure, type CompileInput, type CompileResult } from "@zsx/compiler";
 import type { LexiconRegistry } from "@zsx/lexicon";
 import { containsPrivateDeliveryData } from "@zsx/spec";
 import type { InputMode, Recipe, RefineAdoption, Spec, TargetModelId } from "@zsx/spec";
@@ -37,7 +37,7 @@ import {
   UserPlus,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { MODEL_CATALOG } from "../data/starter-lexicon.js";
 import type { Locale } from "../i18n.js";
@@ -55,7 +55,8 @@ import {
 } from "../utils/user-settings.js";
 import { AiRefineDrawer } from "./AiRefineDrawer.js";
 import { CopyFallback, useCopyFeedback } from "./CopyFeedback.js";
-import { ReverseInferenceDialog, type ReverseInferenceAdoptPayload } from "./ReverseInferenceDialog.js";
+import type { PromptReview, ReviewedEdit } from "../utils/refine-review.js";
+import { ReverseInferenceDialog, type ReverseInferenceDialogProps } from "./ReverseInferenceDialog.js";
 import type { DesktopAiRefineAdapter } from "../utils/platform-bridge.js";
 
 const ASPECT_RATIO_OPTIONS = ["16:9", "9:16", "1:1", "21:9", "4:3", "3:4", "adaptive"] as const;
@@ -110,21 +111,26 @@ export interface CompilerPanelProps {
   readonly compileResult: CompileResult;
   readonly onResolveConflicts: (conflictingIds: readonly string[]) => void;
   readonly showSemanticIds?: boolean | undefined;
+  readonly deliveryWarnings?: CompileResult["warnings"] | undefined;
   readonly activeRefinement?: { id: string; refinedPrompt: string } | null | undefined;
   readonly requestKey?: string | undefined;
-  readonly reviewCandidate?: ((raw: string) => { prompt: string; reasons: readonly string[]; requiresConfirmation: boolean }) | undefined;
+  readonly refinementSaveIssue?: string | undefined;
+  readonly reviewCandidate?: ((raw: string) => PromptReview) | undefined;
+  readonly refineInput?: CompileInput | undefined;
+  readonly baselineFingerprint?: string | undefined;
+  readonly localMedia?: ReverseInferenceDialogProps["localMedia"];
+  readonly renderLocalPreview?: ((id: string) => ReactNode) | undefined;
   readonly onRestoreBaseline?: (() => Promise<boolean> | boolean) | undefined;
   readonly deliveryContext?: Record<string, unknown> | undefined;
   readonly affectedClips?: ReactNode;
   /** Persists an adopted AI refinement into Project.refineAdoptions via deterministic recompile. */
-  readonly onAdoptRefinement?: ((refinedPrompt: string, baselinePrompt: string) => boolean | void | Promise<boolean | void>) | undefined;
+  readonly onAdoptRefinement?: ((raw: string, edit: ReviewedEdit) => boolean | void | Promise<boolean | void>) | undefined;
   /** Previously persisted adoption records for this shot, newest last. */
   readonly persistedRefineAdoptions?: readonly RefineAdoption[] | undefined;
   /** B2: project + desktop adapter for region reverse inference. */
   readonly project?: import("@zsx/spec").Project | undefined;
   readonly desktopAiAdapter?: DesktopAiRefineAdapter | undefined;
-  /** B2: persists structured reverse-inference adoption with region analysis. */
-  readonly onAdoptReverseInference?: ((payload: ReverseInferenceAdoptPayload, baselinePrompt: string) => boolean | void | Promise<boolean | void>) | undefined;
+
 }
 
 /**
@@ -169,8 +175,10 @@ export function CompilerPanel({
   onResolveConflicts,
   showSemanticIds = false,
   requestKey,
+  refinementSaveIssue,
   reviewCandidate,
   activeRefinement,
+  deliveryWarnings = compileResult.warnings,
   onRestoreBaseline,
   deliveryContext,
   affectedClips,
@@ -178,20 +186,28 @@ export function CompilerPanel({
   persistedRefineAdoptions,
   project,
   desktopAiAdapter,
-  onAdoptReverseInference,
+  refineInput,
+  baselineFingerprint,
+  localMedia,
+  renderLocalPreview,
 }: CompilerPanelProps) {
   const { t } = useTranslation();
   const [d4Open, setD4Open] = useState(false);
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
   const [reverseDialogOpen, setReverseDialogOpen] = useState(false);
+  const [baselineSource, setBaselineSource] = useState<"current" | "automatic">("current");
+  const [deriveHistory, setDeriveHistory] = useState(false);
   const [viewingBaseline, setViewingBaseline] = useState(false);
   const [historyId, setHistoryId] = useState("");
   const history = persistedRefineAdoptions?.find(item => item.id === historyId);
+  const derived = deriveHistory ? history : undefined;
   const review = history && reviewCandidate?.(history.refinedPrompt);
-  useEffect(() => {
+  useLayoutEffect(() => {
+    setBaselineSource("current");
+    setDeriveHistory(false);
     setHistoryId("");
     setViewingBaseline(false);
-  }, [requestKey, activeRefinement?.id]);
+  }, [requestKey, activeRefinement?.id, activeRefinement?.refinedPrompt, compileResult.prompt]);
   const adoptedRefine = activeRefinement;
   const [modelTab, setModelTab] = useState<"video" | "image">(() => {
     const found = MODEL_CATALOG.find((m) => m.id === targetModel);
@@ -330,43 +346,84 @@ export function CompilerPanel({
   };
 
   const effectiveAiSettings = aiRefineSettings ?? DEFAULT_AI_REFINE_SETTINGS;
-  const targetModelLabel = activeModelEntry
-    ? getModelDisplayLabel(activeModelEntry, locale, effectiveModelVersions)
-    : targetModel;
-  const adapterMeta = getModelAdapter(targetModel);
-  const refineLanguage: "zh" | "en" =
-    adapterMeta.preferredLanguage === "bilingual"
-      ? locale === "en-US"
-        ? "en"
-        : "zh"
-      : adapterMeta.preferredLanguage;
+  const routedModel = compileResult.model;
+  const routedEntry = MODEL_CATALOG.find(entry => entry.id === routedModel);
+  // Both dialogs and the outbound projection append the routed version separately.
+  const targetModelLabel = routedEntry
+    ? locale === "en-US" ? routedEntry.brandEn : routedEntry.brandZh
+    : routedModel;
+  const { language: refineLanguage, maxLengthChars } = resolvePromptFormat(
+    compileResult, refineInput ?? { language: locale === "en-US" ? "en" : "zh" },
+  );
 
   const subjectSummary = useMemo(() => {
-    const getName = (id: string) => {
-      const el = registry.getElement(id);
-      return el ? (locale === "en-US" ? el.name.en : el.name.zh) : id;
-    };
-    if (selectionState && selectionState.subjects.length > 0) {
-      return selectionState.subjects
-        .map((sub, idx) => {
-          const anchor = sub.anchorId ? getName(sub.anchorId) : t("subjectUnassignedAnchor");
-          const attrs = [
-            ...sub.traitIds,
-            ...sub.lookIds,
-            ...sub.actionIds,
-            ...sub.voiceIds,
-          ].map(getName);
-          return `Subject #${idx + 1}: ${anchor}${attrs.length > 0 ? ` [${attrs.join(", ")}]` : ""}`;
-        })
-        .join("\n");
+    const name = (id: string) => registry.getElement(id)?.name[refineLanguage];
+    const groups = refineInput?.subjectGroups ?? selectionState?.subjects;
+    if (!groups?.length) {
+      return (refineInput?.elementIds ?? selectedElementIds).filter(id => id.startsWith("D1."))
+        .map(name).filter(Boolean).join(", ");
     }
-    return selectedElementIds.map(getName).join(", ");
-  }, [locale, registry, selectedElementIds, selectionState, t]);
-
+    return groups.map((sub, idx) => {
+      const names = [sub.anchorId, ...sub.traitIds ?? [], ...sub.lookIds ?? [], ...sub.actionIds ?? [],
+        ...sub.voiceIds ?? []].flatMap(id => id ? name(id) ?? [] : []);
+      if (!names.length) return "";
+      return (refineLanguage === "en" ? "Subject " : "主体 ") + (idx + 1) + " · " + names.join(", ");
+    }).filter(Boolean).join("\n");
+  }, [refineInput, refineLanguage, registry, selectedElementIds, selectionState]);
+  const protectedText = [
+    ...(refineInput?.canonicalOverrides?.dialogue ?? []).map(line =>
+      line.speaker ? line.speaker + " · " + line.text : line.text),
+    ...refineInput?.protectedText ?? [],
+  ].join("\n");
+  const sourcePhrases = useMemo(() => {
+    const selected = new Set([...(refineInput?.elementIds ?? selectedElementIds),
+      ...Object.keys(compileResult.supportSummary ?? {})]);
+    return ["D1.ACT.BODY.HEAD.look_back", "D1.ACT.EXPR.BASIC.SAD.melancholy", "D1.ROLE.HUMAN.JOB_ART.journalist"]
+      .flatMap(id => {
+        const element = registry.getElement(id);
+        if (!element || !selected.has(id)) return [];
+        const phrase = selectElementPhrase(element, routedModel, refineLanguage, []);
+        if (!phrase || !compileResult.prompt.includes(phrase)) return [];
+        return [{ id, phrase, name: element.name[locale === "en-US" ? "en" : "zh"] }];
+      });
+  }, [compileResult, locale, refineInput, refineLanguage, registry, routedModel, selectedElementIds]);
+  const sourceNotes = (text: string) => sourcePhrases.filter(row => text.includes(row.phrase)).map(row =>
+    locale === "en-US" ? "Check the description from “" + row.name + "” — " + row.phrase
+      : "请核对「" + row.name + "」词条附带的描写“" + row.phrase + "”");
+  const reviewWithSources = reviewCandidate && ((raw: string) => {
+    const result = reviewCandidate(raw);
+    return { ...result, warnings: [...result.warnings ?? [], ...sourceNotes(result.prompt)] };
+  });
   const deliveryPrompt = adoptedRefine?.refinedPrompt ?? compileResult.prompt;
+  const reviewBaseline = derived?.refinedPrompt ?? (baselineSource === "automatic" ? compileResult.prompt : deliveryPrompt);
+  const reviewKey = JSON.stringify([requestKey, compileResult.prompt, adoptedRefine?.id, deliveryPrompt,
+    derived ? ["history", derived.id] : baselineSource, reviewBaseline, unavailable]);
+  const canReplayHistory = !!derived && !derived.needsReconfirm && !!baselineFingerprint &&
+    derived.clipId === deliveryContext?.["clipId"] && derived.baselineFingerprint === baselineFingerprint &&
+    derived.baselinePrompt === compileResult.prompt && derived.targetModel === routedModel &&
+    derived.targetModelVersion === compileResult.modelVersion && derived.language === refineInput?.language &&
+    derived.recompileResult.valid && derived.recompileResult.prompt === derived.refinedPrompt &&
+    !!review && !review.reasons.length && review.prompt === derived.refinedPrompt;
+  const adoptReviewed = (raw: string, edit?: ReviewedEdit) => {
+    if (!edit || !onAdoptRefinement || unavailable || !reviewCandidate ||
+        edit.requestKey !== reviewKey || edit.baselinePrompt !== reviewBaseline) return false;
+    const final = reviewCandidate(raw);
+    if (final.reasons.length || !final.prompt.trim() || final.prompt !== edit.finalPrompt) return false;
+    // Requests use the chosen review baseline. History always records the automatic draft.
+    return onAdoptRefinement(raw, { ...edit, requestKey, baselinePrompt: compileResult.prompt });
+  };
+  const startReview = (mode: "ordinary" | "region" | "history") => {
+    if (!onAdoptRefinement || unavailable || !deliveryPrompt.trim()) return;
+    setBaselineSource("current");
+    setDeriveHistory(mode === "history");
+    if (mode === "region") setReverseDialogOpen(true);
+    else setAiDrawerOpen(true);
+  };
   const displayedPromptText = viewingBaseline ? compileResult.prompt : deliveryPrompt;
   const showZeroD4VerifiedBadge = !unavailable && (!adoptedRefine || viewingBaseline);
-  const deliveryJson = { ...compileResult, ...deliveryContext, prompt: deliveryPrompt,
+  const visibleSources = sourceNotes(displayedPromptText);
+  const visibleWarnings = viewingBaseline ? compileResult.warnings : deliveryWarnings;
+  const deliveryJson = { ...compileResult, ...deliveryContext, prompt: deliveryPrompt, warnings: deliveryWarnings,
     ...(adoptedRefine ? { refineAdoptionId: adoptedRefine.id } : {}) };
   const { copyText, copiedKey, failedText } = useCopyFeedback(compileResult,
     JSON.stringify([requestKey, adoptedRefine?.id, deliveryPrompt, viewingBaseline, unavailable]));
@@ -1090,10 +1147,16 @@ export function CompilerPanel({
         </div>
       )}
 
+      {visibleSources.length > 0 && (
+        <ul data-testid="compiler-phrase-sources" className="space-y-1 text-xs text-[var(--zsx-text-secondary)]">
+          {visibleSources.map((note, index) => <li key={index}>{note}</li>)}
+        </ul>
+      )}
+
       {/* Warnings */}
-      {compileResult.warnings.length > 0 && (
+      {visibleWarnings.length > 0 && (
         <div className="flex flex-col gap-1.5" aria-label={t("warningsTitle")}>
-          {compileResult.warnings.map((w, idx) => (
+          {visibleWarnings.map((w, idx) => (
             <div key={`${w.code}-${idx}`} data-warning-code={w.code}>
               <GuardrailBadge
                 mode="warning"
@@ -1166,8 +1229,8 @@ export function CompilerPanel({
               variant="outline"
               size="xs"
               data-testid="compiler-ai-refine-btn"
-              disabled={unavailable || !compileResult.prompt}
-              onClick={() => setAiDrawerOpen(true)}
+              disabled={!onAdoptRefinement || unavailable || !compileResult.prompt}
+              onClick={() => startReview("ordinary")}
             >
               <Sparkles className="h-3 w-3 text-[var(--zsx-accent)]" aria-hidden="true" />
               <span>{t("aiRefineBtn")}</span>
@@ -1177,16 +1240,22 @@ export function CompilerPanel({
                 variant="outline"
                 size="xs"
                 data-testid="compiler-reverse-inference-btn"
-                disabled={unavailable || !compileResult.prompt}
-                onClick={() => setReverseDialogOpen(true)}
+                disabled={!onAdoptRefinement || unavailable || !compileResult.prompt}
+                onClick={() => startReview("region")}
               >
                 <Sparkles className="h-3 w-3 text-[var(--zsx-accent)]" aria-hidden="true" />
-                <span>{locale === "en-US" ? "Region reverse" : "区域反推"}</span>
+                <span>{locale === "en-US" ? "Review observations" : "区域文字审阅"}</span>
               </Button>
             )}
           </div>
         </div>
 
+        {project && !onAdoptRefinement && (
+          <p role="status" className="text-xs text-[var(--zsx-text-secondary)]" data-testid="compiler-refine-readonly">
+            {locale === "en-US" ? "Compatibility mode preserves history. Open an editable project to save a new version."
+              : "兼容模式保留历史。要采纳新版本，请打开可编辑的工程。"}
+          </p>
+        )}
         {affectedClips && <p data-testid="compiler-affected-clips" className="text-xs text-[var(--zsx-text-secondary)]">{affectedClips}</p>}
         {adoptedRefine && (
           <div data-testid="compiler-ai-status-bar" className="flex flex-wrap items-center gap-2 text-[11px]">
@@ -1220,7 +1289,7 @@ export function CompilerPanel({
                   defaultValue:
                     locale === "en-US"
                       ? `${persistedRefineAdoptions.length} refinement adoption(s) persisted`
-                      : `已持久保存 ${persistedRefineAdoptions.length} 次润色采纳`,
+                      : `已保存 ${persistedRefineAdoptions.length} 份采纳稿`,
                 })}
               </span>
               <select aria-label={locale === "en-US" ? "Review history" : "查看历史稿"}
@@ -1232,14 +1301,12 @@ export function CompilerPanel({
               </select>
             </div>
             {history && <div className="mt-2 space-y-2">
-              <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-words">{review?.prompt ?? history.refinedPrompt}</pre>
+              <pre data-testid="compiler-history-original" className="max-h-36 overflow-auto whitespace-pre-wrap break-words">{history.refinedPrompt}</pre>
               {review?.reasons.map(reason => <p key={reason}>{reason}</p>)}
               <Button variant="outline" size="xs" data-testid="compiler-ai-rebind-btn"
-                disabled={!onAdoptRefinement || unavailable || !review || !!review.reasons.length}
-                onClick={async () => {
-                  if (await onAdoptRefinement?.(history.refinedPrompt, compileResult.prompt) !== false) setHistoryId("");
-                }}>
-                {locale === "en-US" ? "Confirm this text as a new version" : "核对上文并采纳为新版本"}
+                disabled={!onAdoptRefinement || unavailable || !review}
+                onClick={() => startReview("history")}>
+                {locale === "en-US" ? "Derive from history" : "从历史稿派生"}
               </Button>
             </div>}
           </div>
@@ -1347,33 +1414,56 @@ export function CompilerPanel({
       <AiRefineDrawer
         open={aiDrawerOpen}
         locale={locale}
-        baselinePrompt={compileResult.prompt}
-        targetModel={targetModel}
+        automaticPrompt={compileResult.prompt}
+        effectivePrompt={deliveryPrompt}
+        baselineSource={baselineSource}
+        onBaselineChange={setBaselineSource}
+        baselinePrompt={reviewBaseline}
+        history={derived}
+        canReplayHistory={canReplayHistory}
+        desktopAdapter={desktopAiAdapter}
+        protectedText={protectedText}
+        targetModel={routedModel}
+        targetModelVersion={compileResult.modelVersion}
         targetModelLabel={targetModelLabel}
         language={refineLanguage}
-        maxLengthChars={adapterMeta.maxLengthChars}
+        maxLengthChars={maxLengthChars}
         subjectSummary={subjectSummary}
         aiSettings={effectiveAiSettings}
         onClose={() => setAiDrawerOpen(false)}
         onOpenSettings={onOpenAiSettings}
-        requestKey={requestKey}
-        reviewCandidate={reviewCandidate}
-        onAdopt={text => onAdoptRefinement ? onAdoptRefinement(text, compileResult.prompt) : false}
+        requestKey={reviewKey}
+        reviewCandidate={reviewWithSources}
+        saveIssue={refinementSaveIssue}
+        onAdopt={adoptReviewed}
       />
       {project && (
         <ReverseInferenceDialog
           open={reverseDialogOpen}
           locale={locale}
           project={project}
-          baselinePrompt={compileResult.prompt}
-          targetModel={targetModel}
+          baselinePrompt={reviewBaseline}
+          automaticPrompt={compileResult.prompt}
+          baselineSource={baselineSource}
+          onBaselineChange={setBaselineSource}
+          localMedia={localMedia}
+          renderLocalPreview={renderLocalPreview}
+          language={refineLanguage}
+          subjectSummary={subjectSummary}
+          protectedText={protectedText}
+          maxLengthChars={maxLengthChars}
+          targetModel={routedModel}
+          targetModelVersion={compileResult.modelVersion}
           targetModelLabel={targetModelLabel}
           aiSettings={effectiveAiSettings}
           {...(desktopAiAdapter ? { desktopAdapter: desktopAiAdapter } : {})}
           onClose={() => setReverseDialogOpen(false)}
-          requestKey={requestKey}
-          reviewCandidate={reviewCandidate}
-          onAdopt={payload => onAdoptReverseInference ? onAdoptReverseInference(payload, compileResult.prompt) : false}
+          requestKey={reviewKey}
+          reviewCandidate={reviewWithSources}
+          saveIssue={refinementSaveIssue}
+          onAdopt={payload => payload.baselinePrompt === undefined ? false : adoptReviewed(payload.refinedPrompt, {
+            ...payload, baselinePrompt: payload.baselinePrompt, finalPrompt: payload.refinedPrompt,
+          })}
         />
       )}
     </div>

@@ -112,11 +112,14 @@
 
 - 创作基线按有序主体及动作、对白、自由文本、配方及展开结果、可见图层和锁定内容、词条与覆盖词、实际绑定的资产和引用、空间、语言、最终模型版本与规格核对。UI 展开状态和无关镜头名称不参与选择。
 - 编译台的未入轨草稿以本次请求和当前创作条件为准。送到分镜后重新建立目标身份。分镜用可选的 `refineSelection` 和 `refineClipSelection` 表示当前采用的版本。多段共用须先列出受影响的片段并由创作者选择，再逐段核对。条件变化使旧选择失效。查看底稿只影响预览，恢复底稿写入 `null`。历史末项不能自动成为当前稿，旧档依据不足时须重新确认。
+- 复制、交付和新一次优化默认取同一份有效正文。显式选择自动底稿或历史稿时，本次改写以选定原文为准。选择身份与创作条件分开核对。同文不同采纳 ID、恢复底稿或改选片段都会使旧请求与确认失效。
+- 历史的 `baselinePrompt` 始终记录自动底稿，`diff` 表示该底稿到交付正文的差异。仅当原底稿可准确定位全部已接受项、实际应用集合一致且重放结果与最终正文逐字相等时，才保存可逐项撤回的差异。撤回后重新核对剩余集合。无法重放时按整稿复核，保留旧记录和冻结请求。派生历史稿需重新确认并追加记录。
 - 流式文本须按通道协议完整结束。截断、格式错误、空稿、超时、取消和过期响应保留原稿，不自动重发。完整候选作为替换正文重编，复核角色、动作归属、对白、锁定语义和实际负向。无法可靠定位的文字改动交给创作者核对。规范化或裁剪后的实际交付文本须再次展示并确认。
 
 ### 8.2 工程归档与写入
 
 - 不需要扩展的旧工程可保持原格式。使用新选择、稳定片段标识、多配方、交付快照或重复内嵌媒体等语义时，备份采用 `format=zsx-project`、`formatVersion=3` 和 `archiveExtension.kind=zsx-project-archive-v3`。领域对象的新字段均为可选。旧端明确拒绝超出其能力的版本，保留原文件用于回退。兼容副本按稳定身份保留未知字段，不靠数组位置重新配对。
+- 已知归档格式中的较新工程版本可在顶栏只读预览，仍须完整校验媒体绑定、容量和工程结构。兼容副本从校验并展开后的内容重建引用。无法识别的格式不可预览，原文件保留。
 - 同一可解码的内嵌媒体地址只存一份原件。扩展表记录原件位置、引用位置、媒体类型、字节数与 SHA-256。重开时先核对路径和字节，再恢复各处内容。槽位、来源、版本与用途许可各自保留。原件缺失或校验不符须重连，不能拿地址当作内容摘要。
 - 文件上限为 25 MiB（26,214,400 字节），按最终 UTF-8 备份计入时间线、媒体表、历史和未知字段。展开的工程内容另限 100 MiB，读写都排除归档信封和引用表。上限值可以保存。导入、采纳、固化、回填、补包和另存均需先检查容量。IndexedDB 在同一读写事务中核对修订并写入，事务完成后才报告成功。失败、超限和冲突保留上次有效版本。
 - 浏览器无法写入 IndexedDB 时，localStorage 的同一工程集合共用一个存储键。仅允许持有该集合独占 Web Lock 的页面写入或删除，页面退出时释放。在锁内按工程修订核对并仅替换目标条目。无锁或其他页面持锁时保留原文件，未保存的编辑只留在内存。可导出备份或重试。
@@ -124,6 +127,7 @@
 ## 9. Phase B（B1–B3）媒体入库、区域反推与工作流导入
 
 - **媒体资产槽位与入库（B1）**：`MediaAssetSlotSchema` 定义 `subject`/`action`/`environment`/`scene`/`prop`/`wardrobe`/`style`/`voice`/`reference`；`MediaIntakeOriginSchema` 定义 `file`/`paste`/`url`/`webpage`/`imported`/`generated`/`unknown`。`ReferenceAssetSchema` 新增可选 `slot`/`origin`/`detected_format`/`detected_width`/`detected_height`/`has_metadata`，`Project.mediaAssets` 保存工程级素材库；`mediaManifest` 条目新增可选 `relativeRef`/`assetSlot`/`origin`/`detectedFormat`/`width`/`height`/`hasMetadata`。入库前在本地检测 PNG/JPEG/GIF/WebP 格式、尺寸与已有元数据（不解码像素内容、不联网抓取）；同内容+槽位按 SHA-256 去重。外部直链、网页候选与签名 URL 必须显式授权且不自动抓取；过期、无权限、离线、格式不符、损坏与未授权均返回可诊断问题并保留手动本地选择回退。便携媒体包（`zsx-portable-media-pack`，schemaVersion `1.0.0`）内嵌 data URL 并按指纹校验后应用，超限条目跳过。
+- **工作台文字审阅**使用明确选择的同镜本地参考，只发送预览中的必要文字。手动录入、显式本地示例、服务整理文字分别标记来源。勾选观察、推断或目标后才可另行请求改写。已确认内容、关联、接收方或创作条件改变后重新核对。服务明确失败时拒绝候选。结构完整且无失败信号的旧响应若缺完成元数据，标为未报告并交由人工复核。
 - **区域反推与结构化差异（B2）**：`RefineAdoptionSchema` 新增可选 `structuredChanges`（字段、前后值、`add`/`remove`/`replace`、`pending`/`accepted`/`rejected`/`locked`、证据/推断/目标/区域关联）与 `regionAnalysis`（图像/视频、是否含元数据、归一化区域框、证据/推断/目标三列、时间码、来源）。原始记录证据、模型推断与用户目标分列；仅 `accepted` 条目按顺序应用到基线；`locked` 与 `rejected` 保持基线不变，`undo` 重置为 `pending`。模型输出仅为候选，采纳必须经 `@zsx/compiler` 确定性重编译与 D4 隔离校验；桌面端受控请求由 Rust 侧读取系统钥匙串并在内部使用，API Key 永不返回 WebView。
 - **语义图层与工作流导入（B3）**：`Shot.semanticLayers` 新增可选图层（`id`/`name`/`group`/`order`/`hidden`/`locked`/`layerKind`/`prompt` zh/en/`notes`/参考资产绑定），编译时按 `order` 稳定顺序进入自由文本，`hidden` 图层排除、`locked` 图层保留；`referenceUri` 缺少 `referenceAssetId` 产生 `SEMANTIC_LAYER_REFERENCE_UNBOUND` 告警。`Project.workflowImports` 记录导入工作流诊断：`format`/`formatVersion`/`toolName`/`toolVersion`、节点类型与固定节点版本、缺失节点、兼容性（`compatible`/`partial`/`incompatible`）、告警与丢失说明、`artifactKind`（纯文本/API 请求/原生工程/媒体/控制包/画布/可执行请求/ComfyUI 工作流）、`rawSha256`、`executionPolicy`（默认 `parse_only`，仅显式批准后为 `approved_contract_replay`）与结果回填关联（`generationRecordId`/`candidateId`/`resultBackfilledAt`）。导入只解析诊断，不自动执行；回填结果写入生成记录并记录丢失说明。
 - **图片局部返修（D2/T20 离线路径）**：`Shot.localImageRetakes` 保存不可变的局部合成记录，含原底图、实际合成底图（可能是上一返修输出）、替换图、alpha 蒙版和输出的 `Project.mediaAssets` ID、父返修记录、位置、透明度、混合模式、处理授权确认及固定的蒙版通道/颜色通道语义；`Shot.activeLocalImageRetakes` 保存每个底图当前采用的返修记录，撤回到原图时删除对应绑定。图片 URI、字节 SHA-256、入库来源和许可状态均由 B1 `Project.mediaAssets` 保存，不放入 `AssetVersion`。相同字节且相同槽位按 B1 规则复用已有媒体记录，返修 lineage 可引用该记录；`origin` 仍表示媒体入库来源。处理授权确认不表示获得素材许可，`restricted` 许可状态不能由该确认覆盖。返修只在本地执行，不能表示模型生成。定版镜头禁止新增或切换返修绑定，旁镜数据保持不变。

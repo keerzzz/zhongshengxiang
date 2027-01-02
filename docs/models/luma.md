@@ -1,6 +1,6 @@
 # 模型档案：Luma（Ray 3.2 / Ray 2）
 
-> 目的：记录 Luma Ray 3.2（`ray-3.2`）与 Ray 2 的运镜句首前置、严格正向重写、`concepts` 参数 `key=` 前缀剥离与 `static` 概念映射规则。 ｜ 最后更新日期：2026-12-28
+> 目的：记录 Luma Ray 3.2（`ray-3.2`）与 Ray 2 的运镜句首前置、严格正向重写、`concepts` 参数 `key=` 前缀剥离与 `static` 概念映射规则。 ｜ 最后更新日期：2027-01-01
 
 - **模型键名**：`luma`
 - **默认版本代号**：`Ray-3.2`（Luma Agents API `ray-3.2`；兼容 `Ray-3` 与 `Ray-2` `concepts` 接口）
@@ -20,7 +20,7 @@
 ## 3. 负向处理策略（规则 R5）
 
 - **模式**：`positive_rewrite`（无 `negative_prompt` 参数，正文禁用否定句式）。
-- 所有负向约束自动转换为正向视觉状态描述（例如以 `"clean unobstructed frame"` 替代去字幕/去杂物否定词）。
+- 仅排除字幕时，本地编译器返回 `R5_EXCLUSION_DROPPED`，正文和参数保持不变。与「模糊」同选时，不论顺序，正文只增加 `sharp focus with crisp detail`。只有保留正向描述的项才报告 `R5_NEGATIVE_REWRITTEN_POSITIVE`。
 
 ## 4. 原生参数与钳制范围（规则 R8）
 
@@ -28,6 +28,7 @@
 - **`aspect_ratio`**：`1:1` / `16:9` / `9:16` / `4:3` / `3:4` / `21:9` / `9:21`。
 - **`resolution`**：`360p` / `1080p` / `4k`；支持 `loop`、`hdr`、`start_frame` / `end_frame` 与 `keyframes`。
 - **`concepts` 概念数组归一化（`key=` 前缀剥离与 `static` 映射）**：
+  - 选择 `D3.MOVE.DOLLY.push_in` 时，句首描述推镜，`params.concepts` 同时包含 `{ key: "push_in" }`。
   - 当词库 `api_param_bindings` 携带形如 `"key=static"`、`"key=push_in"` 或 `"concepts:key=dolly_zoom"` 的键值标记时，适配器自动剥离 `"key="` 前缀，输出纯净结构化 `params.concepts = [{ key: "static" }]`。
   - 静态镜头（`D3.MOVE.STATIC.*`）原生映射至 `{ key: "static" }` 概念并在句首双写稳定机位描述；同时支持 `truck_left`、`pan_right`、`pan_left`、`pedestal_up`、`pedestal_down`、`zoom_in`、`orbit_left`、`orbit_right`、`dolly_zoom`、`handheld`、`low_angle`、`high_angle`、`overhead`、`over_the_shoulder`、`selfie` 等原生概念键。
 

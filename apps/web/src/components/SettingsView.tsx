@@ -43,7 +43,8 @@ import {
   type ProjectLexiconProvenance,
   type ProjectLexiconUsage,
 } from "../utils/lexicon-info.js";
-import { getDesktopPlatformBridge } from "../utils/platform-bridge.js";
+import { previewRefineMessages } from "../utils/ai-refine-client.js";
+import { getDesktopPlatformBridge, isDesktopRefineRuntime } from "../utils/platform-bridge.js";
 import {
   DEFAULT_AI_REFINE_SETTINGS,
   getModelDisplayLabel,
@@ -105,6 +106,7 @@ export function SettingsView({
   const [aiStatusMessage, setAiStatusMessage] = useState<string | null>(null);
   const [aiStatusOk, setAiStatusOk] = useState(true);
   const desktopBridge = getDesktopPlatformBridge();
+  const missingDesktopBridge = !desktopBridge && isDesktopRefineRuntime();
   const [keychainDraft, setKeychainDraft] = useState("");
   const [keychainStored, setKeychainStored] = useState<boolean | null>(null);
   const [keychainError, setKeychainError] = useState<string | null>(null);
@@ -192,34 +194,24 @@ export function SettingsView({
     });
   };
 
+  const isEn = locale === "en-US";
   const handleValidateAiConfig = () => {
+    if (desktopBridge) return;
     const ai = userSettings.aiRefine;
-    const isDirect = ai.mode === "direct";
-    const endpoint = isDirect ? ai.directBaseUrl.trim() : ai.proxyEndpoint.trim();
-    const hasValidProxy =
-      endpoint.startsWith("/") || /^https?:\/\/.+/i.test(endpoint);
-    const hasValidDirect = /^https?:\/\/.+/i.test(endpoint);
-
-    if (isDirect && !hasValidDirect) {
-      setAiStatusOk(false);
-      setAiStatusMessage(t("settingsAiValidInvalidEndpoint"));
-      return;
-    }
-    if (!isDirect && !hasValidProxy) {
-      setAiStatusOk(false);
-      setAiStatusMessage(t("settingsAiValidInvalidEndpoint"));
-      return;
-    }
-    if (!isDirect && !ai.apiKey.trim()) {
-      setAiStatusOk(true);
-      setAiStatusMessage(t("settingsAiValidProxyNoKey"));
-      return;
-    }
-    setAiStatusOk(true);
+    const { issue } = previewRefineMessages(
+      { systemPrompt: "", userPrompt: "" },
+      ai,
+      locale,
+      false,
+    );
+    setAiStatusOk(!issue);
     setAiStatusMessage(
-      t("settingsAiValidReady", {
-        mode: isDirect ? t("settingsAiModeDirect") : t("settingsAiModeProxy"),
-      }),
+      issue ??
+        (ai.mode === "proxy" && !ai.apiKey.trim()
+          ? t("settingsAiValidProxyNoKey")
+          : isEn
+            ? "The format is valid. No request was sent."
+            : "配置格式有效，未发送请求。"),
     );
   };
 
@@ -795,7 +787,7 @@ export function SettingsView({
             </div>
           </section>
 
-          {/* Card 5: AI Director Refine (Dual-Mode SSE) */}
+          {/* Card 5: text refinement. Web protocol choice never changes the native bridge. */}
           <section
             data-testid="settings-ai-card"
             className="flex flex-col justify-between gap-4 rounded-xl border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-panel)] p-4 md:col-span-2"
@@ -803,48 +795,61 @@ export function SettingsView({
             <div className="flex flex-col gap-1">
               <div className="flex items-center gap-2 text-sm font-semibold text-[var(--zsx-text-primary)]">
                 <Sparkles className="h-4 w-4 text-[var(--zsx-accent)]" aria-hidden="true" />
-                <h3>{t("settingsAiTitle")}</h3>
+                <h3>{isEn ? "Text refinement" : "文字润色接口"}</h3>
               </div>
               <p className="text-xs leading-relaxed text-[var(--zsx-text-secondary)]">
-                {t(desktopBridge ? "settingsDesktopAiNote" : "settingsAiDesc")}
+                {missingDesktopBridge
+                  ? isEn
+                    ? "Desktop refinement is unavailable. Reopen the desktop app to reconnect the native bridge."
+                    : "桌面润色通道不可用，请重新打开桌面应用以连接原生桥。"
+                  : desktopBridge
+                  ? isEn
+                    ? "Desktop uses the native JSON bridge and the system keychain. Web settings do not select the desktop channel."
+                    : "桌面端使用原生 JSON 通道和系统钥匙串，浏览器接入方式不影响桌面请求。"
+                  : isEn
+                    ? "Choose a trusted proxy or a direct service. A static site needs a separately configured proxy. Changing settings sends no request."
+                    : "请选择受信代理或直连服务。静态站点需另配代理。修改设置不会发送请求。"}
               </p>
             </div>
 
+            {!missingDesktopBridge && <>
             <div className="grid gap-3 md:grid-cols-2">
-              <div className="flex flex-col gap-1.5">
-                <span className="text-xs font-medium text-[var(--zsx-text-primary)]">
-                  {t("settingsAiModeLabel")}
-                </span>
-                <div className="inline-flex w-full items-center gap-1 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-muted)] p-0.5">
-                  <Button
-                    variant={userSettings.aiRefine.mode === "proxy" ? "default" : "ghost"}
-                    size="xs"
-                    data-testid="settings-ai-mode-proxy"
-                    aria-pressed={userSettings.aiRefine.mode === "proxy"}
-                    onClick={() => updateAiRefine({ mode: "proxy" })}
-                    className="flex-1"
-                  >
-                    {t("settingsAiModeProxy")}
-                  </Button>
-                  <Button
-                    variant={userSettings.aiRefine.mode === "direct" ? "default" : "ghost"}
-                    size="xs"
-                    data-testid="settings-ai-mode-direct"
-                    aria-pressed={userSettings.aiRefine.mode === "direct"}
-                    onClick={() => updateAiRefine({ mode: "direct" })}
-                    className="flex-1"
-                  >
-                    {t("settingsAiModeDirect")}
-                  </Button>
+              {!desktopBridge && (
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-xs font-medium text-[var(--zsx-text-primary)]">
+                    {t("settingsAiModeLabel")}
+                  </span>
+                  <div className="inline-flex w-full items-center gap-1 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-muted)] p-0.5">
+                    <Button
+                      variant={userSettings.aiRefine.mode === "proxy" ? "default" : "ghost"}
+                      size="xs"
+                      data-testid="settings-ai-mode-proxy"
+                      aria-pressed={userSettings.aiRefine.mode === "proxy"}
+                      onClick={() => updateAiRefine({ mode: "proxy" })}
+                      className="flex-1"
+                    >
+                      {t("settingsAiModeProxy")}
+                    </Button>
+                    <Button
+                      variant={userSettings.aiRefine.mode === "direct" ? "default" : "ghost"}
+                      size="xs"
+                      data-testid="settings-ai-mode-direct"
+                      aria-pressed={userSettings.aiRefine.mode === "direct"}
+                      onClick={() => updateAiRefine({ mode: "direct" })}
+                      className="flex-1"
+                    >
+                      {t("settingsAiModeDirect")}
+                    </Button>
+                  </div>
                 </div>
-              </div>
+              )}
 
               <div className="flex flex-col gap-1.5">
                 <label
                   htmlFor="zsx-settings-ai-model"
                   className="text-xs font-medium text-[var(--zsx-text-primary)]"
                 >
-                  {t("settingsAiModelLabel")}
+                  {isEn ? "Refinement model" : "润色模型"}
                 </label>
                 <Input
                   id="zsx-settings-ai-model"
@@ -855,7 +860,32 @@ export function SettingsView({
                 />
               </div>
 
-              {userSettings.aiRefine.mode === "proxy" && (
+              {!desktopBridge && (
+                <label className="flex flex-col gap-1.5 text-xs font-medium text-[var(--zsx-text-primary)]">
+                  {isEn ? "Web response format" : "浏览器请求的响应格式"}
+                  <select
+                    data-testid="settings-ai-protocol"
+                    className="h-8 rounded-md border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-canvas)] px-2"
+                    value={userSettings.aiRefine.protocol ?? ""}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      updateAiRefine({
+                        protocol: value === "sse" || value === "json" ? value : undefined,
+                      });
+                    }}
+                  >
+                    <option value="">
+                      {isEn
+                        ? "Default · SSE for prompts, JSON for regions"
+                        : "默认 · 普通 SSE，区域 JSON"}
+                    </option>
+                    <option value="sse">{isEn ? "SSE stream" : "SSE 流式"}</option>
+                    <option value="json">{isEn ? "JSON response" : "JSON 非流式"}</option>
+                  </select>
+                </label>
+              )}
+
+              {!desktopBridge && userSettings.aiRefine.mode === "proxy" && (
                 <div className="flex flex-col gap-1.5">
                   <label
                     htmlFor="zsx-settings-ai-proxy"
@@ -896,10 +926,17 @@ export function SettingsView({
                   htmlFor="zsx-settings-ai-apikey"
                   className="text-xs font-medium text-[var(--zsx-text-primary)]"
                 >
-                  {t("settingsAiApiKeyLabel")}
+                  {desktopBridge
+                    ? isEn
+                      ? "System keychain"
+                      : "系统钥匙串"
+                    : t("settingsAiApiKeyLabel")}
                 </label>
                 {desktopBridge ? (
-                  <div className="flex flex-col gap-2" data-testid="settings-desktop-keychain-panel">
+                  <div
+                    className="flex flex-col gap-2"
+                    data-testid="settings-desktop-keychain-panel"
+                  >
                     <div className="flex items-center gap-1.5">
                       <Input
                         id="zsx-settings-ai-apikey"
@@ -963,7 +1000,9 @@ export function SettingsView({
                         data-testid="settings-keychain-error-alert"
                         className="rounded-md border border-[var(--zsx-blocked)]/50 bg-[var(--zsx-blocked-soft)] px-2.5 py-1.5 text-[11px] text-[var(--zsx-blocked)]"
                       >
-                        {keychainError === "unavailable" ? t("settingsDesktopKeyError") : keychainError}
+                        {keychainError === "unavailable"
+                          ? t("settingsDesktopKeyError")
+                          : keychainError}
                       </div>
                     )}
                   </div>
@@ -976,7 +1015,9 @@ export function SettingsView({
                         type={showApiKey ? "text" : "password"}
                         value={userSettings.aiRefine.apiKey}
                         onChange={(e) => updateAiRefine({ apiKey: e.target.value })}
-                        placeholder={t("settingsAiApiKeyPlaceholder")}
+                        placeholder={
+                          isEn ? "Session only by default" : t("settingsAiApiKeyPlaceholder")
+                        }
                         className="zsx-mono h-8 flex-1 text-xs"
                       />
                       <Button
@@ -1016,7 +1057,10 @@ export function SettingsView({
 
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--zsx-border-subtle)] pt-3">
               <p className="text-[11px] text-[var(--zsx-text-muted)]">
-                {!desktopBridge && t("settingsAiSecurityNote")}
+                {!desktopBridge &&
+                  (isEn
+                    ? "The key stays in this session unless you choose to remember it. Only use a trusted endpoint."
+                    : "密钥默认只在当前会话保留，勾选记住后才会持久保存。请仅使用受信端点。")}
               </p>
               <div className="flex items-center gap-2">
                 <Button
@@ -1045,6 +1089,7 @@ export function SettingsView({
               </div>
             </div>
 
+            </>}
             {aiStatusMessage && (
               <div
                 role="status"

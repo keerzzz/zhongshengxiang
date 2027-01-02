@@ -1,6 +1,6 @@
 # 模型档案：FLUX（Black Forest Labs `flux-1.1-pro`）
 
-> 目的：记录 FLUX（`flux-1.1-pro`）适配器的摄影光学英文描述结构、严格正向重写规则与超宽/超竖画幅参数支持。 ｜ 最后更新日期：2026-12-25
+> 目的：记录 FLUX（`flux-1.1-pro`）适配器的摄影光学英文描述结构、严格正向重写规则与超宽/超竖画幅参数支持。 ｜ 最后更新日期：2027-01-01
 
 - **模型键名**：`flux`
 - **模态**：`image`（高写实电影分镜首帧与概念图生成）
@@ -21,7 +21,7 @@
 ## 3. 负向处理策略（规则 R5，严格正向重写）
 
 - **模式**：`positive_rewrite`（**不支持 `negative_prompt` 参数**，且在 T5 编码器下直接书写 `no X` 极易反向激活 `X` 概念）。
-- 编译器将全部负向约束改写为纯正向摄影与构图表达（例如用 `"uncluttered composition, crisp optical focus, natural hand anatomy"` 替代否定词），并在 `warnings` 返回改写提示。
+- 仅排除字幕时，本地编译器返回 `R5_EXCLUSION_DROPPED`，正文和参数保持不变。排除模糊可写入 `sharp focus with crisp detail`。与字幕同选时，`R5_NEGATIVE_REWRITTEN_POSITIVE` 仅指保留下来的清晰度描述。
 
 ## 4. 原生参数与钳制范围（规则 R8）
 

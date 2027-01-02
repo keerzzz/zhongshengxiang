@@ -30,6 +30,7 @@ import {
   mergeElementSelections,
   resolveEffectiveShotAspectRatio,
   resolveSubjectGroupActorBindings,
+  reviewRefinedPrompt,
   toBasicFcpxml,
   toBatchPromptsText,
   toDirectorShotSheetCsv,
@@ -37,6 +38,7 @@ import {
   toProductionManifestJson,
   toggleElementSelection,
   type CompileInput,
+  type CompileResult,
   type TargetModelId,
 } from "./index.js";
 
@@ -189,6 +191,27 @@ function buildTestRegistry(): LexiconRegistry {
         zh: "猫爪踩在薄雪上发出轻轻的沙沙声",
         en: "soft paw steps crunching in thin snow",
       },
+    }),
+    makeTestElement({
+      id: "SND.SFX.test_steps",
+      dimension: "SND",
+      field: "A.2_sfx",
+      name: { zh: "脚步", en: "steps" },
+      prompt: { zh: "轻快的脚步声", en: "light footsteps" },
+    }),
+    makeTestElement({
+      id: "SND.SFX.test_labelled_steps",
+      dimension: "SND",
+      field: "A.2_sfx",
+      name: { zh: "带标签的脚步", en: "labelled steps" },
+      prompt: { zh: "音效：轻快的脚步声", en: "SFX: light footsteps" },
+    }),
+    makeTestElement({
+      id: "SND.AMB.test_labelled_wind",
+      dimension: "SND",
+      field: "A.2_sfx",
+      name: { zh: "风声", en: "wind" },
+      prompt: { zh: "环境音：呼啸的风声", en: "Ambient noise: howling wind" },
     }),
     // Guardrail / Conflict / R11 test elements
     makeTestElement({
@@ -696,6 +719,7 @@ describe("@zsx/compiler 10-model Golden Regression (古镇雪夜橘猫)", () => 
     });
     expect(res.blocked).toEqual([]);
     expect(res.prompt).toContain("生成单镜头");
+    expect(res.prompt).toContain("音效：猫爪踩在薄雪上发出轻轻的沙沙声，环境音：呼啸的风声");
     expect(res.negative).toContain("字幕");
     expect(res.params["negative_prompt"]).toBe(res.negative);
     expect(res.params["size"]).toBe("1080*1920");
@@ -793,6 +817,7 @@ describe("@zsx/compiler 10-model Golden Regression (古镇雪夜橘猫)", () => 
     expect(res.params["durationSeconds"]).toBe(6);
     expect(res.params["aspectRatio"]).toBe("9:16");
     expect(res.params["negativePrompt"]).toContain("subtitles");
+    expect(res.prompt).toContain("SFX: soft paw steps crunching in thin snow. Ambient noise: howling wind.");
     expect(res.prompt).toContain("A woman says: My name is Clara.");
     expect(res.prompt).not.toContain('"My name is Clara."');
     expect(res.warnings.some((w) => w.code === "R8_DURATION_CLAMPED")).toBe(true);
@@ -814,6 +839,8 @@ describe("@zsx/compiler 10-model Golden Regression (古镇雪夜橘猫)", () => 
       expect(res.prompt).not.toMatch(/\b(no|not|without)\b/i);
       expect(res.warnings.some((w) => w.code === "AUDIO_UNSUPPORTED_DROPPED")).toBe(true);
       expect(res.warnings.some((w) => w.code === "R5_NEGATIVE_REWRITTEN_POSITIVE")).toBe(true);
+      expect(res.warnings.some((w) => w.code === "R5_EXCLUSION_DROPPED")).toBe(true);
+      expect(res.prompt).toContain("sharp focus with crisp detail, a single sole subject in frame");
     }
 
     const lumaRes = compiler.compile({
@@ -876,19 +903,25 @@ describe("@zsx/compiler 10-model Golden Regression (古镇雪夜橘猫)", () => 
       elementIds: GOLDEN_CAT_ELEMENTS,
       specs: makeBaseSpec(),
       targetModel: "pika",
+      canonicalOverrides: { negativeHints: ["subtitles", "bgm", "no dialogue"] },
     });
     expect(h3f.blocked).toEqual([]);
     expect(h3f.prompt).toContain("Sound:");
     expect(h3f.prompt).toContain("Music:");
     expect(h3f.prompt).toContain("No subtitles. No other text.");
+    expect(h3f.prompt).toContain("No background music");
+    expect(h3f.prompt).toContain("No dialogue");
+    expect(h3f.prompt.match(/No subtitles/g)).toHaveLength(1);
 
     const p25 = compiler.compile({
       elementIds: GOLDEN_CAT_ELEMENTS,
       specs: makeBaseSpec(),
       targetModel: "pika",
       modelVersion: "2.5",
+      canonicalOverrides: { negativeHints: ["字幕"] },
     });
     expect(p25.prompt).not.toContain("Sound:");
+    expect(p25.prompt.match(/No subtitles/g)).toHaveLength(1);
     expect(p25.warnings.some((w) => w.code === "AUDIO_UNSUPPORTED_DROPPED")).toBe(true);
   });
 });
@@ -925,6 +958,215 @@ describe("@zsx/compiler 6 Image Models", () => {
       expect(res.params["seed"]).toBe(4242);
     }
   });
+});
+
+describe("@zsx/compiler Golden regression for audio and exclusions", () => {
+  const cat = "D1.ROLE.ANIMAL.cat_orange";
+  const steps = "SND.SFX.test_labelled_steps";
+  const push = "D3.MOVE.DOLLY.push_in";
+  const delivery = ({ prompt, negative, params }: CompileResult) => ({ prompt, negative, params });
+  const negativeCodes = (result: CompileResult) =>
+    result.warnings.filter((w) => w.field === "negativeHints").map((w) => w.code);
+
+  it.each([
+    ["wan", "3.0"], ["wan", "wan2.7-t2v-2026-06-12"], ["veo", "3.1"], ["veo", "3.0"],
+  ])("labels sound effects exactly once on %s %s", (targetModel, modelVersion) => {
+    for (const language of ["zh", "en"] as const) {
+      const compile = (...effects: string[]) => compiler.compile({
+        elementIds: [cat, ...effects], specs: makeBaseSpec(), targetModel, modelVersion, language,
+      });
+      const labelled = compile(steps);
+      expect(labelled.blocked).toEqual([]);
+      expect(labelled.prompt).toContain(targetModel === "wan" ? "音效：轻快的脚步声" : "SFX: light footsteps");
+      expect(delivery(labelled)).toEqual(delivery(compile("SND.SFX.test_steps")));
+      expect(compile().prompt).not.toMatch(/音效：|SFX:|脚步声|footsteps/i);
+      expect(delivery(compile(steps, "SND.AMB.test_labelled_wind"))).toEqual(delivery(compile(steps, "SND.AMB.wind")));
+      const mixed = compile("SND.SFX.paw_steps_snow", steps, "SND.AMB.wind");
+      expect(mixed.prompt.match(/音效：|SFX:/gi)).toHaveLength(1);
+      expect(mixed.prompt).toContain(targetModel === "wan" ? "轻快的脚步声，环境音：呼啸的风声" : "light footsteps. Ambient noise: howling wind");
+    }
+  });
+
+  it.each([
+    ["hailuo", "H3", "2.3"], ["pika", "H3-Flex", "2.5"],
+  ])("reports actual template ambience on %s %s, including mute", (targetModel, modelVersion, silentVersion) => {
+    for (const language of ["zh", "en"] as const) {
+      const input = { targetModel, modelVersion, language, elementIds: [cat, steps], specs: makeBaseSpec() };
+      const muted = { ...input, specs: makeBaseSpec({ audio_track_spec: { enabled: false, mode: "mute" } }) };
+      for (const args of [muted, { ...input, elementIds: [cat] }]) {
+        const result = compiler.compile(args);
+        expect(result.prompt).toMatch(/natural.*ambience/i);
+        expect(result.prompt).not.toContain("footsteps");
+        const warning = result.warnings.find((w) => w.code === "TEMPLATE_AMBIENCE_IN_PROMPT");
+        expect(warning?.message).toMatch(language === "zh" ? /模板.*环境音/ : /template.*ambience/i);
+        if (args === muted) expect(warning?.message).toMatch(language === "zh" ? /静音/ : /mute/i);
+      }
+      const explicit = compiler.compile(input);
+      expect(explicit.prompt).toContain("SFX: light footsteps");
+      const reviewed = reviewRefinedPrompt(registry, muted, "An orange tabby cat in a red knitted scarf.");
+      for (const result of [explicit, reviewed, compiler.compile({ ...muted, modelVersion: silentVersion })]) {
+        expect(result.prompt).not.toMatch(/natural.*ambience/i);
+        expect(result.warnings.some((w) => w.code === "TEMPLATE_AMBIENCE_IN_PROMPT")).toBe(false);
+      }
+    }
+  });
+
+  it.each(["runway", "luma", "pixverse"] as const)(
+    "does not claim a rewrite removed by the budget or full-body review on %s",
+    (targetModel) => {
+      const input = {
+        targetModel, elementIds: [cat], specs: makeBaseSpec(),
+        canonicalOverrides: { negativeHints: ["blurry"], freeText: { en: "mist ".repeat(1500) } },
+      };
+      const trimmed = compiler.compile(input);
+      expect(trimmed.warnings.map((w) => w.code)).toContain("R12_PROMPT_TRUNCATED");
+      const reviewed = reviewRefinedPrompt(
+        registry, { ...input, canonicalOverrides: { negativeHints: ["blurry"] } },
+        "An orange tabby cat in a red knitted scarf.",
+      );
+      for (const result of [trimmed, reviewed]) {
+        expect(result.prompt).not.toContain("sharp focus");
+        expect(negativeCodes(result)).toEqual(["R5_EXCLUSION_DROPPED"]);
+      }
+    },
+  );
+
+  it("checks complete phrases in a reviewed body and preserves independent binding warnings", () => {
+    const bindingWarnings = [
+      { code: "R5_NEGATIVE_REWRITTEN_POSITIVE", field: "asset", message: "Asset binding" },
+      { code: "TEMPLATE_AMBIENCE_IN_PROMPT", field: "asset", message: "Audio binding" },
+    ];
+    const input = {
+      targetModel: "runway", elementIds: [cat], specs: makeBaseSpec(), bindingWarnings,
+      canonicalOverrides: { negativeHints: ["blurry"] },
+    };
+    const subject = "An orange tabby cat in a red knitted scarf.";
+    const retained = reviewRefinedPrompt(registry, input, subject + " Sharp focus with crisp detail.");
+    expect(negativeCodes(retained)).toEqual(["R5_NEGATIVE_REWRITTEN_POSITIVE"]);
+    const removed = reviewRefinedPrompt(registry, input, subject + " Unsharp focus with crisp details.");
+    expect(negativeCodes(removed)).toEqual(["R5_EXCLUSION_DROPPED"]);
+    const pika = reviewRefinedPrompt(registry, { ...input, targetModel: "pika" }, subject);
+    expect(negativeCodes(pika)).toEqual([]);
+    for (const result of [retained, removed, pika]) {
+      expect(result.warnings.filter((w) => w.field === "asset")).toEqual(bindingWarnings);
+    }
+  });
+
+  it.each([
+    ["9:16", "1024x1536", true], ["16:9", "1536x1024", true],
+    ["2:3", "1024x1536", false], ["3:2", "1536x1024", false], ["1:1", "1024x1024", false],
+  ] as const)("reports GPT Image's actual ratio when %s maps to %s", (aspect_ratio, size, changed) => {
+    const result = compiler.compile({
+      targetModel: "gpt_image", elementIds: [cat], specs: makeBaseSpec({ input_mode: "t2i", aspect_ratio }),
+    });
+    expect(result.params.size).toBe(size);
+    expect(result.prompt).not.toContain(size);
+    const warning = result.warnings.find((w) => w.code === "GPT_IMAGE_SIZE_MAPPED");
+    expect(Boolean(warning)).toBe(changed);
+    if (changed) expect(warning?.message).toContain(size);
+  });
+
+  it.each(["zh", "en"] as const)("only reports approximate PixVerse push-ins for the actual binding in %s", (language) => {
+    const compile = (id: string, camera?: string) => compiler.compile({
+      targetModel: "pixverse", language, elementIds: [cat, id],
+      specs: makeBaseSpec(camera ? {
+        model_compatibility: {
+          primary_routed_model: "pixverse", compatible_models: ["pixverse"],
+          api_feature_bindings: { camera_movement: camera },
+        },
+      } : {}),
+    });
+    const approximate = compile(push);
+    expect(approximate.params.camera_movement).toBe("smooth_zoom_in");
+    expect(approximate.prompt).toContain("pushes in");
+    const warning = approximate.warnings.find((w) => w.code === "PIXVERSE_CAMERA_APPROXIMATION");
+    expect(warning?.message).toMatch(language === "zh" ? /近似/ : /approximat/i);
+    for (const other of [compile(push, "zoom_in"), compile("D3.MOVE.STATIC.locked"), compile("D3.MOVE.LENS.zoom_in", "smooth_zoom_in")]) {
+      expect(other.blocked).toEqual([]);
+      expect(other.warnings.some((w) => w.code === "PIXVERSE_CAMERA_APPROXIMATION")).toBe(false);
+    }
+  });
+
+  for (const [language, subtitle, blur] of [["zh", "字幕", "模糊"], ["en", "subtitles", "blurry"]] as const) {
+    it.each(["runway", "luma", "nano_banana", "gpt_image", "flux"] as const)(
+      "%s omits unsupported exclusions before punctuation in " + language,
+      (targetModel) => {
+        const image = IMAGE_6_MODELS.includes(targetModel);
+        const input = {
+          targetModel, language, elementIds: GOLDEN_CAT_ELEMENTS,
+          specs: makeBaseSpec({ input_mode: image ? "t2i" : "t2v" }),
+        };
+        const compile = (...negativeHints: string[]) =>
+          compiler.compile({ ...input, canonicalOverrides: { negativeHints } });
+        const base = compile();
+        const caption = compile(subtitle);
+        const focus = compile(blur);
+        expect(base.blocked).toEqual([]);
+        expect(delivery(caption)).toEqual(delivery(base));
+        expect(negativeCodes(caption)).toEqual(["R5_EXCLUSION_DROPPED"]);
+        const warning = caption.warnings.find((w) => w.code === "R5_EXCLUSION_DROPPED");
+        expect(warning?.message).toMatch(language === "zh" ? /字幕/ : /subtitles/i);
+        expect(focus.prompt).toContain("sharp focus with crisp detail");
+        expect(negativeCodes(focus)).toEqual(["R5_NEGATIVE_REWRITTEN_POSITIVE"]);
+        for (const mixed of [compile(subtitle, blur), compile(blur, subtitle)]) {
+          expect(delivery(mixed)).toEqual(delivery(focus));
+          expect(negativeCodes(mixed).sort()).toEqual(["R5_EXCLUSION_DROPPED", "R5_NEGATIVE_REWRITTEN_POSITIVE"]);
+        }
+        expect(compile("watermark").prompt).toContain("clean, unobstructed frame");
+        expect(negativeCodes(compile("grotesque artifacts"))).toEqual(["R5_UNMAPPED_NEGATIVE_DROPPED"]);
+        expect(delivery(compile("bgm", "no dialogue"))).toEqual(delivery(base));
+      },
+    );
+
+    it.each(["v6-max", "V6", "C1"])(
+      "PixVerse %s distinguishes inline exclusions, rewrites and reviewed text in " + language,
+      (modelVersion) => {
+        const args = (negativeHints: string[]) => ({
+          targetModel: "pixverse", modelVersion, language, elementIds: [cat, push, steps],
+          specs: makeBaseSpec(), canonicalOverrides: { negativeHints },
+        });
+        const only = compiler.compile(args([subtitle]));
+        expect(only.blocked).toEqual([]);
+        expect(only.negative).toBeUndefined();
+        expect(only.params).not.toHaveProperty("negative_prompt");
+        expect(only.prompt).toContain("No subtitles");
+        expect(negativeCodes(only)).toEqual(["PIXVERSE_V6_INLINE_EXCLUSION"]);
+        const focus = reviewRefinedPrompt(registry, args([blur]), compiler.compile(args([blur])).prompt);
+        for (const hints of [[subtitle, blur], [blur, subtitle]]) {
+          const both = compiler.compile(args(hints));
+          expect(both.prompt).toContain("No subtitles");
+          expect(both.prompt).toContain("sharp focus with crisp detail");
+          expect(negativeCodes(both).sort()).toEqual(["PIXVERSE_V6_INLINE_EXCLUSION", "PIXVERSE_V6_NEGATIVE_TO_POSITIVE"]);
+          const review = reviewRefinedPrompt(registry, args(hints), both.prompt);
+          expect(delivery(review)).toEqual(delivery(focus));
+          expect(negativeCodes(review).sort()).toEqual(["PIXVERSE_V6_NEGATIVE_TO_POSITIVE", "R5_EXCLUSION_DROPPED"]);
+        }
+        const reviewed = reviewRefinedPrompt(registry, args([subtitle]), only.prompt);
+        expect(reviewed.prompt).not.toContain("No subtitles");
+        const control = reviewRefinedPrompt(registry, args([]), compiler.compile(args([])).prompt);
+        expect(delivery(reviewed)).toEqual(delivery(control));
+        expect(negativeCodes(reviewed)).toEqual(["R5_EXCLUSION_DROPPED"]);
+        expect(negativeCodes(compiler.compile(args(["unmapped defect"])))).toEqual(["R5_UNMAPPED_NEGATIVE_DROPPED"]);
+        const legacy = compiler.compile({ ...args([subtitle]), modelVersion: "V5.6" });
+        expect(legacy.negative).toBe(subtitle);
+        expect(legacy.params.negative_prompt).toBe(subtitle);
+        expect(negativeCodes(legacy)).toEqual([]);
+      },
+    );
+
+    it("only deduplicates Pika's built-in caption exclusion in " + language, () => {
+      const input = { targetModel: "pika", language, elementIds: GOLDEN_CAT_ELEMENTS, specs: makeBaseSpec() };
+      const base = compiler.compile(input);
+      const caption = compiler.compile({ ...input, canonicalOverrides: { negativeHints: [subtitle] } });
+      expect(base.prompt.match(/No subtitles/g)).toHaveLength(1);
+      expect(delivery(caption)).toEqual(delivery(base));
+      for (const negativeHints of [[subtitle, blur], [blur, subtitle]]) {
+        const res = compiler.compile({ ...input, canonicalOverrides: { negativeHints } });
+        expect(res.prompt.match(/No subtitles/g)).toHaveLength(1);
+        expect(res.prompt).toContain("sharp focus with crisp detail");
+      }
+    });
+  }
 });
 
 describe("@zsx/compiler RED LINE: Zero D4 Spec Leakage across all 16 models", () => {

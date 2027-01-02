@@ -51,6 +51,24 @@ describe("version 3 media archive contract", () => {
     expect(stringifyProjectArchive(result.project, result.preservedUnknown)).toBe(JSON.stringify(payload, null, 2));
   });
 
+  it("only offers a validated read-only preview for newer projects in a known envelope", () => {
+    const project = { ...mediaProject(), version: "0.2.0" };
+    const payload = createProjectArchivePayload(project);
+    const text = JSON.stringify({ ...payload, futureMeta: { label: "更多" } });
+    const result = parseProjectArchiveText(text);
+    expect(result).toMatchObject({ ok: false, code: "future_version" });
+    if (result.ok || !result.readOnlyPreview) throw new Error("Expected read-only future preview");
+    const preview = result.readOnlyPreview;
+    expect(preview.report).toMatchObject({ kind: "future", canEditSafely: false, unknownPaths: ["futureMeta"] });
+    expect(preview.project).toStrictEqual(project);
+    expect(createProjectArchivePayload(preview.project, preview.preservedUnknown)).toStrictEqual(JSON.parse(text));
+    for (const overrides of [{ formatVersion: 4 }, { format: "unknown" }, { archiveExtension: { kind: "newer" } }]) {
+      const unsupported = parseProjectArchiveText(JSON.stringify({ ...payload, ...overrides }));
+      expect(unsupported).toMatchObject({ ok: false, code: "future_version" });
+      expect(unsupported).not.toHaveProperty("readOnlyPreview");
+    }
+  });
+
   it("keeps old unmarked and version 2 archives at their original format", () => {
     const project = makeProject();
     expect(createProjectArchivePayload(project)).not.toHaveProperty("formatVersion");
@@ -99,7 +117,11 @@ describe("version 3 media archive contract", () => {
   ])("refuses %s", (_label, corrupt) => {
     const payload = createProjectArchivePayload(mediaProject());
     corrupt(payload);
-    expect(parseProjectArchiveText(JSON.stringify(payload))).toMatchObject({ ok: false, code: "schema_invalid" });
+    for (const version of ["0.1.0", "0.2.0"]) {
+      const result = parseProjectArchiveText(JSON.stringify({ ...payload, version }));
+      expect(result).toMatchObject({ ok: false, code: "schema_invalid" });
+      expect(result).not.toHaveProperty("readOnlyPreview");
+    }
   });
 
   it("does not conflate equal bytes with different MIME or data URL spelling", () => {
@@ -157,6 +179,8 @@ describe("version 3 media archive contract", () => {
     const copies = Math.ceil(MAX_EXPANDED_PROJECT_ARCHIVE_BYTES / source.length);
     payload.unknownCopies = Array(copies).fill(marker);
     for (let i = 0; i < copies; i += 1) payload.archiveExtension.media[0].references.push(["unknownCopies", i]);
-    expect(parseProjectArchiveText(JSON.stringify(payload))).toMatchObject({ ok: false, code: "schema_invalid" });
+    for (const version of ["0.1.0", "0.2.0"]) {
+      expect(parseProjectArchiveText(JSON.stringify({ ...payload, version }))).toMatchObject({ ok: false, code: "schema_invalid" });
+    }
   });
 });

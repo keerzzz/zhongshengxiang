@@ -1,12 +1,12 @@
 import type { LexiconRegistry } from "@zsx/lexicon";
 import { getModelAdapter } from "./adapters/index.js";
-import { finalizePromptSections, resolvePromptLengthLimit } from "./adapters/shared.js";
+import { TEMPLATE_AMBIENCE, finalizePromptSections, resolvePromptLengthLimit } from "./adapters/shared.js";
 import { expandRecipes } from "./pipeline/expand-recipes.js";
 import { validateGuardrails } from "./pipeline/guardrails.js";
-import { routeModel } from "./pipeline/route.js";
+import { resolveIgnoredParams, routeModel } from "./pipeline/route.js";
 import { productionFailure, protectedContentIssues, qualifyDraft, renderedTextIssue } from "./pipeline/production.js";
 import { detectD4LeakInFreeText, pickMsg, resolveMessageLanguage } from "./pipeline/helpers.js";
-import { applyR4IpStyleRewrite, applyR11AbstractReplacement, resolvePromptLanguage } from "./pipeline/rules.js";
+import { applyR4IpStyleRewrite, applyR11AbstractReplacement, reconcileNegativeWarnings, resolvePromptLanguage } from "./pipeline/rules.js";
 import type {
   CompileInput,
   CompileResult,
@@ -38,6 +38,10 @@ export function renderModel(ctx: RoutedContext): CompileResult {
 
   const adapter = getModelAdapter(ctx.model);
   const rendered = adapter.render(ctx);
+  const warnings = rendered.warnings ?? ctx.warnings;
+  const promptWarnings = warnings.some((w) => w.code === "R12_PROMPT_TRUNCATED")
+    ? reconcileNegativeWarnings(ctx, rendered.prompt, warnings)
+    : warnings;
 
   const result: CompileResult = {
     model: ctx.model,
@@ -46,7 +50,7 @@ export function renderModel(ctx: RoutedContext): CompileResult {
     prompt: rendered.prompt,
     ...(rendered.negative !== undefined ? { negative: rendered.negative } : {}),
     params: ctx.input.mediaTiming !== undefined ? { ...rendered.params, ...ctx.input.mediaTiming } : rendered.params,
-    warnings: [...(rendered.warnings ?? ctx.warnings), ...(ctx.input.bindingWarnings ?? [])],
+    warnings: [...promptWarnings, ...(ctx.input.bindingWarnings ?? [])],
     blocked: ctx.blocked,
     ...(hasLocks ? { lockedSlots: ctx.lockedSlots } : {}),
     ...(ctx.forbiddenIds.length > 0 ? { forbiddenIds: ctx.forbiddenIds } : {}),
@@ -88,6 +92,20 @@ function prepareContext(registry: LexiconRegistry, input: CompileInput): RoutedC
   return validateGuardrails(routed, { model: routed.model, modelVersion: routed.modelVersion });
 }
 
+/** Preview the language and character budget of the final routed model, including legacy versions. */
+export function resolvePromptFormat(
+  result: Pick<CompileResult, "model" | "modelVersion">,
+  input: Pick<CompileInput, "language" | "canonicalOverrides">,
+) {
+  const adapter = getModelAdapter(result.model);
+  const modelVersion = result.modelVersion ?? adapter.defaultVersion;
+  const ctx = { model: result.model, modelVersion, input, ignoredParams: resolveIgnoredParams(result.model, modelVersion) };
+  return {
+    language: resolvePromptLanguage(adapter.preferredLanguage, ctx),
+    maxLengthChars: resolvePromptLengthLimit(ctx, adapter.maxLengthChars),
+  };
+}
+
 /** Reviews a complete replacement body against the actual qualified draft, without appending freeText. */
 export function reviewRefinedPrompt(registry: LexiconRegistry, input: CompileInput, rawText: string): CompileResult {
   const ctx = prepareContext(registry, input);
@@ -107,7 +125,7 @@ export function reviewRefinedPrompt(registry: LexiconRegistry, input: CompileInp
   const adapter = getModelAdapter(ctx.model);
   const lang = resolvePromptLanguage(adapter.preferredLanguage, ctx);
   const msgLang = resolveMessageLanguage(input);
-  const warnings = [...baseline.warnings];
+  let warnings = [...baseline.warnings];
   const rewritten = applyR11AbstractReplacement(
     applyR4IpStyleRewrite(rawText.trim(), lang, warnings, msgLang), lang, warnings, msgLang,
   );
@@ -118,6 +136,15 @@ export function reviewRefinedPrompt(registry: LexiconRegistry, input: CompileInp
       (ctx.model === "pixverse" && ctx.ignoredParams.includes("negative_prompt")),
     msgLang,
   );
+  if (prompt !== baseline.prompt) {
+    // Only refresh our own prompt diagnostics. Asset bindings may supply overlapping codes.
+    const bindings = input.bindingWarnings ?? [];
+    warnings = reconcileNegativeWarnings(ctx, prompt, warnings.filter((w) => !bindings.includes(w)));
+    if ((ctx.model === "hailuo" || ctx.model === "pika") && !prompt.includes(TEMPLATE_AMBIENCE[ctx.model])) {
+      warnings = warnings.filter((w) => w.code !== "TEMPLATE_AMBIENCE_IN_PROMPT");
+    }
+    warnings.push(...bindings);
+  }
   // Current adapters keep the body outside params. Preserve their structured parameters and media references.
   const result = { ...baseline, prompt, warnings };
   const finalInvalid = renderedTextIssue(result);

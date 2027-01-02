@@ -1,6 +1,6 @@
 # 模型档案：Nano Banana（Google Gemini Image）
 
-> 目的：记录 Nano Banana（`gemini-2.5-flash-image`）适配器的自然语言场景构建、严格正向重写规则与画幅参数约束。 ｜ 最后更新日期：2026-12-25
+> 目的：记录 Nano Banana（`gemini-2.5-flash-image`）适配器的自然语言场景构建、严格正向重写规则与画幅参数约束。 ｜ 最后更新日期：2027-01-01
 
 - **模型键名**：`nano_banana`
 - **模态**：`image`（静态图像生成与角色一致性参考编辑）
@@ -21,7 +21,7 @@
 ## 3. 负向处理策略（规则 R5，严格正向重写）
 
 - **模式**：`positive_rewrite`（**无独立 `negative_prompt` 参数**）。
-- 编译器将所有负向防呆与排除项自动改写为正向画面约束（如以 `"clean frame free of overlaid text or watermarks, natural anatomical proportions"` 替代否定词枚举），并在 `warnings` 中记录改写说明。
+- 仅排除字幕时，本地编译器返回 `R5_EXCLUSION_DROPPED`，正文和参数保持不变。排除模糊可写入 `sharp focus with crisp detail`。与字幕同选时，`R5_NEGATIVE_REWRITTEN_POSITIVE` 仅指保留下来的清晰度描述。
 
 ## 4. 原生参数与钳制范围（规则 R8）
 

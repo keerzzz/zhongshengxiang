@@ -1,6 +1,6 @@
 # 模型档案：Pika（Pika H3 Flex / Pika 2.5 / Pikaffects）
 
-> 目的：记录 Pika H3 Flex、Pika 2.5 与 Pikaffects 的分立音画行结构、版本音频门控及配方 `pikaffect` 原生特效绑定规则。 ｜ 最后更新日期：2026-12-27
+> 目的：记录 Pika H3 Flex、Pika 2.5 与 Pikaffects 的分立音画行结构、版本音频门控及配方 `pikaffect` 原生特效绑定规则。 ｜ 最后更新日期：2027-01-01
 
 - **模型键名**：`pika`
 - **默认版本代号**：`H3-Flex`（兼容 `Pika-2.5`、`Pikaffects`、`Pikaframes`、`Pikascenes`）
@@ -24,7 +24,7 @@
 
 ## 3. 负向处理策略（规则 R5）
 
-- **模式**：`inline_selective`（H3 Flex 采用尾部精简 `No subtitles. No other text.` 句内限定，其余负向转为正向视觉描述；旧版 2.2 / Pikaframes 兼容 `negative_prompt`）。
+- **模式** `inline_selective`。H3 Flex 模板自带 `No subtitles. No other text.`。显式排除字幕时只保留模板里的这一处。排除配乐或对白时仍保留对应的排除句。2.5 没有这行模板，显式排除字幕时仍写入 `No subtitles`。
 
 ## 4. 原生参数与配方 `pikaffect` 绑定（规则 R8）
 
@@ -40,6 +40,7 @@
 - **运镜（R1 / R2）**：明确距离与速度；`Pika-2.5` 每次仅保留单一主运镜，避免多轴叠加失真。
 - **多镜头（R7）**：`H3-Flex` 支持 `[Shot 2] at 00:04` 时间切镜；`Pika-2.5` 保持单镜头。
 - **音频版本门控（R6）**：`H3-Flex` 原生输出音画同步（旁白需标注 `off-screen voiceover`）；切至 `Pika-2.5` 静音版本时自动剥离 `SND.*` 槽位并产生 `warnings`。
+- **模板环境音** H3 Flex 缺少环境音和拟音时使用 `Sound: subtle natural ambience.`。选中静音会清空声音槽位，模板仍会写入这行文字。正文保留该行时，`TEMPLATE_AMBIENCE_IN_PROMPT` 提醒核对来源。该提示不代表实际音轨状态。
 
 ## 6. 已知陷阱与防呆边界
 

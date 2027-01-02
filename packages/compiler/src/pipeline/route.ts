@@ -129,7 +129,7 @@ export const VERSION_GATES: Partial<Record<TargetModelId, readonly VersionGateCo
       ignores: ["negative_prompt"],
       warningCode: "PIXVERSE_V6_NEGATIVE_TO_POSITIVE",
       warningMessage:
-        "PixVerse V6/C1 does not support negative_prompt; negative constraints were rewritten into positive phrasing.",
+        "PixVerse V6/C1 omits negative_prompt. Check the final prompt for inline exclusions and positive rewrites.",
     },
   ],
     kling: [

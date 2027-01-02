@@ -7,12 +7,14 @@ import {
 import { elementMatchesToken, resolveMessageLanguage } from "../pipeline/helpers.js";
 import type { CompileWarning, ModelAdapter, RoutedContext } from "../types.js";
 import {
+  TEMPLATE_AMBIENCE,
   buildAudioParts,
   collectModelParamBindings,
   finalizePromptSections,
   joinNonEmpty,
   markNativeSupport,
   resolvePromptLengthLimit,
+  templateAmbienceWarning,
 } from "./shared.js";
 
 const HAILUO_H3_RATIOS = ["adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"] as const;
@@ -76,8 +78,8 @@ export const hailuoAdapter: ModelAdapter = {
     const msgLang = resolveMessageLanguage(ctx.input);
     const is23 = ctx.ignoredParams.includes("audio");
 
+    const lang = resolvePromptLanguage(hailuoAdapter.preferredLanguage, ctx);
     if (is23) {
-      const lang = resolvePromptLanguage("zh", ctx);
       const slots = collectNormalizedSlots(
         ctx,
         lang,
@@ -142,7 +144,6 @@ export const hailuoAdapter: ModelAdapter = {
     }
 
     // MiniMax H3 (default) — 3-field English output, NO D4 duration/ratio inside prompt text!
-    const lang = resolvePromptLanguage("en", ctx);
     const slots = collectNormalizedSlots(
       ctx,
       lang,
@@ -207,7 +208,7 @@ export const hailuoAdapter: ModelAdapter = {
     const prompt = finalizePromptSections(
       [
         { priority: 1, text: `integrated_multimodal_description: ${multimodalBody}` },
-        { priority: 2, text: `overall_soundscape: ${soundscape || "Natural subtle ambience."}` },
+        { priority: 2, text: soundscape ? `overall_soundscape: ${soundscape}` : TEMPLATE_AMBIENCE.hailuo },
         { priority: 3, text: `non_diegetic_music: ${musicText}` },
       ],
       "\n",
@@ -218,6 +219,9 @@ export const hailuoAdapter: ModelAdapter = {
       msgLang,
     );
 
+    if (!soundscape && prompt.includes(TEMPLATE_AMBIENCE.hailuo)) {
+      warnings.push(templateAmbienceWarning(ctx));
+    }
     return {
       prompt,
       params: {

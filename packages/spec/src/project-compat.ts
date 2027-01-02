@@ -40,6 +40,14 @@ function hasArchiveExtension(value: Record<string, unknown>): boolean {
     isRecord(extension) && extension["kind"] === PROJECT_ARCHIVE_EXTENSION;
 }
 
+function hasFutureFormat(obj: Record<string, unknown>): boolean {
+  const format = obj["format"];
+  const version = obj["formatVersion"];
+  return (typeof format === "string" && format !== PROJECT_ARCHIVE_FORMAT) ||
+    (typeof version === "number" && (version > PROJECT_ARCHIVE_FORMAT_VERSION ||
+      (version > 2 && !hasArchiveExtension(obj))));
+}
+
 function mediaReference(index: number, digest: string): string {
   return `zsx://archive-media/${index}/${digest}`;
 }
@@ -275,7 +283,13 @@ export interface ParsedProjectArchive {
 
 export type ProjectArchiveParseResult =
   | { readonly ok: true; readonly value: ParsedProjectArchive }
-  | { readonly ok: false; readonly error: string; readonly code: "invalid_json" | "schema_invalid" | "too_large" | "unsupported" | "future_version" };
+  | {
+    readonly ok: false;
+    readonly error: string;
+    readonly code: "invalid_json" | "schema_invalid" | "too_large" | "unsupported" | "future_version";
+    /** Only for a newer project in a known, validated envelope. Editing remains unsupported. */
+    readonly readOnlyPreview?: Pick<ParsedProjectArchive, "project" | "report" | "preservedUnknown">;
+  };
 
 /** Raised when preserved unknown fields cannot be mapped uniquely onto the edited project. */
 export class ProjectArchiveMappingError extends Error {
@@ -668,10 +682,7 @@ export function inspectProjectCompatibility(raw: unknown): ProjectCompatibilityR
   const format = typeof obj["format"] === "string" ? obj["format"] : undefined;
   const formatVersion = typeof obj["formatVersion"] === "number" ? obj["formatVersion"] : undefined;
   const schemaVersion = typeof obj["schemaVersion"] === "string" ? obj["schemaVersion"] : undefined;
-  const futureFormat =
-    (format !== undefined && format !== PROJECT_ARCHIVE_FORMAT) ||
-    (formatVersion !== undefined && (formatVersion > PROJECT_ARCHIVE_FORMAT_VERSION ||
-      (formatVersion > 2 && !hasArchiveExtension(obj))));
+  const futureFormat = hasFutureFormat(obj);
   const futureMajor = parsedSemver.major > SUPPORTED_PROJECT_MAJOR_VERSION;
   const futureMinor = parsedSemver.major === SUPPORTED_PROJECT_MAJOR_VERSION && parsedSemver.minor > 1;
   const kind: ProjectCompatibilityReport["kind"] = futureMajor || futureMinor || futureFormat
@@ -866,14 +877,6 @@ export function parseProjectArchiveText(rawText: string): ProjectArchiveParseRes
     return { ok: false, code: "invalid_json", error: err instanceof Error ? err.message : "Invalid JSON" };
   }
   let report = inspectProjectCompatibility(raw);
-  if (report.kind === "future") {
-    // Parse only to validate shape, but do not authorize lossy write-back.
-    const safe = ProjectSchema.safeParse(raw);
-    if (!safe.success) {
-      return { ok: false, code: "schema_invalid", error: safe.error.issues[0]?.message ?? "Schema validation failed" };
-    }
-    return { ok: false, code: "future_version", error: report.reason ?? "Future project version is not supported for editing." };
-  }
   if (isRecord(raw) && hasArchiveExtension(raw)) {
     try {
       restoreArchiveMedia(raw);
@@ -885,6 +888,18 @@ export function parseProjectArchiveText(rawText: string): ProjectArchiveParseRes
   const parsed = ProjectSchema.safeParse(raw);
   if (!parsed.success) {
     return { ok: false, code: "schema_invalid", error: parsed.error.issues[0]?.message ?? "Schema validation failed" };
+  }
+  if (report.kind === "future") {
+    // Never preview unrecognized media bindings or use truncated on-disk references as runtime values.
+    const knownFormat = isRecord(raw) && !hasFutureFormat(raw);
+    return {
+      ok: false,
+      code: "future_version",
+      error: report.reason ?? "Future project version is not supported for editing.",
+      ...(knownFormat ? { readOnlyPreview: {
+        project: parsed.data, report, preservedUnknown: extractPreservedUnknown(raw, report),
+      } } : {}),
+    };
   }
   const preservedUnknown = extractPreservedUnknown(raw, report);
   return {

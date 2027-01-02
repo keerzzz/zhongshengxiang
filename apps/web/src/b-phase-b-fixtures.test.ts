@@ -18,14 +18,17 @@ const TINY_PNG_URI = `data:image/png;base64,${TINY_PNG_BASE64}`;
 
 describe("B2/T14 reverse inference response formats", () => {
   it("accepts a wrapped analysis and raw structured changes, preserving the baseline on malformed content", async () => {
-    const input = { baselinePrompt: "rain", language: "en" as const, aiSettings: DEFAULT_AI_REFINE_SETTINGS };
+    const input = { baselinePrompt: "rain", observation: "drizzle", language: "en" as const, aiSettings: DEFAULT_AI_REFINE_SETTINGS };
     const responses = vi.fn()
-      .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: JSON.stringify({ regions: [] }) } }] }))
+      .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: JSON.stringify({ regions: [], evidence: ["drizzle"] }) } }] }))
       .mockResolvedValueOnce(Response.json({ changes: [{ field: "weather", before: "rain", after: "drizzle" }] }))
       .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: 42 } }] }));
     vi.stubGlobal("fetch", responses);
     try {
-      const result = await runReverseInference(input);
+      const first = await runReverseInference(input);
+      expect(first.ok).toBe(true);
+      expect(responses).toHaveBeenCalledOnce();
+      const result = await runReverseInference({ ...input, mode: "refine", confirmedAnalysis: first.analysis });
       expect(result.ok, result.error).toBe(true);
       expect(result.changes?.[0]?.after).toBe("drizzle");
       const invalid = await runReverseInference(input);

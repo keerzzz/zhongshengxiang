@@ -282,7 +282,8 @@ describe("B2/T14 ReverseInferenceDialog UI", () => {
         locale="zh-CN"
         project={createDefaultStudioProject()}
         baselinePrompt="一只橘猫走在雪夜古镇"
-        initialUri={TINY_PNG_URI}
+        reviewCandidate={(prompt) => ({ prompt, reasons: [], requiresConfirmation: false })}
+        localMedia={[{ id: "current", label: "当前镜 png", version: "1" }]}
         targetModel="kling"
         targetModelLabel="可灵"
         aiSettings={{ ...DEFAULT_AI_REFINE_SETTINGS, mode: "proxy" }}
@@ -290,12 +291,20 @@ describe("B2/T14 ReverseInferenceDialog UI", () => {
         onAdopt={onAdopt}
       />,
     );
+    expect(screen.queryByTestId("reverse-inference-metadata")).toBeNull();
+    fireEvent.change(screen.getByTestId("reverse-inference-media-select"), { target: { value: "current" } });
     expect(screen.getByTestId("reverse-inference-metadata").textContent).toContain("png");
     fireEvent.change(screen.getByTestId("reverse-inference-goal-input"), { target: { value: "强调暖光" } });
     fireEvent.click(screen.getByTestId("reverse-inference-fixture-btn"));
-    expect(screen.getByTestId("reverse-region-region-center").textContent).toContain("原始证据");
-    expect(screen.getByTestId("reverse-region-region-center").textContent).toContain("模型推断");
-    expect(screen.getByTestId("reverse-region-region-center").textContent).toContain("强调暖光");
+    const region = screen.getByTestId("reverse-region-region-center");
+    expect(region.textContent).toContain("文字观察");
+    expect(region.textContent).toContain("推断");
+    expect(region.textContent).toContain("用暖光勾勒主体轮廓");
+    expect(region.textContent).not.toContain("强调暖光");
+    expect(screen.getByTestId("reverse-inference-source").dataset.source).toBe("fixture");
+    expect(screen.queryByTestId("reverse-inference-changes")).toBeNull();
+    fireEvent.click(screen.getByTestId("reverse-note-check-0"));
+    fireEvent.click(screen.getByTestId("reverse-inference-rewrite-btn"));
     fireEvent.click(screen.getByTestId("reverse-change-accept-fixture-change-1"));
     expect((screen.getByTestId("reverse-inference-prompt-preview") as HTMLTextAreaElement).value).toContain("神态自然");
     fireEvent.click(screen.getByTestId("reverse-change-lock-fixture-change-1"));
@@ -304,6 +313,7 @@ describe("B2/T14 ReverseInferenceDialog UI", () => {
     );
     fireEvent.click(screen.getByTestId("reverse-change-accept-fixture-change-1"));
     fireEvent.click(screen.getByTestId("reverse-change-reject-fixture-change-2"));
+    fireEvent.click(screen.getByTestId("reverse-inference-confirm"));
     fireEvent.click(screen.getByTestId("reverse-inference-adopt-btn"));
     expect(onAdopt).toHaveBeenCalledTimes(1);
     const payload = onAdopt.mock.calls[0]?.[0] as { refinedPrompt: string; structuredChanges: unknown[] };
@@ -326,7 +336,6 @@ describe("B2/T14 ReverseInferenceDialog UI", () => {
         locale="zh-CN"
         project={createDefaultStudioProject()}
         baselinePrompt="原始草稿"
-        initialUri={TINY_PNG_URI}
         targetModel="kling"
         targetModelLabel="可灵"
         aiSettings={{ ...DEFAULT_AI_REFINE_SETTINGS, mode: "direct", apiKey: "sk-test" }}
@@ -335,11 +344,14 @@ describe("B2/T14 ReverseInferenceDialog UI", () => {
         onAdopt={onAdopt}
       />,
     );
+    fireEvent.change(screen.getByTestId("reverse-inference-observation-input"), { target: { value: "观察到灯笼" } });
     fireEvent.click(screen.getByTestId("reverse-inference-controlled-btn"));
     await waitFor(() => {
-      expect(screen.getByTestId("reverse-inference-error").textContent).toContain("stream interrupted");
+      expect(screen.getByTestId("reverse-inference-error").textContent).toContain("请求失败");
+      expect(screen.getByTestId("reverse-inference-error").textContent).not.toContain("stream interrupted");
     });
     expect((screen.getByTestId("reverse-inference-prompt-preview") as HTMLTextAreaElement).value).toBe("原始草稿");
+    fireEvent.click(screen.getByTestId("reverse-inference-manual-edit-btn"));
     fireEvent.change(screen.getByTestId("reverse-inference-prompt-preview"), { target: { value: "手动改正后的提示词" } });
     expect((screen.getByTestId("reverse-inference-prompt-preview") as HTMLTextAreaElement).value).toBe("手动改正后的提示词");
   });

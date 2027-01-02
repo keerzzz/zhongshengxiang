@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createLocalProjectStore } from "../store/local-project-store.js";
 import { createOrReuseGenerationRecord } from "./generation-records.js";
 import { prepareProjectArchive } from "./media-manifest.js";
-import { parseProjectArchiveDetailed, saveProjectArchiveDetailed, serializeProjectArchive } from "./platform-bridge.js";
+import { ProjectArchiveError, parseProjectArchiveDetailed, saveProjectArchiveDetailed, serializeProjectArchive } from "./platform-bridge.js";
 
 function makeProject(): Project {
   return ProjectSchema.parse({
@@ -28,6 +28,30 @@ describe("archive v3 persistence and UTF-8 budget", () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     delete window.__ZSX_PLATFORM_BRIDGE__;
+  });
+
+  it("keeps newer projects read-only while restoring compact references for explicit copies", () => {
+    const project = makeProject();
+    project.version = "0.2.0";
+    const imageUri = "data:image/png;base64,YQ==";
+    project.shots[0]!.keyframes = [{ imageUri, timeSec: 0 }, { imageUri, timeSec: 1 }];
+    const text = serializeProjectArchive(project);
+    expect(text).toContain("zsx://archive-media/");
+    try {
+      parseProjectArchiveDetailed(text);
+      throw new Error("The current editor must reject future versions.");
+    } catch (error) {
+      if (!(error instanceof ProjectArchiveError)) throw error;
+      expect(error.code).toBe("future_version");
+      expect(error.rawText).toBe(text);
+      expect(error.report?.canEditSafely).toBe(false);
+      expect(error.readOnlyProject).toStrictEqual(project);
+      expect(serializeProjectArchive(error.readOnlyProject!, error.preservedUnknown)).toBe(text);
+    }
+    const unknown = JSON.stringify({ ...JSON.parse(text), formatVersion: 4 });
+    expect(() => parseProjectArchiveDetailed(unknown)).toThrow(expect.objectContaining({
+      code: "future_version", readOnlyProject: undefined,
+    }));
   });
 
   it("archives three originals once and restores the complete immutable request", async () => {
