@@ -309,7 +309,7 @@ const D4_FREETEXT_LEAK_PATTERNS: ReadonlyArray<{ readonly label: string; readonl
   },
   {
     label: "D4 aspect-ratio token",
-    re: /(?:\b(?:16:9|9:16|21:9|9:21|4:3|3:4|1:1)(?:\s*(?:横屏|竖屏|方屏|方图|画幅|比例|widescreen|portrait|vertical|aspect|ratio))?|aspect[_\s-]*ratio\s*[:=]\s*\S+)/i,
+    re: /(?:\b(?:16:9|9:16|21:9|9:21|4:3|3:4|1:1)(?!\d)(?:\s*(?:横屏|竖屏|方屏|方图|画幅|比例|widescreen|portrait|vertical|aspect|ratio))?|aspect[_\s-]*ratio\s*[:=]\s*\S+)/i,
   },
 ];
 

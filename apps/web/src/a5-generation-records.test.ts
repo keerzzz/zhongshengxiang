@@ -144,6 +144,7 @@ function makeProject(): Project {
         },
       },
     ],
+    mediaAssets: [{ id: "kf0", kind: "image", uri: "https://cdn.example.com/kf0.png", license_status: "verified" }],
     timeline: {
       fps: 24,
       aspectRatio: "9:16",
@@ -225,6 +226,43 @@ function candidates(count = 4, options: { failed?: boolean; mediaKind?: "image" 
 }
 
 describe("A5 immutable generation request snapshot", () => {
+  it("freezes only visible layers and explicitly used media for compiler-backed captures", () => {
+    const project = makeProject();
+    const shot = project.shots[0]!;
+    shot.semanticLayers = [
+      { id: "draft", name: "Unseen draft", order: 1, hidden: true, prompt: { en: "private draft" } },
+      { id: "light", name: "Lantern", order: 2, referenceUri: "https://example.invalid/draft.png" },
+    ];
+    const request = recordFor(project, { references: [] }).request;
+    expect(request.references).toEqual([]);
+    expect(request.shotSnapshot?.semanticLayers).toEqual([{ id: "light", name: "Lantern", order: 2 }]);
+    expect(request.camera.keyframes?.[0]?.imageUri).toBeUndefined();
+    expect(request.shotSnapshot?.keyframes?.[0]?.imageUri).toBeUndefined();
+    expect(shot.keyframes[0]?.imageUri).toBeTruthy();
+    expect(shot.semanticLayers).toHaveLength(2);
+  });
+  it("refuses capture from a different project, finalized shots and globally ambiguous placements", () => {
+    const project = makeProject();
+    const input = captureInput(project);
+    expect(() => createOrReuseGenerationRecord({ ...project, id: "other" }, input)).toThrow();
+    project.shots[0]!.finalized = true;
+    expect(() => createOrReuseGenerationRecord(project, input)).toThrow();
+    project.shots[0]!.finalized = false;
+    project.timeline.clips = ["shot-1", "other"].map(shotId => ({ shotId, clipId: "same", startSec: 0, durationSec: 5 }));
+    expect(() => createOrReuseGenerationRecord(project, { ...input, clipId: "same" })).toThrow();
+  });
+  it("rejects an old capture after a clip was edited or replaced in the same project", () => {
+    const original = makeProject();
+    original.timeline.clips = [{ shotId: original.shots[0]!.id, clipId: "first", startSec: 0, durationSec: 5 }];
+    const pending = { ...captureInput(original), clipId: "first" };
+    for (const change of [{ durationSec: 8 }, { clipId: "replacement" }]) {
+      const current = structuredClone(original);
+      Object.assign(current.timeline.clips[0]!, change);
+      expect(() => createOrReuseGenerationRecord(current, pending)).toThrow(/changed/);
+      expect(current.generationRecords ?? []).toHaveLength(0);
+    }
+    expect(createOrReuseGenerationRecord(structuredClone(original), pending).record.request.clipId).toBe("first");
+  });
   it("captures project/shot revision, subjects, assets, model, prompt, camera and lineage", () => {
     const project = makeProject();
     const record = recordFor(project);
@@ -264,7 +302,7 @@ describe("A5 immutable generation request snapshot", () => {
     });
     const keyframeRef = request.references.find((ref) => ref.purpose === "keyframe");
     expect(keyframeRef?.uri).toBe("https://cdn.example.com/kf0.png");
-    expect(keyframeRef?.sha256).toBe(sha256Hex("https://cdn.example.com/kf0.png"));
+    expect(keyframeRef?.sha256).toBeUndefined();
     expect(request.camera.keyframes).toHaveLength(1);
     expect(request.camera.stageBlocking?.[0]?.actorId).toBe("actor-cat");
     expect(request.camera.controlDigest).toMatch(/^[0-9a-f]{64}$/);
@@ -735,7 +773,7 @@ describe("A5 costs, dedupe, persistence and next-shot derivation", () => {
 
 describe("A5 refine adoption: LLM proposal + deterministic compiler verdict", () => {
   const BASELINE = "[Sequence of Events]\n运镜：镜头向前推进靠近主体";
-  const CLEAN_REFINED = "一只橘猫在雪夜古镇缓行，灯笼暖光映照青石板，镜头缓慢向前推进。";
+  const CLEAN_REFINED = "一只戴红围巾的橘猫在雪夜古镇缓行，灯笼暖光映照青石板，镜头缓慢向前推进。";
 
   it("records baseline, version, diff, timestamps, source and deterministic recompile on adoption", () => {
     const project = makeProject();
@@ -793,7 +831,7 @@ describe("A5 refine adoption: LLM proposal + deterministic compiler verdict", ()
       shotId: "shot-1",
       registry,
       baselinePrompt: BASELINE,
-      refinedPrompt: "一只橘猫踏雪走过古镇石板巷，暖黄灯笼光落在肩背，镜头平稳推进。",
+      refinedPrompt: "一只戴红围巾的橘猫踏雪走过古镇石板巷，暖黄灯笼光落在肩背，镜头平稳推进。",
       source: "manual",
       targetModel: "kling",
       language: "zh",
@@ -813,7 +851,7 @@ describe("A5 refine adoption: LLM proposal + deterministic compiler verdict", ()
     expect(getLatestRefineAdoption(secondAdopted.project, "shot-1")?.id).toBe("refine:shot-1:v2");
     const persisted = ProjectSchema.parse(cloneProjectForPersistence(secondAdopted.project));
     expect(persisted.refineAdoptions).toHaveLength(2);
-    expect(persisted.refineAdoptions?.[1]?.diff).toContain("+ 一只橘猫踏雪走过古镇石板巷");
+    expect(persisted.refineAdoptions?.[1]?.diff).toContain("+ 一只戴红围巾的橘猫踏雪走过古镇石板巷");
   });
 
   it("keeps LLM output as a proposal and lets the deterministic compiler block D4 leaks", () => {
@@ -863,7 +901,7 @@ describe("A5 refine adoption: LLM proposal + deterministic compiler verdict", ()
       shotId: "shot-1",
       registry,
       baselinePrompt: BASELINE,
-      refinedPrompt: "电影感橘猫走过雪夜古镇",
+      refinedPrompt: "电影感红围巾橘猫走过雪夜古镇",
       source: "llm",
       targetModel: "kling",
       language: "zh",

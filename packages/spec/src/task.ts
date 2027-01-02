@@ -231,36 +231,89 @@ export function validateDispatchBinding(binding: TaskDispatchBinding): SubmitDis
   return { allowed: true };
 }
 
-/** Offline delivery manifest retained when no remote service is configured. */
+/** A manual receipt records an external result. Unknown cost never means zero cost. */
+export const OfflineBackfillReceiptSchema = z.object({
+  receiptId: z.string().trim().min(1).optional(),
+  receivedAt: z.string().trim().min(1).optional(),
+  deliveryId: z.string().trim().min(1).optional(),
+  itemId: z.string().trim().min(1).optional(),
+  clipId: z.string().trim().min(1).optional(),
+  requestFingerprint: z.string().trim().min(1).optional(),
+  recordId: z.string().trim().min(1).optional(),
+  batchId: z.string().trim().min(1).optional(),
+  mediaUri: z.string().optional(),
+  note: z.string().optional(),
+  cost: z.object({
+    known: z.boolean(),
+    amount: z.number().nonnegative().optional(),
+    currency: z.string().trim().min(1).optional(),
+  }).superRefine((cost, ctx) => {
+    if (cost.known && (cost.amount === undefined || !cost.currency)) {
+      ctx.addIssue({ code: "custom", message: "Known cost requires amount and currency." });
+    }
+  }).optional(),
+});
+
+/** Optional additions preserve legacy single-shot delivery manifests. */
 export const OfflineDeliveryItemSchema = z.object({
+  itemId: z.string().trim().min(1).optional(),
+  clipId: z.string().trim().min(1).optional(),
+  shotRevision: z.string().trim().min(1).optional(),
+  requestFingerprint: z.string().trim().min(1).optional(),
+  refineAdoptionId: z.string().trim().min(1).optional(),
   shotId: z.string().trim().min(1),
   shotName: z.string().optional(),
   prompt: z.string(),
   negative: z.string().optional(),
   params: z.record(z.string(), z.unknown()).default({}),
   targetModel: z.string().trim().min(1),
+  modelVersion: z.string().trim().min(1).optional(),
+  inputMode: z.string().trim().min(1).optional(),
+  language: z.enum(["zh", "en", "bilingual"]).optional(),
   aspectRatio: z.string().optional(),
   durationSec: z.number().positive().optional(),
+  generationDurationSec: z.number().positive().optional(),
+  startSec: z.number().nonnegative().optional(),
+  endSec: z.number().nonnegative().optional(),
+  /** Original explicit edit fields and resolved timing, independent of generated duration. */
+  timelineClip: z.record(z.string(), z.unknown()).optional(),
+  mediaTiming: z.record(z.string(), z.unknown()).optional(),
+  lexiconRef: z.record(z.string(), z.unknown()).optional(),
+  finalized: z.boolean().optional(),
+  references: z.array(z.object({
+    id: z.string().optional(),
+    role: z.string(),
+    uri: z.string(),
+    source: z.string().optional(),
+    version: z.string().optional(),
+    sha256: z.string().optional(),
+    licenseStatus: z.enum(["unknown", "verified", "unverified", "restricted"]).optional(),
+    purpose: z.string().optional(),
+    keep: z.string().optional(),
+    drop: z.string().optional(),
+    label: z.string().optional(),
+  })).optional(),
   referenceUris: z.array(z.string()).default([]),
   requiredMedia: z.array(z.string()).default([]),
-  externalBackfillEntry: z
-    .object({
-      recordId: z.string().trim().min(1).optional(),
-      batchId: z.string().trim().min(1).optional(),
-      mediaUri: z.string().optional(),
-      note: z.string().optional(),
-    })
-    .optional(),
+  externalBackfillEntry: OfflineBackfillReceiptSchema.optional(),
+  externalBackfillEntries: z.array(OfflineBackfillReceiptSchema).optional(),
+  activeBackfillReceiptId: z.string().trim().min(1).optional(),
 });
 export type OfflineDeliveryItem = z.infer<typeof OfflineDeliveryItemSchema>;
 
 export const OfflineDeliveryManifestSchema = z.object({
   schemaVersion: z.literal("1.0.0"),
+  deliveryId: z.string().trim().min(1).optional(),
+  projectRevision: z.string().trim().min(1).optional(),
+  executionPolicy: z.literal("manual_only").optional(),
+  /** A diagnostic has no production items and cannot be dispatched or downloaded as a request. */
+  productionFailure: z.string().optional(),
   projectId: z.string().trim().min(1),
   projectName: z.string().optional(),
   generatedAt: z.string().trim().min(1),
   remoteConfigured: z.boolean().default(false),
   items: z.array(OfflineDeliveryItemSchema).default([]),
+  downloadEvents: z.array(z.object({ at: z.string().trim().min(1), kind: z.literal("initiated") })).optional(),
   note: z.string().optional(),
 });
 export type OfflineDeliveryManifest = z.infer<typeof OfflineDeliveryManifestSchema>;

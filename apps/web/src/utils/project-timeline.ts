@@ -60,16 +60,41 @@ export function followShotDuration(project: Project, shot: Shot, durationSec: nu
 
 /** An empty timeline uses all shots in order, up to the first explicit edit. */
 export function resolveTimelineClips(project: Project): TimelineClip[] {
-  return project.timeline.clips.length ? project.timeline.clips : alignProjectTimeline(project).timeline.clips;
+  return project.timeline.clips.length ? project.timeline.clips : alignProjectTimeline(project, "preview").timeline.clips;
 }
 
-/** Shot-based controls display the first matching placement in archive order. */
+/**
+ * Old one-to-one placements already have a unique shot key. Materialize distinct
+ * identities once on the editable copy as soon as a shot occurs more than once.
+ * An imported duplicate id is ambiguous and cannot be rebound to an old receipt.
+ */
+export function identifyTimelineClips(project: Project): Project {
+  const counts = new Map<string, number>();
+  const ids = new Set<string>();
+  for (const clip of project.timeline.clips) {
+    counts.set(clip.shotId, (counts.get(clip.shotId) ?? 0) + 1);
+    if (!clip.clipId) continue;
+    if (ids.has(clip.clipId)) throw new Error("Duplicate clipId. Select distinct timeline clips before editing.");
+    ids.add(clip.clipId);
+  }
+  let changed = false;
+  const clips = project.timeline.clips.map(clip => {
+    if (clip.clipId || counts.get(clip.shotId) === 1) return clip;
+    changed = true;
+    return { ...clip, clipId: "clip-" + crypto.randomUUID() };
+  });
+  return changed ? { ...project, timeline: { ...project.timeline, clips } } : project;
+}
+
+/** A shot ID is enough only while it resolves to one placement. */
 export function updateFirstTimelineClip(
   clips: TimelineClip[],
   shotId: string,
   update: (clip: TimelineClip) => TimelineClip,
+  clipId?: string,
 ): TimelineClip[] {
-  const index = clips.findIndex((clip) => clip.shotId === shotId);
+  if (clips.filter(c => clipId ? c.clipId === clipId : c.shotId === shotId).length !== 1) return clips;
+  const index = clips.findIndex((clip) => clip.shotId === shotId && (!clipId || clip.clipId === clipId));
   if (index < 0) return clips;
   const next = [...clips];
   next[index] = update(clips[index]!);
@@ -85,7 +110,8 @@ export function updateFirstTimelineClip(
  * normal edits. Only a one-to-one shot order defines a sequential re-layout.
  * Appending a shot to an explicit timeline leaves all previous placements in place.
  */
-export function alignProjectTimeline(project: Project, mode: "align" | "append" = "align"): Project {
+export function alignProjectTimeline(project: Project, mode: "align" | "append" | "preview" = "align"): Project {
+  project = identifyTimelineClips(project);
   const existingByShotId = new Map(project.timeline.clips.map((c) => [c.shotId, c]));
   const shotIndexById = new Map(project.shots.map((s, idx) => [s.id, idx]));
   const append = mode === "append" && project.timeline.clips.length > 0;
@@ -95,7 +121,7 @@ export function alignProjectTimeline(project: Project, mode: "align" | "append" 
     let end = clips.reduce((max, c) => Math.max(max, c.startSec + c.durationSec), 0);
     for (const shot of append ? project.shots.slice(-1) : project.shots) {
       if (existingByShotId.has(shot.id)) continue;
-      clips.push({ shotId: shot.id, startSec: end, durationSec: shot.durationSec, trackIndex: 0 });
+      clips.push({ shotId: shot.id, clipId: "clip-" + crypto.randomUUID(), startSec: end, durationSec: shot.durationSec, trackIndex: 0 });
       end += shot.durationSec;
     }
     return { ...project, timeline: { ...project.timeline, clips } };
@@ -116,7 +142,8 @@ export function alignProjectTimeline(project: Project, mode: "align" | "append" 
     cursor += prevClip?.durationSec ?? shot.durationSec;
     return prevClip
       ? { ...prevClip, startSec }
-      : { shotId: shot.id, startSec, durationSec: shot.durationSec, trackIndex: 0 };
+      : { shotId: shot.id, ...(mode === "preview" ? {} : { clipId: "clip-" + crypto.randomUUID() }),
+          startSec, durationSec: shot.durationSec, trackIndex: 0 };
   });
   return {
     ...project,

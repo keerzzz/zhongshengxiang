@@ -273,7 +273,7 @@ export function ProjectMediaAssetsSection({
             ref={fileInputRef}
             type="file"
             multiple
-            accept="image/png,image/jpeg,image/webp,image/gif"
+            accept="image/png,image/jpeg,image/webp,image/gif,video/webm,video/mp4,audio/wav,audio/x-wav,audio/mpeg"
             data-testid="media-intake-file-input"
             className="hidden"
             onChange={handleFileInput}

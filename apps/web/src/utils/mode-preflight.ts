@@ -8,8 +8,10 @@
  */
 import {
   createCompiler,
+  MODE_REQUIRED_ROLES,
+  productionFailure,
   detectD4LeakInFreeText,
-  getModelAdapter,
+  resolveModelVersion,
   resolveEffectiveShotSpecs,
   type CompileResult,
   type CompileWarning,
@@ -226,17 +228,6 @@ export interface ModeRequirementChecklist {
     readonly userDecisionRequired: boolean;
   }[];
 }
-
-const MODE_REQUIRED_ROLES: Readonly<Record<InputMode, readonly CanonicalReference["role"][]>> = {
-  t2v: [],
-  t2i: [],
-  i2v: ["first_frame"],
-  flf2v: ["first_frame", "last_frame"],
-  r2v: ["reference_image"],
-  i2i: ["reference_image"],
-  v2v: ["base_video"],
-  edit: ["base_video"],
-};
 
 const MODE_LABELS: Readonly<Record<InputMode, string>> = {
   t2v: "文生视频 (T2V)",
@@ -667,8 +658,7 @@ function resolveMeasured(
 }
 
 export function resolvePreflightVersion(registry: LexiconRegistry, model: TargetModelId, requested?: string): string {
-  return requested ?? registry.getModelProfile(model)?.versions.find((v) => v.isDefault)?.version ??
-    getModelAdapter(model).defaultVersion;
+  return resolveModelVersion(registry, model, requested);
 }
 
 /**
@@ -720,7 +710,7 @@ export function analyzeModePreflight(input: AnalyzeModePreflightInput): ModePref
     } as Parameters<ReturnType<typeof createCompiler>["compile"]>[0];
     compiled = compiler.compile(compileInput);
   }
-  const effectiveVersion = resolvePreflightVersion(input.registry, compiled.model, input.modelVersion);
+  const effectiveVersion = compiled.modelVersion ?? resolvePreflightVersion(input.registry, compiled.model, compiled.routedFromModel === undefined ? input.modelVersion : undefined);
   const profile = input.registry.getModelProfile(compiled.model);
   const compileStatus: "compiled" | "blocked" = compiled.blocked.length > 0 ? "blocked" : "compiled";
   const warnings = [...compiled.warnings];
@@ -912,7 +902,7 @@ export function resolvePreflightActions(result: ModePreflightResult): PreflightA
       : undefined;
   const emptyPromptReason =
     result.compiled.prompt.trim().length === 0 ? "Compiled prompt is empty." : undefined;
-  const productionReason = blockedReason ?? emptyPromptReason;
+  const productionReason = blockedReason ?? emptyPromptReason ?? productionFailure(result.compiled);
   const dispatchReason =
     productionReason ??
     (!result.localExecution.executable ? result.localExecution.reason : undefined);

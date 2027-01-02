@@ -1,13 +1,17 @@
 import {
+  EMPTY_ASSET_SELECTION_STATE,
+  applyAssetAction,
   elementMatchesToken,
   expandRecipes,
   getModelAdapter,
+  isActiveTargetModel,
+  resolveShotInputMode,
+  routeModel,
   validateGuardrails,
   type CompileInput,
-  type TargetModelId,
 } from "@zsx/compiler";
 import type { LexiconRegistry } from "@zsx/lexicon";
-import type { Element, Project, Shot, Spec } from "@zsx/spec";
+import type { CanvasBindings, CanvasEdgeSpec, Element, Project, Shot } from "@zsx/spec";
 
 export type StoryboardNodeKind = "asset" | "image" | "prompt" | "shot" | "recipe";
 export type AssetDimensionCategory = "subject" | "world" | "style" | "sound" | "mixed";
@@ -154,17 +158,33 @@ export function resolveAllowedAssetPorts(
 export function resolveShotPortAvailability(
   shot?: Shot | undefined,
   defaultSpecs?: Project["defaultSpecs"] | undefined,
+  registry?: LexiconRegistry,
+  canvasBindings?: CanvasBindings,
 ): Readonly<Record<CanvasPortType, boolean>> {
-  const modelId =
+  return resolveCanvasShot(shot, defaultSpecs, registry, canvasBindings).ports;
+}
+
+export function resolveCanvasShot(
+  shot?: Shot,
+  defaultSpecs?: Project["defaultSpecs"],
+  registry?: LexiconRegistry,
+  canvasBindings?: CanvasBindings,
+) {
+  const resolved = shot && registry
+    ? resolveShotInputMode({ defaultSpecs, canvasBindings, timeline: { clips: [] } }, shot, registry)
+    : undefined;
+  const targetModel =
+    resolved?.targetModel ??
     shot?.targetModel ??
     shot?.specs.model_compatibility?.primary_routed_model ??
     defaultSpecs?.model_compatibility?.primary_routed_model ??
     "kling";
-  const adapter = getModelAdapter(modelId as TargetModelId);
-  const isImageModel = adapter?.modality === "image";
-  const inputMode = shot?.specs.input_mode ?? defaultSpecs?.input_mode ?? "t2v";
-
-  return {
+  const isImageModel = isActiveTargetModel(targetModel) && getModelAdapter(targetModel).modality === "image";
+  const inputMode = resolved?.inputMode ?? shot?.specs.input_mode ?? defaultSpecs?.input_mode ?? "t2v";
+  const recipeIds = resolved?.recipeIds ?? [...new Set([
+    ...(shot?.recipeId ? [shot.recipeId] : []), ...(shot?.recipeIds ?? []),
+  ])];
+  const ports = {
     subject: true,
     world: true,
     style: true,
@@ -178,6 +198,7 @@ export function resolveShotPortAvailability(
     ref_image: inputMode !== "t2v" && inputMode !== "t2i",
     canonical_prompt: true,
   };
+  return { inputMode, targetModel, isImageModel, recipeIds, ports };
 }
 
 /**
@@ -188,13 +209,13 @@ export function applyCanvasEdgeWithCardinality<T extends CanvasEdgeLike>(
   edges: readonly T[],
   nextEdge: T,
 ): T[] {
-  const port = nextEdge.targetHandle as CanvasPortType | undefined;
+  const port = nextEdge.portType ?? CANVAS_PORT_TYPES.find(id => id === nextEdge.targetHandle);
   if (!port || !SINGLE_SLOT_CANVAS_PORTS.has(port)) {
     return [...edges, nextEdge];
   }
   return [
     ...edges.filter(
-      (edge) => !(edge.target === nextEdge.target && (edge.targetHandle ?? "") === port),
+      (edge) => !(edge.target === nextEdge.target && (edge.portType ?? edge.targetHandle) === port),
     ),
     nextEdge,
   ];
@@ -203,7 +224,37 @@ export function applyCanvasEdgeWithCardinality<T extends CanvasEdgeLike>(
 export interface CanvasEdgeLike {
   readonly source: string;
   readonly target: string;
+  readonly portType?: CanvasPortType | undefined;
   readonly targetHandle?: string | null | undefined;
+}
+
+/** Removing the last binding for a role also clears its stale control fallback.
+ * Switching modes merely deactivates a port and retains its edge. */
+export function clearRemovedFrameBindings(
+  shots: readonly Shot[],
+  previousEdges: readonly CanvasEdgeSpec[],
+  nextEdges: readonly CanvasEdgeSpec[],
+): Shot[] {
+  const first = new Set<string>();
+  const last = new Set<string>();
+  for (const edge of previousEdges) {
+    if (edge.portType === "first_frame") first.add(edge.target);
+    if (edge.portType === "last_frame") last.add(edge.target);
+  }
+  for (const edge of nextEdges) {
+    if (edge.portType === "first_frame") first.delete(edge.target);
+    if (edge.portType === "last_frame") last.delete(edge.target);
+  }
+  return shots.map(shot => {
+    if (!shot.controlPack || shot.finalized) return shot;
+    const clearFirst = first.has(shot.id) && shot.controlPack.firstFrameUri;
+    const clearLast = last.has(shot.id) && shot.controlPack.lastFrameUri;
+    if (!clearFirst && !clearLast) return shot;
+    const controlPack = { ...shot.controlPack };
+    if (clearFirst) delete controlPack.firstFrameUri;
+    if (clearLast) delete controlPack.lastFrameUri;
+    return { ...shot, controlPack };
+  });
 }
 
 export interface ValidateCanvasConnectionInput {
@@ -215,6 +266,7 @@ export interface ValidateCanvasConnectionInput {
   readonly targetKind: StoryboardNodeKind;
   readonly targetShot?: Shot | undefined;
   readonly defaultSpecs?: Project["defaultSpecs"] | undefined;
+  readonly canvasBindings?: CanvasBindings | undefined;
   readonly portType: CanvasPortType | string;
   readonly existingEdges?: readonly CanvasEdgeLike[] | undefined;
   readonly registry?: LexiconRegistry | undefined;
@@ -258,7 +310,8 @@ function hasDirectedPath(
 export function validateCanvasConnection(
   input: ValidateCanvasConnectionInput,
 ): CanvasConnectionValidationResult {
-  const { sourceId, sourceKind, targetId, targetKind, portType, existingEdges } = input;
+  const { sourceId, sourceKind, targetId, targetKind, portType } = input;
+  const existingEdges = input.existingEdges ?? input.canvasBindings?.edges;
 
   if (!sourceId || !targetId) {
     return {
@@ -326,7 +379,12 @@ export function validateCanvasConnection(
   }
 
   if (input.targetShot) {
-    const portAvailability = resolveShotPortAvailability(input.targetShot, input.defaultSpecs);
+    if (input.targetShot.finalized) {
+      return { valid: false, ruleId: "SHOT_FINALIZED", reason: "Cannot change bindings on a finalized shot." };
+    }
+    const portAvailability = resolveShotPortAvailability(
+      input.targetShot, input.defaultSpecs, input.registry, input.canvasBindings,
+    );
     if (portAvailability[portType as CanvasPortType] === false) {
       return {
         valid: false,
@@ -335,27 +393,14 @@ export function validateCanvasConnection(
     }
 
     if (input.registry) {
-      if (
-        (sourceKind === "asset" || sourceKind === "prompt") &&
-        input.sourceElementIds &&
-        input.sourceElementIds.length > 0
-      ) {
+      if (input.sourceElementIds?.length || input.sourceRecipeId) {
         const guardrailRes = validateShotGuardrailCandidate({
           shot: input.targetShot,
           registry: input.registry,
+          defaultSpecs: input.defaultSpecs,
+          canvasBindings: input.canvasBindings,
           candidateElementIds: input.sourceElementIds,
-        });
-        if (!guardrailRes.allowed) {
-          return {
-            valid: false,
-            ruleId: guardrailRes.ruleId,
-            reason: guardrailRes.reason,
-          };
-        }
-      } else if (sourceKind === "recipe" && input.sourceRecipeId) {
-        const guardrailRes = validateShotGuardrailCandidate({
-          shot: input.targetShot,
-          registry: input.registry,
+          replacingPort: portType,
           candidateRecipeId: input.sourceRecipeId,
         });
         if (!guardrailRes.allowed) {
@@ -374,7 +419,7 @@ export function validateCanvasConnection(
       (edge) =>
         edge.source === sourceId &&
         edge.target === targetId &&
-        (edge.targetHandle ?? "") === portType,
+        (edge.portType ?? edge.targetHandle) === portType,
     );
     if (isDuplicate) {
       return {
@@ -425,6 +470,9 @@ function makeFallbackElementStub(id: string): Element {
 export interface ValidateShotGuardrailCandidateInput {
   readonly shot: Shot;
   readonly registry: LexiconRegistry;
+  readonly defaultSpecs?: Project["defaultSpecs"];
+  readonly canvasBindings?: CanvasBindings | undefined;
+  readonly replacingPort?: string | undefined;
   readonly candidateElementIds?: readonly string[] | undefined;
   readonly candidateRecipeId?: string | undefined;
 }
@@ -436,6 +484,9 @@ export interface ValidateShotGuardrailCandidateInput {
 export function validateShotGuardrailCandidate(
   input: ValidateShotGuardrailCandidateInput,
 ): DropElementValidationResult {
+  if (input.shot.finalized) {
+    return { allowed: false, ruleId: "SHOT_FINALIZED", reason: "Cannot edit a finalized shot." };
+  }
   const incomingIds = (input.candidateElementIds ?? [])
     .map((id) => id.trim())
     .filter((id) => id.length > 0);
@@ -454,37 +505,40 @@ export function validateShotGuardrailCandidate(
     }
   }
 
-  const mergedElements = [...input.shot.elements];
+  const { shot, registry, defaultSpecs, canvasBindings } = input;
+  const edges = canvasBindings?.edges.filter(edge =>
+    edge.target === shot.id &&
+    !(edge.portType === input.replacingPort && SINGLE_SLOT_CANVAS_PORTS.has(edge.portType)),
+  ) ?? [];
+  const assets = canvasBindings?.assets ?? [];
+  const effective = resolveShotInputMode({
+    defaultSpecs, timeline: { clips: [] }, canvasBindings: { assets, edges },
+  }, shot, registry);
+  const mergedElements = [...shot.elements];
+  for (const edge of edges) {
+    const asset = assets.find(item => item.id === edge.source);
+    if (asset?.elementIds) mergedElements.push(...asset.elementIds);
+  }
   for (const id of incomingIds) {
     if (!mergedElements.includes(id)) {
       mergedElements.push(id);
     }
   }
 
-  const effectiveRecipeId = input.candidateRecipeId ?? input.shot.recipeId;
-  const targetModel =
-    input.shot.targetModel ??
-    input.shot.specs.model_compatibility?.primary_routed_model ??
-    "kling";
-
-  const normalizedSpecs: Spec = {
-    ...input.shot.specs,
-    id:
-      input.shot.specs.id ??
-      `SPC.SHOT.${input.shot.id.replace(/[^A-Za-z0-9_]/g, "_") || "default"}`,
-    layer: "spec",
-    prompt_injection_allowed: false,
-  };
-
   const compileInput: CompileInput = {
     elementIds: mergedElements,
-    ...(effectiveRecipeId !== undefined ? { recipeIds: [effectiveRecipeId] } : {}),
-    specs: normalizedSpecs,
-    targetModel,
+    recipeIds: input.candidateRecipeId
+      ? [...effective.recipeIds, input.candidateRecipeId]
+      : effective.recipeIds,
+    ...(shot.subjectGroups ? { subjectGroups: shot.subjectGroups } : {}),
+    ...(shot.dialogue ? { canonicalOverrides: { dialogue: shot.dialogue } } : {}),
+    specs: effective.specs,
+    targetModel: effective.requestedModel,
+    ...(effective.modelVersion ? { modelVersion: effective.modelVersion } : {}),
   };
 
-  const expanded = expandRecipes(compileInput, input.registry);
-  const validated = validateGuardrails(expanded);
+  const routed = routeModel(expandRecipes(compileInput, registry), registry);
+  const validated = validateGuardrails(routed, routed);
 
   if (validated.blocked.length > 0) {
     const resolvedIncomingSet = new Set<string>();
@@ -510,6 +564,9 @@ export function validateShotGuardrailCandidate(
     }
   }
 
+  const locked = Object.values(validated.lockedSlots).filter(
+    (value): value is string => typeof value === "string" && registry.getElement(value) !== undefined,
+  );
   const idsToCheckForbid =
     input.candidateRecipeId !== undefined ? mergedElements : incomingIds;
   for (const checkId of idsToCheckForbid) {
@@ -520,6 +577,18 @@ export function validateShotGuardrailCandidate(
           allowed: false,
           ruleId: "RECIPE_FORBID_VIOLATION",
           reason: `Element "${checkId}" is forbidden by active recipe or element rule ("${forbiddenToken}").`,
+        };
+      }
+    }
+    if (locked.length) {
+      const { replacedId } = applyAssetAction(
+        { ...EMPTY_ASSET_SELECTION_STATE, globalElementIds: locked }, resolved.id, "select",
+      );
+      if (replacedId) {
+        return {
+          allowed: false,
+          ruleId: "RECIPE_LOCK_CONFLICT",
+          reason: `"${checkId}" conflicts with "${replacedId}" locked by ${validated.recipes.map(r => r.id).join(", ")}.`,
         };
       }
     }
@@ -537,6 +606,7 @@ export function validateDropElementOnShot(
   elementId: string,
   shot: Shot,
   registry: LexiconRegistry,
+  project?: Pick<Project, "defaultSpecs" | "canvasBindings">,
 ): DropElementValidationResult {
   const trimmedId = elementId.trim();
   if (!trimmedId) {
@@ -550,6 +620,8 @@ export function validateDropElementOnShot(
   return validateShotGuardrailCandidate({
     shot,
     registry,
+    defaultSpecs: project?.defaultSpecs,
+    canvasBindings: project?.canvasBindings,
     candidateElementIds: [trimmedId],
   });
 }

@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { buildShotCompileInput } from "@zsx/compiler";
 import { createLexiconRegistry, type LexiconRegistry } from "@zsx/lexicon";
+import { ProjectSchema } from "@zsx/spec";
 import type { Element, ModelProfile, Recipe, Shot, SpecItem } from "@zsx/spec";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   CANVAS_CONNECTION_RULES,
   CANVAS_PORT_LABELS,
+  clearRemovedFrameBindings,
   StoryboardCanvas,
   ZSX_ELEMENT_DRAG_MIME,
   applyCanvasEdgeWithCardinality,
@@ -476,7 +479,7 @@ describe("@zsx/canvas <StoryboardCanvas /> jsdom rendering", () => {
         id: "img-ref",
         kind: "image",
         label: "雪夜参考帧",
-        imageUri: "https://example.com/snow.png",
+        imageUri: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgcPgPAAGDAUDj26nXAAAAAElFTkSuQmCC",
         position: { x: 40, y: 240 },
       },
     ];
@@ -527,7 +530,7 @@ describe("@zsx/canvas <StoryboardCanvas /> jsdom rendering", () => {
 
     // Image thumbnail preview visible
     const previewImg = screen.getByRole("img", { name: "雪夜参考帧" }) as HTMLImageElement;
-    expect(previewImg.getAttribute("src")).toBe("https://example.com/snow.png");
+    expect(previewImg.getAttribute("src")).toBe("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgcPgPAAGDAUDj26nXAAAAAElFTkSuQmCC");
 
     // Clicking shared asset selects asset and clears shot
     fireEvent.click(screen.getByText("橘猫主角包"));
@@ -727,12 +730,14 @@ describe("@zsx/canvas <StoryboardCanvas /> jsdom rendering", () => {
             kind: "asset",
             label: "橘猫",
             elementIds: ["D1.ROLE.ANIMAL.cat_orange"],
+            position: computeSwimlaneAssetPosition(0),
           },
           {
             id: "asset-alley",
             kind: "asset",
             label: "古镇巷",
             elementIds: ["D2.SCENE.CN.old_town"],
+            position: computeSwimlaneAssetPosition(1),
           },
         ]}
       />,
@@ -995,5 +1000,204 @@ describe("@zsx/canvas <StoryboardCanvas /> jsdom rendering", () => {
     expect(copyBtn.disabled).toBe(true);
     fireEvent.click(copyBtn);
     expect(onCopy).not.toHaveBeenCalled();
+  });
+});
+
+describe("effective shot modes and bindings", () => {
+  const base = createTestRegistry();
+  const template = base.listRecipes()[0]!;
+  const registry = createLexiconRegistry({
+    elements: base.searchElements({}),
+    specs: [],
+    models: [],
+    recipes: [
+      template,
+      { ...template, id: "RCP.009", elements: [], conflict_rules: {
+        FORCE_LOCK: { "SPC_4_1_002(i2v)": true }, FORBID: ["fpv"],
+      } },
+      { ...template, id: "RCP.ends", elements: [], conflict_rules: { FORCE_LOCK: { input_mode: "flf2v" } } },
+      { ...template, id: "RCP.fixed", elements: [], conflict_rules: { FORCE_LOCK: { camera_move: "D3.MOVE.STATIC.locked" } } },
+      { ...template, id: "RCP.light", elements: [], conflict_rules: {} },
+    ],
+  });
+  const position = { x: 0, y: 0 };
+  const assets: SharedCanvasAsset[] = [
+    { id: "macro", kind: "recipe", recipeId: "RCP.009", label: "Test lock", position },
+    { id: "both", kind: "recipe", recipeId: "RCP.ends", label: "Two frames", position },
+    { id: "first", kind: "image", label: "Start", position },
+    { id: "other", kind: "image", label: "Replacement", position },
+    { id: "move", kind: "asset", elementIds: ["D3.MOVE.AERIAL.fpv"], label: "FPV", position },
+  ];
+  const recipeEdge: CanvasEdgeRecord = {
+    id: "macro-edge", source: "macro", target: "shot-1", portType: "style",
+  };
+  const firstEdge: CanvasEdgeRecord = {
+    id: "frame-edge", source: "first", target: "shot-1", portType: "first_frame",
+  };
+  const controlPack: Shot["controlPack"] = {
+    firstFrameUri: "old-start.png", lastFrameUri: "old-end.png", openPoseUri: "pose.png",
+    depthMapUri: "depth.png", width: 100, height: 100, aspectRatio: "1:1",
+  };
+
+  it("accepts a frame before a locked t2v draft can be delivered", () => {
+    const shot = makeShot({ recipeId: "RCP.009" });
+    expect(resolveShotPortAvailability(shot, undefined, registry).first_frame).toBe(true);
+    expect(validateCanvasConnection({
+      registry, sourceKind: "image", sourceId: "first", targetId: shot.id,
+      targetKind: "shot", portType: "first_frame", targetShot: shot,
+    })).toEqual({ valid: true });
+    expect(shot.specs.input_mode).toBe("t2v");
+  });
+
+  it("uses the routed image model for badge, ports and validation", () => {
+    const shot = makeShot({ targetModel: undefined, specs: {
+      input_mode: "t2i",
+      model_compatibility: {
+        primary_routed_model: "sora_2", compatible_models: ["seedream"],
+        retired_fallback_map: { sora_2: "seedream" },
+      },
+    } });
+    render(<StoryboardCanvas projectId="routed" shots={[shot]} registry={registry} />);
+    const node = screen.getByTestId("shot-node-shot-1");
+    expect(node.textContent).toContain("seedream");
+    expect(node.querySelector('[aria-label="Port sound"]')).toBeNull();
+    expect(validateCanvasConnection({
+      registry, sourceKind: "asset", sourceId: "ambience", targetId: shot.id,
+      targetKind: "shot", portType: "sound", targetShot: shot,
+    }).valid).toBe(false);
+  });
+
+  it("keeps recipe and image bindings in sync with the compiler across save and unlink", () => {
+    const current = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAACXBIWXMAAAABAAAAAQBPJcTWAAAAF0lEQVR4nGP4y8BAEiJN9aiGUQ1DSgMAfsz9ATa/hGgAAAAASUVORK5CYII=";
+    const project = ProjectSchema.parse({
+      id: "bound", name: "Bound", version: "0.1.0", scenes: [], characters: [],
+      timeline: { clips: [] },
+      shots: [makeShot({ recipeId: "RCP.light", recipeIds: ["RCP.TIME_FREEZE.001"], controlPack })],
+      canvasBindings: {
+        edges: [recipeEdge, firstEdge],
+        assets: assets.map(asset => asset.id === "first" ? { ...asset, imageUri: current } : asset),
+      },
+    });
+    const built = buildShotCompileInput(project, project.shots[0]!, registry);
+    expect(built.inputMode).toBe("i2v");
+    expect(built.compileInput.recipeIds).toEqual(["RCP.light", "RCP.TIME_FREEZE.001", "RCP.009"]);
+    expect(built.references.find(r => r.role === "first_frame")?.uri).toBe(current);
+    expect(built.controlPack?.firstFrameUri).toBe(current);
+    const edges = [recipeEdge];
+    const shots = clearRemovedFrameBindings(project.shots, project.canvasBindings!.edges, edges);
+    const saved = ProjectSchema.parse(JSON.parse(JSON.stringify({
+      ...project, shots, canvasBindings: { ...project.canvasBindings, edges },
+    })));
+    const reopened = buildShotCompileInput(saved, saved.shots[0]!, registry);
+    expect(reopened.references.some(r => r.role === "first_frame")).toBe(false);
+    expect(reopened.controlPack?.firstFrameUri).toBeUndefined();
+    expect(reopened.controlPack?.openPoseUri).toBe("pose.png");
+    expect(project.shots[0]?.controlPack).toEqual(controlPack);
+  });
+
+  it("shows edge locks and applies FORBID when dropping in controlled mode", () => {
+    const shot = makeShot({ recipeId: "RCP.light", recipeIds: ["RCP.TIME_FREEZE.001", "RCP.light"] });
+    const onShotsChange = vi.fn();
+    const onGuardrailBlocked = vi.fn();
+    const props = { projectId: "project", registry, sharedAssets: assets, onShotsChange, onGuardrailBlocked };
+    const { rerender } = render(<StoryboardCanvas {...props} shots={[shot]} edges={[recipeEdge]} />);
+    const node = screen.getByTestId("shot-node-shot-1");
+    expect(node.textContent).toContain("I2V 首帧");
+    expect(node.querySelector('[aria-label="Port first_frame"]')).toBeTruthy();
+    expect(node.textContent).toContain("RCP.light → RCP.TIME_FREEZE.001 → RCP.009");
+    fireEvent.drop(node, { dataTransfer: {
+      types: [ZSX_ELEMENT_DRAG_MIME], getData: () => "D3.MOVE.AERIAL.fpv",
+    } });
+    expect(onGuardrailBlocked).toHaveBeenCalledWith(expect.objectContaining({ ruleId: "RECIPE_FORBID_VIOLATION" }));
+    expect(onShotsChange).not.toHaveBeenCalled();
+    rerender(<StoryboardCanvas {...props} shots={[makeShot()]} edges={[firstEdge]} />);
+    expect(node.textContent).toContain("T2V 文生");
+    expect(node.querySelector('[aria-label="Port first_frame"]')?.getAttribute("data-port-orphaned")).toBe("true");
+    rerender(<StoryboardCanvas {...props} shots={[makeShot()]} edges={[]} />);
+    expect(node.querySelector('[aria-label="Port first_frame"]')).toBeNull();
+  });
+
+  it("keeps ordered direct recipes, validates edge locks and uses the active mode after removal", () => {
+    const store = createStoryboardStore({ shots: [makeShot()], sharedAssets: assets });
+    const { bindRecipeToShot, connectNodes, addElementToShot, removeEdge } = store.getState();
+    for (const recipe of ["RCP.light", "RCP.TIME_FREEZE.001", "RCP.light"]) {
+      expect(bindRecipeToShot("shot-1", recipe, registry).allowed).toBe(true);
+    }
+    expect(store.getState().shots[0]).toMatchObject({
+      recipeId: "RCP.light", recipeIds: ["RCP.TIME_FREEZE.001"],
+    });
+    const connect = (sourceId: string, portType: CanvasEdgeRecord["portType"]) =>
+      connectNodes({ sourceId, targetId: "shot-1", portType }, registry);
+    expect(connect("both", "style").ruleId).toBe("RECIPE_LOCK_CONFLICT");
+    expect(connect("macro", "style").valid).toBe(true);
+    expect(connect("move", "style").ruleId).toBe("RECIPE_FORBID_VIOLATION");
+    expect(addElementToShot("shot-1", "D3.MOVE.AERIAL.fpv", registry).allowed).toBe(false);
+    expect(connect("first", "first_frame").valid).toBe(true);
+    removeEdge(store.getState().edges[0]!.id);
+    expect(addElementToShot("shot-1", "D3.MOVE.AERIAL.fpv", registry).allowed).toBe(true);
+    expect(store.getState().shots[0]?.recipeIds).toEqual(["RCP.TIME_FREEZE.001"]);
+  });
+
+  it("rejects a forbidden existing edge when a new recipe is attached", () => {
+    const store = createStoryboardStore({
+      shots: [makeShot()], sharedAssets: assets, edges: [{ ...recipeEdge, source: "move" }],
+    });
+    const result = store.getState().connectNodes({
+      sourceId: "macro", targetId: "shot-1", portType: "style",
+    }, registry);
+    expect(result.ruleId).toBe("RECIPE_FORBID_VIOLATION");
+    expect(store.getState().edges).toHaveLength(1);
+  });
+
+  it("does not replace a locked camera by dropping a conflicting movement", () => {
+    const shot = makeShot({ recipeIds: ["RCP.fixed"] });
+    expect(validateDropElementOnShot("D3.MOVE.DOLLY.push_in", shot, registry).allowed).toBe(false);
+    expect(validateDropElementOnShot("D3.MOVE.STATIC.locked", shot, registry).allowed).toBe(true);
+  });
+
+  it("keeps the current frame and its source on a finalized shot", () => {
+    const shot = makeShot({ specs: { input_mode: "i2v" }, controlPack, finalized: true });
+    const store = createStoryboardStore({ shots: [shot], sharedAssets: assets, edges: [firstEdge] });
+    store.getState().removeEdge(firstEdge.id);
+    store.getState().removeSharedAsset(firstEdge.source);
+    expect(store.getState().connectNodes({
+      sourceId: "other", targetId: shot.id, portType: "first_frame",
+    }, registry).valid).toBe(false);
+    expect(store.getState().edges).toEqual([firstEdge]);
+    expect(store.getState().sharedAssets).toEqual(assets);
+    expect(store.getState().shots[0]).toBe(shot);
+  });
+
+  it("replaces a persisted edge without a handle, and unlinks only its control role", () => {
+    const shot = makeShot({ specs: { input_mode: "flf2v" }, controlPack });
+    const store = createStoryboardStore({
+      shots: [shot], sharedAssets: assets, edges: [firstEdge, {
+        id: "end", source: "other", target: shot.id, portType: "last_frame",
+      }],
+    });
+    const { connectNodes, removeEdge, updateShot, removeSharedAsset } = store.getState();
+    expect(connectNodes({ sourceId: "other", targetId: shot.id, portType: "first_frame" }, registry).valid).toBe(true);
+    expect(store.getState().edges.map(e => e.source)).toEqual(["other", "other"]);
+    updateShot(shot.id, { specs: { input_mode: "t2v" } });
+    removeEdge("end");
+    updateShot(shot.id, { specs: { input_mode: "flf2v" } });
+    expect(store.getState().shots[0]?.controlPack?.lastFrameUri).toBeUndefined();
+    removeSharedAsset("other");
+    expect(store.getState().edges).toEqual([]);
+    const saved = JSON.parse(JSON.stringify(store.getState().shots[0]));
+    expect(saved.controlPack).toEqual({
+      width: 100, height: 100, aspectRatio: "1:1", openPoseUri: "pose.png", depthMapUri: "depth.png",
+    });
+    expect(shot.controlPack?.lastFrameUri).toBe("old-end.png");
+  });
+
+  it("does not revive the old first frame when the upstream shot is deleted", () => {
+    const store = createStoryboardStore({
+      shots: [makeShot({ id: "upstream" }), makeShot({ specs: { input_mode: "i2v" }, controlPack })],
+      edges: [{ ...firstEdge, source: "upstream" }],
+    });
+    store.getState().removeShot("upstream");
+    expect(store.getState().shots[0]?.controlPack?.firstFrameUri).toBeUndefined();
+    expect(store.getState().shots[0]?.controlPack?.lastFrameUri).toBe("old-end.png");
   });
 });

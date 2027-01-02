@@ -1,10 +1,9 @@
 import {
   MAX_PROJECT_ARCHIVE_BYTES,
-  ProjectSchema,
   extractPreservedUnknown,
   inspectProjectCompatibility,
   parseProjectArchiveText,
-  reattachPreservedUnknown,
+  stringifyProjectArchive,
   sha256Hex,
   utf8ByteLength,
   type NonPortableMediaReference,
@@ -307,12 +306,7 @@ export function serializeProjectArchive(
   project: Project,
   preservedUnknown?: Readonly<Record<string, unknown>> | undefined,
 ): string {
-  const validated = ProjectSchema.parse(project);
-  const merged = reattachPreservedUnknown(
-    validated,
-    preservedUnknown as Record<string, unknown> | undefined,
-  );
-  const serialized = JSON.stringify(merged, null, 2);
+  const serialized = stringifyProjectArchive(project, preservedUnknown);
   const bytes = utf8ByteLength(serialized);
   if (bytes > MAX_PROJECT_ARCHIVE_BYTES) {
     throw new ProjectArchiveError(

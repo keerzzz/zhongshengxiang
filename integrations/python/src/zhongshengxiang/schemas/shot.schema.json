@@ -137,6 +137,48 @@
       "type": "string",
       "pattern": "^RCP(?:\\.[A-Za-z0-9_]+)+$"
     },
+    "recipeIds": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^RCP(?:\\.[A-Za-z0-9_]+)+$"
+      }
+    },
+    "recipeInputs": {
+      "type": "object",
+      "properties": {
+        "outfit": {
+          "type": "string"
+        },
+        "scene": {
+          "type": "string"
+        },
+        "world": {
+          "type": "string"
+        },
+        "scene_b": {
+          "type": "string"
+        },
+        "new_form": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "recipeMedia": {
+      "type": "object",
+      "properties": {
+        "ref_video": {
+          "type": "string",
+          "minLength": 1
+        },
+        "audio": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
     "characterPackIds": {
       "type": "array",
       "items": {
@@ -508,6 +550,10 @@
         "flux",
         "qwen_image"
       ]
+    },
+    "modelVersion": {
+      "type": "string",
+      "minLength": 1
     },
     "keyframes": {
       "type": "array",
@@ -1321,6 +1367,10 @@
               "flux",
               "qwen_image"
             ]
+          },
+          "modelVersion": {
+            "type": "string",
+            "minLength": 1
           },
           "specs": {
             "type": "object",

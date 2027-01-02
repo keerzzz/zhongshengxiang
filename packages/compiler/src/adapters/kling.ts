@@ -12,6 +12,7 @@ import {
   collectModelParamBindings,
   finalizePromptSections,
   joinNonEmpty,
+  resolvePromptLengthLimit,
 } from "./shared.js";
 
 const KLING_ASPECT_RATIOS = ["21:9", "16:9", "9:16", "1:1", "4:3", "3:4", "adaptive"] as const;
@@ -31,7 +32,7 @@ export const klingAdapter: ModelAdapter = {
     const msgLang = resolveMessageLanguage(ctx.input);
     const lang = resolvePromptLanguage("bilingual", ctx);
     const isV4 = ctx.ignoredParams.includes("negative_prompt");
-    const maxLen = isV4 ? (lang === "en" ? 26000 : 11000) : 2500;
+    const maxLen = resolvePromptLengthLimit(ctx, klingAdapter.maxLengthChars);
 
     const negativeMode = isV4 ? "inline_selective" : "dedicated_field";
     const slots = collectNormalizedSlots(
@@ -60,7 +61,7 @@ export const klingAdapter: ModelAdapter = {
       });
     }
 
-    const isFlash = isExplicitKlingFlash(ctx.input.modelVersion);
+    const isFlash = isExplicitKlingFlash(ctx.modelVersion);
     const duration = clampVersionedDuration("kling", ctx, warnings, msgLang);
     const ratioClamp = clampAspectRatio(
       ctx.specs.aspect_ratio,

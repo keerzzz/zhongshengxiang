@@ -311,6 +311,7 @@ export interface ApplyStructuredChangesResult {
   readonly prompt: string;
   readonly appliedChangeIds: readonly string[];
   readonly skippedChangeIds: readonly string[];
+  readonly unresolvedChangeIds: readonly string[];
 }
 
 /**
@@ -321,30 +322,58 @@ export function applyStructuredChangesToBaseline(
   baselinePrompt: string,
   changes: readonly StructuredChange[],
 ): ApplyStructuredChangesResult {
-  let prompt = baselinePrompt;
   const applied: string[] = [];
   const skipped: string[] = [];
+  const unresolved: string[] = [];
+  const edits: { id: string; start: number; end: number; text: string }[] = [];
+  const occurrences = (text: string): number[] => {
+    const positions: number[] = [];
+    if (!text) return positions;
+    let index = baselinePrompt.indexOf(text);
+    while (index >= 0) {
+      positions.push(index);
+      index = baselinePrompt.indexOf(text, index + 1);
+    }
+    return positions;
+  };
+  const overlaps = (a: { start: number; end: number }, b: { start: number; end: number }) =>
+    a.start < b.end && b.start < a.end;
   for (const change of changes) {
     if (change.status !== "accepted") {
       skipped.push(change.id);
       continue;
     }
-    if (change.kind === "replace") {
-      if (change.before && prompt.includes(change.before)) {
-        prompt = prompt.replace(change.before, change.after);
-      } else {
-        prompt = prompt ? `${prompt}；${change.after}` : change.after;
-      }
-    } else if (change.kind === "add") {
-      if (change.after.trim()) {
-        prompt = prompt ? `${prompt}；${change.after.trim()}` : change.after.trim();
-      }
-    } else if (change.kind === "remove") {
-      if (change.before) {
-        prompt = prompt.replace(change.before, "").replace(/[；;]\s*[；;]/g, "；").replace(/^[；;\s]+|[；;\s]+$/g, "");
-      }
+    // Additions without a semantic anchor require explicit manual placement.
+    const positions = occurrences(change.before);
+    const start = positions[0];
+    if (change.kind === "add" || positions.length !== 1 || start === undefined) {
+      unresolved.push(change.id);
+      continue;
     }
-    applied.push(change.id);
+    const edit = { id: change.id, start, end: start + change.before.length,
+      text: change.kind === "remove" ? "" : change.after };
+    const protectedChange = changes.some((other) => other.status !== "accepted" && (
+      other.field === change.field || other.field.startsWith(change.field + ".") ||
+      change.field.startsWith(other.field + ".") || occurrences(other.before).some((position) =>
+        overlaps(edit, { start: position, end: position + other.before.length }))
+    ));
+    if (protectedChange) {
+      unresolved.push(change.id);
+      continue;
+    }
+    edits.push(edit);
   }
-  return { prompt: prompt.trim(), appliedChangeIds: applied, skippedChangeIds: skipped };
+  // Original positions prevent earlier edits from shifting or creating later anchors.
+  const conflicting = new Set(edits.filter((edit) =>
+    edits.some((other) => other !== edit && overlaps(edit, other))).map((edit) => edit.id));
+  let prompt = baselinePrompt;
+  for (const edit of [...edits].sort((a, b) => b.start - a.start)) {
+    if (conflicting.has(edit.id)) continue;
+    prompt = prompt.slice(0, edit.start) + edit.text + prompt.slice(edit.end);
+  }
+  for (const edit of edits) {
+    if (conflicting.has(edit.id)) unresolved.push(edit.id);
+    else applied.push(edit.id);
+  }
+  return { prompt, appliedChangeIds: applied, skippedChangeIds: skipped, unresolvedChangeIds: unresolved };
 }

@@ -32,6 +32,7 @@ test.describe("Phase C production build E2E (C1/T16, C2/T17, C3/T18)", () => {
   test("C3/T18: the first transition edit on an implicit timeline survives a reload", async ({ page }) => {
     const errors = attachErrorCollector(page);
     const project = ProjectSchema.parse(buildT17UmbrellaProject());
+    delete project.shots[0]!.finalized;
     const boundary = 4 + 2.5 / 30;
     project.shots[0]!.durationSec = boundary;
     project.timeline = { timebase: { fps: 30, ticksPerSecond: 1000 }, clips: [] };
@@ -66,6 +67,7 @@ test.describe("Phase C production build E2E (C1/T16, C2/T17, C3/T18)", () => {
   test("C3/T18: saving and editing the displayed clip preserves a later placement of the same shot", async ({ page }) => {
     const errors = attachErrorCollector(page);
     const project = ProjectSchema.parse(buildT17UmbrellaProject());
+    delete project.shots[0]!.finalized;
     const clips = project.timeline.clips;
     clips.push({ shotId: "shot-1", startSec: 12, durationSec: 2, cameraTrackIndex: 18, transitionIn: "wipe" });
     await page.goto("/");
@@ -75,7 +77,13 @@ test.describe("Phase C production build E2E (C1/T16, C2/T17, C3/T18)", () => {
     await page.reload();
     await page.getByTestId("view-tab-export").click();
     const saved = await downloadJson(page, "archive");
-    expect.soft(saved.timeline.clips).toEqual(clips);
+    const firstId = saved.timeline.clips[0].clipId;
+    const lastId = saved.timeline.clips[3].clipId;
+    expect(firstId).toBeTruthy();
+    expect(lastId).toBeTruthy();
+    expect(lastId).not.toBe(firstId);
+    const identified = [{ ...clips[0], clipId: firstId }, clips[1], clips[2], { ...clips[3], clipId: lastId }];
+    expect(saved.timeline.clips).toEqual(identified);
     await page.getByTestId("view-tab-studio").click();
     await page.getByTestId("shot-node-shot-1").first().click();
     await expect(page.getByTestId("video-start-sec-input")).toHaveValue("0");
@@ -89,10 +97,14 @@ test.describe("Phase C production build E2E (C1/T16, C2/T17, C3/T18)", () => {
     await page.getByTestId("view-tab-export").click();
     const edited = await downloadJson(page, "archive");
     expect(edited.timeline.clips).toEqual([
-      { ...clips[0], speed: 0.5, transitionIn: "dissolve", durationSec: 5 }, ...clips.slice(1),
+      { ...identified[0], speed: 0.5, transitionIn: "dissolve", durationSec: 5 }, ...identified.slice(1),
     ]);
+    await expect(page.getByTestId("export-download-manifest")).toBeDisabled();
+    await page.getByTestId("export-clip-select").selectOption({ index: 4 });
     const manifest = await downloadJson(page, "manifest");
-    expect(manifest.shots[3]).toMatchObject({
+    expect(manifest.shots).toHaveLength(1);
+    expect(manifest.shots[0]).toMatchObject({
+      clipId: lastId,
       shotId: "shot-1", startSec: 12, durationSec: 2,
       params: { camera_track_index: 18, transition_in: "wipe", timeline_start_frame: 288 },
     });
@@ -103,6 +115,7 @@ test.describe("Phase C production build E2E (C1/T16, C2/T17, C3/T18)", () => {
     test(`C3/T18: reorder, save, reopen and download all five tracks at ${fps} fps`, async ({ page }) => {
       const errors = attachErrorCollector(page);
       const project = ProjectSchema.parse(buildT17UmbrellaProject());
+      delete project.shots[0]!.finalized;
       const half = 2.5 / fps;
       project.timeline.fps = fps;
       if (ticksPerSecond === undefined) delete project.timeline.timebase;
@@ -143,6 +156,9 @@ test.describe("Phase C production build E2E (C1/T16, C2/T17, C3/T18)", () => {
       expect.soft(archive.timeline.timebase).toEqual(project.timeline.timebase);
       expect.soft(archive.timeline.clips).toEqual(expected);
       await importProject(page, archive);
+      await expect(page.getByTestId("studio-save-conflict-warning")).toBeVisible();
+      await page.getByTestId("studio-save-conflict-save-copy-btn").click();
+      await expect(page.getByTestId("studio-save-conflict-warning")).toHaveCount(0);
       await page.getByTestId("view-tab-export").click();
       const manifest = await downloadJson(page, "manifest");
       expect(manifest.canExport).toBe(true);

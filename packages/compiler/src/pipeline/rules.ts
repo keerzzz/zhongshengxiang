@@ -10,6 +10,7 @@ import type {
   TargetModelId,
 } from "../types.js";
 import { DEFAULT_MODEL_VERSIONS, resolveIgnoredParams } from "./route.js";
+import { bindRecipeInputs, RECIPE_INPUT_SLOTS } from "./recipe-inputs.js";
 import { isHumanAgeElement, isHumanRoleTraitElement } from "./cardinality.js";
 import { buildElementTextBag, pickMsg, pushUniqueWarning, resolveMessageLanguage } from "./helpers.js";
 import {
@@ -611,6 +612,14 @@ export function formatReferences(
 
   return refs.map((ref, idx) => {
     const num = idx + 1;
+    if (ref.role === "reference_audio" || ref.role === "voice") {
+      const description = ref.role === "voice"
+        ? pickMsg(lang, "音色参考", "voice reference")
+        : pickMsg(lang, "音频参考", "audio reference");
+      const tag = model === "seedance" ? "[音频" + num + "]" :
+        model === "wan" ? pickMsg(lang, "音频 ", "Audio ") + num : "@Audio" + num;
+      return [tag, description, ref.keep, ref.drop].filter(Boolean).join(" ");
+    }
     const keep = ref.keep ?? (lang === "zh" ? "主体特征" : "subject identity");
     const drop = ref.drop ?? (lang === "zh" ? "无关背景" : "original background");
 
@@ -651,9 +660,7 @@ export function formatReferences(
       case "pika": {
         const tag = ref.role.includes("video")
           ? `@Video${num}`
-          : ref.role.includes("audio") || ref.role === "voice"
-            ? `@Audio${num}`
-            : `@Image${num}`;
+          : `@Image${num}`;
         return `${tag}: keep ${keep}, drop ${drop}.`;
       }
       default:
@@ -771,14 +778,14 @@ export function hasVersionedDurationRule(model: TargetModelId): model is Version
 }
 
 export function isExplicitKlingFlash(requestedVersion: string | undefined): boolean {
-  return /flash/i.test(requestedVersion ?? "");
+  const version = requestedVersion?.trim() ?? "";
+  return /flash/i.test(version) && !/[/(),…]|\b(?:latest|legacy|still|GA)\b/i.test(version);
 }
 
 function routedDurationRule(
   model: VersionedDurationModel,
   version: string,
   ignoredParams: readonly string[],
-  requestedVersion?: string,
 ) {
   const base = { model, modality: "video", defaultDurationSec: 5 } as const;
   switch (model) {
@@ -802,27 +809,30 @@ function routedDurationRule(
         maxDurationSec: version.includes("1.") ? 12 : version.includes("2.0") ? 15 : 30,
       } as const;
     case "kling":
-      return { ...base, kind: "range", minDurationSec: 3, maxDurationSec: isExplicitKlingFlash(requestedVersion) ? 20 : 30 } as const;
+      return { ...base, kind: "range", minDurationSec: 3, maxDurationSec: isExplicitKlingFlash(version) ? 20 : 30 } as const;
     default:
       model satisfies never;
       throw new Error("Unsupported versioned duration model: " + String(model));
   }
 }
 
-/** Use the final routed model and keep the explicit input separate from the profile default. */
+/** Use the final routed version, accepting legacy profile labels for timeline callers. */
 export function getVersionedDurationRule(
   model: VersionedDurationModel,
   requestedVersion?: string,
   fallbackVersion = DEFAULT_MODEL_VERSIONS[model],
 ) {
-  const version = requestedVersion ?? fallbackVersion;
-  return routedDurationRule(model, version, resolveIgnoredParams(model, version), requestedVersion);
+  const rawVersion = requestedVersion ?? (model === "kling" ? DEFAULT_MODEL_VERSIONS.kling : fallbackVersion);
+  const version = model === "seedance"
+    ? /\b(?:1|2)\.\d\b/.exec(rawVersion)?.[0] ?? rawVersion
+    : rawVersion;
+  return routedDurationRule(model, version, resolveIgnoredParams(model, version));
 }
 
 export function clampVersionedDuration(
   model: VersionedDurationModel, ctx: RoutedContext, warnings: CompileWarning[], msgLang: PromptLanguage,
 ): number {
-  const rule = routedDurationRule(model, ctx.modelVersion, ctx.ignoredParams, ctx.input.modelVersion);
+  const rule = routedDurationRule(model, ctx.modelVersion, ctx.ignoredParams);
   const seconds = ctx.specs.duration_and_fps?.duration_sec;
   return rule.kind === "discrete"
     ? clampDurationDiscrete(seconds, rule.allowedDurations, rule.defaultDurationSec, warnings, model, msgLang)
@@ -1067,6 +1077,7 @@ export function resolveRecipeFallbackPrompt(
   lang: PromptLanguage,
   warnings: CompileWarning[],
   msgLang: PromptLanguage = lang,
+  ctx?: RoutedContext,
 ): string | null {
   const templates = recipe.native_templates;
   if (!templates) {
@@ -1096,7 +1107,8 @@ export function resolveRecipeFallbackPrompt(
   }
 
   const richer = candidates.find((text) => text !== titleText);
-  let chosen = richer ?? candidates[0] ?? "";
+  if (!richer) return null;
+  let chosen = ctx ? bindRecipeInputs(richer, recipe.id, ctx, lang) : richer;
   if (!chosen) {
     return null;
   }
@@ -1696,12 +1708,20 @@ export function collectNormalizedSlots(
   let consumedSubject = false;
   const recipeActionPrompts: string[] = [];
   for (const recipe of ctx.recipes) {
+    if (!options.supportsAudio && RECIPE_INPUT_SLOTS[recipe.id]?.includes("audio")) {
+      pushUniqueWarning(warnings, {
+        code: "RECIPE_INPUT_UNSUPPORTED", field: recipe.id,
+        message: recipe.id + " · " + ctx.model + " " + ctx.modelVersion + pickMsg(msgLang,
+          " 无法使用口型音频。", " cannot use lip-sync audio."),
+      });
+    }
     const rawRecipePrompt = resolveRecipeFallbackPrompt(
       recipe,
       ctx.model,
       lang,
       warnings,
       msgLang,
+      ctx,
     );
     if (!rawRecipePrompt) {
       continue;
@@ -1711,23 +1731,20 @@ export function collectNormalizedSlots(
     const hasSubject2 = /\{subject2\}/i.test(expanded);
     const hasSubject = /\{subject\}/i.test(expanded);
 
+    if (hasSubject2 && initialSubjects.length < 2) {
+      pushUniqueWarning(warnings, {
+        code: "RECIPE_INPUT_MISSING", field: "subject2",
+        message: recipe.id + pickMsg(msgLang, " 缺少第二主体。", " requires a second subject."),
+      });
+      continue;
+    }
     if (hasSubject || hasSubject2) {
       if (hasSubject2) {
-        const primarySubject =
-          initialSubjects.length > 0
-            ? initialSubjects[0]!
-            : lang === "zh"
-              ? "画面中的主体"
-              : "the subject";
-        const secondarySubject =
-          initialSubjects.length > 1
-            ? initialSubjects.slice(1).join(lang === "zh" ? "、" : ", ")
-            : lang === "zh"
-              ? "另一位主体"
-              : "the second subject";
+        const primarySubject = initialSubjects[0]!;
+        const secondarySubject = initialSubjects.slice(1).join(lang === "zh" ? "、" : ", ");
         expanded = expanded
-          .replace(/\{subject\}/gi, primarySubject)
-          .replace(/\{subject2\}/gi, secondarySubject);
+          .replace(/\{subject\}/gi, () => primarySubject)
+          .replace(/\{subject2\}/gi, () => secondarySubject);
       } else {
         const subjectText =
           initialSubjects.length > 0
@@ -1735,7 +1752,7 @@ export function collectNormalizedSlots(
             : lang === "zh"
               ? "画面中的主体"
               : "the subject";
-        expanded = expanded.replace(/\{subject\}/gi, subjectText);
+        expanded = expanded.replace(/\{subject\}/gi, () => subjectText);
       }
       if (initialSubjects.length > 0 && recipeSubjectIdentities.length <= 1) {
         consumedSubject = true;

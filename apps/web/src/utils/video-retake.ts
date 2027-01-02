@@ -6,6 +6,7 @@ import {
   sha256Hex,
   sha256HexFromBytes,
   VideoRetakeReceiptSchema,
+  TimelineClipSchema,
   type LocalVideoRetake,
   type Project,
   type ReferenceAsset,
@@ -26,11 +27,16 @@ import {
 import { serializeProjectArchive } from "./platform-bridge.js";
 import { resolveTimelineClips } from "./project-timeline.js";
 
-export function videoTarget(project: Project, shotId: string, index: number) {
-  const clip = resolveTimelineClips(project)[index];
+export function videoTarget(project: Project, shotId: string, selection: number | string) {
+  const clips = resolveTimelineClips(project);
+  const index = typeof selection === "string"
+    ? clips.findIndex((clip) => clip.clipId === selection) : selection;
+  const clip = clips[index];
   const shots = project.shots.filter((shot) => shot.id === shotId);
   const shot = shots[0];
   if (!clip || clip.shotId !== shotId || !shot || shots.length !== 1) throw new Error("target");
+  if (clip.clipId && clips.filter((item) => item.clipId === clip.clipId).length !== 1)
+    throw new Error("target");
   const timebase = resolveProjectTimebase(project);
   const timing = buildShotMediaTiming(
     { ...clip, shot, endSec: clip.startSec + clip.durationSec },
@@ -46,7 +52,10 @@ export function videoTarget(project: Project, shotId: string, index: number) {
     ),
   );
   // Include the full placement and its active branch, without exporting project identifiers.
-  const targetSha256 = sha256Hex(JSON.stringify([project.id, shotId, index, clip, timebase]));
+  // Adding a media asset reparses the project. Serialize in schema order so an
+  // unchanged placement keeps its identity across that parse and a reload.
+  const placement = TimelineClipSchema.parse(clip);
+  const targetSha256 = sha256Hex(JSON.stringify([project.id, shotId, clip.clipId ?? index, placement, timebase]));
   return { index, clip, timing, locked, targetSha256 };
 }
 
@@ -155,10 +164,15 @@ export function resolveVideoVersion(
 }
 
 function checkTarget(project: Project, target: Target) {
-  const current = videoTarget(project, target.clip.shotId, target.index);
+  const current = videoTarget(project, target.clip.shotId, target.clip.clipId ?? target.index);
   if (current.locked) throw new Error("locked");
   if (current.targetSha256 !== target.targetSha256) throw new Error("target");
-  return current.clip.localVideoRetake;
+  // Legacy repeated placements lack persistent identity. Never rebind a captured
+  // job to another object at the same array position after reorder or reload.
+  if (!target.clip.clipId && current.clip !== target.clip &&
+      resolveTimelineClips(project).filter((clip) => clip.shotId === target.clip.shotId).length > 1)
+    throw new Error("target");
+  return current;
 }
 
 export async function buildVideoJob(
@@ -172,7 +186,7 @@ export async function buildVideoJob(
     authorized: boolean;
   },
 ) {
-  const history = checkTarget(project, target);
+  const history = checkTarget(project, target).clip.localVideoRetake;
   if (!input.authorized) throw new Error("authorization");
   const { startFrame, endFrame } = input;
   if (!validVideoRange(target, startFrame, endFrame)) throw new Error("range");
@@ -217,7 +231,8 @@ export function verifyVideoFiles(
   raw: unknown,
   output: string,
 ) {
-  const history = checkTarget(project, target);
+  const current = checkTarget(project, target);
+  const history = current.clip.localVideoRetake;
   const { request, jobSha256 } = job;
   const parsed = VideoRetakeReceiptSchema.safeParse(raw);
   if (!parsed.success) throw new Error("mismatch");
@@ -243,17 +258,19 @@ export function verifyVideoFiles(
   const base = checkVideo(request.base, blocked, r.baseSha256);
   const patch = checkVideo(request.replacement, blocked, r.replacementSha256);
   const result = checkVideo(output, blocked, r.outputSha256);
-  return { receipt: r, base, patch, result };
+  return { receipt: r, base, patch, result, current };
 }
 
 async function saveHistory(
   project: Project,
-  target: Target,
+  current: Target,
   history: LocalVideoRetake,
   preservedUnknown?: Readonly<Record<string, unknown>>,
 ) {
+  // The caller checked this placement before adding or repairing media. Parsing
+  // those assets rebuilds legacy clip objects without moving their positions.
   const clips = [...resolveTimelineClips(project)];
-  clips[target.index] = { ...target.clip, localVideoRetake: history };
+  clips[current.index] = { ...current.clip, localVideoRetake: history };
   const next = { ...project, timeline: { ...project.timeline, clips } };
   // Measure the actual formatted archive, including media manifest and any preserved fields.
   const prepared = await prepareProjectArchive(next, { mode: "backup" });
@@ -269,8 +286,8 @@ export async function applyVideoRetake(
   output: string,
   preservedUnknown?: Readonly<Record<string, unknown>>,
 ) {
-  const { base, patch, result } = verifyVideoFiles(project, target, job, receipt, output);
-  const history = target.clip.localVideoRetake;
+  const { base, patch, result, current } = verifyVideoFiles(project, target, job, receipt, output);
+  const history = current.clip.localVideoRetake;
   const id = receipt.jobSha256;
   if (history?.versions.some((v) => v.id === id)) throw new Error("mismatch");
   let next = project;
@@ -308,7 +325,7 @@ export async function applyVideoRetake(
   };
   return saveHistory(
     next,
-    target,
+    current,
     {
       sourceAssetId,
       sourceSha256: history?.sourceSha256 ?? base.sha256,
@@ -325,13 +342,14 @@ export async function selectVideoVersion(
   id?: string,
   preservedUnknown?: Readonly<Record<string, unknown>>,
 ) {
-  const history = checkTarget(project, target);
+  const current = checkTarget(project, target);
+  const history = current.clip.localVideoRetake;
   if (!history) throw new Error("target");
   resolveVideoVersion(project, history, id);
   const next = { ...history };
   if (id) next.activeId = id;
   else delete next.activeId;
-  return saveHistory(project, target, next, preservedUnknown);
+  return saveHistory(project, current, next, preservedUnknown);
 }
 
 /** Only restore the exact file referenced by this placement, with no change to the selection. */
@@ -342,7 +360,7 @@ export async function restoreVideoAsset(
   file: RelinkCandidate,
   preservedUnknown?: Readonly<Record<string, unknown>>,
 ) {
-  const history = checkTarget(project, target);
+  const history = checkTarget(project, target).clip.localVideoRetake;
   if (
     !history ||
     (assetId !== history.sourceAssetId &&
@@ -357,5 +375,5 @@ export async function restoreVideoAsset(
   if (!entry) throw new Error("target");
   const repaired = await relinkProjectMediaWithFile(project, entry, file);
   if (!repaired.ok) throw new Error("repair");
-  return saveHistory(repaired.project, target, history, preservedUnknown);
+  return saveHistory(repaired.project, checkTarget(project, target), history, preservedUnknown);
 }

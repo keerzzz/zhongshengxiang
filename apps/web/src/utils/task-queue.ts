@@ -1,14 +1,18 @@
 import {
   TaskRecordSchema,
+  OfflineBackfillReceiptSchema,
   applyTaskTransition,
   taskCanResumeWithoutResubmit,
   taskIsTerminal,
   taskCanRequestCancel,
   sha256Hex,
+  classifyProjectMediaUri,
+  containsPrivateDeliveryData,
+  contentSha256OfDataUrl,
   stripSensitiveSignaturesFromText,
-  textContainsSensitiveSignature,
   validateDispatchBinding,
   type OfflineDeliveryManifest,
+  type OfflineDeliveryItem,
   type Project,
   type TaskAttemptKind,
   type TaskDispatchBinding,
@@ -16,8 +20,10 @@ import {
   type TaskRecord,
   type TaskStatus,
 } from "@zsx/spec";
-import { canonicalJson } from "./generation-records.js";
+import { canonicalJson, computeShotRevision, deepFreeze } from "./generation-records.js";
+import { productionFailure, type ProjectSequenceCompileResult } from "@zsx/compiler";
 import { compileProjectSequenceWithSpatial } from "./shot-spatial-compile.js";
+import { readCompiledDuration } from "./project-timeline.js";
 import type { LexiconRegistry } from "@zsx/lexicon";
 
 export const TASK_CONCURRENCY_LIMIT = 2;
@@ -502,71 +508,249 @@ export function enforceConcurrencyLimit(tasks: readonly TaskRecord[]): { readonl
 /* Web offline delivery manifest + manual external backfill                   */
 /* -------------------------------------------------------------------------- */
 
+function containsPrivateMedia(value: unknown, key = ""): boolean {
+  if (typeof value === "string") {
+    const isUri = /^(?:https?:|file:|blob:|[A-Za-z]:[\\/]|\/home\/|\/Users\/)/i.test(value) || /(?:uri|url|path)$/i.test(key);
+    return isUri && classifyProjectMediaUri(value).category !== "portable";
+  }
+  if (Array.isArray(value)) return value.some((entry) => containsPrivateMedia(entry, key));
+  return value !== null && typeof value === "object" && Object.entries(value).some(([name, entry]) => containsPrivateMedia(entry, name));
+}
+
 export function buildOfflineDeliveryManifest(
   project: Project,
   registry: LexiconRegistry,
   generatedAt = new Date().toISOString(),
   remoteConfigured = false,
+  sequence?: ProjectSequenceCompileResult,
 ): OfflineDeliveryManifest {
-  const sequence = compileProjectSequenceWithSpatial(project, registry, { language: "zh" });
-  return {
+  const compiled = sequence ?? compileProjectSequenceWithSpatial(project, registry, { language: "zh" });
+  const failures = compiled.shots.flatMap((shot) => {
+    const failure = productionFailure(shot.compileResult);
+    return failure ? [shot.shotId + " · " + failure] : [];
+  });
+  if (compiled.projectId !== project.id) failures.push("Sequence belongs to another project.");
+  if (containsPrivateDeliveryData([compiled.projectId, compiled.projectName])) failures.push("Remove private project details.");
+  if (!compiled.shots.length) failures.push("No compiled segments.");
+  if (!compiled.diagnostics.canExport && !failures.length) failures.push("Sequence is not eligible for production.");
+  const seenClips = new Set<string>();
+  for (const shot of compiled.shots) {
+    const source = project.shots.filter(s => s.id === shot.shotId);
+    const placements = project.timeline.clips.filter(c => shot.clipId ? c.clipId === shot.clipId : c.shotId === shot.shotId);
+    if (source.length !== 1 || placements.length > 1 || (shot.clipId && placements[0]?.shotId !== shot.shotId)) {
+      failures.push(shot.shotId + " · Missing or ambiguous source segment.");
+    }
+    if (shot.clipId) {
+      if (seenClips.has(shot.clipId)) failures.push(shot.shotId + " · Duplicate clip identity.");
+      seenClips.add(shot.clipId);
+    } else if (compiled.shots.filter((s) => s.shotId === shot.shotId).length > 1 ||
+        project.timeline.clips.filter((c) => c.shotId === shot.shotId).length > 1) {
+      failures.push(shot.shotId + " · Select a segment with a stable clip identity.");
+    }
+    if (containsPrivateDeliveryData(shot) ||
+        containsPrivateMedia(shot.compileResult.params) ||
+        shot.references.some((ref) => classifyProjectMediaUri(ref.uri).category !== "portable")) {
+      failures.push(shot.shotId + " · Relink sensitive or non-portable media before delivery.");
+    }
+  }
+  const base = {
     schemaVersion: "1.0.0",
     projectId: project.id,
     projectName: typeof project.name === "string" ? project.name : project.name.zh,
     generatedAt,
     remoteConfigured,
+    executionPolicy: "manual_only",
     note: remoteConfigured
       ? "Remote service configured; offline manifest retained as fallback."
       : "No remote service configured: offline delivery manifest retained for manual external backfill.",
-    items: sequence.shots.map((shot) => {
+  } as const;
+  if (failures.length) return deepFreeze({ ...base, productionFailure: failures.join(" · "), items: [] });
+  const deliveryId = "delivery-" + globalThis.crypto.randomUUID();
+  const items = compiled.shots.map((shot): OfflineDeliveryItem => {
       const projectShot = project.shots.find((s) => s.id === shot.shotId);
-      const clip = project.timeline.clips.find((c) => c.shotId === shot.shotId);
-      return {
+      const clips = project.timeline.clips.filter((c) => c.shotId === shot.shotId && (!shot.clipId || c.clipId === shot.clipId));
+      const clip = clips.length === 1 ? clips[0] : undefined;
+      // A local video retake has its own history and never becomes part of this request.
+      const { localVideoRetake: _retake, ...originalClip } = clip ?? {};
+      const references = shot.references.map((ref) => {
+        const sha256 = contentSha256OfDataUrl(ref.uri);
+        return sha256 ? { ...ref, sha256 } : { ...ref };
+      });
+      const generationDurationSec = readCompiledDuration(shot.compileResult) ??
+        (typeof shot.compileResult.params["duration"] === "number" ? shot.compileResult.params["duration"] : undefined);
+      const lexiconRef = project.compiledLexiconRef ?? project.availableLexiconRef ?? project.lexiconRef;
+      const shotRevision = sha256Hex(canonicalJson({
+        revision: projectShot ? computeShotRevision(
+          project, projectShot,
+          { ...(shot.clipId ? { clipId: shot.clipId } : {}), targetModel: shot.targetModel, ...(shot.modelVersion ? { modelVersion: shot.modelVersion } : {}) },
+        ) : null,
+        references, lexiconRef, refineAdoptionId: shot.refineAdoptionId,
+      }));
+      const request = {
+        projectId: project.id,
         shotId: shot.shotId,
-        shotName: shot.name,
-        prompt: shot.compileResult.blocked.length ? "" : stripSensitiveSignaturesFromText(shot.compileResult.prompt),
-        ...(shot.compileResult.negative !== undefined ? { negative: stripSensitiveSignaturesFromText(shot.compileResult.negative) } : {}),
+        ...(shot.clipId ? { clipId: shot.clipId } : {}),
+        shotRevision,
+        ...(shot.refineAdoptionId ? { refineAdoptionId: shot.refineAdoptionId } : {}),
+        prompt: shot.compileResult.prompt,
+        ...(shot.compileResult.negative !== undefined ? { negative: shot.compileResult.negative } : {}),
         params: shot.compileResult.params,
         targetModel: shot.targetModel,
+        ...(shot.modelVersion ? { modelVersion: shot.modelVersion } : {}),
+        inputMode: shot.inputMode,
+        ...(compiled.language ? { language: compiled.language } : {}),
+        ...(generationDurationSec ? { generationDurationSec } : {}),
         ...(shot.aspectRatio !== undefined ? { aspectRatio: shot.aspectRatio } : {}),
-        ...(clip?.durationSec !== undefined ? { durationSec: clip.durationSec } : {}),
-        referenceUris: shot.references.map((r) => r.uri).filter((uri) => !textContainsSensitiveSignature(uri)),
-        requiredMedia: (projectShot?.characterPackIds ?? []).flatMap((id) => project.characters.find((c) => c.id === id)?.refs.map((r) => r.uri) ?? []).filter((uri) => !textContainsSensitiveSignature(uri)),
+        durationSec: shot.durationSec,
+        startSec: shot.startSec,
+        endSec: shot.endSec,
+        ...(clip ? { timelineClip: originalClip } : {}),
+        ...(shot.mediaTiming ? { mediaTiming: { ...shot.mediaTiming } } : {}),
+        ...(lexiconRef ? { lexiconRef: { ...lexiconRef } } : {}),
+        references,
       };
-    }),
-  };
+      const { projectId: _projectId, ...fields } = request;
+      return {
+        ...fields,
+        itemId: deliveryId + "/" + (shot.clipId ? "clip/" + shot.clipId : "shot/" + shot.shotId),
+        shotName: shot.name,
+        requestFingerprint: sha256Hex(canonicalJson(request)),
+        finalized: projectShot?.finalized ?? false,
+        referenceUris: references.map((ref) => ref.uri),
+        requiredMedia: references.map((ref) => ref.uri),
+      };
+  });
+  if (containsPrivateDeliveryData([base, items])) {
+    return deepFreeze({ ...base, productionFailure: "Remove private data before delivery.", items: [] });
+  }
+  return deepFreeze(structuredClone({
+    ...base, deliveryId, projectRevision: sha256Hex(canonicalJson(items.map((item) => item.requestFingerprint))), items,
+  }));
 }
 
 export interface ExternalBackfillInput {
   readonly shotId: string;
+  readonly itemId?: string;
+  readonly clipId?: string;
+  readonly deliveryId?: string;
+  readonly requestFingerprint?: string;
+  readonly receiptId?: string;
+  readonly receivedAt?: string;
   readonly mediaUri: string;
   readonly note?: string;
   readonly recordId?: string;
   readonly batchId?: string;
+  readonly cost?: { readonly known: boolean; readonly amount?: number; readonly currency?: string };
+}
+
+/** Rebuild exactly the request part of the stored item. Selection, receipts and events are separate. */
+function intactRequest(manifest: OfflineDeliveryManifest, item: OfflineDeliveryItem): boolean {
+  const {
+    itemId, shotName: _label, requestFingerprint, finalized: _locked, referenceUris, requiredMedia,
+    externalBackfillEntries: _receipts, activeBackfillReceiptId: _chosen, externalBackfillEntry: _active, ...request
+  } = item;
+  if (!manifest.deliveryId || !requestFingerprint || !itemId || !request.shotRevision ||
+      manifest.items.filter(i => i.itemId === itemId).length !== 1 ||
+      itemId !== manifest.deliveryId + "/" + (item.clipId ? "clip/" + item.clipId : "shot/" + item.shotId)) return false;
+  const uris = canonicalJson(request.references?.map(ref => ref.uri) ?? []);
+  return canonicalJson(referenceUris) === uris && canonicalJson(requiredMedia) === uris &&
+    requestFingerprint === sha256Hex(canonicalJson({ ...request, projectId: manifest.projectId }));
+}
+
+/** Text may have been edited since delivery. The actual source, role, bytes and permission must still match. */
+export function canRepeatDelivery(manifest: OfflineDeliveryManifest, current: OfflineDeliveryManifest, project: Project): boolean {
+  if (!manifest.items.length || manifest.productionFailure || current.productionFailure ||
+      manifest.projectId !== project.id || current.projectId !== project.id || !manifest.deliveryId ||
+      manifest.projectRevision !== sha256Hex(canonicalJson(manifest.items.map(item => item.requestFingerprint))) ||
+      containsPrivateDeliveryData(manifest)) return false;
+  return manifest.items.every(item => {
+    const live = current.items.filter(entry => entry.shotId === item.shotId && entry.clipId === item.clipId);
+    return live.length === 1 && !live[0]?.finalized && !item.finalized &&
+      canonicalJson(live[0]?.references) === canonicalJson(item.references) &&
+      (manifest === current || intactRequest(manifest, item));
+  });
+}
+
+function backfillTarget(
+  manifest: OfflineDeliveryManifest,
+  input: Pick<ExternalBackfillInput, "shotId" | "itemId" | "clipId" | "deliveryId" | "requestFingerprint">,
+  project?: Project,
+): OfflineDeliveryItem | undefined {
+  if (manifest.productionFailure || (input.deliveryId !== undefined && input.deliveryId !== manifest.deliveryId) ||
+      (project && project.id !== manifest.projectId)) return undefined;
+  const matches = manifest.items.filter((item) => item.shotId === input.shotId &&
+    (input.itemId === undefined || item.itemId === input.itemId) &&
+    (input.clipId === undefined || item.clipId === input.clipId) &&
+    (input.requestFingerprint === undefined || item.requestFingerprint === input.requestFingerprint));
+  const item = matches.length === 1 ? matches[0] : undefined;
+  if (!item || item.finalized) return undefined;
+  if ((manifest.deliveryId || manifest.projectRevision || item.itemId || item.requestFingerprint || item.clipId) &&
+      (!intactRequest(manifest, item) || manifest.projectRevision !==
+        sha256Hex(canonicalJson(manifest.items.map(entry => entry.requestFingerprint))))) return undefined;
+  if (project) {
+    const shots = project.shots.filter(s => s.id === item.shotId);
+    if (shots.length !== 1 || shots[0]?.finalized) return undefined;
+    const clips = project.timeline.clips.filter(c => item.clipId ? c.clipId === item.clipId : c.shotId === item.shotId);
+    if (clips.length > 1 || (item.clipId && clips[0]?.shotId !== item.shotId) || (item.timelineClip && !clips.length)) return undefined;
+    if (manifest.deliveryId && (project.offlineDeliveries?.filter(m => m.deliveryId === manifest.deliveryId).length ?? 0) > 1) return undefined;
+  }
+  return item;
 }
 
 /** Manual external result backfill: records the result onto the offline manifest without a remote call. */
 export function applyExternalBackfill(
   manifest: OfflineDeliveryManifest,
   input: ExternalBackfillInput,
+  project?: Project,
 ): OfflineDeliveryManifest {
-  if (textContainsSensitiveSignature(input.mediaUri)) return manifest;
-  return {
+  const item = backfillTarget(manifest, input, project);
+  if (!item || classifyProjectMediaUri(input.mediaUri).category !== "portable" ||
+      containsPrivateDeliveryData(input)) return manifest;
+  const receiptId = input.receiptId?.trim() || "manual-" + sha256Hex(canonicalJson([
+    manifest.deliveryId, item.itemId, item.shotId, item.requestFingerprint, input.mediaUri.trim(), input.recordId, input.batchId,
+  ]));
+  const receipts = item.externalBackfillEntries ?? (item.externalBackfillEntry ? [item.externalBackfillEntry] : []);
+  if ([manifest, ...project?.offlineDeliveries ?? []].some(delivery => delivery.items.some(entry =>
+      entry.externalBackfillEntry?.receiptId === receiptId ||
+      entry.externalBackfillEntries?.some(receipt => receipt.receiptId === receiptId)))) return manifest;
+  const receipt = OfflineBackfillReceiptSchema.safeParse({
+    receiptId,
+    receivedAt: input.receivedAt ?? new Date().toISOString(),
+    ...(manifest.deliveryId ? { deliveryId: manifest.deliveryId } : {}),
+    ...(item.itemId ? { itemId: item.itemId } : {}),
+    ...(item.clipId ? { clipId: item.clipId } : {}),
+    ...(item.requestFingerprint ? { requestFingerprint: item.requestFingerprint } : {}),
+    ...(input.recordId !== undefined ? { recordId: input.recordId } : {}),
+    ...(input.batchId !== undefined ? { batchId: input.batchId } : {}),
+    mediaUri: input.mediaUri.trim(),
+    ...(input.note !== undefined ? { note: stripSensitiveSignaturesFromText(input.note) } : {}),
+    cost: input.cost ?? { known: false },
+  });
+  if (!receipt.success) return manifest;
+  return deepFreeze(structuredClone({
     ...manifest,
-    items: manifest.items.map((item) =>
-      item.shotId !== input.shotId
-        ? item
-        : {
-            ...item,
-            externalBackfillEntry: {
-              ...(input.recordId !== undefined ? { recordId: input.recordId } : {}),
-              ...(input.batchId !== undefined ? { batchId: input.batchId } : {}),
-              mediaUri: input.mediaUri,
-              ...(input.note !== undefined ? { note: stripSensitiveSignaturesFromText(input.note) } : {}),
-            },
-          },
-    ),
-  };
+    items: manifest.items.map((entry) => entry !== item ? entry : {
+      ...item, externalBackfillEntries: [...receipts, receipt.data],
+      activeBackfillReceiptId: receiptId, externalBackfillEntry: receipt.data,
+    }),
+  }));
+}
+
+/** Changes the selected receipt only. Frozen requests and receipt history remain intact. */
+export function selectExternalBackfillReceipt(
+  manifest: OfflineDeliveryManifest,
+  input: Pick<ExternalBackfillInput, "shotId" | "itemId" | "clipId" | "deliveryId"> & { readonly receiptId?: string },
+  project?: Project,
+): OfflineDeliveryManifest {
+  const item = backfillTarget(manifest, input, project);
+  if (!item) return manifest;
+  const selected = input.receiptId ? item.externalBackfillEntries?.find((receipt) => receipt.receiptId === input.receiptId) : undefined;
+  if (input.receiptId && !selected) return manifest;
+  const { activeBackfillReceiptId: _active, externalBackfillEntry: _entry, ...rest } = item;
+  return deepFreeze(structuredClone({ ...manifest, items: manifest.items.map((entry) => entry !== item ? entry : {
+    ...rest, externalBackfillEntries: item.externalBackfillEntries ?? (item.externalBackfillEntry ? [item.externalBackfillEntry] : []),
+    ...(selected ? { activeBackfillReceiptId: input.receiptId, externalBackfillEntry: selected } : {}),
+  }) }));
 }
 
 /** Ensures no raw secrets / signed URLs leak into task logs, persistence or manifests. */

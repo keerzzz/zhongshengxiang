@@ -64,3 +64,9 @@
 编译器和演练预检会拦截正文中的显式规格赋值，例如 `seed=93842`、`duration_sec=5` 和 `size=1280*720`。请在规格面板配置这些参数。
 
 回归见 [适配器样例](../../packages/compiler/src/d1-text-routes.test.ts)、[离线生命周期](../../apps/web/src/d1-offline.test.ts) 和 [生产导出与重载](../../apps/web/e2e-prod/d1-offline-prod.spec.ts)。
+
+## 生产交付核对
+
+缺省机器版本为 `max`，适配器默认请求标识为 `qwen-image-max`。模型列表的 `defaultVersion` 可回传，档案展示名只用于展示。退役路由后以最终模型的 `modelVersion` 为准。复制和生产清单同时检查 `blocked`、`productionIssues` 和正文，判定规则见[标准 §5](../STANDARD.md#5-编译防呆规则guardrails)。
+
+通用适配器的本地正文长度上限为 4,000。若选 D1 的 2.0 演练快照，还须单独执行 §11 的 1,300 个 UTF-16 码元检查。按[标准 §8–10](../STANDARD.md#81-采纳与恢复)核对目标片段和选用稿。候选整稿按当前版本重编，裁剪后须重新确认。复制、下载与冻结请求使用同一份最终正文和负向。

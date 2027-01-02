@@ -10,6 +10,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ExportView } from "./components/ExportView.js";
 import { StudioView } from "./components/StudioView.js";
 import { STARTER_LEXICON_BUNDLE } from "./data/starter-lexicon.js";
+import { compileProjectSequenceWithSpatial, compileShotWithSpatial } from "./utils/shot-spatial-compile.js";
 import { resolveShotCompileBindings } from "./utils/resolve-shot-assets.js";
 
 class MockResizeObserver implements ResizeObserver {
@@ -841,49 +842,15 @@ describe("Phase 1A Fidelity Acceptance (2-Scene 20-Shot Project)", () => {
     expect(reopened.canvasBindings).toEqual(originalProject.canvasBindings);
 
     // Compare S2 real-time compile vs S4 sequence compile semantic fields on reopened shot-1
-    const s4Sequence = compileProjectSequence(reopened, registry, { language: "zh" });
+    const s4Sequence = compileProjectSequenceWithSpatial(reopened, registry, { language: "zh" });
     const s4Shot1 = s4Sequence.shots[0]!;
 
-    const s2Bindings = resolveShotCompileBindings(
-      reopened.shots[0]!,
-      (reopened.canvasBindings?.assets ?? []).map((a, idx) => ({
-        ...a,
-        position: { x: 48, y: 60 + idx * 180 },
-      })),
-      (reopened.canvasBindings?.edges ?? []).map((e) => ({
-        ...e,
-        sourceHandle: "source",
-        targetHandle: e.portType,
-      })),
-      {
-        shots: reopened.shots,
-        characters: reopened.characters,
-        scenes: reopened.scenes,
-        styleBibleIds: reopened.styleBibleIds,
-        registry,
-        locale: "zh-CN",
-      },
+    const { result: s2Compiled } = compileShotWithSpatial(
+      compiler, reopened, reopened.shots[0]!, registry, { language: "zh" },
     );
 
-    const s2Compiled = compiler.compile({
-      elementIds: s2Bindings.mergedElementIds,
-      ...(s2Bindings.subjectGroups.length > 0 ? { subjectGroups: s2Bindings.subjectGroups } : {}),
-      specs: {
-        ...reopened.shots[0]!.specs,
-        id: "SPC.SHOT.shot_1",
-        layer: "spec",
-        prompt_injection_allowed: false,
-        duration_and_fps: { duration_sec: 5 },
-      },
-      targetModel: "kling",
-      canonicalOverrides: {
-        references: s2Bindings.references,
-        ...(reopened.shots[0]!.freeText ? { freeText: reopened.shots[0]!.freeText } : {}),
-      },
-      hasReferenceAssets: s2Bindings.hasReferenceAssets,
-      language: "zh",
-    });
-
+    expect(s2Compiled.productionIssues).toEqual(s4Shot1.compileResult.productionIssues);
+    expect(s2Compiled.modelVersion).toBe(s4Shot1.compileResult.modelVersion);
     expect(s2Compiled.model).toBe(s4Shot1.compileResult.model);
     expect(s2Compiled.routedFromModel).toBe(s4Shot1.compileResult.routedFromModel);
     expect(s2Compiled.prompt).toBe(s4Shot1.compileResult.prompt);
@@ -978,11 +945,11 @@ describe("Phase 1A Fidelity Acceptance (2-Scene 20-Shot Project)", () => {
     ).toBe(true);
     expect((screen.getByTestId("export-download-fcpxml") as HTMLButtonElement).disabled).toBe(true);
 
-    // Draft recovery & diagnostic review exports remain enabled
+    // Keep the editable backup. Neither production text format can be delivered.
     expect((screen.getByTestId("export-download-archive") as HTMLButtonElement).disabled).toBe(
       false,
     );
-    expect((screen.getByTestId("export-download-md") as HTMLButtonElement).disabled).toBe(false);
-    expect((screen.getByTestId("export-download-csv") as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByTestId("export-download-md") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("export-download-csv") as HTMLButtonElement).disabled).toBe(true);
   });
 });

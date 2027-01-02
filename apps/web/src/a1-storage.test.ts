@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import "../test/storage-locks.js";
 import {
   MAX_PROJECT_ARCHIVE_BYTES,
   ProjectSchema,
@@ -42,6 +43,7 @@ interface FakeIdbConfig {
   putDelaysMs?: number[];
   failPut?: (id: string) => boolean;
   failDelete?: boolean;
+  beforeReadWrite?: (rows: Map<string, unknown>) => void;
 }
 
 function installFakeIndexedDb(initialConfig: FakeIdbConfig = {}): {
@@ -69,6 +71,7 @@ function installFakeIndexedDb(initialConfig: FakeIdbConfig = {}): {
           databases.set(name, storeMap);
         }
         const data = storeMap;
+        let pending = 0;
         const makeRequest = (
           tx: Record<string, unknown>,
           run: (ok: (value: unknown) => void, fail: (error: unknown) => void) => void,
@@ -80,6 +83,7 @@ function installFakeIndexedDb(initialConfig: FakeIdbConfig = {}): {
             onsuccess: null,
             onerror: null,
           };
+          pending++;
           setTimeout(() => {
             run(
               (value) => {
@@ -87,7 +91,7 @@ function installFakeIndexedDb(initialConfig: FakeIdbConfig = {}): {
                 const onsuccess = req.onsuccess as ((event: unknown) => void) | null;
                 onsuccess?.({ target: req });
                 const oncomplete = tx.oncomplete as (() => void) | null;
-                oncomplete?.();
+                if (--pending === 0) oncomplete?.();
               },
               (error) => {
                 req.error = error;
@@ -105,7 +109,8 @@ function installFakeIndexedDb(initialConfig: FakeIdbConfig = {}): {
           objectStoreNames: { contains: (storeName: string) => storeName === "projects" },
           createObjectStore: () => ({}),
           close: () => undefined,
-          transaction: () => {
+          transaction: (_store: string, mode: string) => {
+            if (mode === "readwrite") config.beforeReadWrite?.(data);
             const tx: Record<string, unknown> = { oncomplete: null, onerror: null, error: null };
             tx.objectStore = () => ({
               get: (key: string) =>
@@ -214,6 +219,7 @@ describe("A1 reliable local project store", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     delete window.__ZSX_PLATFORM_BRIDGE__;
     fakeIdb?.restore();
     fakeIdb = null;
@@ -338,6 +344,115 @@ describe("A1 reliable local project store", () => {
         revision: 3,
       }),
     ).toMatchObject({ ok: false, durable: false, reason: "stale_revision", currentRevision: 4 });
+  });
+
+
+it("leaves storage intact and keeps an unsaved draft when neither database nor locks is available", async () => {
+    const ns = "zsx-a1-fallback-uncoordinated";
+    const id = "fallback-edit";
+    const store = createLocalProjectStore(ns);
+    const original = makeProject(id, "Saved");
+    const meta = ns + ":__zsx_store_meta_v1";
+    window.localStorage.setItem(ns, JSON.stringify({ [id]: { ...original, __zsxRevision: 1 } }));
+    window.localStorage.setItem(meta, JSON.stringify({ revisions: { [id]: 1 }, backends: { [id]: "localstorage" } }));
+    const before = [window.localStorage.getItem(ns), window.localStorage.getItem(meta)];
+    vi.stubGlobal("navigator", {});
+    try {
+      const rejected = await store.saveProjectWithStatus(makeProject(id, "Unsaved"), { baseRevision: 1 });
+      expect(rejected).toMatchObject({
+        ok: false, durable: false, backend: "memory", reason: "storage_unavailable", currentRevision: 1,
+      });
+      expect(await store.getProjectWithRevision(id)).toMatchObject({
+        project: { name: { en: "Unsaved" } }, durable: false,
+      });
+      expect(await createLocalProjectStore(ns).getProjectWithRevision(id)).toMatchObject({
+        project: { name: { en: "Saved" } }, durable: true, revision: 1,
+      });
+      await expect(store.deleteProject(id)).rejects.toThrow("storage_unavailable");
+      expect([window.localStorage.getItem(ns), window.localStorage.getItem(meta)]).toEqual(before);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect((await store.saveProjectWithStatus(makeProject("other", "Other"))).durable).toBe(true);
+    expect((await createLocalProjectStore(ns).getProject(id))?.name).toEqual(original.name);
+    expect((await store.getProjectWithRevision(id))?.durable).toBe(false);
+  });
+
+  it("refuses a busy fallback namespace and compares the row again when a writer is granted", async () => {
+    const ns = "zsx-a1-busy";
+    const id = "prop";
+    const store = createLocalProjectStore(ns);
+    const busy = vi.spyOn(navigator.locks, "request").mockImplementationOnce(async (_name, _options, grant) =>
+      await grant(null));
+    expect(await store.saveProjectWithStatus(makeProject(id, "Rejected"), { baseRevision: 0 })).toMatchObject({
+      durable: false, ok: false, reason: "storage_unavailable",
+    });
+    expect(window.localStorage.getItem(ns)).toBeNull();
+    expect(busy).toHaveBeenCalledWith("zsx-localstorage:" + ns, { ifAvailable: true }, expect.any(Function));
+    busy.mockImplementationOnce(async (name, _options, grant) => {
+      window.localStorage.setItem(ns, JSON.stringify({ [id]: { ...makeProject(id, "Other page"), __zsxRevision: 1 } }));
+      return await grant({ name, mode: "exclusive" });
+    });
+    expect(await store.saveProjectWithStatus(makeProject(id, "Late"), { baseRevision: 0 })).toMatchObject({
+      durable: false, ok: false, reason: "stale_revision", currentRevision: 1,
+      latestProject: { name: { en: "Other page" } },
+    });
+    expect((await createLocalProjectStore(ns).getProject(id))?.name).toEqual({ zh: "Other page", en: "Other page" });
+  });
+
+  it("protects same-revision saves from separate stores sharing one fallback writer", async () => {
+    const ns = "zsx-a1-fallback-revision";
+    const id = "proj";
+    const a = createLocalProjectStore(ns);
+    const b = createLocalProjectStore(ns);
+    await a.saveProject(makeProject(id, "Original"));
+    const pair = await Promise.all([a, b].map((store, i) =>
+      store.saveProjectWithStatus(makeProject(id, "Draft " + i), { baseRevision: 1 })));
+    expect(pair[0]).toMatchObject({ ok: true, durable: true, revision: 2 });
+    expect(pair[1]).toMatchObject({ ok: false, durable: false, reason: "stale_revision", currentRevision: 2 });
+    expect((await createLocalProjectStore(ns).getProject(id))?.name).toEqual({ zh: "Draft 0", en: "Draft 0" });
+  });
+
+  it("accepts only one edit to the same revision from independent stores without Web Locks", async () => {
+    const ns = "zsx-a1-no-locks";
+    const id = "proj-a1-race";
+    fakeIdb = installFakeIndexedDb({ putDelaysMs: [0, 30, 0] });
+    const a = createLocalProjectStore(ns);
+    const b = createLocalProjectStore(ns);
+    vi.stubGlobal("navigator", {});
+    expect(navigator.locks).toBeUndefined();
+    await a.saveProject(makeProject(id, "Original"));
+    const results = await Promise.all([a, b].map((store, i) =>
+      store.saveProjectWithStatus(makeProject(id, "Draft " + i), { baseRevision: 1 })));
+    expect(results[0]).toMatchObject({ ok: true, durable: true, revision: 2 });
+    expect(results[1]).toMatchObject({
+      ok: false, durable: false, reason: "stale_revision", currentRevision: 2,
+      latestProject: { name: { en: "Draft 0" } },
+    });
+    expect(await createLocalProjectStore(ns).getProjectWithRevision(id)).toMatchObject({
+      revision: 2, project: { name: { en: "Draft 0" } },
+    });
+  });
+
+  it("compares the row in the write transaction even if a different page has no metadata", async () => {
+    const ns = "zsx-a1-cross-page";
+    vi.stubGlobal("navigator", {});
+    const id = "proj-a1-other-page";
+    fakeIdb = installFakeIndexedDb();
+    const store = createLocalProjectStore(ns);
+    await store.saveProject(makeProject(id, "Original"));
+    fakeIdb.config.beforeReadWrite = (rows) => {
+      rows.set(id, { ...makeProject(id, "Other page"), __zsxRevision: 2 });
+    };
+    const result = await store.saveProjectWithStatus(makeProject(id, "Late edit"), { baseRevision: 1 });
+    expect(result).toMatchObject({
+      ok: false, durable: false, reason: "stale_revision", currentRevision: 2,
+      latestProject: { name: { en: "Other page" } },
+    });
+    expect(window.localStorage.getItem(ns)).toBeNull();
+    expect(await createLocalProjectStore(ns).getProjectWithRevision(id)).toMatchObject({
+      revision: 2, project: { name: { en: "Other page" } },
+    });
   });
 
   it("falls back to localStorage and never silently reads an older IDB row after IDB write failure", async () => {

@@ -11,6 +11,7 @@ import {
   finalizePromptSections,
   joinNonEmpty,
   resolvePixelSize,
+  resolvePromptLengthLimit,
 } from "./shared.js";
 
 export const WAN_TEXT_VIDEO = "wan2.7-t2v-2026-06-12";
@@ -31,11 +32,7 @@ export const wanAdapter: ModelAdapter = {
     const warnings: CompileWarning[] = [...ctx.warnings];
     const msgLang = resolveMessageLanguage(ctx.input);
     const lang = resolvePromptLanguage("zh", ctx);
-    const maxLen = ctx.modelVersion.includes("2.2")
-      ? 800
-      : ctx.modelVersion.includes("2.6")
-        ? 1500
-        : 5000;
+    const maxLen = resolvePromptLengthLimit(ctx, wanAdapter.maxLengthChars);
 
     const slots = collectNormalizedSlots(
       ctx,

@@ -12,6 +12,7 @@ import {
   finalizePromptSections,
   joinNonEmpty,
   markNativeSupport,
+  resolvePromptLengthLimit,
 } from "./shared.js";
 
 const HAILUO_H3_RATIOS = ["adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"] as const;
@@ -117,7 +118,7 @@ export const hailuoAdapter: ModelAdapter = {
           { priority: 2, text: joinNonEmpty([...slots.positiveAnchors, slots.freeText, ...slots.inlineExclusions], "，") },
         ],
         "，",
-        2000,
+        resolvePromptLengthLimit(ctx, hailuoAdapter.maxLengthChars),
         warnings,
         "hailuo",
         false,
@@ -210,7 +211,7 @@ export const hailuoAdapter: ModelAdapter = {
         { priority: 3, text: `non_diegetic_music: ${musicText}` },
       ],
       "\n",
-      7000,
+      resolvePromptLengthLimit(ctx, hailuoAdapter.maxLengthChars),
       warnings,
       "hailuo",
       false,

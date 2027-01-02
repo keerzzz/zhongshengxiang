@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import "../test/storage-locks.js";
 import { ProjectSchema, type CharacterPack, type Element, type Project } from "@zsx/spec";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

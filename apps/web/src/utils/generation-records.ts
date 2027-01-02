@@ -1,4 +1,6 @@
+import { resolveProjectTimebase } from "@zsx/compiler";
 import {
+  ClipPlacementSchema,
   GenerationCostSchema,
   GenerationRecordSchema,
   ProjectSchema,
@@ -70,6 +72,7 @@ export function deepFreeze<T>(value: T): T {
 /* -------------------------------------------------------------------------- */
 
 export interface ShotRevisionOptions {
+  readonly clipId?: string | undefined;
   readonly targetModel?: TargetModelId | undefined;
   readonly modelVersion?: string | undefined;
 }
@@ -95,21 +98,32 @@ export function computeShotRevision(
       (shot.sceneSpecId === undefined &&
         scene.elements.some((elementId) => shot.elements.includes(elementId))),
   );
-  const timelineClip = project.timeline.clips.find((clip) => clip.shotId === shot.id);
+  const placements = project.timeline.clips.filter(clip => clip.shotId === shot.id);
+  const timelineClip = options?.clipId ? placements.find(clip => clip.clipId === options.clipId)
+    : placements.length === 1 ? placements[0] : undefined;
+  const edges = project.canvasBindings?.edges.filter(edge => edge.target === shot.id);
+  const sources = new Set(edges?.map(edge => edge.source));
   const snapshot = {
     projectId: project.id,
+    edges: edges?.length ? edges : undefined,
+    bindings: edges?.length ? project.canvasBindings?.assets.filter(asset => sources.has(asset.id)) : undefined,
+    upstream: edges?.length ? project.shots.filter(source => sources.has(source.id)).map(source => ({
+      id: source.id, controlPack: source.controlPack, keyframes: source.keyframes,
+    })) : undefined,
     shotId: shot.id,
     name: shot.name ?? null,
     elements: shot.elements,
     subjectGroups: shot.subjectGroups ?? null,
     freeText: shot.freeText ?? null,
     recipeId: shot.recipeId ?? null,
+    recipeIds: shot.recipeIds, recipeInputs: shot.recipeInputs, recipeMedia: shot.recipeMedia,
+    semanticLayers: shot.semanticLayers?.filter(layer => !layer.hidden),
     characterPackIds: shot.characterPackIds ?? null,
     sceneSpecId: shot.sceneSpecId ?? null,
     specs: shot.specs,
     durationSec: shot.durationSec,
     targetModel: options?.targetModel ?? shot.targetModel ?? null,
-    modelVersion: options?.modelVersion ?? null,
+    modelVersion: options?.modelVersion ?? shot.modelVersion ?? null,
     keyframes: shot.keyframes,
     cameraPath: shot.cameraPath ?? null,
     dialogue: shot.dialogue ?? null,
@@ -134,6 +148,8 @@ export function computeShotRevision(
 }
 
 export interface CaptureGenerationRequestInput {
+  readonly clipId?: string | undefined;
+  readonly generationDurationSec?: number | undefined;
   readonly project: Project;
   readonly shot: Shot;
   readonly targetModel: TargetModelId;
@@ -169,6 +185,7 @@ interface NormalizedReference {
   readonly purpose?: string;
   readonly version?: string;
   readonly sha256?: string | undefined;
+  readonly source?: GenerationRequest["references"][number]["source"];
   readonly licenseStatus?: "unknown" | "verified" | "unverified" | "restricted";
 }
 
@@ -182,6 +199,11 @@ function referenceKey(ref: NormalizedReference): string {
  */
 export function captureGenerationRequest(input: CaptureGenerationRequestInput): GenerationRequest {
   const { project, shot } = input;
+  const matches = project.timeline.clips.filter(clip => input.clipId ? input.clipId === clip.clipId : clip.shotId === shot.id);
+  if (matches.length > 1 || (input.clipId && matches[0]?.shotId !== shot.id)) throw new Error("Select one matching timeline clip to capture.");
+  const placement = matches[0];
+  const timebase = resolveProjectTimebase(project);
+  const clipId = placement?.clipId;
   const characterIds = shot.characterPackIds ?? [];
   const selectedCharacters = project.characters.filter((character) =>
     characterIds.includes(character.id),
@@ -197,7 +219,7 @@ export function captureGenerationRequest(input: CaptureGenerationRequestInput): 
   const seenReferenceKeys = new Set<string>();
   const seenCameraUris = new Set<string>();
   const contentSha = (uri: string | undefined): string | undefined =>
-    uri === undefined ? undefined : (contentSha256OfDataUrl(uri) ?? sha256Hex(uri));
+    uri === undefined ? undefined : contentSha256OfDataUrl(uri);
   const pushReference = (ref: NormalizedReference): void => {
     const key = referenceKey(ref);
     if (seenReferenceKeys.has(key)) {
@@ -207,79 +229,78 @@ export function captureGenerationRequest(input: CaptureGenerationRequestInput): 
     references.push(ref);
   };
 
-  for (const character of selectedCharacters) {
-    for (const ref of character.refs) {
+  // Only legacy callers without a compiler result need inferred references.
+  // An explicit empty list means this exact request did not use any cards or frames.
+  if (input.references === undefined) {
+    for (const character of selectedCharacters) {
+      for (const ref of character.refs) {
+        pushReference({
+          ...(ref.id ? { id: ref.id } : {}),
+          kind: ref.kind,
+          ...(ref.role ? { role: ref.role } : {}),
+          uri: ref.uri,
+          ...(ref.purpose ? { purpose: ref.purpose } : {}),
+          ...(ref.version ? { version: ref.version } : {}),
+          sha256: ref.sha256 ?? contentSha(ref.uri),
+          ...(ref.license_status ? { licenseStatus: ref.license_status } : {}),
+        });
+      }
+    }
+    for (const scene of selectedScenes) {
+      for (const ref of scene.refs ?? []) {
+        pushReference({
+          ...(ref.id ? { id: ref.id } : {}),
+          kind: ref.kind,
+          ...(ref.role ? { role: ref.role } : {}),
+          uri: ref.uri,
+          ...(ref.purpose ? { purpose: ref.purpose } : {}),
+          ...(ref.version ? { version: ref.version } : {}),
+          sha256: ref.sha256 ?? contentSha(ref.uri),
+          ...(ref.license_status ? { licenseStatus: ref.license_status } : {}),
+        });
+      }
+    }
+    for (let index = 0; index < shot.keyframes.length; index += 1) {
+      const keyframe = shot.keyframes[index];
+      if (!keyframe?.imageUri) {
+        continue;
+      }
+      seenCameraUris.add(keyframe.imageUri);
       pushReference({
-        ...(ref.id ? { id: ref.id } : {}),
-        kind: ref.kind,
-        ...(ref.role ? { role: ref.role } : {}),
-        uri: ref.uri,
-        ...(ref.purpose ? { purpose: ref.purpose } : {}),
-        ...(ref.version ? { version: ref.version } : {}),
-        sha256: ref.sha256 ?? contentSha(ref.uri),
-        ...(ref.license_status ? { licenseStatus: ref.license_status } : {}),
+        id: `${shot.id}:keyframe:${index}`,
+        kind: "image",
+        role: "keyframe",
+        uri: keyframe.imageUri,
+        purpose: "keyframe",
+        version: "v1",
+        sha256: contentSha(keyframe.imageUri),
       });
     }
-  }
-  for (const scene of selectedScenes) {
-    for (const ref of scene.refs ?? []) {
+    if (shot.controlPack?.firstFrameUri && !seenCameraUris.has(shot.controlPack.firstFrameUri)) {
       pushReference({
-        ...(ref.id ? { id: ref.id } : {}),
-        kind: ref.kind,
-        ...(ref.role ? { role: ref.role } : {}),
-        uri: ref.uri,
-        ...(ref.purpose ? { purpose: ref.purpose } : {}),
-        ...(ref.version ? { version: ref.version } : {}),
-        sha256: ref.sha256 ?? contentSha(ref.uri),
-        ...(ref.license_status ? { licenseStatus: ref.license_status } : {}),
+        id: `${shot.id}:control:first_frame`,
+        kind: "image",
+        role: "control_pack",
+        uri: shot.controlPack.firstFrameUri,
+        purpose: "control_first_frame",
+        version: "v1",
+        sha256: contentSha(shot.controlPack.firstFrameUri),
       });
     }
-  }
-  for (let index = 0; index < shot.keyframes.length; index += 1) {
-    const keyframe = shot.keyframes[index];
-    if (!keyframe?.imageUri) {
-      continue;
+    if (shot.controlPack?.lastFrameUri && !seenCameraUris.has(shot.controlPack.lastFrameUri)) {
+      pushReference({
+        id: `${shot.id}:control:last_frame`,
+        kind: "image",
+        role: "control_pack",
+        uri: shot.controlPack.lastFrameUri,
+        purpose: "control_last_frame",
+        version: "v1",
+        sha256: contentSha(shot.controlPack.lastFrameUri),
+      });
     }
-    seenCameraUris.add(keyframe.imageUri);
-    pushReference({
-      id: `${shot.id}:keyframe:${index}`,
-      kind: "image",
-      role: "keyframe",
-      uri: keyframe.imageUri,
-      purpose: "keyframe",
-      version: "v1",
-      ...(contentSha(keyframe.imageUri) !== undefined
-        ? { sha256: contentSha(keyframe.imageUri) as string }
-        : {}),
-    });
-  }
-  if (shot.controlPack?.firstFrameUri && !seenCameraUris.has(shot.controlPack.firstFrameUri)) {
-    pushReference({
-      id: `${shot.id}:control:first_frame`,
-      kind: "image",
-      role: "control_pack",
-      uri: shot.controlPack.firstFrameUri,
-      purpose: "control_first_frame",
-      version: "v1",
-      ...(contentSha(shot.controlPack.firstFrameUri) !== undefined
-        ? { sha256: contentSha(shot.controlPack.firstFrameUri) as string }
-        : {}),
-    });
-  }
-  if (shot.controlPack?.lastFrameUri && !seenCameraUris.has(shot.controlPack.lastFrameUri)) {
-    pushReference({
-      id: `${shot.id}:control:last_frame`,
-      kind: "image",
-      role: "control_pack",
-      uri: shot.controlPack.lastFrameUri,
-      purpose: "control_last_frame",
-      version: "v1",
-      ...(contentSha(shot.controlPack.lastFrameUri) !== undefined
-        ? { sha256: contentSha(shot.controlPack.lastFrameUri) as string }
-        : {}),
-    });
   }
   for (const ref of input.references ?? []) {
+    const sha256 = contentSha(ref.uri) ?? ref.sha256;
     pushReference({
       ...(ref.id ? { id: ref.id } : {}),
       ...(ref.kind ? { kind: ref.kind } : {}),
@@ -287,14 +308,37 @@ export function captureGenerationRequest(input: CaptureGenerationRequestInput): 
       ...(ref.uri !== undefined ? { uri: ref.uri } : {}),
       ...(ref.purpose ? { purpose: ref.purpose } : {}),
       ...(ref.version ? { version: ref.version } : {}),
-      ...(ref.sha256 ? { sha256: ref.sha256 } : {}),
+      ...(sha256 ? { sha256 } : {}),
       ...(ref.licenseStatus ? { licenseStatus: ref.licenseStatus } : {}),
+      ...(ref.source ? { source: ref.source } : {}),
     });
   }
 
   const stageBlocking = input.camera?.stageBlocking ?? shot.stageBlocking;
   const cameraPath = input.camera?.cameraPath ?? shot.cameraPath;
   const keyframes = input.camera?.keyframes ?? shot.keyframes;
+  const snapshot = cloneJson(input.shotSnapshot ?? shot);
+  // Derivation needs the visible structure. Keep private drafts and unused frame bytes in the project only.
+  const requested = new Set(references.map(ref => ref.uri));
+  const cameraFrames = cloneJson(keyframes);
+  if (input.references !== undefined) {
+    for (const frame of [...cameraFrames, ...snapshot.keyframes]) {
+      if (frame.imageUri && !requested.has(frame.imageUri)) delete frame.imageUri;
+    }
+    if (snapshot.semanticLayers) {
+      snapshot.semanticLayers = snapshot.semanticLayers.filter(layer => !layer.hidden);
+      for (const layer of snapshot.semanticLayers) {
+        if (layer.referenceUri && !requested.has(layer.referenceUri)) delete layer.referenceUri;
+      }
+    }
+    if (snapshot.controlPack) {
+      for (const key of ["firstFrameUri", "lastFrameUri", "depthMapUri", "openPoseUri"] as const) {
+        if (!requested.has(snapshot.controlPack[key])) delete snapshot.controlPack[key];
+      }
+    }
+    delete snapshot.retakes;
+    delete snapshot.videoAnalysis;
+  }
   const controlDigest =
     input.camera?.controlDigest ??
     sha256Hex(
@@ -308,16 +352,24 @@ export function captureGenerationRequest(input: CaptureGenerationRequestInput): 
   const camera: GenerationRequest["camera"] = {
     ...(stageBlocking !== undefined ? { stageBlocking: cloneJson(stageBlocking) } : {}),
     ...(cameraPath !== undefined ? { cameraPath: cloneJson(cameraPath) } : {}),
-    ...(keyframes !== undefined ? { keyframes: cloneJson(keyframes) } : {}),
+    keyframes: cameraFrames,
     controlDigest,
   };
 
   const shotRevision = computeShotRevision(project, shot, {
+    clipId,
     targetModel: input.targetModel,
     modelVersion: input.modelVersion,
   });
 
   const raw: GenerationRequest = {
+    ...(clipId ? { clipId } : {}),
+    ...(placement ? { placement: ClipPlacementSchema.parse(placement) } : {}),
+    timebase: {
+      fps: timebase.fps, unit: timebase.unit, ticksPerSecond: timebase.ticksPerSecond,
+      rational: { numerator: timebase.numerator, denominator: timebase.denominator },
+    },
+    ...(input.generationDurationSec ? { generationDurationSec: input.generationDurationSec } : {}),
     projectId: project.id,
     shotId: shot.id,
     shotRevision,
@@ -327,13 +379,13 @@ export function captureGenerationRequest(input: CaptureGenerationRequestInput): 
       name: cloneJson(character.name),
       ...(character.version !== undefined ? { version: character.version } : {}),
       elements: [...character.elements],
-      ...(character.refs.length > 0 ? { refs: cloneJson(character.refs) } : {}),
+      ...(character.refs.length > 0 ? { refs: cloneJson(character.refs.filter(r => !input.references || references.some(ref => ref.uri === r.uri))) } : {}),
     })),
     scenes: selectedScenes.map((scene) => ({
       id: scene.id,
       name: cloneJson(scene.name),
       elements: [...scene.elements],
-      ...(scene.refs && scene.refs.length > 0 ? { refs: cloneJson(scene.refs) } : {}),
+      ...(scene.refs && scene.refs.length > 0 ? { refs: cloneJson(scene.refs.filter(r => !input.references || references.some(ref => ref.uri === r.uri))) } : {}),
     })),
     props: [...(input.props ?? [])],
     costumes: [...(input.costumes ?? [])],
@@ -354,7 +406,7 @@ export function captureGenerationRequest(input: CaptureGenerationRequestInput): 
     ...(input.externalModifications !== undefined
       ? { externalModifications: cloneJson(input.externalModifications) }
       : {}),
-    shotSnapshot: cloneJson(input.shotSnapshot ?? shot),
+    shotSnapshot: snapshot,
     ...(input.refineAdoptionId !== undefined ? { refineAdoptionId: input.refineAdoptionId } : {}),
     ...(input.parentVersion !== undefined ? { parentVersion: input.parentVersion } : {}),
     ...(input.derivedFrom !== undefined ? { derivedFrom: cloneJson(input.derivedFrom) } : {}),
@@ -418,22 +470,30 @@ export function createOrReuseGenerationRecord(
   project: Project,
   input: CreateGenerationRecordInput,
 ): CreateOrReuseGenerationRecordResult {
-  const request = captureGenerationRequest(input);
-  const fingerprint = computeRequestFingerprint(request);
+  const shots = project.shots.filter(shot => shot.id === input.shot.id);
+  const current = shots[0];
+  if (project.id !== input.project.id || shots.length !== 1 || !current || current.finalized || input.shot.finalized ||
+      (input.shotSnapshot && (input.shotSnapshot.id !== input.shot.id || input.shotSnapshot.finalized))) {
+    throw new Error("Select an editable shot in the current project.");
+  }
+  if ((project !== input.project || current !== input.shot) &&
+      (computeShotRevision(project, current, input) !== computeShotRevision(input.project, input.shot, input) ||
+       canonicalJson(resolveProjectTimebase(project)) !== canonicalJson(resolveProjectTimebase(input.project)))) {
+    throw new Error("The selected shot or timeline clip changed before capture.");
+  }
+  const record = createGenerationRecord({ ...input, project, shot: current });
   const existing = (project.generationRecords ?? []).find(
-    (record) =>
-      record.fingerprint === fingerprint ||
-      computeRequestFingerprint(record.request) === fingerprint,
+    item => item.projectId === project.id && item.shotId === input.shot.id &&
+      item.fingerprint === record.fingerprint && computeRequestFingerprint(item.request) === record.fingerprint,
   );
   if (existing) {
-    return { project, record: existing, reused: true };
+    return { project, record: requireRecord(project, existing.id), reused: true };
   }
-  if (input.id && getGenerationRecord(project, input.id)) {
+  if (getGenerationRecord(project, record.id)) {
     throw new Error(
-      `Generation record id "${input.id}" already exists with different conditions; use a new id or start a new batch on the existing record.`,
+      `Generation record id "${record.id}" already exists with different conditions; use a new id or start a new batch on the existing record.`,
     );
   }
-  const record = createGenerationRecord(input);
   return {
     project: {
       ...project,
@@ -451,10 +511,28 @@ export function getGenerationRecord(
   return project.generationRecords?.find((record) => record.id === recordId);
 }
 
-function requireRecord(project: Project, recordId: string): GenerationRecord {
-  const record = getGenerationRecord(project, recordId);
-  if (!record) {
-    throw new Error(`Generation record "${recordId}" was not found in project "${project.id}".`);
+// Recheck the immutable target when writing to imported history. A changed
+// current prompt or placement is allowed, a different project or clip is not.
+function requireRecord(project: Project, recordId: string, operation: "edit" | "derive" = "edit"): GenerationRecord {
+  const records = project.generationRecords?.filter(record => record.id === recordId);
+  const record = records?.length === 1 ? records[0] : undefined;
+  if (!record) throw new Error("Generation record was not found or has an ambiguous ID.");
+  const { request } = record;
+  const targets = project.shots.filter(shot => shot.id === record.shotId);
+  if (targets.length !== 1 || record.projectId !== project.id || request.projectId !== project.id ||
+      request.shotId !== record.shotId || (request.shotSnapshot && request.shotSnapshot.id !== record.shotId) ||
+      (request.placement && (request.placement.shotId !== record.shotId || request.placement.clipId !== request.clipId)) ||
+      computeRequestFingerprint(request) !== record.fingerprint) {
+    throw new Error("Generation request does not match its original project, shot or fingerprint.");
+  }
+  const placements = project.timeline.clips.filter(clip => request.clipId
+    ? clip.clipId === request.clipId : clip.shotId === record.shotId);
+  if (placements.length > 1 || (request.clipId && placements[0]?.shotId !== record.shotId) ||
+      (request.placement && !placements.length)) {
+    throw new Error("The original timeline clip is missing or ambiguous.");
+  }
+  if (operation === "edit" && (targets[0]?.finalized || request.shotSnapshot?.finalized)) {
+    throw new Error("Finalized shots only allow viewing or deriving a new draft.");
   }
   return record;
 }
@@ -1363,6 +1441,7 @@ export function getAdoptedCandidate(record: GenerationRecord): GenerationCandida
 export type ManualCandidateStatus = "generated" | "failed" | "abandoned";
 
 export interface ManualGenerationCandidateInput {
+  readonly receiptId?: string | undefined;
   readonly id?: string | undefined;
   readonly index?: number | undefined;
   readonly status: ManualCandidateStatus;
@@ -1655,7 +1734,9 @@ export function parseManualCandidateInput(
   const createdAt = optionalTrimmedString(raw.createdAt) ?? options.now;
   const updatedAt = optionalTrimmedString(raw.updatedAt) ?? createdAt;
   const id = optionalTrimmedString(raw.id);
+  const receiptId = optionalTrimmedString(raw.receiptId);
   return {
+    ...(receiptId !== undefined ? { receiptId } : {}),
     ...(id !== undefined ? { id } : {}),
     ...(index !== undefined ? { index } : {}),
     status,
@@ -1798,6 +1879,23 @@ export function addManualGenerationCandidate(
   const input = parseManualCandidateInput(rawInput, { ...options, now });
   let workingProject = project;
   let record = requireRecord(workingProject, recordId);
+  if (input.receiptId !== undefined) {
+    for (const existingRecord of project.generationRecords ?? []) {
+      for (const existingBatch of existingRecord.batches) {
+        const candidate = existingBatch.candidates.find((entry) => entry.receiptId === input.receiptId);
+        if (!candidate) continue;
+        if (existingRecord.id !== recordId) {
+          throw new Error("Receipt already belongs to another generation record.");
+        }
+        const differs = (["mediaUri", "mediaKind", "mediaSha256", "mediaVersion", "workflowImportId", "externalModifications", "cost", "estimatedCost", "paidCost"] as const)
+          .some((key) => input[key] !== undefined && canonicalJson(input[key]) !== canonicalJson(candidate[key]));
+        if (differs) {
+          throw new Error("Receipt already has a different result. Use a separate receipt for an independent result.");
+        }
+        return { project, record, batchId: existingBatch.id, candidate, duplicate: true, created: false, preserved: true };
+      }
+    }
+  }
   let resolvedBatchId = batchId ?? record.batches[record.batches.length - 1]?.id;
   if (resolvedBatchId === undefined) {
     workingProject = startGenerationBatch(workingProject, recordId, {
@@ -1815,10 +1913,13 @@ export function addManualGenerationCandidate(
   const existingById =
     input.id !== undefined ? batch.candidates.find((candidate) => candidate.id === input.id) : undefined;
   const existingByMedia =
-    mediaKey !== undefined
+    input.receiptId === undefined && mediaKey !== undefined
       ? batch.candidates.find((candidate) => candidateMediaKey(candidate) === mediaKey)
       : undefined;
   const existingMatch = existingById ?? existingByMedia;
+  if (existingMatch && input.receiptId !== undefined && existingMatch.receiptId !== undefined && existingMatch.receiptId !== input.receiptId) {
+    throw new Error("Candidate id already belongs to another receipt.");
+  }
   if (existingMatch) {
     if (existingMatch.status === "pending") {
       // Fill the pending placeholder in place (retry batch), preserving retry lineage.
@@ -1826,6 +1927,7 @@ export function addManualGenerationCandidate(
       const updatedAt = input.updatedAt ?? now;
       const filled: GenerationCandidate = {
         ...existingMatch,
+        ...(input.receiptId !== undefined ? { receiptId: input.receiptId } : {}),
         status: input.status,
         ...(input.mediaUri !== undefined ? { mediaUri: input.mediaUri } : {}),
         ...(input.mediaKind !== undefined ? { mediaKind: input.mediaKind } : {}),
@@ -1887,6 +1989,7 @@ export function addManualGenerationCandidate(
     const updatedAt = input.updatedAt ?? now;
     const filled: GenerationCandidate = {
       ...occupiedAt,
+      ...(input.receiptId !== undefined ? { receiptId: input.receiptId } : {}),
       status: input.status,
       ...(input.mediaUri !== undefined ? { mediaUri: input.mediaUri } : {}),
       ...(input.mediaKind !== undefined ? { mediaKind: input.mediaKind } : {}),
@@ -1918,6 +2021,7 @@ export function addManualGenerationCandidate(
   const createdAt = input.createdAt ?? now;
   const updatedAt = input.updatedAt ?? createdAt;
   const candidate: GenerationCandidate = {
+    ...(input.receiptId !== undefined ? { receiptId: input.receiptId } : {}),
     id: candidateId,
     batchId: resolvedBatchId,
     index,
@@ -1950,6 +2054,7 @@ function persistManualCandidate(
   filledPending: boolean,
   preserved: boolean,
   now: string,
+  eventType?: "revoke_manual_backfill",
 ): AddManualGenerationCandidateResult {
   const existingAtSameIndex = batch.candidates.find(
     (entry) => entry.index === candidate.index && entry.id !== candidate.id,
@@ -1989,16 +2094,9 @@ function persistManualCandidate(
     ...record,
     batches: record.batches.map((item) => (item.id === batch.id ? updatedBatch : item)),
   };
-  const requestExternal = record.request.externalModifications;
-  if (candidate.externalModifications !== undefined && requestExternal === undefined) {
-    updatedRecord.request = {
-      ...record.request,
-      externalModifications: cloneJson(candidate.externalModifications),
-    };
-  }
   updatedRecord.status = resolveRecordStatus(updatedRecord);
   updatedRecord.events = appendGenerationEvent(record.events, {
-    type: filledPending ? "fill_pending" : "manual_backfill",
+    type: eventType ?? (filledPending ? "fill_pending" : "manual_backfill"),
     at: now,
     batchId: batch.id,
     candidateId: candidate.id,
@@ -2008,16 +2106,36 @@ function persistManualCandidate(
         ? { reason: candidate.reason }
         : {}),
   });
-  const persisted = persistRecord(project, updatedRecord);
+  // Validate the change while retaining historical requests and unknown archive fields.
+  GenerationRecordSchema.parse(updatedRecord);
+  const persistedRecord = deepFreeze(updatedRecord);
   return {
-    project: persisted.project,
-    record: persisted.record,
+    project: replaceRecord(project, persistedRecord),
+    record: persistedRecord,
     batchId: batch.id,
     candidate,
     duplicate: false,
     created: true,
     preserved,
   };
+}
+
+/** Revokes one manual result while retaining its receipt, media, costs and original request. */
+export function revokeManualGenerationCandidate(
+  project: Project,
+  recordId: string,
+  batchId: string,
+  candidateId: string,
+  now = new Date().toISOString(),
+): Project {
+  const record = requireRecord(project, recordId);
+  const batch = requireBatch(record, batchId);
+  const candidate = batch.candidates.find((entry) => entry.id === candidateId);
+  if (!candidate || candidate.status === "pending" || candidate.status === "adopted" || candidate.source === "provider") {
+    throw new Error("Select an unadopted manual result to revoke.");
+  }
+  if (candidate.status === "abandoned") return project;
+  return persistManualCandidate(project, record, batch, { ...candidate, status: "abandoned", revokedAt: now, updatedAt: now }, false, false, now, "revoke_manual_backfill").project;
 }
 
 export interface BackfillManualCandidatesInput {
@@ -2546,7 +2664,7 @@ export function deriveNextShotFromAdoption(
   recordId: string,
   options: DeriveNextShotFromAdoptionOptions,
 ): Project {
-  const record = requireRecord(project, recordId);
+  const record = requireRecord(project, recordId, "derive");
   const active = getActiveAdoption(record);
   const adopted = getAdoptedCandidate(record);
   if (!active || !adopted) {

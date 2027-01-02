@@ -8,6 +8,7 @@ import {
   StoryboardCanvas,
   ZSX_ELEMENT_DRAG_MIME,
   applyCanvasEdgeWithCardinality,
+  clearRemovedFrameBindings,
   computeGroupedShotLayout,
   computeShotOrderDiff,
   computeSwimlaneAssetPosition,
@@ -22,6 +23,9 @@ import {
 } from "@zsx/canvas";
 import {
   createCompiler,
+  productionFailure,
+  reviewRefinedPrompt,
+  RECIPE_INPUT_SLOTS,
   resolveEffectiveShotSpecs,
   hasVersionedDurationRule,
   type BuiltShotCompileInput,
@@ -29,8 +33,8 @@ import {
   type CompileWarning,
 } from "@zsx/compiler";
 import { createLexiconRegistry, type LexiconRegistry } from "@zsx/lexicon";
+import { containsPrivateDeliveryData, contentSha256OfDataUrl } from "@zsx/spec";
 import type {
-  CanvasAssetSpec,
   CanvasBindings,
   CharacterPack,
   DialogueLine,
@@ -130,14 +134,18 @@ import {
 } from "../store/local-project-store.js";
 import { stripLeakedD4Tokens } from "../utils/ai-refine-client.js";
 import {
-  alignProjectTimeline, canFollowShotDuration, followShotDuration, isPixVerseOrPika, isViduRunwayOrLuma,
+  alignProjectTimeline, identifyTimelineClips, canFollowShotDuration, followShotDuration, isPixVerseOrPika, isViduRunwayOrLuma,
   readCompiledDuration, resolveTimelineClips, updateFirstTimelineClip, usesCompiledDuration, type StudioStageMode,
 } from "../utils/project-timeline.js";
-import { isUsableImageUri, resolveShotCompileBindings } from "../utils/resolve-shot-assets.js";
+import { isRenderableThumbnailUri, isUsableImageUri, resolveShotCompileBindings } from "../utils/resolve-shot-assets.js";
 import { compileShotWithSpatial } from "../utils/shot-spatial-compile.js";
 import {
   computeRefineBaselineFingerprint,
+  chooseRefinement,
+  candidatePreview,
+  compileDeliverySequence,
   recordRefineAdoption,
+  retireChangedSelections,
   resolveActiveRefineAdoption,
 } from "../utils/refine-adoption.js";
 import { applyProjectLexiconProvenance, type LexiconMetadata } from "../utils/lexicon-info.js";
@@ -208,6 +216,7 @@ const HiddenAwarePane = memo(
   (prev, next) => prev.hidden && next.hidden,
 );
 export interface StudioViewProps {
+  readonly onCommitProject?: ((previous: Project, next: Project) => Promise<boolean>) | undefined;
   readonly locale?: Locale | undefined;
   readonly registry?: LexiconRegistry | undefined;
   readonly project?: Project | undefined;
@@ -564,16 +573,11 @@ function toCanvasBindings(
   edges: readonly CanvasEdgeRecord[],
 ): CanvasBindings {
   return {
-    assets: assets.map((a) => ({
-      id: a.id,
-      kind: a.kind,
-      label: a.label,
-      ...(a.elementIds ? { elementIds: [...a.elementIds] } : {}),
-      ...(a.recipeId ? { recipeId: a.recipeId as RecipeId } : {}),
-      ...(a.imageUri ? { imageUri: a.imageUri } : {}),
-      ...(a.characterPackId ? { characterPackId: a.characterPackId } : {}),
-      ...(a.sceneSpecId ? { sceneSpecId: a.sceneSpecId } : {}),
-    })),
+    assets: assets.map((asset) => {
+      // Preserve media provenance and promptText, excluding canvas-only coordinates.
+      const { position: _position, ...binding } = asset;
+      return { ...binding, elementIds: binding.elementIds ? [...binding.elementIds] : undefined };
+    }),
     edges: edges.map((e) => ({
       id: e.id,
       source: e.source,
@@ -609,8 +613,7 @@ function hydrateSharedAssets(project: Project, locale: Locale): SharedCanvasAsse
           ? [...linkedScene.elements]
           : asset.elementIds;
       return {
-        id: asset.id,
-        kind: asset.kind,
+        ...asset,
         label: liveLabel,
         ...(liveElements ? { elementIds: liveElements } : {}),
         ...(asset.recipeId ? { recipeId: asset.recipeId } : {}),
@@ -852,6 +855,7 @@ function matchCameraPresetId(keyframes: readonly CameraKeyframe[]): string | und
  * `@zsx/camera`, `@zsx/timeline`, `@zsx/compiler`, and `LocalProjectStore`.
  */
 export function StudioView({
+  onCommitProject,
   locale = "zh-CN",
   registry: providedRegistry,
   project: controlledProject,
@@ -892,7 +896,8 @@ export function StudioView({
   const [internalProject, setInternalProject] = useState<Project>(() =>
     createDefaultStudioProject(),
   );
-  const project = controlledProject ?? internalProject;
+  const project = useMemo(() => identifyTimelineClips(controlledProject ?? internalProject),
+    [controlledProject, internalProject]);
 
   const lastEmittedBindingsRef = useRef<CanvasBindings | undefined>(project.canvasBindings);
 
@@ -900,15 +905,16 @@ export function StudioView({
     (updater: Project | ((prev: Project) => Project), placements: "align" | "preserve" = "align") => {
       const apply = (prev: Project) => {
         const next = typeof updater === "function" ? updater(prev) : updater;
-        const result = placements === "preserve" ? next : alignProjectTimeline(next);
+        const updated = placements === "preserve" ? next : alignProjectTimeline(next);
+        const result = onCommitProject ? updated : retireChangedSelections(prev, updated, registry);
         lastEmittedBindingsRef.current = result.canvasBindings;
         onProjectChange?.(result);
         return result;
       };
-      if (controlledProject !== undefined) apply(controlledProject);
+      if (controlledProject !== undefined) apply(project);
       else setInternalProject(apply);
     },
-    [controlledProject, onProjectChange],
+    [controlledProject, onCommitProject, onProjectChange, project, registry],
   );
 
   const [internalSelectedShotId, setInternalSelectedShotId] = useState<string | null>(
@@ -919,6 +925,11 @@ export function StudioView({
       ? controlledSelectedShotId
       : internalSelectedShotId;
 
+  const [chosenClipId, setChosenClipId] = useState<string>();
+  const placements = useMemo(() => project.timeline.clips.filter(c => c.shotId === selectedShotId),
+    [project.timeline.clips, selectedShotId]);
+  const selectedClip = placements.find(c => c.clipId === chosenClipId) ?? placements[0];
+  const selectedClipId = selectedClip?.clipId;
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
   const [localModelVersions, setLocalModelVersions] = useState<
     Partial<Record<TargetModelId, string>>
@@ -932,11 +943,13 @@ export function StudioView({
   const playheadRef = useRef(0);
 
   const handleSelectShot = useCallback(
-    (shotId: string | null) => {
+    (shotId: string | null, clipId?: string) => {
       if (shotId !== null) {
         setSelectedAssetId(null);
         if (!isPlaying) {
-          const clip = project.timeline.clips.find((c) => c.shotId === shotId);
+          const clip = project.timeline.clips.find(c => c.shotId === shotId && c.clipId === (clipId ?? chosenClipId))
+            ?? project.timeline.clips.find(c => c.shotId === shotId);
+          setChosenClipId(clip?.clipId);
           const nextSec = (() => {
             if (clip) {
               return clip.startSec;
@@ -960,7 +973,7 @@ export function StudioView({
       }
       onSelectShot?.(shotId);
     },
-    [controlledSelectedShotId, isPlaying, onSelectShot, project.shots, project.timeline.clips],
+    [chosenClipId, controlledSelectedShotId, isPlaying, onSelectShot, project.shots, project.timeline.clips],
   );
 
   const handleSelectAsset = useCallback(
@@ -1186,16 +1199,12 @@ export function StudioView({
       edges: readonly CanvasEdgeRecord[] = canvasEdges,
     ) => {
       const bindings = resolveShotCompileBindings(shot, assets, edges, {
-        shots: source.shots,
-        characters: source.characters,
-        scenes: source.scenes,
-        styleBibleIds: source.styleBibleIds,
-        defaultSpecs: source.defaultSpecs,
+        project: source,
         registry,
         locale,
       });
       return {
-        modelVersion: activeModelVersions[model],
+        modelVersion: shot.modelVersion ?? activeModelVersions[model],
         inputMode: bindings.effectiveInputMode,
         hasReferenceAssets: bindings.hasReferenceAssets,
       };
@@ -1283,20 +1292,16 @@ export function StudioView({
       return map;
     }
     for (const el of paletteElements) {
-      map.set(el.id, validateDropElementOnShot(el.id, selectedShot, registry));
+      map.set(el.id, validateDropElementOnShot(el.id, selectedShot, registry, project));
     }
     return map;
-  }, [paletteElements, registry, selectedShot]);
+  }, [paletteElements, project, registry, selectedShot]);
 
   const resolvedBindings = useMemo(
     () =>
       selectedShot
         ? resolveShotCompileBindings(selectedShot, sharedAssets, canvasEdges, {
-            shots: project.shots,
-            characters: project.characters,
-            scenes: project.scenes,
-            styleBibleIds: project.styleBibleIds,
-            defaultSpecs: project.defaultSpecs,
+            project,
             registry,
             locale,
           })
@@ -1304,11 +1309,7 @@ export function StudioView({
     [
       canvasEdges,
       locale,
-      project.characters,
-      project.defaultSpecs,
-      project.scenes,
-      project.shots,
-      project.styleBibleIds,
+      project,
       registry,
       selectedShot,
       sharedAssets,
@@ -1316,33 +1317,14 @@ export function StudioView({
   );
 
   const selectedShotEffectiveSpecs = useMemo(
-    () => (selectedShot ? resolveEffectiveShotSpecs(project, selectedShot) : null),
-    [project, selectedShot],
+    () => (selectedShot ? resolveEffectiveShotSpecs(project, selectedShot, selectedClip?.durationSec) : null),
+    [project, selectedClip, selectedShot],
   );
 
-  const sharedCanvasAssetsForCompiler = useMemo<CanvasAssetSpec[]>(() => {
-    const persistedById = new Map(
-      (project.canvasBindings?.assets ?? []).map((a) => [a.id, a]),
-    );
-    return sharedAssets.map((asset) => {
-      const persistedPromptText = persistedById.get(asset.id)?.promptText;
-      return {
-        id: asset.id,
-        kind: asset.kind,
-        label: asset.label,
-        ...(asset.elementIds !== undefined
-          ? { elementIds: asset.elementIds as ElementId[] }
-          : {}),
-        ...(asset.recipeId !== undefined ? { recipeId: asset.recipeId as RecipeId } : {}),
-        ...(asset.imageUri !== undefined ? { imageUri: asset.imageUri } : {}),
-        ...(persistedPromptText !== undefined ? { promptText: persistedPromptText } : {}),
-        ...(asset.characterPackId !== undefined
-          ? { characterPackId: asset.characterPackId }
-          : {}),
-        ...(asset.sceneSpecId !== undefined ? { sceneSpecId: asset.sceneSpecId } : {}),
-      };
-    });
-  }, [project.canvasBindings?.assets, sharedAssets]);
+  const sharedCanvasAssetsForCompiler = useMemo(
+    () => toCanvasBindings(sharedAssets, []).assets,
+    [sharedAssets],
+  );
 
   const effectiveModelVersions = useMemo<Record<string, string>>(() => {
     const merged: Record<string, string> = {};
@@ -1362,13 +1344,17 @@ export function StudioView({
 
   const compileStudioShot = useCallback(
     (shot: Shot, source = project, bindings?: CanvasBindings, modelVersions = effectiveModelVersions) => compileShotWithSpatial(compiler, source, shot, registry, {
+      clipId: selectedShotId === shot.id ? selectedClipId : undefined,
       sharedCanvasAssets: bindings?.assets ?? sharedCanvasAssetsForCompiler,
       canvasEdges: bindings?.edges ?? canvasEdges,
       modelVersions,
       language: locale === "zh-CN" ? "zh" : "en",
     }),
-    [canvasEdges, compiler, effectiveModelVersions, locale, project, registry, sharedCanvasAssetsForCompiler],
+    [canvasEdges, compiler, effectiveModelVersions, locale, project, registry, selectedClipId, selectedShotId, sharedCanvasAssetsForCompiler],
   );
+  const deliverySequence = useMemo(() => compileDeliverySequence(project, registry, {
+    language: locale === "zh-CN" ? "zh" : "en", modelVersions: effectiveModelVersions,
+  }), [effectiveModelVersions, locale, project, registry]);
   const spatialCompileResult = useMemo(
     () => selectedShot ? compileStudioShot(selectedShot) : null,
     [compileStudioShot, selectedShot],
@@ -1376,9 +1362,10 @@ export function StudioView({
   const rawCompileResult = spatialCompileResult?.result ?? null;
   // A retired source can route to a model whose direct preference was never sent.
   const useRoutedModel = rawCompileResult && isViduRunwayOrLuma(rawCompileResult.model);
-  const selectedShotModel = useRoutedModel ? rawCompileResult.model : selectedShot ? resolveTargetModel(selectedShot) : "kling";
-  const selectedShotVersion = useRoutedModel ? spatialCompileResult?.built.modelVersion :
-    activeModelVersions[selectedShotModel] ?? MODEL_VERSIONS_BY_MODEL[selectedShotModel]?.[0];
+  const selectedShotModel = rawCompileResult?.model ?? (selectedShot ? resolveTargetModel(selectedShot) : "kling");
+  const selectedShotVersion = rawCompileResult?.modelVersion;
+  const recipeSlots = [...new Set((spatialCompileResult?.built.compileInput.recipeIds ?? [])
+    .flatMap(id => RECIPE_INPUT_SLOTS[id] ?? []))];
 
   const effectiveTiming = spatialCompileResult?.built.specs.duration_and_fps;
   const fastTiming = effectiveTiming?.speed_mode === "fast" ? effectiveTiming : undefined;
@@ -1409,12 +1396,16 @@ export function StudioView({
     const readinessMap: Record<string, ShotReadinessStatus> = {};
     const thumbMap: Record<string, ShotThumbnailInfo> = {};
     for (const shot of project.shots) {
+      const { result: compiled, built } = compileShotWithSpatial(compiler, project, shot, registry, {
+        clipId: shot.id === selectedShotId ? selectedClipId : undefined,
+        sharedCanvasAssets: sharedCanvasAssetsForCompiler,
+        canvasEdges,
+        modelVersions: effectiveModelVersions,
+        language: locale === "zh-CN" ? "zh" : "en",
+      });
+
       const bindings = resolveShotCompileBindings(shot, sharedAssets, canvasEdges, {
-        shots: project.shots,
-        characters: project.characters,
-        scenes: project.scenes,
-        styleBibleIds: project.styleBibleIds,
-        defaultSpecs: project.defaultSpecs,
+        project, built,
         registry,
         locale,
       });
@@ -1440,19 +1431,12 @@ export function StudioView({
         !shot.controlPack?.lastFrameUri;
       const missingFrame = missingFirstFrame || missingLastFrame;
 
-      const { result: compiled, built } = compileShotWithSpatial(compiler, project, shot, registry, {
-        sharedCanvasAssets: sharedCanvasAssetsForCompiler,
-        canvasEdges,
-        modelVersions: effectiveModelVersions,
-        language: locale === "zh-CN" ? "zh" : "en",
-      });
-
       // Reuse the route and bindings already compiled for this shot, including lifecycle fallback.
       const requested = resolveTargetModel(shot);
       const routed = compiled.model === "wan" || usesCompiledDuration(compiled.model) || isPixVerseOrPika(requested);
       const model = routed ? compiled.model : requested;
       const options = model === "wan" ? wanDurationOptions(shot, built) : {
-        modelVersion: routed ? built.modelVersion : activeModelVersions[model],
+        modelVersion: built.modelVersion ?? activeModelVersions[model],
         fallbackModelVersion: routed ? registry.getModelProfile(model)?.versions.find((version) => version.isDefault)?.version : undefined,
         inputMode: bindings.effectiveInputMode,
         // Only the reference_image role in the actual Veo request locks its duration.
@@ -1465,7 +1449,8 @@ export function StudioView({
         shotId: shot.id,
         title: getShotTitle(shot, locale),
         targetModel: model,
-        durationSec: shot.durationSec,
+        durationSec: shot.id === selectedShotId && placements.length > 1 && selectedClip && !isPixVerseOrPika(model)
+          ? selectedClip.durationSec : shot.durationSec,
         ...(rule.kind === "discrete"
           ? { allowedDurations: [...rule.allowedDurations] }
           : { minDurationSec: rule.minDurationSec, maxDurationSec: rule.maxDurationSec }),
@@ -1477,6 +1462,8 @@ export function StudioView({
         readinessMap[shot.id] = "blocked";
       } else if (missingFrame) {
         readinessMap[shot.id] = "missing_frame";
+      } else if (productionFailure(compiled)) {
+        readinessMap[shot.id] = "blocked";
       } else if (compiled.warnings.length > 0) {
         readinessMap[shot.id] = "warnings";
       } else {
@@ -1493,6 +1480,10 @@ export function StudioView({
     project,
     registry,
     sharedAssets,
+    placements.length,
+    selectedClip,
+    selectedClipId,
+    selectedShotId,
     sharedCanvasAssetsForCompiler,
   ]);
 
@@ -1540,7 +1531,7 @@ export function StudioView({
       }
       updateProject((prev) => ({
         ...prev,
-        shots: prev.shots.map((shot) => (shot.id === selectedShotId ? updater(shot) : shot)),
+        shots: prev.shots.map((shot) => (shot.id === selectedShotId && !shot.finalized ? updater(shot) : shot)),
       }), placements);
     },
     [selectedShotId, updateProject],
@@ -1551,7 +1542,7 @@ export function StudioView({
       if (!selectedShot) {
         return;
       }
-      const verdict = validateDropElementOnShot(elementId, selectedShot, registry);
+      const verdict = validateDropElementOnShot(elementId, selectedShot, registry, project);
       if (!verdict.allowed) {
         setDropAlert({
           ruleId: verdict.ruleId ?? "GUARDRAIL_BLOCKED",
@@ -1568,7 +1559,7 @@ export function StudioView({
         elements: [...shot.elements, elementId as ElementId],
       }));
     },
-    [registry, selectedShot, updateSelectedShot],
+    [project, registry, selectedShot, updateSelectedShot],
   );
 
   const syncShotDurationsForBindings = useCallback(
@@ -1615,20 +1606,19 @@ export function StudioView({
         const charIdSet = new Set(prev.characters.map((c) => c.id));
         const sceneIdSet = new Set(prev.scenes.map((s) => s.id));
         let clips = prev.timeline.clips;
-        const nextShots = prev.shots.map((shot) => {
+        const nextShots = clearRemovedFrameBindings(prev.shots, canvasEdges, nextEdges).map((shot) => {
           if (!changedTargets.has(shot.id) || shot.finalized) return shot;
           const clip = timelineClips.find((item) => item.shotId === shot.id);
           const model = clip?.targetModel ?? resolveTargetModel(shot);
           if (repairedImageId && model !== "veo") return shot;
           // Changing an image port must not clear unrelated direct character or scene bindings.
           const syncedShotBase = { ...shot };
-          const syncChangedPortsOnly = model === "veo" || model === "wan" || isViduRunwayOrLuma(model);
-          if (!syncChangedPortsOnly || changedEdges.some((e) => e.target === shot.id && e.portType === "subject")) {
+          if (changedEdges.some((e) => e.target === shot.id && e.portType === "subject")) {
             syncedShotBase.characterPackIds = nextEdges
               .filter((e) => e.target === shot.id && e.portType === "subject" && charIdSet.has(e.source))
               .map((e) => e.source);
           }
-          if (!syncChangedPortsOnly || changedEdges.some((e) => e.target === shot.id && e.portType === "world")) {
+          if (changedEdges.some((e) => e.target === shot.id && e.portType === "world")) {
             const linkedSceneEdge = nextEdges.find(
               (e) => e.target === shot.id && e.portType === "world" && sceneIdSet.has(e.source),
             );
@@ -1685,20 +1675,51 @@ export function StudioView({
     [canvasEdges, compileStudioShot, getDurationOptions, hasBlockedPixVerseFastRequest, selectedShotId, timelineClips, updateProject],
   );
 
+  const frozenBindings = useMemo(() => {
+    const shots = new Set<string>();
+    const assets = new Set<string>();
+    for (const shot of project.shots) {
+      if (!shot.finalized) continue;
+      shots.add(shot.id);
+      for (const id of shot.characterPackIds ?? []) assets.add(id);
+      if (shot.sceneSpecId) assets.add(shot.sceneSpecId);
+    }
+    for (const edge of canvasEdges) if (shots.has(edge.target)) assets.add(edge.source);
+    return { shots, assets };
+  }, [project.shots, canvasEdges]);
+  const reportFrozenBinding = useCallback(() => {
+    setDropAlert({ ruleId: "SHOT_FINALIZED", message: locale === "en-US"
+      ? "A finalized shot uses this binding. Derive an editable draft first."
+      : "已定版镜头使用了此绑定，请先派生可编辑草稿。" });
+  }, [locale]);
   const handleSharedAssetsChange = useCallback(
     (nextAssets: SharedCanvasAsset[]) => {
+      if (sharedAssets.some(asset => frozenBindings.assets.has(asset.id) && !nextAssets.some(next => next.id === asset.id))) {
+        reportFrozenBinding();
+        return;
+      }
       setSharedAssets(nextAssets);
       syncCanvasBindingsToProject(nextAssets, canvasEdges);
     },
-    [canvasEdges, syncCanvasBindingsToProject],
+    [canvasEdges, frozenBindings, reportFrozenBinding, sharedAssets, syncCanvasBindingsToProject],
   );
 
   const handleCanvasEdgesChange = useCallback(
     (nextEdges: CanvasEdgeRecord[]) => {
+      if (frozenBindings.shots.size) {
+        const locked = (edges: CanvasEdgeRecord[]) => edges.filter(edge => frozenBindings.shots.has(edge.target));
+        const current = locked(canvasEdges);
+        const next = locked(nextEdges);
+        if (current.length !== next.length || current.some((edge, i) => edge.source !== next[i]?.source ||
+            edge.target !== next[i]?.target || edge.portType !== next[i]?.portType)) {
+          reportFrozenBinding();
+          return;
+        }
+      }
       setCanvasEdges(nextEdges);
       syncShotDurationsForBindings(sharedAssets, nextEdges);
     },
-    [sharedAssets, syncShotDurationsForBindings],
+    [canvasEdges, frozenBindings, reportFrozenBinding, sharedAssets, syncShotDurationsForBindings],
   );
 
   const commitBoundImageToShot = useCallback(
@@ -1708,6 +1729,7 @@ export function StudioView({
       imageUri: string,
       label?: string,
     ) => {
+      if (frozenBindings.shots.has(shotId)) return reportFrozenBinding();
       if (!isUsableImageUri(imageUri)) {
         return;
       }
@@ -1742,7 +1764,7 @@ export function StudioView({
       setCanvasEdges(nextEdges);
       syncShotDurationsForBindings(nextAssets, nextEdges);
     },
-    [canvasEdges, sharedAssets, syncShotDurationsForBindings, t],
+    [canvasEdges, frozenBindings, reportFrozenBinding, sharedAssets, syncShotDurationsForBindings, t],
   );
 
   const handleQuickLinkReferenceImage = useCallback(() => {
@@ -2036,7 +2058,7 @@ export function StudioView({
   );
 
   const handleInheritPrevShotFrame = useCallback(() => {
-    if (!selectedShot || selectedShotIndex <= 0) {
+    if (!selectedShot || selectedShot.finalized || selectedShotIndex <= 0) {
       return;
     }
     const prevShot = project.shots[selectedShotIndex - 1];
@@ -2073,7 +2095,7 @@ export function StudioView({
 
   const handleShotModelChange = useCallback(
     (nextModel: TargetModelId) => {
-      if (!selectedShot) {
+      if (!selectedShot || selectedShot.finalized) {
         return;
       }
       const previousModel = rawCompileResult?.model ?? selectedShotModel;
@@ -2083,6 +2105,9 @@ export function StudioView({
       const switchingWan = previousModel === "wan" || nextModel === "wan";
       const switchingDurationModel = isViduRunwayOrLuma(previousModel) || isViduRunwayOrLuma(nextModel);
       const candidate = { ...selectedShot, targetModel: nextModel };
+      delete candidate.modelVersion;
+      const version = effectiveModelVersions[nextModel];
+      if (version) candidate.modelVersion = version;
       // Changing the target must not replace an authored edit with a preview duration.
       if ((switchingWan && rawCompileResult?.routedFromModel) ||
           ((switchingWan || switchingDurationModel) && !canFollowShotDuration(project, selectedShot)) ||
@@ -2107,13 +2132,11 @@ export function StudioView({
         // Validate the original D4 request first. A blocked request has no rendered duration.
         setDurationWarnings(result.warnings.filter((warning) => warning.code === "R8_DURATION_CLAMPED"));
         const duration = readCompiledDuration(result);
-        updated = duration !== undefined && !selectedShot.finalized ? withShotDuration(candidate, duration, true) : candidate;
+        updated = duration !== undefined ? withShotDuration(candidate, duration, true) : candidate;
       } else {
         const clamped = clampClipDuration(selectedShot.durationSec, nextModel, getDurationOptions(selectedShot, nextModel));
         setDurationWarnings(clamped.warnings);
-        updated = previousModel === "veo" && selectedShot.finalized
-          ? candidate
-          : withShotDuration(candidate, clamped.durationSec, previousModel === "veo" || previousModel === "wan");
+        updated = withShotDuration(candidate, clamped.durationSec, previousModel === "veo" || previousModel === "wan");
       }
       if (!switchingWan && !hasCompiledRule && !usesCompiledDuration(previousModel)) {
         updateSelectedShot(() => updated);
@@ -2128,7 +2151,7 @@ export function StudioView({
         },
       }), "preserve");
     },
-    [compileStudioShot, getDurationOptions, hasBlockedPixVerseFastRequest, project, rawCompileResult,
+    [compileStudioShot, effectiveModelVersions, getDurationOptions, hasBlockedPixVerseFastRequest, project, rawCompileResult,
       selectedShot, selectedShotModel, t, updateProject, updateSelectedShot],
   );
 
@@ -2218,7 +2241,7 @@ export function StudioView({
 
   const handleChangeTransitionIn = useCallback(
     (transitionIn: string | undefined) => {
-      if (!selectedShotId) {
+      if (!selectedShotId || selectedShot?.finalized) {
         return;
       }
       updateProject((prev) => ({
@@ -2231,11 +2254,11 @@ export function StudioView({
               return rest;
             }
             return { ...clip, transitionIn };
-          }),
+          }, selectedClipId),
         },
       }));
     },
-    [selectedShotId, updateProject],
+    [selectedClipId, selectedShot?.finalized, selectedShotId, updateProject],
   );
 
   const [expressionEditNotice, setExpressionEditNotice] = useState<string | null>(null);
@@ -2262,6 +2285,7 @@ export function StudioView({
       ...(selectedShot.targetModel !== undefined
         ? { targetModel: selectedShot.targetModel }
         : {}),
+      modelVersion: selectedShot.modelVersion,
       specs: structuredClone(selectedShot.specs),
       ...(effectiveCompileResult?.prompt
         ? { compiledPromptPreview: effectiveCompileResult.prompt }
@@ -2305,6 +2329,7 @@ export function StudioView({
             ? { freeText: structuredClone(target.freeText) }
             : {}),
           specs: structuredClone(target.specs),
+          modelVersion: target.modelVersion,
           durationSec: restoredDuration,
           ...(target.targetModel !== undefined ? { targetModel: target.targetModel } : {}),
         };
@@ -2325,7 +2350,7 @@ export function StudioView({
 
   const handleWireProjectPackToShot = useCallback(
     (packId: string, label: string, elementIds: readonly ElementId[], portType: "subject" | "world") => {
-      if (!selectedShot) {
+      if (!selectedShot || selectedShot.finalized) {
         return;
       }
       const existingAsset = sharedAssets.find((a) => a.id === packId);
@@ -2452,7 +2477,7 @@ export function StudioView({
         return;
       }
       const wan = target.targetModel === "wan";
-      if (wan && project.shots.find((shot) => shot.id === shotId)?.finalized) return;
+      if (project.shots.find((shot) => shot.id === shotId)?.finalized) return;
       const clamped = clampClipDuration(nextDurationSec, target.targetModel, target);
       setDurationWarnings(clamped.warnings);
       // PixVerse/Pika resize edits generation timing and follows an uncut placement.
@@ -2462,6 +2487,13 @@ export function StudioView({
       updateProject((prev) => {
         const shot = prev.shots.find((item) => item.id === shotId);
         if (!shot) return prev;
+        const multiple = prev.timeline.clips.filter(c => c.shotId === shotId).length > 1;
+        if (multiple && !followsGeneration) {
+          if (!selectedClipId || shotId !== selectedShotId) return prev;
+          const edited = updateFirstTimelineClip(prev.timeline.clips, shotId,
+            clip => ({ ...clip, durationSec: clamped.durationSec }), selectedClipId);
+          return { ...prev, timeline: { ...prev.timeline, clips: edited } };
+        }
         const clips = followsGeneration
           ? followShotDuration(prev, shot, clamped.durationSec)
           : updateFirstTimelineClip(preserveLayout ? resolveTimelineClips(prev) : prev.timeline.clips,
@@ -2473,7 +2505,7 @@ export function StudioView({
         };
       }, followsGeneration || preserveLayout ? "preserve" : "align");
     },
-    [project.shots, timelineClips, updateProject],
+    [project.shots, selectedClipId, selectedShotId, timelineClips, updateProject],
   );
 
   const handleTimelineReorder = useCallback(
@@ -3097,7 +3129,7 @@ export function StudioView({
             ...selectedShot,
             elements: [...workingElements],
           };
-          const verdict = validateDropElementOnShot(candidateId, probeShot, registry);
+          const verdict = validateDropElementOnShot(candidateId, probeShot, registry, project);
           if (verdict.allowed) {
             accepted.push(candidateId);
             if (!workingElements.includes(candidateId)) {
@@ -3160,7 +3192,7 @@ export function StudioView({
         }),
       );
     },
-    [locale, registry, selectedShot, t, updateSelectedShot],
+    [locale, project, registry, selectedShot, t, updateSelectedShot],
   );
 
   const handleExportControlPack = useCallback(
@@ -3281,6 +3313,12 @@ export function StudioView({
     ],
   );
 
+  const commitSnapshot = useCallback(async (previous: Project, next: Project) => {
+    if (onCommitProject) return onCommitProject(previous, next);
+    updateProject(next, "preserve");
+    return true;
+  }, [onCommitProject, updateProject]);
+
   const handleSaveProject = useCallback(async () => {
     setIsSaving(true);
     try {
@@ -3295,7 +3333,9 @@ export function StudioView({
           errorMessage?: string | undefined;
         }>;
       };
-      const res = storeWithStatus.saveProjectWithStatus
+      const res = onCommitProject
+        ? { durable: await onCommitProject(project, aligned) }
+        : storeWithStatus.saveProjectWithStatus
         ? await storeWithStatus.saveProjectWithStatus(aligned)
         : (await projectStore.saveProject(aligned), { ok: true, durable: true, backend: "custom" });
       if (res.durable) {
@@ -3308,69 +3348,75 @@ export function StudioView({
     } finally {
       setIsSaving(false);
     }
-  }, [project, projectStore, t]);
+  }, [onCommitProject, project, projectStore, t]);
 
-  // R08: active (non-stale) refinement adoption for the selected shot. Copy/capture use the same
-  // verified active version; a stale adoption requires reconfirmation and is not silently used.
-  const activeRefineAdoption = useMemo(() => {
+  const [sharedRefinementKey, setSharedRefinementKey] = useState("");
+  const refinement = useMemo(() => {
     if (!selectedShot) return undefined;
-    return resolveActiveRefineAdoption({
-      project,
-      shotId: selectedShot.id,
-      registry,
-      targetModel: selectedShotModel,
-      language: locale === "zh-CN" ? "zh" : "en",
-      ...(selectedShotVersion !== undefined ? { modelVersion: selectedShotVersion } : {}),
-    }).adoption;
-  }, [locale, project, registry, selectedShot, selectedShotModel, selectedShotVersion]);
+    const baseline = {
+      project, shotId: selectedShot.id, clipId: selectedClipId, registry, targetModel: selectedShotModel,
+      language: locale === "zh-CN" ? "zh" as const : "en" as const, modelVersion: selectedShotVersion,
+    };
+    const live = resolveActiveRefineAdoption(baseline);
+    const affected = placements.flatMap((clip, index) =>
+      live.liveFingerprint && computeRefineBaselineFingerprint({ ...baseline, clipId: clip.clipId }) === live.liveFingerprint
+        ? [{ id: clip.clipId, label: "#" + (index + 1) + " (" + clip.durationSec + "s)" }] : []);
+    return { ...live, baseline, affected, key: JSON.stringify([project.id, hydrationRevision, selectedShot.id,
+      selectedClipId, live.liveFingerprint, selectedShot.finalized, live.adoption?.id, affected.map(c => c.id)]) };
+  }, [hydrationRevision, locale, placements, project, registry, selectedClipId, selectedShot, selectedShotModel, selectedShotVersion]);
+  const activeRefineAdoption = refinement?.adoption;
+  const shareRefinement = sharedRefinementKey === refinement?.key;
+  const adoptText = async (raw: string, baselinePrompt: string,
+    structured?: import("./ReverseInferenceDialog.js").ReverseInferenceAdoptPayload) => {
+    if (!refinement || !selectedShot || selectedShot.finalized || baselinePrompt !== effectiveCompileResult?.prompt ||
+        (structured?.requestKey && structured.requestKey !== refinement.key) ||
+        (structured?.baselinePrompt && structured.baselinePrompt !== baselinePrompt)) return false;
+    const targets = shareRefinement ? refinement.affected.map(clip => clip.id) : [selectedClipId];
+    let next = project;
+    for (const clipId of targets) {
+      const result = recordRefineAdoption(next, {
+        ...refinement.baseline, project: next, clipId, baselineFingerprint: refinement.liveFingerprint, baselinePrompt,
+        refinedPrompt: raw, source: structured?.source ?? "llm",
+        ...(structured ? { structuredChanges: structured.structuredChanges, regionAnalysis: structured.regionAnalysis } : {}),
+      });
+      if (!result.ok) {
+        setExpressionEditNotice(result.reasons.join(" · "));
+        return false;
+      }
+      next = result.project;
+    }
+    if (!targets.length || !await commitSnapshot(project, next)) return false;
+    setSharedRefinementKey("");
+    setExpressionEditNotice(null);
+    return true;
+  };
 
   const handleCopyShotPrompt = useCallback(
     async (shotId: string) => {
-      const shot = project.shots.find((s) => s.id === shotId);
-      if (!shot) {
+      if (project.shots.some(shot => shot.id === shotId && shot.finalized)) {
+        setCameraSyncToast(locale === "en-US" ? "Derive an editable draft first." : "已定版，请先派生可编辑草稿。");
         return;
       }
-      const result = compileShotWithSpatial(compiler, project, shot, registry, {
-        sharedCanvasAssets: sharedCanvasAssetsForCompiler,
-        canvasEdges,
-        modelVersions: effectiveModelVersions,
-        language: locale === "zh-CN" ? "zh" : "en",
-      }).result;
-      // A4: blocked shots must not copy/adopt/export production requests; drafts stay editable.
-      if (result.blocked.length > 0 || !result.prompt) {
-        setCameraSyncToast(
-          locale === "en-US"
-            ? "Blocked by compiler guardrails; resolve conflicts before copying."
-            : "编译被防呆规则阻断，请先解除冲突再复制。",
-        );
+      const results = deliverySequence.shots.filter(shot => shot.shotId === shotId);
+      const item = results.length === 1 ? results[0] : results.find(shot =>
+        shotId === selectedShotId && selectedClipId && shot.clipId === selectedClipId);
+      if (!item) {
+        setCameraSyncToast(locale === "en-US" ? "Select the timeline clip to copy." : "请选定要复制的时间线片段。");
         return;
       }
-      // R08: copy the same active verified refinement version that capture/export use.
-      const copyText =
-        shotId === selectedShot?.id && activeRefineAdoption?.recompileResult.valid
-          ? activeRefineAdoption.refinedPrompt
-          : result.prompt;
+      const failure = productionFailure(item.compileResult);
+      if (failure) { setCameraSyncToast(failure); return; }
+      if (containsPrivateDeliveryData(item)) {
+        setCameraSyncToast(locale === "en-US" ? "Remove private details before copying." : "复制前请移除私人信息。");
+        return;
+      }
       try {
-        if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-          await navigator.clipboard.writeText(copyText);
-        }
+        await navigator.clipboard.writeText(item.compileResult.prompt);
+        setCameraSyncToast(t("studioShotCopiedToast", { title: item.name }));
       } catch {
-        // Ignore clipboard errors in restricted environments
+        setCameraSyncToast(t("exportCopyFailed"));
       }
-      setCameraSyncToast(t("studioShotCopiedToast", { title: getShotTitle(shot, locale) }));
-    },
-    [
-      activeRefineAdoption,
-      canvasEdges,
-      compiler,
-      effectiveModelVersions,
-      locale,
-      project,
-      registry,
-      selectedShot?.id,
-      sharedCanvasAssetsForCompiler,
-      t,
-    ],
+    }, [deliverySequence, locale, project.shots, selectedClipId, selectedShotId, t],
   );
 
   const handleDuplicateShot = useCallback(
@@ -3397,11 +3443,13 @@ export function StudioView({
             : { zh: `镜 ${idx}`, en: `Shot ${idx}` };
       const cloned: Shot = {
         ...source,
+        finalized: false,
         id: newId,
         name: baseName,
         elements: [...source.elements],
         keyframes: source.keyframes.map((kf) => ({ ...kf })),
       };
+      delete cloned.finalizedAt;
       updateProject((prev) => {
         const at = prev.shots.findIndex((s) => s.id === shotId);
         const nextShots = [...prev.shots];
@@ -3415,13 +3463,15 @@ export function StudioView({
 
   const handleDeleteShot = useCallback(
     (shotId: string) => {
+      if (project.shots.find(s => s.id === shotId)?.finalized ||
+          canvasEdges.some(edge => edge.source === shotId && project.shots.find(s => s.id === edge.target)?.finalized)) return;
       const remaining = project.shots.filter((s) => s.id !== shotId);
       const nextEdges = canvasEdges.filter((e) => e.target !== shotId && e.source !== shotId);
       setCanvasEdges(nextEdges);
       const nextBindings = toCanvasBindings(sharedAssets, nextEdges);
       updateProject((prev) => ({
         ...prev,
-        shots: prev.shots.filter((s) => s.id !== shotId),
+        shots: clearRemovedFrameBindings(prev.shots.filter(s => s.id !== shotId), canvasEdges, nextEdges),
         canvasBindings: nextBindings,
       }));
       if (selectedShotId === shotId) {
@@ -3441,12 +3491,22 @@ export function StudioView({
 
   const updateSelectedAsset = useCallback(
     (assetId: string, updater: (asset: SharedCanvasAsset) => SharedCanvasAsset) => {
+      if (frozenBindings.assets.has(assetId)) return reportFrozenBinding();
       let updatedAsset: SharedCanvasAsset | undefined;
       const nextAssets = sharedAssets.map((asset) => {
         if (asset.id !== assetId) {
           return asset;
         }
         updatedAsset = updater(asset);
+        if (asset.kind === "image" && updatedAsset.imageUri !== asset.imageUri) {
+          const previous = project.canvasBindings?.assets.find(a => a.id === asset.id);
+          const changed = {
+            ...updatedAsset, license_status: "unverified" as const, version: (previous?.version ?? "v1") + ".1",
+            sha256: undefined, size_bytes: undefined, mime_type: undefined,
+            detected_format: undefined, detected_width: undefined, detected_height: undefined, has_metadata: undefined,
+          };
+          updatedAsset = changed;
+        }
         return updatedAsset;
       });
       setSharedAssets(nextAssets);
@@ -3516,11 +3576,18 @@ export function StudioView({
         }));
       }
     },
-    [canvasEdges, locale, project.characters, project.scenes, sharedAssets, syncCanvasBindingsToProject, syncShotDurationsForBindings, updateProject],
+    [canvasEdges, frozenBindings, locale, project.canvasBindings, project.characters, project.scenes, reportFrozenBinding, sharedAssets, syncCanvasBindingsToProject, syncShotDurationsForBindings, updateProject],
   );
 
   const handleDeleteAsset = useCallback(
     (assetId: string) => {
+      if (frozenBindings.assets.has(assetId)) {
+        // A shared original stays with its finalized targets. Only detach editable links.
+        const remaining = canvasEdges.filter(edge => edge.source !== assetId || frozenBindings.shots.has(edge.target));
+        if (remaining.length === canvasEdges.length) return reportFrozenBinding();
+        handleCanvasEdgesChange(remaining);
+        return;
+      }
       const nextAssets = sharedAssets.filter((a) => a.id !== assetId);
       const nextEdges = canvasEdges.filter((e) => e.source !== assetId);
       setSharedAssets(nextAssets);
@@ -3533,6 +3600,9 @@ export function StudioView({
     },
     [
       canvasEdges,
+      frozenBindings,
+      handleCanvasEdgesChange,
+      reportFrozenBinding,
       selectedAssetId,
       sharedAssets,
       syncShotDurationsForBindings,
@@ -3610,6 +3680,12 @@ export function StudioView({
     () => (selectedAssetId ? sharedAssets.find((a) => a.id === selectedAssetId) ?? null : null),
     [selectedAssetId, sharedAssets],
   );
+  const frozenAsset = !!selectedAsset && frozenBindings.assets.has(selectedAsset.id);
+  const canDetach = !frozenAsset || canvasEdges.some(edge =>
+    edge.source === selectedAsset?.id && !frozenBindings.shots.has(edge.target));
+  const assetRemovalLabel = frozenAsset
+    ? locale === "en-US" ? "Unlink editable shots" : "仅解除可编辑镜头的绑定"
+    : t("studioDeleteAssetBtn");
 
   const assetPickerElements = useMemo(() => {
     const q = assetElSearch.trim();
@@ -3618,32 +3694,28 @@ export function StudioView({
 
   const handleStudioModelVersionChange = useCallback(
     (nextVersion: string) => {
-      if (nextVersion === selectedShotVersion) return;
-      // A picker fallback can differ from the model whose version is read by the compiler.
-      if (selectedShot && !selectedShot.finalized && spatialCompileResult?.built.targetModel === selectedShotModel &&
-          hasVersionedDurationRule(selectedShotModel)) {
-        const { result } = compileStudioShot(selectedShot, project, undefined, {
-          ...effectiveModelVersions, [selectedShotModel]: nextVersion,
-        });
-        const duration = readCompiledDuration(result);
-        setDurationWarnings(result.warnings.filter((warning) => warning.code === "R8_DURATION_CLAMPED"));
-        if (duration !== undefined && !hasBlockedPixVerseFastRequest() &&
-            (duration !== selectedShot.durationSec || duration !== effectiveTiming?.duration_sec)) {
-          updateProject((prev) => ({
-            ...prev,
-            shots: prev.shots.map((shot) => shot.id === selectedShot.id ? withShotDuration(shot, duration, true) : shot),
-            timeline: { ...prev.timeline, clips: followShotDuration(prev, selectedShot, duration) },
-          }), "preserve");
-        }
-      }
+      if (!selectedShot || selectedShot.finalized || (nextVersion === selectedShotVersion &&
+          !rawCompileResult?.warnings.some(w => w.code === "MODEL_VERSION_RESELECT"))) return;
+      const nextShot = { ...selectedShot, modelVersion: nextVersion };
+      const { result } = compileStudioShot(nextShot);
+      const duration = hasVersionedDurationRule(selectedShotModel) ? readCompiledDuration(result) : undefined;
+      setDurationWarnings(result.warnings.filter((warning) => warning.code === "R8_DURATION_CLAMPED"));
+      const adjust = duration !== undefined && !hasBlockedPixVerseFastRequest() &&
+        (duration !== selectedShot.durationSec || duration !== effectiveTiming?.duration_sec);
+      updateProject((prev) => ({
+        ...prev,
+        shots: prev.shots.map(shot => shot.id === selectedShot.id ?
+          (adjust ? withShotDuration(nextShot, duration, true) : nextShot) : shot),
+        ...(adjust ? { timeline: { ...prev.timeline, clips: followShotDuration(prev, selectedShot, duration) } } : {}),
+      }), "preserve");
       if (onModelVersionChange) {
         onModelVersionChange(selectedShotModel, nextVersion);
       } else {
         setLocalModelVersions((prev) => ({ ...prev, [selectedShotModel]: nextVersion }));
       }
     },
-    [compileStudioShot, effectiveModelVersions, effectiveTiming, hasBlockedPixVerseFastRequest,
-      onModelVersionChange, project, selectedShot, selectedShotModel, selectedShotVersion, spatialCompileResult, updateProject],
+    [compileStudioShot, effectiveTiming, hasBlockedPixVerseFastRequest, rawCompileResult,
+      onModelVersionChange, selectedShot, selectedShotModel, selectedShotVersion, updateProject],
   );
 
   const lockedSlots = effectiveCompileResult?.lockedSlots ?? {};
@@ -3668,18 +3740,17 @@ export function StudioView({
     if (!selectedShot || !selectedShotEffectiveSpecs || !resolvedBindings || !effectiveCompileResult) {
       return null;
     }
-    const built = effectiveCompileResult.model === "wan" || usesCompiledDuration(effectiveCompileResult.model)
-      ? spatialCompileResult?.built : undefined;
+    const built = spatialCompileResult?.built;
     return analyzeModePreflight({
       registry,
       elementIds: selectedShot.elements,
-      ...(selectedShot.recipeId ? { recipeIds: [selectedShot.recipeId] } : {}),
+      ...(built?.compileInput.recipeIds ? { recipeIds: built.compileInput.recipeIds } : {}),
       specs: built?.specs ?? selectedShotEffectiveSpecs.specs,
       targetModel: built?.targetModel ?? selectedShotModel,
       modelVersion: built ? built.modelVersion : selectedShotVersion,
       mode: currentStudioMode,
       requestedMode: (selectedShot.specs.input_mode as InputMode | undefined) ?? selectedShotEffectiveSpecs.inputMode,
-      compileResult: effectiveCompileResult,
+      compileResult: activeRefineAdoption ? { ...effectiveCompileResult, prompt: activeRefineAdoption.refinedPrompt } : effectiveCompileResult,
       references: spatialCompileResult?.built.references ?? resolvedBindings.references,
       hasReferenceAssets:
         spatialCompileResult?.built.compileInput.hasReferenceAssets ??
@@ -3698,6 +3769,7 @@ export function StudioView({
       capabilities: resolvePreflightCapabilities("web"),
     });
   }, [
+    activeRefineAdoption,
     currentStudioMode,
     effectiveCompileResult,
     locale,
@@ -3718,17 +3790,25 @@ export function StudioView({
   const selectedGenerationRecords = useMemo(
     () =>
       (project.generationRecords ?? []).filter(
-        (record) => record.shotId === selectedShot?.id,
+        record => record.projectId === project.id && record.request.projectId === project.id &&
+          record.shotId === selectedShot?.id && record.request.shotId === selectedShot?.id &&
+          (record.request.clipId ? record.request.clipId === selectedClipId : placements.length < 2),
       ),
-    [project.generationRecords, selectedShot?.id],
+    [placements.length, project.generationRecords, project.id, selectedClipId, selectedShot?.id],
   );
   const latestGenerationRecord =
     selectedGenerationRecords.length > 0
       ? selectedGenerationRecords[selectedGenerationRecords.length - 1]
       : undefined;
   const [generationNotice, setGenerationNotice] = useState<string | null>(null);
-  const handleCreateGenerationRecord = useCallback(() => {
-    if (!selectedShot || !effectiveCompileResult || !selectedShotEffectiveSpecs) return;
+  const saveGenerationEdit = useCallback(async (next: Project) => {
+    if (!await commitSnapshot(project, next)) {
+      throw new Error(locale === "en-US" ? "Save failed. Previous record retained." : "未能保存，已保留原记录。");
+    }
+  }, [commitSnapshot, locale, project]);
+  const handleCreateGenerationRecord = useCallback(async () => {
+    if (!selectedShot || selectedShot.finalized || !effectiveCompileResult || !selectedShotEffectiveSpecs ||
+        productionFailure(effectiveCompileResult)) return;
     // R07: a blocked main compile must never capture/adopt a production request.
     if (preflightActions && !preflightActions.canAdopt) {
       setGenerationNotice(
@@ -3749,6 +3829,8 @@ export function StudioView({
       const result = createOrReuseGenerationRecord(project, {
         project,
         shot: selectedShot,
+        clipId: selectedClipId,
+        generationDurationSec: readCompiledDuration(effectiveCompileResult) ?? effectiveTiming?.duration_sec,
         targetModel: selectedShotModel,
         routedModel: effectiveCompileResult.model,
         ...(selectedShotVersion !== undefined ? { modelVersion: selectedShotVersion } : {}),
@@ -3766,7 +3848,7 @@ export function StudioView({
         shotSnapshot: selectedShot,
         createdAt: new Date().toISOString(),
       });
-      updateProject(result.project, isViduRunwayOrLuma(selectedShotModel) ? "preserve" : "align");
+      if (!result.reused) await saveGenerationEdit(result.project);
       setGenerationNotice(
         result.reused
           ? locale === "en-US"
@@ -3794,12 +3876,14 @@ export function StudioView({
     selectedShotModel,
     selectedShotVersion,
     spatialCompileResult,
-    updateProject,
+    selectedClipId,
+    effectiveTiming,
+    saveGenerationEdit,
   ]);
-  const handleStartGenerationBatch = useCallback(() => {
-    if (!latestGenerationRecord) return;
+  const handleStartGenerationBatch = useCallback(async () => {
+    if (!latestGenerationRecord || selectedShot?.finalized) return;
     try {
-      updateProject(startGenerationBatch(project, latestGenerationRecord.id));
+      await saveGenerationEdit(startGenerationBatch(project, latestGenerationRecord.id));
       setGenerationNotice(
         locale === "en-US"
           ? "Queued a new batch; backfill external candidates after generation completes."
@@ -3808,7 +3892,7 @@ export function StudioView({
     } catch (err) {
       setGenerationNotice(err instanceof Error ? err.message : String(err));
     }
-  }, [latestGenerationRecord, locale, project, updateProject]);
+  }, [selectedShot?.finalized, latestGenerationRecord, locale, project, saveGenerationEdit]);
   // R05: manual candidate entry state (no sample/example writes). Supports local image/video,
   // external prompt/negative/params edits, status, reason, currency and estimated/paid cost.
   const [manualCandidateOpen, setManualCandidateOpen] = useState(false);
@@ -3835,10 +3919,22 @@ export function StudioView({
     return createKnownGenerationCost(value, currency.trim().toUpperCase() || "CNY");
   };
 
+  const manualOwner = useRef(latestGenerationRecord);
+  manualOwner.current = latestGenerationRecord;
+  useEffect(() => {
+    setManualCandidateOpen(false);
+    setManualMediaUri("");
+    setManualExternalPrompt("");
+    setManualBatchId("");
+    setManualPaidAmount("");
+    setManualEstimatedAmount("");
+    setManualReason("");
+  }, [latestGenerationRecord?.id, project.id, selectedClipId]);
   const handleManualCandidateFile = (file: File | undefined) => {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
+      if (manualOwner.current !== latestGenerationRecord) return;
       const dataUrl = typeof reader.result === "string" ? reader.result : "";
       if (!dataUrl) return;
       setManualMediaUri(dataUrl);
@@ -3850,8 +3946,8 @@ export function StudioView({
     reader.readAsDataURL(file);
   };
 
-  const handleAddManualCandidate = useCallback(() => {
-    if (!latestGenerationRecord) return;
+  const handleAddManualCandidate = useCallback(async () => {
+    if (!latestGenerationRecord || selectedShot?.finalized) return;
     try {
       const paidCost = parseAmountToCost(manualPaidAmount, manualCurrency);
       const estimatedCost = parseAmountToCost(manualEstimatedAmount, manualCurrency);
@@ -3883,7 +3979,7 @@ export function StudioView({
         );
         return;
       }
-      updateProject(result.project);
+      await saveGenerationEdit(result.project);
       setGenerationNotice(
         locale === "en-US"
           ? `Recorded candidate #${result.candidate.index + 1} (${result.candidate.status}).`
@@ -3898,6 +3994,7 @@ export function StudioView({
       setGenerationNotice(err instanceof Error ? err.message : String(err));
     }
   }, [
+    selectedShot?.finalized,
     latestGenerationRecord,
     locale,
     manualBatchId,
@@ -3910,21 +4007,21 @@ export function StudioView({
     manualReason,
     manualStatus,
     project,
-    updateProject,
+    saveGenerationEdit,
   ]);
 
-  const handleRevokeAdoption = useCallback(() => {
-    if (!latestGenerationRecord) return;
+  const handleRevokeAdoption = useCallback(async () => {
+    if (!latestGenerationRecord || selectedShot?.finalized) return;
     try {
-      updateProject(revokeGenerationAdoption(project, latestGenerationRecord.id));
+      await saveGenerationEdit(revokeGenerationAdoption(project, latestGenerationRecord.id));
       setGenerationNotice(locale === "en-US" ? "Revoked the active adoption." : "已撤销定版。");
     } catch (err) {
       setGenerationNotice(err instanceof Error ? err.message : String(err));
     }
-  }, [latestGenerationRecord, locale, project, updateProject]);
+  }, [selectedShot?.finalized, latestGenerationRecord, locale, project, saveGenerationEdit]);
 
-  const handleRestoreAdoption = useCallback(() => {
-    if (!latestGenerationRecord) return;
+  const handleRestoreAdoption = useCallback(async () => {
+    if (!latestGenerationRecord || selectedShot?.finalized) return;
     if (preflightActions && !preflightActions.canAdopt) {
       setGenerationNotice(
         locale === "en-US"
@@ -3934,18 +4031,18 @@ export function StudioView({
       return;
     }
     try {
-      updateProject(
+      await saveGenerationEdit(
         restoreGenerationAdoption(project, latestGenerationRecord.id, { confirmedByUser: true }),
       );
       setGenerationNotice(locale === "en-US" ? "Restored the revoked adoption." : "已恢复撤销前的定版。");
     } catch (err) {
       setGenerationNotice(err instanceof Error ? err.message : String(err));
     }
-  }, [latestGenerationRecord, locale, preflightActions, project, updateProject]);
+  }, [selectedShot?.finalized, latestGenerationRecord, locale, preflightActions, project, saveGenerationEdit]);
 
   const handleAdoptCandidate = useCallback(
-    (batchId: string, candidateId: string) => {
-      if (!latestGenerationRecord) return;
+    async (batchId: string, candidateId: string) => {
+      if (!latestGenerationRecord || selectedShot?.finalized) return;
       if (preflightActions && !preflightActions.canAdopt) {
         setGenerationNotice(
           locale === "en-US"
@@ -3955,7 +4052,7 @@ export function StudioView({
         return;
       }
       try {
-        updateProject(
+        await saveGenerationEdit(
           adoptGenerationCandidate(project, latestGenerationRecord.id, batchId, candidateId, {
             confirmedByUser: true,
           }),
@@ -3967,40 +4064,40 @@ export function StudioView({
         setGenerationNotice(err instanceof Error ? err.message : String(err));
       }
     },
-    [latestGenerationRecord, locale, preflightActions, project, updateProject],
+    [selectedShot?.finalized, latestGenerationRecord, locale, preflightActions, project, saveGenerationEdit],
   );
-  const handleRetryLatestBatch = useCallback(() => {
-    if (!latestGenerationRecord) return;
+  const handleRetryLatestBatch = useCallback(async () => {
+    if (!latestGenerationRecord || selectedShot?.finalized) return;
     const batch = latestGenerationRecord.batches[latestGenerationRecord.batches.length - 1];
     if (!batch) return;
     try {
-      updateProject(retryGenerationBatch(project, latestGenerationRecord.id, batch.id));
+      await saveGenerationEdit(retryGenerationBatch(project, latestGenerationRecord.id, batch.id));
       setGenerationNotice(
         locale === "en-US" ? "Created retry batch with 4 pending candidates." : "已创建重试批次（4 个待生成候选）。",
       );
     } catch (err) {
       setGenerationNotice(err instanceof Error ? err.message : String(err));
     }
-  }, [latestGenerationRecord, locale, project, updateProject]);
-  const handleAbandonAllCandidates = useCallback(() => {
-    if (!latestGenerationRecord) return;
+  }, [selectedShot?.finalized, latestGenerationRecord, locale, project, saveGenerationEdit]);
+  const handleAbandonAllCandidates = useCallback(async () => {
+    if (!latestGenerationRecord || selectedShot?.finalized) return;
     try {
-      updateProject(abandonAllGenerationCandidates(project, latestGenerationRecord.id));
+      await saveGenerationEdit(abandonAllGenerationCandidates(project, latestGenerationRecord.id));
       setGenerationNotice(
         locale === "en-US" ? "Abandoned all candidates and revoked adoption." : "已放弃全部候选并撤销定版。",
       );
     } catch (err) {
       setGenerationNotice(err instanceof Error ? err.message : String(err));
     }
-  }, [latestGenerationRecord, locale, project, updateProject]);
-  const handleDeriveNextShot = useCallback(() => {
+  }, [selectedShot?.finalized, latestGenerationRecord, locale, project, saveGenerationEdit]);
+  const handleDeriveNextShot = useCallback(async () => {
     if (!latestGenerationRecord) return;
     const nextId = `shot-${Date.now()}`;
     try {
       const nextProject = deriveNextShotFromAdoption(project, latestGenerationRecord.id, {
         newShotId: nextId,
       });
-      updateProject(nextProject);
+      await saveGenerationEdit(nextProject);
       handleSelectShot(nextId);
       setGenerationNotice(
         locale === "en-US" ? "Derived the next shot from the adopted candidate." : "已从定版候选派生下一镜。",
@@ -4008,7 +4105,7 @@ export function StudioView({
     } catch (err) {
       setGenerationNotice(err instanceof Error ? err.message : String(err));
     }
-  }, [handleSelectShot, latestGenerationRecord, locale, project, updateProject]);
+  }, [handleSelectShot, latestGenerationRecord, locale, project, saveGenerationEdit]);
 
   const stage3dSuspenseFallback = (
     <div
@@ -4699,6 +4796,7 @@ export function StudioView({
                   <Input
                     id="zsx-studio-image-label"
                     data-testid="studio-image-label-input"
+                    disabled={frozenAsset}
                     value={selectedAsset.label}
                     onChange={(e) =>
                       updateSelectedAsset(selectedAsset.id, (asset) => ({
@@ -4710,9 +4808,7 @@ export function StudioView({
                   />
                 </div>
 
-                {selectedAsset.imageUri &&
-                  (selectedAsset.imageUri.startsWith("data:image/") ||
-                    selectedAsset.imageUri.startsWith("http")) && (
+                {isRenderableThumbnailUri(selectedAsset.imageUri) && (
                     <div className="aspect-video overflow-hidden rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-muted)]">
                       <img
                         src={selectedAsset.imageUri}
@@ -4728,12 +4824,14 @@ export function StudioView({
                     type="file"
                     accept="image/*"
                     data-testid="studio-image-file-input"
+                    disabled={frozenAsset}
                     className="hidden"
                     onChange={(e) => handleImageFileChange(selectedAsset.id, e)}
                   />
                   <Button
                     variant="outline"
                     size="sm"
+                    disabled={frozenAsset}
                     onClick={() => imageUploadInputRef.current?.click()}
                   >
                     <Upload className="h-3.5 w-3.5" aria-hidden="true" />
@@ -4751,6 +4849,7 @@ export function StudioView({
                   <Input
                     id="zsx-studio-image-uri"
                     data-testid="studio-image-uri-input"
+                    disabled={frozenAsset}
                     value={selectedAsset.imageUri ?? ""}
                     onChange={(e) =>
                       updateSelectedAsset(selectedAsset.id, (asset) => ({
@@ -4791,6 +4890,7 @@ export function StudioView({
                           </span>
                           <Select
                             value={roleValue}
+                            disabled={targetShot?.finalized}
                             onValueChange={(val) =>
                               handleImageEdgePortChange(
                                 edge.id,
@@ -4817,10 +4917,11 @@ export function StudioView({
                   variant="danger"
                   size="sm"
                   data-testid="studio-delete-asset-btn"
+                  disabled={!canDetach}
                   onClick={() => handleDeleteAsset(selectedAsset.id)}
                 >
-                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{t("studioDeleteAssetBtn")}</span>
+                  {frozenAsset ? <Unlink className="h-3.5 w-3.5" aria-hidden="true" /> : <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />}
+                  <span>{assetRemovalLabel}</span>
                 </Button>
               </div>
             ) : (
@@ -4958,10 +5059,11 @@ export function StudioView({
                   variant="danger"
                   size="sm"
                   data-testid="studio-delete-asset-btn"
+                  disabled={!canDetach}
                   onClick={() => handleDeleteAsset(selectedAsset.id)}
                 >
-                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{t("studioDeleteAssetBtn")}</span>
+                  {frozenAsset ? <Unlink className="h-3.5 w-3.5" aria-hidden="true" /> : <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />}
+                  <span>{assetRemovalLabel}</span>
                 </Button>
               </div>
             )
@@ -5087,6 +5189,48 @@ export function StudioView({
                     </SelectContent>
                   </Select>
                 </div>
+
+                {selectedShot.recipeIds?.map(id => (
+                  <Button key={id} size="xs" variant="outline" disabled={selectedShot.finalized}
+                    onClick={() => updateSelectedShot(shot => ({ ...shot, recipeIds: shot.recipeIds?.filter(other => other !== id) }), "preserve")}>
+                    {id} · {locale === "en-US" ? "Remove" : "移除"}
+                  </Button>
+                ))}
+                {recipeSlots.map(slot => {
+                  if (slot === "frame_a" || slot === "frame_b" || slot === "first_frame" || slot === "reference_image") return null;
+                  const labels = {
+                    outfit: ["目标服饰", "Target outfit"], scene: ["目标场景", "Target scene"],
+                    world: ["目标世界", "Target world"], new_form: ["新形态", "New form"],
+                    scene_b: ["转场终点", "Destination"], audio: ["口型音频", "Lip-sync audio"],
+                    ref_video: ["动作或原片视频", "Reference video"],
+                  };
+                  return (
+                    <label key={slot} className="flex flex-col gap-1 text-xs">
+                      {labels[slot][locale === "en-US" ? 1 : 0]}
+                      {slot === "ref_video" || slot === "audio" ? (
+                        <select className="rounded border bg-[var(--zsx-bg-elevated)] p-1"
+                          data-testid={"recipe-" + slot} disabled={selectedShot.finalized}
+                          value={selectedShot.recipeMedia?.[slot] ?? ""}
+                          onChange={event => {
+                            const value = event.currentTarget.value;
+                            updateSelectedShot(shot => ({ ...shot, recipeMedia: { ...shot.recipeMedia, [slot]: value || undefined } }), "preserve");
+                          }}>
+                          <option value="">{locale === "en-US" ? "Choose project media" : "选择工程素材"}</option>
+                          {project.mediaAssets?.filter(asset => asset.kind === (slot === "audio" ? "audio" : "video"))
+                            .map(asset => <option key={asset.id} value={asset.id}>{asset.id} · {asset.license_status ?? "?"}</option>)}
+                        </select>
+                      ) : (
+                        <input className="rounded border bg-[var(--zsx-bg-elevated)] p-1"
+                          data-testid={"recipe-" + slot} disabled={selectedShot.finalized}
+                          value={selectedShot.recipeInputs?.[slot] ?? ""}
+                          onChange={event => {
+                            const value = event.currentTarget.value;
+                            updateSelectedShot(shot => ({ ...shot, recipeInputs: { ...shot.recipeInputs, [slot]: value } }), "preserve");
+                          }} />
+                      )}
+                    </label>
+                  );
+                })}
 
                 {/* D4 Aspect Ratio & Input Mode (respects FORCE_LOCK) */}
                 <div className="grid grid-cols-2 gap-2">
@@ -5234,10 +5378,42 @@ export function StudioView({
                             </span>
                           )}
                         </div>
+                        {(() => {
+                          const asset = project.canvasBindings?.assets.find(a => a.id === item.assetId);
+                          if (asset?.kind !== "image" || !asset.imageUri) return null;
+                          const fixed = asset.license_status === "restricted" || selectedShot.finalized;
+                          const en = locale === "en-US";
+                          return (
+                            <select
+                              aria-label={(en ? "License for this use " : "本次用途的授权 ") + asset.label}
+                              data-testid="linked-image-license"
+                              className="min-w-0 max-w-32 rounded border bg-[var(--zsx-bg-panel)] text-xs"
+                              disabled={fixed}
+                              value={asset.license_status ?? "unknown"}
+                              onChange={event => {
+                                const status = event.currentTarget.value;
+                                if (status !== "unknown" && status !== "unverified" && status !== "verified" && status !== "restricted") return;
+                                const uri = asset.imageUri!;
+                                const sha256 = contentSha256OfDataUrl(uri);
+                                updateSelectedAsset(asset.id, current => ({
+                                  ...current, license_status: status, version: asset.version ?? "1",
+                                  source: asset.source ?? (uri.startsWith("data:") ? "embedded" : "url"),
+                                  ...(sha256 ? { sha256 } : {}),
+                                }));
+                              }}
+                            >
+                              <option value="unknown">{en ? "License unknown" : "授权未知"}</option>
+                              <option value="unverified">{en ? "To verify" : "待核实"}</option>
+                              <option value="verified">{en ? "License verified" : "本用途授权已核实"}</option>
+                              <option value="restricted">{en ? "Restricted" : "受限"}</option>
+                            </select>
+                          );
+                        })()}
                         <Button
                           variant="ghost"
                           size="xs"
                           data-testid={`unlink-edge-${item.edgeId}`}
+                          disabled={selectedShot.finalized}
                           aria-label={`${t("studioUnlinkAsset")}: ${item.label}`}
                           onClick={() => handleUnlinkCanvasEdge(item.edgeId)}
                           className="h-5 px-1.5 text-[10px] text-[var(--zsx-text-muted)] hover:text-[var(--zsx-blocked)]"
@@ -5256,13 +5432,23 @@ export function StudioView({
               </section>
 
               <div className="p-3 pt-0">
+                {placements.length > 1 && <label className="mb-2 flex items-center justify-between gap-2 text-xs">
+                  {locale === "en-US" ? "Timeline clip" : "时间线片段"}
+                  <select data-testid="studio-clip-select" value={selectedClipId}
+                    className="max-w-52 rounded border bg-[var(--zsx-bg-elevated)] p-1.5"
+                    onChange={event => { setChosenClipId(event.target.value); handleSelectShot(selectedShot.id, event.target.value); }}>
+                    {placements.map((clip, index) => <option value={clip.clipId} key={clip.clipId}>
+                      #{index + 1} · {clip.startSec}s → {clip.startSec + clip.durationSec}s · {clip.durationSec}s
+                    </option>)}
+                  </select>
+                </label>}
                 <ShotDirectorControls
                   shot={fastDirectorShot ?? selectedShot}
                   currentMode={currentStudioMode}
                   linkedAssets={resolvedBindings?.linkedAssets ?? []}
                   canInheritPrevFrame={selectedShotIndex > 0}
                   transitionIn={
-                    project.timeline.clips.find((c) => c.shotId === selectedShot.id)?.transitionIn
+                    selectedClip?.transitionIn
                   }
                   onPatchSpecs={handleShotSpecsPatch}
                   onBindFrameSlot={handleBindFrameSlot}
@@ -5540,6 +5726,7 @@ export function StudioView({
                       </span>
                     )}
                     <span data-testid="preflight-mode">{modePreflight.mode}</span>
+                    <span data-testid="preflight-clip-duration">{selectedClip?.durationSec ?? selectedShot?.durationSec}s → {effectiveCompileResult && (readCompiledDuration(effectiveCompileResult) ?? effectiveTiming?.duration_sec)}s</span>
                     <span data-testid="preflight-model">{modePreflight.effectiveModel}@{modePreflight.effectiveVersion}</span>
                     {modePreflight.routedFromModel && (
                       <span data-testid="preflight-routed-from">
@@ -5613,10 +5800,11 @@ export function StudioView({
 
               {modePreflight && selectedShot && spatialCompileResult && (
                 <OfflineDispatchPanel
-                  key={JSON.stringify([project.id, selectedShot.id, modePreflight.effectiveVersion, modePreflight.mode])}
+                  key={JSON.stringify([project.id, selectedShot.id, selectedClipId, modePreflight.effectiveVersion, modePreflight.mode])}
                   locale={locale}
                   project={project}
                   shot={selectedShot}
+                  clipId={selectedClipId}
                   preflight={modePreflight}
                   compiledLexicon={lexiconMetadata}
                   hasReferences={Boolean(spatialCompileResult.built.references.length ||
@@ -5641,7 +5829,7 @@ export function StudioView({
                       variant="outline"
                       size="xs"
                       data-testid="generation-capture-btn"
-                      disabled={!effectiveCompileResult || effectiveCompileResult.blocked.length > 0 || (preflightActions ? !preflightActions.canAdopt : false)}
+                      disabled={!!selectedShot.finalized || !effectiveCompileResult || !!productionFailure(effectiveCompileResult) || (preflightActions ? !preflightActions.canAdopt : false)}
                       onClick={handleCreateGenerationRecord}
                     >
                       {locale === "en-US" ? "Capture conditions" : "固化生成条件"}
@@ -5886,7 +6074,8 @@ export function StudioView({
 
               {selectedShot && (
                 <VideoReversePanel
-                  key={`${project.id}:${selectedShot.id}`}
+                  key={JSON.stringify([project.id, selectedShot.id, selectedClipId])}
+                  clipId={selectedClipId}
                   locale={locale}
                   project={project}
                   shot={selectedShot}
@@ -5899,7 +6088,9 @@ export function StudioView({
                   locale={locale}
                   project={project}
                   shotId={selectedShot.id}
+                  clipId={selectedClipId}
                   preservedUnknown={preservedUnknown}
+                  onCommitProject={onCommitProject}
                   onProjectChange={(updater) => updateProject(updater, "preserve")}
                 />
               )}
@@ -5921,6 +6112,10 @@ export function StudioView({
                 onProjectChange={(updater) => updateProject(updater)}
               />
               <TaskQueuePanel
+                sequence={deliverySequence}
+                currentShotId={selectedShotId}
+                currentClipId={selectedClipId}
+                onCommitProject={commitSnapshot}
                 key={`tasks:${project.id}`}
                 locale={locale}
                 project={project}
@@ -5956,7 +6151,10 @@ export function StudioView({
                 locale={locale}
                 project={project}
                 onClose={() => setWorkflowDialogOpen(false)}
-                onProjectChange={(updater) => updateProject(updater)}
+                onProjectChange={updater => {
+                  const next = updater(project);
+                  return next === project ? Promise.resolve(true) : commitSnapshot(project, next);
+                }}
               />
               <CompilerPanel
                 key={selectedShot.id}
@@ -5964,7 +6162,7 @@ export function StudioView({
                 registry={registry}
                 targetModel={selectedShotModel}
                 onTargetModelChange={handleShotModelChange}
-                modelVersion={spatialCompileResult?.built.modelVersion}
+                modelVersion={selectedShotVersion}
                 modelVersions={activeModelVersions}
                 onModelVersionChange={handleStudioModelVersionChange}
                 wanDuration={effectiveCompileResult.model === "wan"
@@ -6042,67 +6240,31 @@ export function StudioView({
                 )}
                 project={project}
                 desktopAiAdapter={getDesktopPlatformBridge()?.aiRefine}
-                onAdoptReverseInference={(payload, baselinePrompt) => {
-                  const baselineFingerprint = computeRefineBaselineFingerprint({
-                    project,
-                    shotId: selectedShot.id,
-                    registry,
-                    targetModel: selectedShotModel,
-                    language: locale === "zh-CN" ? "zh" : "en",
-                    ...(selectedShotVersion !== undefined ? { modelVersion: selectedShotVersion } : {}),
-                  });
-                  const result = recordRefineAdoption(project, {
-                    project,
-                    shotId: selectedShot.id,
-                    registry,
-                    baselinePrompt,
-                    refinedPrompt: payload.refinedPrompt,
-                    source: payload.source,
-                    targetModel: selectedShotModel,
-                    language: locale === "zh-CN" ? "zh" : "en",
-                    ...(selectedShotVersion !== undefined ? { modelVersion: selectedShotVersion } : {}),
-                    baselineFingerprint,
-                    structuredChanges: payload.structuredChanges,
-                    regionAnalysis: payload.regionAnalysis,
-                  });
-                  if (!result.ok) {
-                    setExpressionEditNotice(result.reasons.join("; "));
-                    return false;
+                requestKey={refinement?.key}
+                activeRefinement={activeRefineAdoption ?? null}
+                deliveryContext={{ projectId: project.id, shotId: selectedShot.id, clipId: selectedClipId,
+                  references: spatialCompileResult?.built.references }}
+                affectedClips={placements.length > 1 && refinement && <>
+                  {locale === "en-US" ? "Apply to " : "本次采纳用于片段 "}
+                  {refinement.affected.filter(c => shareRefinement || c.id === selectedClipId).map(c => c.label).join("、")}
+                  {refinement.affected.length > 1 && !selectedShot.finalized && (
+                    <label className="ml-2">
+                      <input type="checkbox" checked={shareRefinement} data-testid="compiler-share-refinement"
+                        onChange={event => setSharedRefinementKey(event.target.checked ? refinement.key : "")} />
+                      {locale === "en-US" ? " Share with matching clips" : " 与同条件片段共用"}
+                    </label>
+                  )}
+                </>}
+                reviewCandidate={raw => {
+                  if (!spatialCompileResult || selectedShot.finalized) {
+                    return { prompt: raw, reasons: [locale === "en-US" ? "Derive an editable draft first." : "请先派生可编辑草稿。"], requiresConfirmation: false };
                   }
-                  updateProject(result.project, useRoutedModel ? "preserve" : "align");
-                  setExpressionEditNotice(null);
-                  return true;
+                  return candidatePreview(reviewRefinedPrompt(registry, spatialCompileResult.built.compileInput, raw), raw);
                 }}
-                onAdoptRefinement={(refinedPrompt, baselinePrompt) => {
-                  // R08: bind the adoption to the live effective baseline fingerprint and model version.
-                  const baselineFingerprint = computeRefineBaselineFingerprint({
-                    project,
-                    shotId: selectedShot.id,
-                    registry,
-                    targetModel: selectedShotModel,
-                    language: locale === "zh-CN" ? "zh" : "en",
-                    ...(selectedShotVersion !== undefined ? { modelVersion: selectedShotVersion } : {}),
-                  });
-                  const result = recordRefineAdoption(project, {
-                    project,
-                    shotId: selectedShot.id,
-                    registry,
-                    baselinePrompt,
-                    refinedPrompt,
-                    source: "llm",
-                    targetModel: selectedShotModel,
-                    language: locale === "zh-CN" ? "zh" : "en",
-                    ...(selectedShotVersion !== undefined ? { modelVersion: selectedShotVersion } : {}),
-                    baselineFingerprint,
-                  });
-                  if (!result.ok) {
-                    setExpressionEditNotice(result.reasons.join("; "));
-                    return false;
-                  }
-                  updateProject(result.project, useRoutedModel ? "preserve" : "align");
-                  setExpressionEditNotice(null);
-                  return true;
-                }}
+                onAdoptReverseInference={(payload, baselinePrompt) => adoptText(payload.refinedPrompt, baselinePrompt, payload)}
+                onAdoptRefinement={adoptText}
+                onRestoreBaseline={selectedShot.finalized ? undefined : () => commitSnapshot(project,
+                  chooseRefinement(project, selectedShot.id, selectedClipId, null))}
               />
             </div>
           )}
@@ -6219,7 +6381,7 @@ export function StudioView({
         canInheritPrevFrame={selectedShotIndex > 0}
         transitionIn={
           selectedShot
-            ? project.timeline.clips.find((c) => c.shotId === selectedShot.id)?.transitionIn
+            ? selectedClip?.transitionIn
             : undefined
         }
         showSemanticIds={showSemanticIds}

@@ -30,7 +30,7 @@ export interface RangeDurationRule {
 export type ModelDurationRule = DiscreteDurationRule | RangeDurationRule;
 
 export interface DurationClampOptions {
-  /** The version supplied to the compiler before routing. */
+  /** The final model's version, as resolved by the compiler. Legacy labels remain accepted. */
   readonly modelVersion?: string | undefined;
   /** The routed model profile default, when no version was supplied. */
   readonly fallbackModelVersion?: string | undefined;
@@ -149,8 +149,8 @@ export function getDurationRuleForModel(
   model: TargetModelId,
   options?: DurationClampOptions,
 ): ModelDurationRule {
-  if (hasVersionedDurationRule(model) && (options?.modelVersion !== undefined || options?.fallbackModelVersion !== undefined)) {
-    return getVersionedDurationRule(model, options.modelVersion, options.fallbackModelVersion);
+  if (hasVersionedDurationRule(model)) {
+    return getVersionedDurationRule(model, options?.modelVersion, options?.fallbackModelVersion);
   }
   if (
     model === "wan" && options?.modelVersion === WAN_TEXT_VIDEO &&

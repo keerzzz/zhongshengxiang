@@ -106,7 +106,7 @@ function applyForceLockEntry(
   rawVal: unknown,
   specs: Spec,
   registry: LexiconRegistry,
-  lockedSlots: Record<string, unknown>,
+  claim: (slot: string, value: unknown) => boolean,
   warnings: CompileWarning[],
   sourceRecipeId: string,
   msgLang: PromptLanguage,
@@ -139,6 +139,7 @@ function applyForceLockEntry(
       modeCandidate &&
       VALID_INPUT_MODES.has(modeCandidate)
     ) {
+      if (!claim("input_mode", modeCandidate)) return undefined;
       const prev = specs.input_mode;
       if (prev !== undefined && prev !== modeCandidate) {
         pushUniqueWarning(warnings, {
@@ -152,7 +153,6 @@ function applyForceLockEntry(
         });
       }
       mutableSpecs["input_mode"] = modeCandidate as InputMode;
-      lockedSlots["input_mode"] = modeCandidate;
       return undefined;
     }
 
@@ -161,6 +161,7 @@ function applyForceLockEntry(
       (keyPrefix === "aspect_ratio" || keyPrefix.includes("RATIO")) &&
       ratioCandidate
     ) {
+      if (!claim("aspect_ratio", ratioCandidate)) return undefined;
       const prev = specs.aspect_ratio;
       if (prev !== undefined && prev !== ratioCandidate) {
         pushUniqueWarning(warnings, {
@@ -174,24 +175,20 @@ function applyForceLockEntry(
         });
       }
       mutableSpecs["aspect_ratio"] = ratioCandidate;
-      lockedSlots["aspect_ratio"] = ratioCandidate;
       return undefined;
     }
 
-    lockedSlots[rawKey] = rawVal;
+    claim(rawKey, rawVal);
     return undefined;
   }
 
   // Case 2: motion_amplitude / motion_amplitude_level
   if (keyPrefix === "motion_amplitude" || keyPrefix === "motion_amplitude_level") {
     const normalizedMotion = normalizeMotionAmplitudeValue(rawVal);
-    if (normalizedMotion !== undefined) {
+    if (claim("motion_amplitude_level", normalizedMotion ?? rawVal) && normalizedMotion !== undefined) {
       const aiReusability = { ...specs.ai_reusability } as Record<string, unknown>;
       aiReusability["motion_amplitude_level"] = normalizedMotion;
       mutableSpecs["ai_reusability"] = aiReusability;
-      lockedSlots["motion_amplitude_level"] = normalizedMotion;
-    } else {
-      lockedSlots["motion_amplitude_level"] = rawVal;
     }
     return undefined;
   }
@@ -212,22 +209,16 @@ function applyForceLockEntry(
   for (const cid of candidateIds) {
     const found = registry.getElement(cid);
     if (found) {
-      if (found.id.startsWith("D3.MOVE.")) {
-        lockedSlots["camera_move"] = found.id;
-      } else if (found.id.startsWith("D3.SHOT.")) {
-        lockedSlots["shot"] = found.id;
-      } else if (found.id.startsWith("D3.ANGLE.")) {
-        lockedSlots["angle"] = found.id;
-      } else if (found.id.startsWith("D3.LENS.")) {
-        lockedSlots["lens"] = found.id;
-      } else {
-        lockedSlots[found.field] = found.id;
-      }
-      return found;
+      const slot = found.id.startsWith("D3.MOVE.") ? "camera_move"
+        : found.id.startsWith("D3.SHOT.") ? "shot"
+        : found.id.startsWith("D3.ANGLE.") ? "angle"
+        : found.id.startsWith("D3.LENS.") ? "lens"
+        : found.field;
+      return claim(slot, found.id) ? found : undefined;
     }
   }
 
-  lockedSlots[rawKey] = rawVal;
+  claim(rawKey, rawVal);
   return undefined;
 }
 
@@ -249,6 +240,7 @@ export function expandRecipes(
   const recipes: Recipe[] = [];
   const seenRecipeIds = new Set<string>();
   const lockedSlots: Record<string, unknown> = {};
+  const lockOwners = new Map<string, { value: unknown; ids: string[] }>();
   const forbiddenIds: string[] = [];
   const forbidModels: string[] = [];
   const forbidRecipes: string[] = [];
@@ -271,23 +263,35 @@ export function expandRecipes(
       for (let i = elements.length - 1; i >= 0; i -= 1) {
         const existing = elements[i]!;
         if (existing.id === lockedEl.id) continue;
+        if (getExclusiveSlotGroup(existing.id) !== targetSlot) continue;
+        // A later ordinary recipe binding cannot displace an explicit FORCE_LOCK.
+        if (Object.values(lockedSlots).includes(existing.id)) {
+          pushUniqueWarning(warnings, {
+            code: "RECIPE_FORCE_LOCK_APPLIED",
+            field: targetSlot,
+            message: pickMsg(
+              msgLang,
+              `保留已锁定的「${existing.id}」，跳过配方「${sourceRecipeId}」的「${lockedEl.id}」。`,
+              `Kept locked "${existing.id}" instead of "${lockedEl.id}" from "${sourceRecipeId}".`,
+            ),
+          });
+          return;
+        }
         // Keep elements explicitly matching recipe FORBID so RECIPE_FORBID_VIOLATION still fires
         if (recipeForbids.some((tok) => elementMatchesToken(existing, tok))) {
           continue;
         }
-        if (getExclusiveSlotGroup(existing.id) === targetSlot) {
-          seenElementIds.delete(existing.id);
-          elements.splice(i, 1);
-          pushUniqueWarning(warnings, {
-            code: "RECIPE_FORCE_LOCK_APPLIED",
-            message: pickMsg(
-              msgLang,
-              `配方「${sourceRecipeId}」强制锁定「${lockedEl.id}」，已自动替换同互斥槽位元素「${existing.id}」。`,
-              `Recipe "${sourceRecipeId}" force-locked "${lockedEl.id}", replacing same-slot element "${existing.id}".`,
-            ),
-            field: targetSlot,
-          });
-        }
+        seenElementIds.delete(existing.id);
+        elements.splice(i, 1);
+        pushUniqueWarning(warnings, {
+          code: "RECIPE_FORCE_LOCK_APPLIED",
+          message: pickMsg(
+            msgLang,
+            `配方「${sourceRecipeId}」强制锁定「${lockedEl.id}」，已自动替换同互斥槽位元素「${existing.id}」。`,
+            `Recipe "${sourceRecipeId}" force-locked "${lockedEl.id}", replacing same-slot element "${existing.id}".`,
+          ),
+          field: targetSlot,
+        });
       }
     }
     addElementUnique(lockedEl);
@@ -489,17 +493,36 @@ export function expandRecipes(
     const rules = recipe.conflict_rules;
     if (rules) {
       if (rules.FORCE_LOCK) {
+        // Compare canonical slots before mutating the draft. A later conflicting
+        // recipe cannot silently change the first lock's ports or elements.
+        const claim = (key: string, raw: unknown): boolean => {
+          const slot = key === "framing" ? "shot" : key;
+          const value = slot !== "motion_amplitude_level" ? raw
+            : raw === "small" ? 1 : raw === "medium" ? 2 : raw === "large" ? 3 : raw;
+          const owner = lockOwners.get(slot);
+          if (!owner) {
+            lockOwners.set(slot, { value, ids: [recipe.id] });
+            lockedSlots[key] = raw;
+            return true;
+          }
+          if (owner.value !== value) {
+            const sources = [...new Set([...owner.ids, recipe.id])];
+            pushUniqueBlocked(blocked, {
+              ruleId: "RECIPE_LOCK_CONFLICT",
+              conflictingIds: sources,
+              message: pickMsg(
+                msgLang,
+                `配方「${sources.join("、")}」对「${slot}」的锁定互斥，请保留其中一种设置。`,
+                `Recipes ${sources.join(", ")} have incompatible locks on "${slot}". Keep one setting.`,
+              ),
+            });
+          } else if (!owner.ids.includes(recipe.id)) {
+            owner.ids.push(recipe.id);
+          }
+          return false;
+        };
         for (const [k, v] of Object.entries(rules.FORCE_LOCK)) {
-          const lockedEl = applyForceLockEntry(
-            k,
-            v,
-            specs,
-            registry,
-            lockedSlots,
-            warnings,
-            recipe.id,
-            msgLang,
-          );
+          const lockedEl = applyForceLockEntry(k, v, specs, registry, claim, warnings, recipe.id, msgLang);
           if (lockedEl) {
             replaceExclusiveSlotElement(lockedEl, recipeForbids, recipe.id);
           }
@@ -682,16 +705,19 @@ export function expandRecipes(
 
   // Evaluate FORBID_RECIPES against active recipes
   for (const forbiddenRecipe of forbidRecipes) {
+    const sources = [...recipes, ...elements]
+      .filter(source => source.conflict_rules?.FORBID_RECIPES?.includes(forbiddenRecipe))
+      .map(source => source.id);
     for (const r of recipes) {
       if (r.id === forbiddenRecipe || r.alias_ids?.includes(forbiddenRecipe)) {
         pushUniqueBlocked(blocked, {
           ruleId: "RECIPE_FORBID_VIOLATION",
           message: pickMsg(
             msgLang,
-            `配方「${r.id}」被当前选中的元素或配方禁用。`,
-            `Recipe "${r.id}" is forbidden by a selected element or recipe.`,
+            `「${sources.join("、")}」禁用了已选配方「${r.id}」。`,
+            `Recipe "${r.id}" is forbidden by ${sources.join(", ")}.`,
           ),
-          conflictingIds: [r.id],
+          conflictingIds: [...new Set([...sources, r.id])],
         });
       }
     }

@@ -29,7 +29,7 @@ import {
 } from "./utils/video-reverse.js";
 import { compileMultiTrackTimeline, compileShotClipParams, shotFrameRange } from "./utils/timeline-multitrack.js";
 import { parseProjectArchiveDetailed, serializeProjectArchive } from "./utils/platform-bridge.js";
-import { alignProjectTimeline } from "./utils/project-timeline.js";
+import { alignProjectTimeline, identifyTimelineClips } from "./utils/project-timeline.js";
 
 describe("C1/T16 extended T16 acceptance proofs", () => {
   it("proves 5 concurrent submissions result in <=2 accepted and concurrency never exceeds 2", () => {
@@ -138,6 +138,13 @@ describe("C3/T18 extended T18 acceptance proofs", () => {
     const saved = patchShotTimelineClip(project, second.id, { speed: 0.75 }).project;
     const aligned = alignProjectTimeline(project);
     aligned.timeline.clips[1]!.speed = 0.75;
+    // These edits independently materialize implicit placements, each with a fresh ID.
+    expect(new Set(saved.timeline.clips.map(clip => clip.clipId)).size).toBe(saved.timeline.clips.length);
+    aligned.timeline.clips.forEach((clip, index) => {
+      const id = saved.timeline.clips[index]?.clipId;
+      expect(id).toBeTruthy();
+      if (id) clip.clipId = id;
+    });
     expect.soft(saved).toEqual(aligned);
     expect(project).toEqual(original);
     expect(compileShotClipParams({ ...project, timeline: { clips: [] } }, second.id)).toEqual({});
@@ -148,6 +155,10 @@ describe("C3/T18 extended T18 acceptance proofs", () => {
     project.timeline.clips.push({
       shotId: "shot-1", startSec: 12, durationSec: 2, cameraTrackIndex: 18, transitionOut: "fade",
     });
+    expect(patchShotTimelineClip(project, "shot-1", { speed: 0.5 }).errors).toHaveLength(1);
+    delete project.shots[0]!.finalized;
+    expect(patchShotTimelineClip(project, "shot-1", { speed: 0.5 }).errors).toHaveLength(1);
+    project.timeline = identifyTimelineClips(project).timeline;
     const original = structuredClone(project);
     const clips = original.timeline.clips;
     const [first, second, third] = project.shots;
@@ -157,7 +168,7 @@ describe("C3/T18 extended T18 acceptance proofs", () => {
     expect.soft(alignProjectTimeline(adjacent).timeline.clips).toEqual([
       clips[0], { ...clips[1], volume: 0.4 }, clips[2], clips[3],
     ]);
-    const edited = patchShotTimelineClip(project, "shot-1", { speed: 0.5 }).project;
+    const edited = patchShotTimelineClip(project, "shot-1", { speed: 0.5 }, clips[0]!.clipId).project;
     expect.soft(edited.timeline.clips).toEqual([{ ...clips[0], speed: 0.5 }, ...clips.slice(1)]);
     expect.soft(verifyTimebaseParity(project, createC2LexiconRegistry()).mismatches).toEqual([]);
     expect(project).toEqual(original);

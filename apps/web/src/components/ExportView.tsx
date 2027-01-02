@@ -1,10 +1,13 @@
 import {
   formatSequenceExports,
+  selectSequenceShots,
+  productionFailure,
   toBatchPromptsText,
   type CompiledSequenceShot,
 } from "@zsx/compiler";
 import type { LexiconRegistry } from "@zsx/lexicon";
 import type { Project, ProjectCompatibilityReport } from "@zsx/spec";
+import { containsPrivateDeliveryData } from "@zsx/spec";
 import { Badge, Button } from "@zsx/ui";
 import {
   AlertTriangle,
@@ -38,17 +41,15 @@ import {
   ProjectArchiveError,
   type PortableMediaAuditIssue,
 } from "../utils/platform-bridge.js";
-import { compileProjectSequenceWithSpatial } from "../utils/shot-spatial-compile.js";
+import { createOrReuseGenerationRecord } from "../utils/generation-records.js";
 import {
-  auditProjectMediaForHandoff,
   buildProjectMediaManifest,
   prepareProjectArchive,
   replaceProjectMediaWithFile,
-  sanitizeProjectForProductionDelivery,
   type ProjectArchiveExportMode,
 } from "../utils/media-manifest.js";
-import { resolveActiveRefineAdoption } from "../utils/refine-adoption.js";
-import { isViduRunwayOrLuma } from "../utils/project-timeline.js";
+import { compileDeliverySequence } from "../utils/refine-adoption.js";
+import { readCompiledDuration } from "../utils/project-timeline.js";
 import {
   applyPortableMediaPack,
   buildPortableMediaPack,
@@ -59,6 +60,7 @@ import { RefImageUploader } from "./RefImageUploader.js";
 import { TaskQueuePanel } from "./TaskQueuePanel.js";
 
 export interface ExportViewProps {
+  readonly onCommitProject?: ((previous: Project, next: Project) => Promise<boolean>) | undefined;
   readonly locale: Locale;
   readonly project: Project;
   readonly registry: LexiconRegistry;
@@ -92,6 +94,10 @@ interface ComfyUiControlPackBundle {
   readonly generatedAt: string;
   readonly shots: ReadonlyArray<{
     readonly shotId: string;
+    readonly clipId?: string | undefined;
+    readonly refineAdoptionId?: string | undefined;
+    readonly references: CompiledSequenceShot["references"];
+    readonly mediaTiming: CompiledSequenceShot["mediaTiming"];
     readonly index: number;
     readonly name: string;
     readonly targetModel: string;
@@ -120,6 +126,9 @@ function buildComfyUiControlPackBundle(
   projectName: string,
   shots: readonly CompiledSequenceShot[],
 ): ComfyUiControlPackBundle {
+  if (new Set(shots.map(shot => shot.shotId)).size !== shots.length) {
+    throw new Error("Select one clip per shot before exporting a control pack.");
+  }
   return {
     schemaVersion: "1.0.0",
     projectId,
@@ -127,12 +136,12 @@ function buildComfyUiControlPackBundle(
     generatedAt: new Date().toISOString(),
     shots: shots.map((shot) => {
       const firstFrame =
-        shot.controlPack?.firstFrameUri ??
         shot.references.find((r) => r.role === "first_frame")?.uri ??
+        shot.controlPack?.firstFrameUri ??
         null;
       const lastFrame =
-        shot.controlPack?.lastFrameUri ??
         shot.references.find((r) => r.role === "last_frame")?.uri ??
+        shot.controlPack?.lastFrameUri ??
         null;
       const openpose = shot.controlPack?.openPoseUri ?? null;
       const depth = shot.controlPack?.depthMapUri ?? null;
@@ -140,6 +149,12 @@ function buildComfyUiControlPackBundle(
       const effectiveRatio = shot.aspectRatio ?? shot.controlPack?.aspectRatio;
       return {
         shotId: shot.shotId,
+        clipId: shot.clipId,
+        refineAdoptionId: shot.refineAdoptionId,
+        mediaTiming: shot.mediaTiming,
+        references: shot.references,
+        startSec: shot.startSec,
+        durationSec: shot.durationSec,
         index: shot.index,
         name: shot.name,
         targetModel: shot.targetModel,
@@ -187,6 +202,7 @@ function formatTimeRange(startSec: number, endSec: number): string {
  * plus editable `.zsx.json` archive export/import.
  */
 export function ExportView({
+  onCommitProject,
   locale,
   project,
   registry,
@@ -212,15 +228,6 @@ export function ExportView({
         : project.name.zh;
   const fileSlug = sanitizeFilenameSlug(project.id || projectTitle);
 
-  const mediaHandoffAudit = useMemo(() => auditProjectMediaForHandoff(project), [project]);
-  const productionProject = useMemo(
-    () =>
-      mediaHandoffAudit.hasSensitiveSignatures
-        ? sanitizeProjectForProductionDelivery(project)
-        : project,
-    [mediaHandoffAudit.hasSensitiveSignatures, project],
-  );
-
   const effectiveModelVersions = useMemo<Record<string, string>>(() => {
     const merged: Record<string, string> = {};
     for (const [modelId, versions] of Object.entries(MODEL_VERSIONS_BY_MODEL)) {
@@ -239,62 +246,39 @@ export function ExportView({
     return merged;
   }, [modelVersions]);
 
-  const sequence = useMemo(() => {
-    const lang = locale === "en-US" ? "en" : "zh";
-    const compiled = compileProjectSequenceWithSpatial(productionProject, registry, {
-      modelVersions: effectiveModelVersions,
-      language: lang,
-    });
-    const shotsWithRefine = compiled.shots.map((shot) => {
-      if (shot.compileResult.blocked.length > 0) {
-        return shot;
-      }
-      const rawShot = project.shots.find((s) => s.id === shot.shotId);
-      const useRoutedModel = isViduRunwayOrLuma(shot.targetModel);
-      const requestedModel = useRoutedModel ? shot.targetModel : rawShot?.targetModel ?? shot.targetModel;
-      const effectiveVersion = useRoutedModel ? shot.modelVersion : shot.modelVersion ?? effectiveModelVersions[requestedModel];
-      const active = resolveActiveRefineAdoption({
-        project,
-        shotId: shot.shotId,
-        registry,
-        targetModel: requestedModel,
-        language: lang,
-        ...(effectiveVersion !== undefined ? { modelVersion: effectiveVersion } : {}),
-      }).adoption;
-      if (!active || !active.recompileResult.valid) {
-        return shot;
-      }
-      return {
-        ...shot,
-        compileResult: {
-          ...shot.compileResult,
-          prompt: active.refinedPrompt,
-        },
-      };
-    });
-    return {
-      ...compiled,
-      shots: shotsWithRefine,
-    };
-  }, [effectiveModelVersions, locale, productionProject, project, registry]);
+  const allClips = useMemo(() => compileDeliverySequence(project, registry, {
+    modelVersions: effectiveModelVersions, language: locale === "en-US" ? "en" : "zh",
+  }), [effectiveModelVersions, locale, project, registry]);
+  const [chosen, setChosen] = useState("");
+  const clipKey = (shot: CompiledSequenceShot) => JSON.stringify([project.id, shot.shotId, shot.clipId]);
+  const sequence = useMemo(() => !chosen ? allClips :
+    selectSequenceShots(allClips, allClips.shots.filter(shot => clipKey(shot) === chosen)),
+    [allClips, chosen, project.id]);
+  const duplicateShots = new Set(sequence.shots.map(item => item.shotId)).size !== sequence.shots.length;
+  const frozen = sequence.shots.some(item => project.shots.find(shot => shot.id === item.shotId)?.finalized);
+  const [downloading, setDownloading] = useState(false);
 
   const exportsBundle = useMemo(
-    () => formatSequenceExports(sequence, productionProject),
-    [productionProject, sequence],
+    () => formatSequenceExports(sequence, project),
+    [project, sequence],
   );
 
   const blockedShots = useMemo(
-    () => sequence.shots.filter((s) => s.compileResult.blocked.length > 0),
+    () => sequence.shots.filter((s) => productionFailure(s.compileResult) !== undefined),
     [sequence.shots],
   );
 
-  const canExport = sequence.diagnostics.canExport && !mediaHandoffAudit.hasSensitiveSignatures;
+  const privateDelivery = useMemo(() => containsPrivateDeliveryData(sequence), [sequence]);
+  const canExport = sequence.diagnostics.canExport && !privateDelivery && !frozen;
+  const canDownload = canExport && !downloading;
+  const canExportLegacy = canDownload && !duplicateShots && exportsBundle.manifest.ok;
 
   const showToast = (kind: "success" | "error", text: string) => {
     setStatusNotice({ kind, text });
   };
 
   const handleCopyText = async (text: string) => {
+    if (!canExport) return;
     try {
       await navigator.clipboard.writeText(text);
       showToast("success", t("exportCopiedToast"));
@@ -303,57 +287,58 @@ export function ExportView({
     }
   };
 
+  // A preview has no side effects. Only an explicit file request freezes a version and
+  // records an initiation event. It is never counted as a model call or successful render.
+  const download = async (ext: string, body: string | object, mime: string) => {
+    if (!canDownload) return;
+    setDownloading(true);
+    try {
+      const deliveryId = crypto.randomUUID();
+      const at = new Date().toISOString();
+      let next = project;
+      if (onCommitProject) {
+        for (const item of sequence.shots) {
+          const shot = project.shots.find(s => s.id === item.shotId);
+          if (!shot || shot.finalized || productionFailure(item.compileResult)) return;
+          const captured = createOrReuseGenerationRecord(next, {
+            project: next, shot, clipId: item.clipId, targetModel: item.targetModel,
+            routedModel: item.compileResult.model, modelVersion: item.modelVersion, inputMode: item.inputMode,
+            generationDurationSec: readCompiledDuration(item.compileResult) ??
+              (typeof item.compileResult.params["duration"] === "number" ? item.compileResult.params["duration"] : undefined),
+            language: locale === "en-US" ? "en" : "zh", prompt: item.compileResult.prompt,
+            negative: item.compileResult.negative, params: item.compileResult.params,
+            references: item.references, refineAdoptionId: item.refineAdoptionId, createdAt: at,
+            lexiconRef: project.compiledLexiconRef ?? project.availableLexiconRef ?? project.lexiconRef,
+          });
+          next = { ...captured.project, generationRecords: captured.project.generationRecords!.map(record =>
+            record.id === captured.record.id ? { ...record, events: [...record.events ?? [],
+              { type: "download_initiated", at, reason: ext, note: deliveryId }] } : record) };
+        }
+        if (!await onCommitProject(project, next)) {
+          showToast("error", locale === "en-US" ? "Save failed. Download stopped." : "保存失败，下载已停止。");
+          return;
+        }
+      }
+      const suffix = chosen ? "-clip-" + (sequence.shots[0]!.index + 1) : "";
+      const filename = fileSlug + suffix + "." + ext;
+      triggerFileDownload(filename, typeof body === "string" ? body : JSON.stringify({ ...body, deliveryId }, null, 2), mime + ";charset=utf-8");
+      showToast("success", t("exportDownloadedToast", { file: filename }));
+    } catch (error) {
+      showToast("error", t("exportSaveFailed", { reason: error instanceof Error ? error.message : String(error) }));
+    } finally {
+      setDownloading(false);
+    }
+  };
   const handleDownloadManifest = () => {
-    if (!canExport || !exportsBundle.manifest.ok) {
-      return;
-    }
-    const filename = `${fileSlug}.zsx-manifest.json`;
-    triggerFileDownload(
-      filename,
-      JSON.stringify(exportsBundle.manifest.manifest, null, 2),
-      "application/json;charset=utf-8",
-    );
-    showToast("success", t("exportDownloadedToast", { file: filename }));
+    if (canExportLegacy && exportsBundle.manifest.ok) void download("zsx-manifest.json", exportsBundle.manifest.manifest, "application/json");
   };
-
-  const handleDownloadMarkdown = () => {
-    const filename = `${fileSlug}.md`;
-    triggerFileDownload(filename, exportsBundle.markdown, "text/markdown;charset=utf-8");
-    showToast("success", t("exportDownloadedToast", { file: filename }));
-  };
-
-  const handleDownloadCsv = () => {
-    const filename = `${fileSlug}.csv`;
-    triggerFileDownload(filename, exportsBundle.csv, "text/csv;charset=utf-8");
-    showToast("success", t("exportDownloadedToast", { file: filename }));
-  };
-
+  const handleDownloadMarkdown = () => void download("md", exportsBundle.markdown, "text/markdown");
+  const handleDownloadCsv = () => void download("csv", exportsBundle.csv, "text/csv");
   const handleDownloadControlPack = () => {
-    if (!canExport) {
-      return;
-    }
-    const filename = `${fileSlug}.comfyui-control-pack.json`;
-    const pack = buildComfyUiControlPackBundle(
-      project.id,
-      sequence.projectName,
-      sequence.shots,
-    );
-    triggerFileDownload(
-      filename,
-      JSON.stringify(pack, null, 2),
-      "application/json;charset=utf-8",
-    );
-    showToast("success", t("exportDownloadedToast", { file: filename }));
+    if (canExportLegacy) void download("comfyui-control-pack.json",
+      buildComfyUiControlPackBundle(project.id, sequence.projectName, sequence.shots), "application/json");
   };
-
-  const handleDownloadFcpxml = () => {
-    if (!canExport) {
-      return;
-    }
-    const filename = `${fileSlug}.fcpxml`;
-    triggerFileDownload(filename, exportsBundle.fcpxml, "application/xml;charset=utf-8");
-    showToast("success", t("exportDownloadedToast", { file: filename }));
-  };
+  const handleDownloadFcpxml = () => void download("fcpxml", exportsBundle.fcpxml, "application/xml");
 
   const handleBatchCopyPrompts = async () => {
     if (!canExport) {
@@ -432,7 +417,7 @@ export function ExportView({
     try {
       // R12/R14: backup strips sensitive signatures only (keeps local paths for relink);
       // share strips all non-portable/sensitive URIs and never embeds duplicate media in the manifest.
-      const prepared = await prepareProjectArchive(project, { mode });
+      const prepared = await prepareProjectArchive(project, { mode, preservedUnknown });
       serialized = serializeProjectArchive(prepared.project, preservedUnknown);
       if (mode === "share" && prepared.sanitized) {
         showToast("success", t("exportShareSanitizedToast", {
@@ -479,13 +464,14 @@ export function ExportView({
         return;
       }
       const parsed = detailed.project;
-      await onImportProject(parsed, {
+      const opened = await onImportProject(parsed, {
         ...(detailed.preservedUnknown !== undefined
           ? { preservedUnknown: detailed.preservedUnknown }
           : {}),
         report: detailed.report,
         readonlyOnly: false,
       });
+      if (opened === false) return;
       const importedTitle =
         typeof parsed.name === "string"
           ? parsed.name
@@ -672,10 +658,12 @@ export function ExportView({
                 {t("exportFailClosedTitle")}
               </div>
               <p className="text-xs text-[var(--zsx-text-secondary)]">
-                {mediaHandoffAudit.hasSensitiveSignatures
+                {frozen
+                  ? locale === "en-US" ? "Derive an editable draft from the finalized shot first." : "已定版镜头仅供查看，请先派生草稿。"
+                  : privateDelivery
                   ? locale === "en-US"
-                    ? "Signed or expiring URLs were detected. Remove or relink them before exporting production deliverables."
-                    : "检测到带过期或签名参数的 URL，请先移除或重新关联本地素材后再导出生产交付件。"
+                    ? "Remove private paths, credentials and signed URLs from the selected clips before delivery."
+                    : "所选片段含本机路径、凭据或签名地址，请移除或重连素材后再交付。"
                   : sequence.shots.length === 0
                     ? t("exportFailClosedEmpty")
                     : t("exportFailClosedDesc", { count: blockedShots.length })}
@@ -687,7 +675,7 @@ export function ExportView({
             <div className="flex flex-col gap-2 pl-6">
               {blockedShots.map((shot) => (
                 <div
-                  key={shot.shotId}
+                  key={clipKey(shot)}
                   className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--zsx-danger)]/30 bg-[var(--zsx-bg-panel)] px-3 py-2 text-xs"
                 >
                   <div className="flex flex-col gap-0.5">
@@ -695,6 +683,7 @@ export function ExportView({
                       #{shot.index + 1} {shot.name} ({shot.shotId})
                     </span>
                     <span className="text-[11px] text-[var(--zsx-danger)]">
+                      {shot.compileResult.productionIssues?.map(issue => issue.message).join(" · ")}
                       {shot.compileResult.blocked
                         .map((b) => `${b.ruleId}: ${b.message}`)
                         .join(" · ")}
@@ -813,12 +802,27 @@ export function ExportView({
         <div className="text-xs font-semibold uppercase tracking-wider text-[var(--zsx-text-secondary)]">
           {t("exportDeliverablesTitle")}
         </div>
+        {allClips.shots.length > 1 && <label className="flex flex-wrap items-center gap-3 text-xs">
+          {locale === "en-US" ? "Delivery scope" : "交付范围"}
+          <select value={chosen} onChange={event => setChosen(event.target.value)} disabled={downloading}
+            data-testid="export-clip-select" className="max-w-full rounded border bg-[var(--zsx-bg-elevated)] p-1.5">
+            <option value="">{locale === "en-US" ? "All clips" : "全部片段"}</option>
+            {allClips.shots.map(item => <option key={clipKey(item)} value={clipKey(item)}>
+              #{item.index + 1} · {item.name} · {item.startSec}s → {item.endSec}s · {item.durationSec}s
+            </option>)}
+          </select>
+        </label>}
+        {duplicateShots && <p data-testid="export-choose-clip" className="text-xs text-[var(--zsx-warning)]">
+          {locale === "en-US" ? "Select one clip for the production manifest or control pack. Older nodes only read the first matching shot."
+            : "旧节点只读取同镜头的第一段。下载生产清单或控制包前，请选定一个片段。"}
+        </p>}
+        {frozen && <p className="text-xs">{locale === "en-US" ? "Derive an editable draft from the finalized shot first." : "已定版镜头仅供查看，请先派生草稿。"}</p>}
 
         <div className="flex flex-wrap gap-2">
           <Button
             size="sm"
             variant="default"
-            disabled={!canExport}
+            disabled={!canExportLegacy}
             data-testid="export-download-manifest"
             onClick={handleDownloadManifest}
             className="gap-1.5"
@@ -842,6 +846,7 @@ export function ExportView({
           <Button
             size="sm"
             variant="outline"
+            disabled={!canDownload}
             data-testid="export-download-md"
             onClick={handleDownloadMarkdown}
             className="gap-1.5"
@@ -853,6 +858,7 @@ export function ExportView({
           <Button
             size="sm"
             variant="outline"
+            disabled={!canDownload}
             data-testid="export-download-csv"
             onClick={handleDownloadCsv}
             className="gap-1.5"
@@ -864,7 +870,7 @@ export function ExportView({
           <Button
             size="sm"
             variant="outline"
-            disabled={!canExport}
+            disabled={!canExportLegacy}
             data-testid="export-download-control-pack"
             onClick={handleDownloadControlPack}
             className="gap-1.5"
@@ -876,7 +882,7 @@ export function ExportView({
           <Button
             size="sm"
             variant="outline"
-            disabled={!canExport}
+            disabled={!canDownload}
             data-testid="export-download-fcpxml"
             onClick={handleDownloadFcpxml}
             className="gap-1.5"
@@ -1056,6 +1062,8 @@ export function ExportView({
           locale={locale}
           project={project}
           registry={registry}
+          sequence={sequence}
+          onCommitProject={onCommitProject}
           remoteConfigured={false}
         />
       </div>
@@ -1081,7 +1089,7 @@ export function ExportView({
         ) : (
           <div className="flex flex-col gap-3">
             {sequence.shots.map((shot) => {
-              const isBlocked = shot.compileResult.blocked.length > 0;
+              const isBlocked = productionFailure(shot.compileResult) !== undefined;
               const hasWarnings = shot.compileResult.warnings.length > 0;
               const hasControlPack = Boolean(shot.controlPack);
               const completenessPills = [
@@ -1093,7 +1101,7 @@ export function ExportView({
 
               return (
                 <div
-                  key={shot.shotId}
+                  key={clipKey(shot)}
                   data-testid={`export-shot-row-${shot.shotId}`}
                   className={`flex flex-col gap-3 rounded-xl border p-4 ${
                     isBlocked
@@ -1133,7 +1141,7 @@ export function ExportView({
                       )}
                       {isBlocked ? (
                         <Badge variant="danger" className="text-[10px]">
-                          {t("exportStatusBlocked", { count: shot.compileResult.blocked.length })}
+                          {t("exportStatusBlocked", { count: shot.compileResult.blocked.length + (shot.compileResult.productionIssues?.length ?? 0) })}
                         </Badge>
                       ) : hasWarnings ? (
                         <Badge variant="warning" className="text-[10px]">
@@ -1236,7 +1244,7 @@ export function ExportView({
                       <Button
                         size="sm"
                         variant="outline"
-                        disabled={isBlocked}
+                        disabled={!canExport}
                         data-testid={`export-shot-copy-prompt-${shot.shotId}`}
                         onClick={() => void handleCopyText(shot.compileResult.prompt)}
                         className="h-7 gap-1 px-2 text-[11px]"
@@ -1247,7 +1255,7 @@ export function ExportView({
                       <Button
                         size="sm"
                         variant="outline"
-                        disabled={isBlocked}
+                        disabled={!canExport}
                         data-testid={`export-shot-copy-params-${shot.shotId}`}
                         onClick={() =>
                           void handleCopyText(JSON.stringify(shot.compileResult.params, null, 2))
@@ -1260,13 +1268,18 @@ export function ExportView({
                       <Button
                         size="sm"
                         variant="outline"
-                        disabled={isBlocked}
+                        disabled={!canExport}
                         data-testid={`export-shot-copy-json-${shot.shotId}`}
                         onClick={() =>
                           void handleCopyText(
                             JSON.stringify(
                               {
+                                projectId: project.id,
                                 shotId: shot.shotId,
+                                clipId: shot.clipId,
+                                refineAdoptionId: shot.refineAdoptionId,
+                                negative: shot.compileResult.negative,
+                                mediaTiming: shot.mediaTiming,
                                 index: shot.index,
                                 name: shot.name,
                                 startSec: shot.startSec,

@@ -1,3 +1,4 @@
+import { createOrReuseGenerationRecord as freezeWorkflowRequest } from "./utils/generation-records.js";
 import { createLexiconRegistry } from "@zsx/lexicon";
 import type { Project } from "@zsx/spec";
 import { describe, expect, it } from "vitest";
@@ -195,6 +196,27 @@ describe("B1/T13 media intake", () => {
     const ok = evaluateExternalMediaLink({ url: "https://example.com/pic.png", authorized: true, assetSlot: "scene" });
     expect(ok.ok).toBe(true);
     expect(ok.candidate?.assetSlot).toBe("scene");
+  });
+
+  it.each([
+    ["audio/wav", "RIFF0000WAVEfmt "],
+    ["audio/mpeg", "ID3\u0004\u0000\u0000\u0000\u0000\u0000\u00060audio"],
+    ["video/mp4", "\u0000\u0000\u0000\u0010ftypisom0000"],
+    ["video/webm", "\u001aE\u00df\u00a3webm12345678"],
+  ])("classifies local %s by header and keeps the restricted source on reimport", (mimeType, header) => {
+    const input = { uri: "data:" + mimeType + ";base64," + btoa(header), mimeType,
+      origin: "file" as const, sizeBytes: header.length, licenseStatus: "verified" as const };
+    const candidate = evaluateLocalMediaIntake(input).candidate!;
+    expect(candidate.sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(evaluateLocalMediaIntake({ ...input, sizeBytes: 1, maxBytes: 10 }).issue?.code).toBe("file_too_large");
+    expect(evaluateLocalMediaIntake({ ...input, uri: TINY_PNG_URI }).issue?.code).toBe("format_mismatch");
+    const initial = addProjectMediaAsset(createDefaultStudioProject(), candidate);
+    expect(initial.asset.kind).toBe(mimeType.split("/")[0]);
+    const revoked = addProjectMediaAsset(initial.project, { ...candidate, licenseStatus: "restricted" });
+    expect(revoked.project.mediaAssets).toHaveLength(1);
+    expect(addProjectMediaAsset(revoked.project, candidate).asset).toMatchObject({
+      id: initial.asset.id, license_status: "restricted", license_verified: false,
+    });
   });
 
   it("dedupes project media assets by content+slot, records origin/purpose/license/metadata, and updates", () => {
@@ -552,7 +574,12 @@ describe("B3/T15 semantic layers and workflow imports", () => {
     expect(approved.ok).toBe(true);
     expect(approved.project.workflowImports?.[0]?.executionPolicy).toBe("approved_contract_replay");
     expect(approved.project.workflowImports?.[0]?.replayApprovedAt).toBe("2026-12-25T01:00:00.000Z");
-    const backfilled = backfillWorkflowResult(approved.project, {
+    const frozen = freezeWorkflowRequest(approved.project, {
+      project: approved.project, shot: project.shots[0]!, prompt: "红围巾橘猫穿过雪巷",
+      inputMode: "t2v", targetModel: "kling", routedModel: "kling", createdAt: "2026-12-24T11:00:00Z",
+    });
+    const backfilled = backfillWorkflowResult(frozen.project, {
+      recordId: frozen.record.id,
       workflowImportId: first.record.id,
       shotId: project.shots[0]!.id,
       mediaUri: TINY_PNG_URI,

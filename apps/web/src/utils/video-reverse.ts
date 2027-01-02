@@ -5,7 +5,7 @@ import {
   type Shot,
 } from "@zsx/spec";
 import { resolveShotMediaTiming } from "@zsx/compiler";
-import { resolveTimelineClips, updateFirstTimelineClip } from "./project-timeline.js";
+import { alignProjectTimeline, updateFirstTimelineClip } from "./project-timeline.js";
 import { resolveShotTrackIndices } from "./timeline-multitrack.js";
 import { compileProjectSequenceWithSpatial } from "./shot-spatial-compile.js";
 import type { LexiconRegistry } from "@zsx/lexicon";
@@ -188,8 +188,8 @@ export interface ShotMultiTrackTiming {
 }
 
 /** Computes the shared media timing for a shot on the project timebase (same math as compiler). */
-export function computeShotMultiTrackTiming(project: Project, shot: Shot): ShotMultiTrackTiming {
-  const timing = resolveShotMediaTiming(project, shot);
+export function computeShotMultiTrackTiming(project: Project, shot: Shot, clipId?: string): ShotMultiTrackTiming {
+  const timing = resolveShotMediaTiming(project, shot, { clipId });
   return {
     shotId: shot.id,
     fps: timing.fps,
@@ -210,7 +210,7 @@ export function computeShotMultiTrackTiming(project: Project, shot: Shot): ShotM
     colorGrade: timing.colorGrade ?? "none",
     ...(timing.transitionIn !== undefined ? { transitionIn: timing.transitionIn } : {}),
     ...(timing.transitionOut !== undefined ? { transitionOut: timing.transitionOut } : {}),
-    tracks: resolveShotTrackIndices(project, shot.id),
+    tracks: resolveShotTrackIndices(project, shot.id, clipId),
     cutPoints: timing.cutPoints,
     keyframeFrames: [...new Set(timing.keyframes.map((kf) => kf.frame))].sort((a, b) => a - b),
     manualSupplements: timing.manualSupplements,
@@ -240,6 +240,7 @@ export function patchShotTimelineClip(
   project: Project,
   shotId: string,
   patch: ShotTimelinePatch,
+  clipId?: string,
 ): { readonly project: Project; readonly errors: string[] } {
   const errors: string[] = [];
   const shot = project.shots.find((s) => s.id === shotId);
@@ -247,10 +248,15 @@ export function patchShotTimelineClip(
     return { project, errors: [`Unknown shot: ${shotId}`] };
   }
   if (Object.keys(patch).length === 0) return { project, errors };
-  const placements = resolveTimelineClips(project);
-  const existing = placements.find((c) => c.shotId === shotId);
+  const placements = project.timeline.clips.length ? project.timeline.clips : alignProjectTimeline(project).timeline.clips;
+  const matches = placements.filter(c => clipId ? c.clipId === clipId : c.shotId === shotId);
+  if (shot.finalized || matches.length > 1 || (clipId && matches[0]?.shotId !== shotId)) {
+    return { project, errors: ["Select one editable timeline clip."] };
+  }
+  const existing = matches[0];
   const next = {
     ...existing,
+    ...(!existing ? { clipId: "clip-" + crypto.randomUUID() } : {}),
     shotId,
     startSec: patch.startSec ?? existing?.startSec ?? 0,
     durationSec: patch.durationSec ?? existing?.durationSec ?? shot.durationSec,
@@ -280,7 +286,7 @@ export function patchShotTimelineClip(
     return { project, errors };
   }
   const clips = existing
-    ? updateFirstTimelineClip(placements, shotId, () => next)
+    ? updateFirstTimelineClip(placements, shotId, () => next, clipId)
     : [...placements, next];
   return { project: { ...project, timeline: { ...project.timeline, clips } }, errors: [] };
 }

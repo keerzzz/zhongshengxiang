@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import "../test/storage-locks.js";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { validateDropElementOnShot, ZSX_ELEMENT_DRAG_MIME } from "@zsx/canvas";
 import { WAN_TEXT_VIDEO } from "@zsx/compiler";
@@ -247,10 +248,11 @@ describe("@zsx/web v0.1 workbench", () => {
     expect(copyParamsBtn.disabled).toBe(true);
     expect(copyFullBtn.disabled).toBe(true);
 
-    // Resolve conflict button restores valid state
+    // Resolving the hard conflict still leaves the I2V frame and secondary subject missing.
     fireEvent.click(screen.getByRole("button", { name: /一键解除冲突/ }));
     expect(document.querySelector('[data-compiler-blocked="true"]')).toBeNull();
-    expect(copyParamsBtn.disabled).toBe(false);
+    expect(copyParamsBtn.disabled).toBe(true);
+    expect(screen.getByTestId("production-missing").textContent).toContain("first_frame");
   });
 
   it("enforces strict single-language i18next localization and persists zsx-locale", () => {
@@ -777,6 +779,15 @@ describe("@zsx/web Studio shared asset bindings to @zsx/compiler (P0)", () => {
     return () => latest;
   }
 
+  function verifyRepeatedTimeline(actual: Project["timeline"], original: Project["timeline"]) {
+    const ids = actual.clips.filter(c => c.shotId === "shot-2").map(c => c.clipId);
+    expect(ids).toHaveLength(2);
+    expect(ids.every(id => Boolean(id))).toBe(true);
+    expect(new Set(ids).size).toBe(2);
+    expect({ ...actual, clips: actual.clips.map(({ clipId: _clipId, ...clip }) => clip) }).toEqual(original);
+    return ids;
+  }
+
   it.each(["uncut", "finalized", "trim", "speed", "original", "repeat", "request", "blocked"])(
     "switches Vidu to Luma without overwriting %s timing",
     (kind) => {
@@ -801,6 +812,14 @@ describe("@zsx/web Studio shared asset bindings to @zsx/compiler (P0)", () => {
       }
       const current = renderBoundStudio(project);
       fireEvent.click(document.querySelector('[data-model-id="luma"]')!);
+      if (kind === "finalized") {
+        expect(current()).toEqual(project);
+        expect(JSON.parse(screen.getByTestId("compiled-params").textContent!)).toMatchObject({
+          model: "viduq3-pro", duration: 6,
+        });
+        expect(document.querySelectorAll('[data-warning-code="R8_DURATION_CLAMPED"]')).toHaveLength(0);
+        return;
+      }
       const follows = kind === "uncut";
       expect(current().shots[1]).toEqual({
         ...shot, targetModel: "luma",
@@ -809,7 +828,8 @@ describe("@zsx/web Studio shared asset bindings to @zsx/compiler (P0)", () => {
           keyframes: [{ timeSec: 0.125 }, { timeSec: 5 }],
         } : {}),
       });
-      expect(current().timeline.clips).toEqual(project.timeline.clips.map((c) =>
+      if (kind === "repeat") verifyRepeatedTimeline(current().timeline, project.timeline);
+      else expect(current().timeline.clips).toEqual(project.timeline.clips.map((c) =>
         follows && c === clip ? { ...c, durationSec: 5 } : c));
       if (kind === "blocked") {
         expect(document.querySelector('[data-blocked-rule="LUMA_LOOP_MUTEX"]')).toBeTruthy();
@@ -841,11 +861,20 @@ describe("@zsx/web Studio shared asset bindings to @zsx/compiler (P0)", () => {
     expect(current().shots[1]).toEqual(shot);
     fireEvent.click(screen.getByTestId("unlink-edge-ref"));
     expect(current().shots[1]).toEqual(shot);
-    expect(current().timeline).toEqual(project.timeline);
+    const ids = verifyRepeatedTimeline(current().timeline, project.timeline);
     fireEvent.click(screen.getByTestId("resize-inc-shot-2"));
-    expect(current().shots[1]).toMatchObject({ durationSec: 10, keyframes: shot.keyframes });
-    expect(current().timeline.clips).toEqual(project.timeline.clips.map((c) =>
-      c === clip ? { ...c, durationSec: 10 } : c));
+    expect(current().shots[1]).toEqual(shot);
+    expect(verifyRepeatedTimeline(current().timeline, {
+      ...project.timeline, clips: project.timeline.clips.map(c => c === clip ? { ...c, durationSec: 5 } : c),
+    })).toEqual(ids);
+    fireEvent.change(screen.getByTestId("studio-clip-select"), { target: { value: ids[1] } });
+    fireEvent.click(screen.getByTestId("resize-inc-shot-2"));
+    fireEvent.click(screen.getByTestId("resize-inc-shot-2"));
+    expect(verifyRepeatedTimeline(current().timeline, {
+      ...project.timeline, clips: project.timeline.clips.map(c => c === clip ? { ...c, durationSec: 5 } :
+        c.shotId === shot.id ? { ...c, durationSec: 10 } : c),
+    })).toEqual(ids);
+    expect(current().shots[1]).toEqual(shot);
   });
 
   it("uses the retired route's actual Luma request for capture and export despite a direct model preference", () => {
@@ -856,7 +885,7 @@ describe("@zsx/web Studio shared asset bindings to @zsx/compiler (P0)", () => {
       primary_routed_model: "sora_2", compatible_models: ["luma"], retired_fallback_map: { sora_2: "luma" },
     };
     const registry = createLexiconRegistry(STARTER_LEXICON_BUNDLE);
-    const refinedPrompt = "A small cat crosses the snowy lane.";
+    const refinedPrompt = "An orange tabby cat wearing a red scarf crosses the snowy lane.";
     const proposal = createRefineAdoptionProposal({
       project, registry, shotId: shot.id, targetModel: "luma", language: "zh", source: "manual",
       baselinePrompt: "A cat.", refinedPrompt,
@@ -872,7 +901,7 @@ describe("@zsx/web Studio shared asset bindings to @zsx/compiler (P0)", () => {
     fireEvent.click(screen.getByTestId("generation-capture-btn"));
     const request = latest.generationRecords?.at(-1)?.request;
     expect.soft(request).toMatchObject({ targetModel: "luma", routedModel: "luma", prompt: refinedPrompt });
-    expect.soft(request?.modelVersion).toBeUndefined();
+    expect.soft(request?.modelVersion).toBe("Ray-3.2");
     studio.unmount();
     const props = { locale: "zh-CN" as const, project: latest, registry,
       onBackToStudio: vi.fn(), onJumpToShot: vi.fn(), onImportProject: vi.fn() };
@@ -906,7 +935,7 @@ describe("@zsx/web Studio shared asset bindings to @zsx/compiler (P0)", () => {
     expect(screen.getByTestId("tier-shot-2-10")).toBeTruthy();
     fireEvent.click(screen.getByTestId("unlink-edge-ref"));
     expect(screen.getByTestId("timeline-clip-shot-2").textContent).toContain("2-15s");
-    expect(current().shots[1]).toEqual(shot);
+    expect(current().shots[1]).toEqual({ ...shot, modelVersion: WAN_TEXT_VIDEO });
     expect(current().timeline).toEqual(project.timeline);
   });
 
@@ -929,7 +958,7 @@ describe("@zsx/web Studio shared asset bindings to @zsx/compiler (P0)", () => {
       fireEvent.click(screen.getByTestId("compiler-version-opt-" + WAN_TEXT_VIDEO));
       expect(screen.getByTestId("timeline-clip-shot-2").textContent).toContain(kind === "placeholder" ? "2-15s" : "5s/10s");
       expect(screen.queryByTestId("offline-budget")).toBeNull();
-      expect(current().shots[1]).toEqual(shot);
+      expect(current().shots[1]).toEqual({ ...shot, modelVersion: WAN_TEXT_VIDEO });
     },
   );
 
@@ -955,7 +984,8 @@ describe("@zsx/web Studio shared asset bindings to @zsx/compiler (P0)", () => {
       const current = renderBoundStudio(project);
       fireEvent.click(document.querySelector('[data-model-id="wan"]')!);
       const selected = current().shots[1]!;
-      expect(current().timeline).toEqual(project.timeline);
+      if (kind === "repeated") verifyRepeatedTimeline(current().timeline, project.timeline);
+      else expect(current().timeline).toEqual(project.timeline);
       expect(selected.keyframes).toEqual(shot.keyframes);
       if (kind === "implicit") {
         expect(selected).toMatchObject({ targetModel: "wan", durationSec: 5, specs: { duration_and_fps: { duration_sec: 5 } } });
@@ -2384,7 +2414,7 @@ describe("@zsx/web Stage 3 cardinality, /settings, interactive AssetDetailDialog
     }
   });
 
-  it("supports /settings dual-mode AI config and AiRefineDrawer SSE streaming, D4 strip, adopt, and stale baseline warning", async () => {
+  it("supports /settings dual-mode AI config and AiRefineDrawer SSE streaming, D4 strip, explicit confirmation and restore", async () => {
     const encoder = new TextEncoder();
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
       new Response(
@@ -2392,7 +2422,7 @@ describe("@zsx/web Stage 3 cardinality, /settings, interactive AssetDetailDialog
           start(controller) {
             controller.enqueue(
               encoder.encode(
-                'data: {"choices":[{"delta":{"content":"一只橘猫在灯笼暖光下缓步回眸，16:9"}}]}\n\n',
+                'data: {"choices":[{"delta":{"content":"一只戴红围巾的橘猫在灯笼暖光下缓步回眸，16:9"}}]}\n\n',
               ),
             );
             controller.enqueue(encoder.encode("data: [DONE]\n\n"));
@@ -2433,36 +2463,24 @@ describe("@zsx/web Stage 3 cardinality, /settings, interactive AssetDetailDialog
       fireEvent.click(screen.getByTestId("ai-refine-start-btn"));
       await waitFor(() => {
         expect(screen.getByTestId("ai-refine-stream-output").textContent).toContain(
-          "一只橘猫在灯笼暖光下缓步回眸",
+          "一只戴红围巾的橘猫在灯笼暖光下缓步回眸",
         );
       });
       expect(screen.getByTestId("ai-refine-strip-d4-btn")).toBeTruthy();
       fireEvent.click(screen.getByTestId("ai-refine-strip-d4-btn"));
       expect(screen.getByTestId("ai-refine-stream-output").textContent).not.toContain("16:9");
 
+      expect((screen.getByTestId("ai-refine-adopt-btn") as HTMLButtonElement).disabled).toBe(true);
+      fireEvent.click(screen.getByTestId("ai-refine-confirm-final"));
       fireEvent.click(screen.getByTestId("ai-refine-adopt-btn"));
-      expect(screen.getByTestId("compiler-ai-adopted-badge")).toBeTruthy();
+      await waitFor(() => expect(screen.getByTestId("compiler-ai-adopted-badge")).toBeTruthy());
       expect(screen.getByTestId("compiled-prompt").textContent).toContain(
-        "一只橘猫在灯笼暖光下缓步回眸",
+        "一只戴红围巾的橘猫在灯笼暖光下缓步回眸",
       );
 
-      // 4. Modify selection -> preserves adopted AI draft without overwriting and warns baseline changed
-      const lanternCard = document.querySelector(
-        '[data-element-id="D2.SCENE.CN_OLD_TOWN.stone_alley_lanterns"] button[aria-pressed]',
-      ) as HTMLButtonElement | null;
-      if (lanternCard) {
-        fireEvent.click(lanternCard);
-        expect(screen.getByTestId("compiler-ai-status-bar").textContent).toContain(
-          "确定性底稿已更新",
-        );
-        expect(screen.getByTestId("compiled-prompt").textContent).toContain(
-          "一只橘猫在灯笼暖光下缓步回眸",
-        );
-      }
-
-      // 5. Restore baseline
       fireEvent.click(screen.getByTestId("compiler-ai-restore-btn"));
-      expect(screen.queryByTestId("compiler-ai-adopted-badge")).toBeNull();
+      await waitFor(() => expect(screen.queryByTestId("compiler-ai-adopted-badge")).toBeNull());
+      expect(screen.getByTestId("compiled-prompt").textContent).not.toContain("缓步回眸");
     } finally {
       vi.unstubAllGlobals();
     }
@@ -3004,10 +3022,11 @@ describe("@zsx/web Phase 3: S2 continuity, canvasBindings persistence, dialogue 
     expect(emptyContinuityBindings.mergedElementIds).toContain("D3.LIGHT.PRACTICAL.lantern_warm");
     expect(emptyContinuityBindings.references).toHaveLength(0);
 
-    // When source shot has a real frame URI, continuity inherits that real frame cleanly
+    // Only a source with an active last-frame port exposes the stored control frame.
     const shotsWithRealPrevFrame = [
       {
         ...projectWithWideI2V.shots[0]!,
+        specs: { input_mode: "flf2v" as const },
         controlPack: {
           lastFrameUri: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
           width: 720,
@@ -3042,6 +3061,15 @@ describe("@zsx/web Phase 3: S2 continuity, canvasBindings persistence, dialogue 
     expect(bindings.references).toHaveLength(1);
     expect(bindings.references[0]?.role).toBe("first_frame");
     expect(bindings.references[0]?.uri.startsWith("data:image/png;base64,")).toBe(true);
+    for (const input_mode of ["t2v", "i2v"] as const) {
+      const inactive = { ...shotsWithRealPrevFrame[0]!, specs: { input_mode } };
+      const next = shotsWithRealPrevFrame[1]!;
+      const result = resolveShotCompileBindings(next, [], [
+        { id: "inherit", source: inactive.id, target: next.id, portType: "first_frame" },
+      ], { shots: [inactive, next], registry });
+      expect(result.references).toHaveLength(0);
+      expect(result.firstFrameShotHint).toContain("D3.SHOT.STD.close_up");
+    }
 
     const onProjectChange = vi.fn();
     render(
@@ -3335,9 +3363,10 @@ describe("@zsx/web Phase 5: S4 /export director overview, fail-closed gate & arc
     expect(manifestBtn.disabled).toBe(true);
     expect(batchPromptsBtn.disabled).toBe(true);
 
-    // Markdown / CSV / Archive export remain available
-    expect((screen.getByTestId("export-download-md") as HTMLButtonElement).disabled).toBe(false);
-    expect((screen.getByTestId("export-download-csv") as HTMLButtonElement).disabled).toBe(false);
+    // Production downloads are batch-gated, a draft archive remains available.
+    for (const kind of ["md", "csv", "fcpxml", "control-pack"]) {
+      expect((screen.getByTestId("export-download-" + kind) as HTMLButtonElement).disabled).toBe(true);
+    }
     expect((screen.getByTestId("export-download-archive") as HTMLButtonElement).disabled).toBe(false);
 
     fireEvent.click(screen.getByTestId("export-jump-studio-shot-2"));
@@ -3345,6 +3374,11 @@ describe("@zsx/web Phase 5: S4 /export director overview, fail-closed gate & arc
 
     fireEvent.click(screen.getByTestId("export-jump-stage3d-shot-2"));
     expect(onJumpToShot).toHaveBeenCalledWith("shot-2", "stage3d");
+    const scope = screen.getByTestId("export-clip-select") as HTMLSelectElement;
+    fireEvent.change(scope, { target: { value: scope.options[1]!.value } });
+    expect(manifestBtn.disabled).toBe(false);
+    expect(batchPromptsBtn.disabled).toBe(false);
+    expect((screen.getByTestId("export-download-csv") as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("imports a valid .zsx.json project archive in Workbench /export and restores shots & jump-back", async () => {
@@ -3553,17 +3587,19 @@ describe("@zsx/web Phase 5: S4 /export director overview, fail-closed gate & arc
     await waitFor(() => expect(screen.getByTestId("studio-shot-duration-badge").textContent).toBe("2s"));
   });
 
-  it("allows matching Wan recipe modes and checks conflicts only for Wan", async () => {
+  it("preserves recipe order and rejects incompatible locks across models", async () => {
     render(<Workbench skipAutoFetch initialTargetModel="wan"
       initialRecipeIds={["RCP.009", "RCP.001", "RCP.LIPSYNC.CLOSEUP"]} />);
     const send = screen.getByTestId("send-to-studio-btn") as HTMLButtonElement;
     expect(send.disabled).toBe(true);
     fireEvent.click(document.querySelector('[data-model-id="kling"]')!);
-    expect(screen.queryByTestId("wan-recipe-conflict")).toBeNull();
-    expect(send.disabled).toBe(false);
+    const conflict = document.querySelector('[data-compiler-blocked="true"]');
+    expect(conflict?.textContent).toContain("RCP.LIPSYNC.CLOSEUP");
+    expect(conflict?.textContent).toContain("RCP.009");
+    expect(send.disabled).toBe(true);
     fireEvent.click(document.querySelector('[data-model-id="wan"]')!);
     fireEvent.click(screen.getAllByLabelText("移除配方 RCP.LIPSYNC.CLOSEUP")[0]!);
-    expect(screen.queryByTestId("wan-recipe-conflict")).toBeNull();
+    expect(document.querySelector('[data-compiler-blocked="true"]')).toBeNull();
     expect(send.disabled).toBe(false);
     fireEvent.click(send);
     await waitFor(() => expect(screen.getByTestId("studio-d4-mode").getAttribute("data-value")).toBe("i2v"));

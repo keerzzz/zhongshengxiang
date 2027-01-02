@@ -9,6 +9,8 @@
  * - actual compilation source: `Project.compiledLexiconRef`
  */
 import type { LexiconBundleInput, LexiconRegistry } from "@zsx/lexicon";
+import { createLexiconRegistry } from "@zsx/lexicon";
+import { isActiveTargetModel, resolveModelVersion } from "@zsx/compiler";
 import {
   sha256Hex,
   type ModelProfile,
@@ -655,6 +657,13 @@ export function computeProjectLexiconUsage(
   available: LexiconAvailabilityInput,
 ): ProjectLexiconUsage {
   const availability = resolveAvailability(available);
+  const versionRegistry = isRegistryInput(available) ? available :
+    isBundleInput(available) ? createLexiconRegistry({ elements: [], specs: [], recipes: [], models: available.models }) : undefined;
+  function matchesModelVersion(model: string, required: string, profileVersion: string | undefined): boolean {
+    if (required === profileVersion) return true;
+    return versionRegistry !== undefined && profileVersion !== undefined && isActiveTargetModel(model) &&
+      resolveModelVersion(versionRegistry, model, required) === resolveModelVersion(versionRegistry, model, profileVersion);
+  }
   const collector = createCollector();
   const notes: string[] = [];
   const originalVersions = project.lexiconRef?.modelProfileVersions ?? {};
@@ -835,7 +844,7 @@ export function computeProjectLexiconUsage(
       }
       if (dep.requiredVersion !== undefined) {
         const availableVersion = availability.modelProfileVersions[dep.id];
-        if (availableVersion !== dep.requiredVersion) {
+        if (!matchesModelVersion(dep.id, dep.requiredVersion, availableVersion)) {
           const info: MissingModelVersion = { required: dep.requiredVersion, available: availableVersion };
           missingModelVersions[dep.id] = info;
           markOwner(dep, "model_version", dep.id, info);
@@ -854,7 +863,7 @@ export function computeProjectLexiconUsage(
           markMissingOwner(missingModelOwners, dep.id, owner);
           markOwner(dep, "model", dep.id);
           missing.push(dep);
-        } else if (availableVersion !== dep.requiredVersion) {
+        } else if (!matchesModelVersion(dep.id, dep.requiredVersion, availableVersion)) {
           const info: MissingModelVersion = { required: dep.requiredVersion, available: availableVersion };
           missingModelVersions[dep.id] = info;
           markOwner(dep, "model_version", dep.id, info);

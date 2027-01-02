@@ -41,6 +41,7 @@ export interface RefinedPromptAuditResult {
 export interface StreamRefineCallbacks {
   readonly onDelta: (delta: string, fullText: string) => void;
   readonly signal?: AbortSignal | undefined;
+  readonly timeoutMs?: number | undefined;
   readonly locale?: Locale | undefined;
 }
 
@@ -154,7 +155,7 @@ function extractSseToken(json: unknown): string | undefined {
 }
 
 /**
- * Parses OpenAI-compatible SSE chunks cleanly across arbitrary UTF-8 line boundaries.
+ * Tolerant line preview for existing consumers. Only a validated event stream can produce a candidate.
  */
 export function parseOpenAiSseLines(chunkText: string, carry = ""): SseParseResult {
   const combined = `${carry}${chunkText}`.replace(/\r\n/g, "\n");
@@ -177,7 +178,7 @@ export function parseOpenAiSseLines(chunkText: string, carry = ""): SseParseResu
     }
     if (payloadStr === "[DONE]") {
       done = true;
-      continue;
+      break;
     }
     try {
       const parsed: unknown = JSON.parse(payloadStr);
@@ -190,7 +191,7 @@ export function parseOpenAiSseLines(chunkText: string, carry = ""): SseParseResu
     }
   }
 
-  return { deltas, done, remainingCarry };
+  return { deltas, done, remainingCarry: done ? "" : remainingCarry };
 }
 
 /**
@@ -260,6 +261,135 @@ export function stripLeakedD4Tokens(text: string): string {
     .trim();
 }
 
+// Both transports must settle even when an adapter or a pending read ignores abort.
+async function runRefineRequest(
+  callbacks: Pick<StreamRefineCallbacks, "signal" | "timeoutMs">,
+  isEn: boolean,
+  request: (signal: AbortSignal) => Promise<string>,
+): Promise<string> {
+  const controller = new AbortController();
+  const { signal } = controller;
+  const abort = () =>
+    controller.abort(new Error(isEn ? "Refinement aborted." : "已停止 AI 润色生成。"));
+  if (callbacks.signal?.aborted) {
+    abort();
+    throw signal.reason;
+  }
+  const stopped = new Promise<never>((_, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  });
+  callbacks.signal?.addEventListener("abort", abort, { once: true });
+  const timer = setTimeout(() => {
+    controller.abort(new Error(isEn ? "Refinement timed out." : "AI 润色请求超时。"));
+  }, callbacks.timeoutMs ?? 60_000);
+  try {
+    const content = await Promise.race([request(signal), stopped]);
+    signal.throwIfAborted();
+    return content;
+  } finally {
+    clearTimeout(timer);
+    callbacks.signal?.removeEventListener("abort", abort);
+  }
+}
+
+// Check only service metadata. A transport terminator cannot turn a failed response into a draft.
+function failedSignal(value: unknown) {
+  return (
+    typeof value === "string" &&
+    /^(?:response\.)?(?:error|failed|incomplete|cancell?ed|refusal(?:\.delta|\.done)?)$/i.test(
+      value.trim(),
+    )
+  );
+}
+
+export function isRefineResponsePart(value: unknown): value is Record<string, unknown> {
+  if (!isPlainRecord(value)) return false;
+  const finish = value["finish_reason"];
+  return (
+    value["error"] == null &&
+    !value["refusal"] &&
+    !failedSignal(value["type"]) &&
+    !failedSignal(value["status"]) &&
+    (finish == null || finish === "stop")
+  );
+}
+
+// Unlike the public line-preview helper, accept only complete SSE events for adoption.
+// A blank line dispatches all data fields together. EOF is never a completion marker.
+function createRefineStream(isEn: boolean, onDelta?: StreamRefineCallbacks["onDelta"]) {
+  let carry = "";
+  let trailingCR = false;
+  let fullText = "";
+  let done = false;
+  const invalid = () =>
+    new Error(isEn ? "Invalid or failed refinement event." : "润色服务返回错误或无效事件。");
+
+  function push(chunk: string) {
+    if (!chunk || done) return done;
+    if (trailingCR && chunk.startsWith("\n")) chunk = chunk.slice(1);
+    trailingCR = chunk.endsWith("\r");
+    const events = (carry + chunk.replace(/\r\n?/g, "\n")).split("\n\n");
+    carry = events.pop() ?? "";
+    for (const event of events) {
+      const data: string[] = [];
+      for (const line of event.split("\n")) {
+        if (!line || line.startsWith(":")) continue;
+        if (line.startsWith("event:")) {
+          const name = line.slice(6);
+          if (/error|failed|incomplete/i.test(name) || failedSignal(name)) throw invalid();
+        } else if (line.startsWith("data:")) {
+          data.push(line.slice(5).replace(/^ /, ""));
+        } else if (!/^(id|retry):/.test(line)) {
+          throw invalid();
+        }
+      }
+      if (!data.length) continue;
+      const payload = data.join("\n").trim();
+      if (payload === "[DONE]") {
+        done = true;
+        break;
+      }
+
+      let json: unknown;
+      try {
+        json = JSON.parse(payload);
+      } catch {
+        throw invalid();
+      }
+      if (!isRefineResponsePart(json)) throw invalid();
+      const choices = json["choices"];
+      if (Array.isArray(choices) && choices.length === 0 && isPlainRecord(json["usage"])) continue;
+      if (choices !== undefined) {
+        if (!Array.isArray(choices) || !isRefineResponsePart(choices[0])) throw invalid();
+        const choice = choices[0];
+        const finish = choice["finish_reason"];
+        const delta = choice["delta"] ?? choice["message"];
+        if (delta === undefined && finish === "stop") continue;
+        if (!isRefineResponsePart(delta)) throw invalid();
+        if (delta["content"] == null) continue;
+        if (typeof delta["content"] !== "string") throw invalid();
+      }
+      const token = extractSseToken(json);
+      if (token === undefined) throw invalid();
+      if (token) {
+        fullText += token;
+        onDelta?.(token, fullText);
+      }
+    }
+    return done;
+  }
+
+  function result() {
+    if (!done)
+      throw new Error(
+        isEn ? "Refinement stream ended before [DONE]." : "润色流中断，未收到完整的 [DONE] 事件。",
+      );
+    if (!fullText.trim()) throw new Error(isEn ? "Empty refinement." : "润色结果为空。");
+    return fullText.trim();
+  }
+  return { push, result };
+}
+
 /**
  * Streams Director Refine tokens through Mode 3 (`proxy` or `direct` OpenAI-compatible SSE).
  */
@@ -315,88 +445,51 @@ export async function streamPromptRefine(
         upstreamBaseUrl: settings.directBaseUrl.trim() || undefined,
       });
 
-  let response: Response;
-  try {
-    response = await fetch(endpoint, {
-      method: "POST",
-      headers,
-      body,
-      ...(callbacks.signal ? { signal: callbacks.signal } : {}),
-    });
-  } catch (err) {
-    if (callbacks.signal?.aborted) {
-      throw new Error(isEn ? "Refinement aborted." : "已停止 AI 润色生成。");
-    }
-    const hint = isDirect
-      ? isEn
-        ? "Network/CORS error calling direct endpoint. Consider switching to Proxy mode (/api/ai/refine)."
-        : "直连请求被网络或浏览器 CORS 拦截，建议在设置中切换为「自建代理 (/api/ai/refine)」模式。"
-      : isEn
-        ? "Failed to reach SSE proxy endpoint."
-        : "无法连接 SSE 代理端点，请检查代理地址与本地服务状态。";
-    throw new Error(`${hint} (${err instanceof Error ? err.message : String(err)})`);
-  }
-
-  if (!response.ok) {
-    let errDetail = `HTTP ${response.status}`;
+  return runRefineRequest(callbacks, isEn, async (signal) => {
+    let response: Response;
     try {
-      const text = await response.text();
-      if (text.trim()) {
-        const fallback = text.slice(0, 180);
-        const parsed: unknown = JSON.parse(text);
-        const errorField = isPlainRecord(parsed) ? parsed["error"] : undefined;
-        const errorMessage = isPlainRecord(errorField) ? errorField["message"] : undefined;
-        errDetail =
-          typeof errorField === "string"
-            ? errorField
-            : typeof errorMessage === "string"
-              ? errorMessage
-              : fallback;
-      }
+      response = await fetch(endpoint, {
+        method: "POST",
+        headers,
+        body,
+        signal,
+        redirect: "error",
+      });
     } catch {
-      // Keep status fallback
+      signal.throwIfAborted();
+      throw new Error(isEn ? "Failed to reach refinement service." : "无法连接润色服务。");
     }
-    throw new Error(errDetail);
-  }
-
-  if (!response.body) {
-    throw new Error(
-      isEn ? "Upstream response has no readable SSE stream." : "响应体为空，未建立 SSE 流。",
-    );
-  }
-
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let carry = "";
-  let fullText = "";
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) {
-      break;
+    if (signal.aborted || !response.ok || !response.body) {
+      void response.body?.cancel().catch(() => {});
+      signal.throwIfAborted();
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      throw new Error(isEn ? "Missing SSE stream." : "响应体为空，未建立 SSE 流。");
     }
-    const chunkText = decoder.decode(value, { stream: true });
-    const parsed = parseOpenAiSseLines(chunkText, carry);
-    carry = parsed.remainingCarry;
-    for (const delta of parsed.deltas) {
-      fullText += delta;
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    const stream = createRefineStream(isEn, (delta, fullText) => {
+      signal.throwIfAborted();
       callbacks.onDelta(delta, fullText);
+      signal.throwIfAborted();
+    });
+    const cancel = () => {
+      void reader.cancel().catch(() => {});
+    };
+    signal.addEventListener("abort", cancel, { once: true });
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        signal.throwIfAborted();
+        const complete = stream.push(decoder.decode(value, { stream: !done }));
+        if (complete || done) return stream.result();
+      }
+    } finally {
+      signal.removeEventListener("abort", cancel);
+      if (!signal.aborted) cancel();
+      reader.releaseLock();
     }
-    if (parsed.done) {
-      break;
-    }
-  }
-
-  const flushed = decoder.decode();
-  if (flushed) {
-    const parsed = parseOpenAiSseLines(`${flushed}\n`, carry);
-    for (const delta of parsed.deltas) {
-      fullText += delta;
-      callbacks.onDelta(delta, fullText);
-    }
-  }
-
-  return fullText.trim();
+  });
 }
 
 /**
@@ -407,9 +500,8 @@ export async function requestDesktopPromptRefine(
   ctx: DirectorRefineContext,
   settings: AiRefineSettings,
   adapter: DesktopAiRefineAdapter,
-  callbacks: {
-    readonly onDelta?: ((delta: string, fullText: string) => void) | undefined;
-    readonly locale?: Locale | undefined;
+  callbacks: Omit<StreamRefineCallbacks, "onDelta"> & {
+    readonly onDelta?: StreamRefineCallbacks["onDelta"] | undefined;
   } = {},
 ): Promise<string> {
   const isEn = (callbacks.locale ?? "zh-CN") === "en-US";
@@ -422,15 +514,24 @@ export async function requestDesktopPromptRefine(
         : "桌面端受控 AI 请求需要配置直连 Base URL。",
     );
   }
-  const result = await adapter.request({
-    baseUrl,
-    model: settings.model.trim() || "gpt-4o-mini",
-    systemPrompt: messages.systemPrompt,
-    userPrompt: messages.userPrompt,
+  return runRefineRequest(callbacks, isEn, async (signal) => {
+    const result = await adapter.request({
+      baseUrl,
+      model: settings.model.trim() || "gpt-4o-mini",
+      systemPrompt: messages.systemPrompt,
+      userPrompt: messages.userPrompt,
+      ...(callbacks.timeoutMs !== undefined ? { timeoutMs: callbacks.timeoutMs } : {}),
+    });
+    signal.throwIfAborted();
+    if (!(result.status >= 200 && result.status < 300) || !result.content.trim()) {
+      throw new Error(
+        isEn ? "Invalid desktop refinement response." : "桌面润色请求失败或结果为空。",
+      );
+    }
+    const content = result.content.trim();
+    callbacks.onDelta?.(content, content);
+    return content;
   });
-  const content = result.content.trim();
-  callbacks.onDelta?.(content, content);
-  return content;
 }
 
 export interface RefinePlanRequest {
@@ -496,8 +597,9 @@ export function buildRefinePlanMessages(req: RefinePlanRequest): RefinePlanMessa
   };
 }
 
-/** Parses an SSE text body into accumulated content (used for desktop/proxy JSON stream fallback). */
+/** Validate buffered SSE with the same completion boundary as the live stream. */
 export function parseSseTextToContent(body: string): string {
-  const parsed = parseOpenAiSseLines(body, "");
-  return parsed.deltas.join("").trim();
+  const stream = createRefineStream(true);
+  stream.push(body);
+  return stream.result();
 }

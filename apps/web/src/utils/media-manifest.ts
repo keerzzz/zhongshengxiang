@@ -13,6 +13,7 @@
  */
 import {
   MAX_PROJECT_ARCHIVE_BYTES,
+  stringifyProjectArchive,
   STRIPPED_MEDIA_URI,
   classifyProjectMediaUri,
   collectProjectMediaSlots,
@@ -193,6 +194,7 @@ export interface ProjectArchiveBudgetOptions {
   readonly limitBytes?: number | undefined;
   /** Measure with this manifest attached instead of the project’s current manifest. */
   readonly manifest?: readonly ProjectMediaManifestEntry[] | undefined;
+  readonly preservedUnknown?: Readonly<Record<string, unknown>> | undefined;
 }
 
 export interface ProjectArchiveBudget {
@@ -216,6 +218,7 @@ export interface PrepareProjectArchiveOptions {
   readonly mode?: ProjectArchiveExportMode | undefined;
   readonly now?: string | undefined;
   readonly media?: MediaManifestOptions["media"] | undefined;
+  readonly preservedUnknown?: Readonly<Record<string, unknown>> | undefined;
 }
 
 export interface PreparedProjectArchive {
@@ -1202,7 +1205,7 @@ export function inspectProjectArchiveBudget(
   const limitBytes = options.limitBytes ?? MAX_PROJECT_ARCHIVE_BYTES;
   const manifest = options.manifest ?? project.mediaManifest;
   const target: Project = manifest !== undefined ? { ...project, mediaManifest: [...manifest] } : project;
-  const serialized = JSON.stringify(target, null, 2);
+  const serialized = stringifyProjectArchive(target, options.preservedUnknown);
   const bytes = utf8ByteLength(serialized);
   const slots = collectProjectMediaSlots(project);
   let embeddedMediaCount = 0;
@@ -1264,7 +1267,7 @@ export async function prepareProjectArchive(
   });
   const withManifest: Project = { ...sanitizedResult.project, mediaManifest: manifest };
   const audit = auditProjectMediaForHandoff(withManifest);
-  const budget = inspectProjectArchiveBudget(withManifest);
+  const budget = inspectProjectArchiveBudget(withManifest, { preservedUnknown: options.preservedUnknown });
   return {
     project: withManifest,
     manifest,

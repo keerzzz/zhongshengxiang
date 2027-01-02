@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { parseProjectArchiveText } from "@zsx/spec";
 import { expect, test, type Page } from "@playwright/test";
 import {
   buildCanonicalProject,
@@ -100,7 +101,10 @@ test.describe("A6 production Web <-> Desktop round-trip, compatibility and failu
     await expect(page.getByTestId("export-download-archive")).toBeEnabled();
     const { filename, text } = await readDownload(page, "export-download-archive");
     expect(filename).toMatch(/.zsx\.json$/);
-    const exported = JSON.parse(text) as ReturnType<typeof buildCanonicalProject>;
+    const decoded = parseProjectArchiveText(text);
+    if (!decoded.ok) throw new Error(decoded.error);
+    const exported = decoded.value.project;
+    expect(text.split(SAMPLE_PNG_DATA_URL)).toHaveLength(2);
     expect(exported.id).toBe(canonical.id);
     expect(exported.shots[0]!.keyframes[1]!.imageUri).toBe(SAMPLE_PNG_DATA_URL);
     expect(exported.shots[0]!.subjectGroups?.[0]?.expressionMode).toBe("clear");
@@ -121,7 +125,10 @@ test.describe("A6 production Web <-> Desktop round-trip, compatibility and failu
 
     // Re-import the exported archive through the top bar (Web -> Web round-trip).
     await page.getByTestId("view-tab-studio").click();
-    await importArchive(page, filename, exported);
+    await importArchive(page, filename, JSON.parse(text));
+    await expect(page.getByTestId("studio-save-conflict-warning")).toBeVisible();
+    await page.getByTestId("studio-save-conflict-save-copy-btn").click();
+    await expect(page.getByTestId("studio-save-conflict-warning")).toHaveCount(0);
     await expect(page.getByTestId("studio-view")).toBeVisible();
     await expect(page.getByTestId("studio-project-title")).toContainText("双人雨夜红伞镜头");
     expect(pageErrors).toEqual([]);
@@ -355,7 +362,11 @@ test.describe("A6 production Web <-> Desktop round-trip, compatibility and failu
     page,
   }) => {
     const pageErrors = attachErrorCollector(page);
-    await page.addInitScript(() => {
+    await page.goto("/");
+    const canonical = buildCanonicalProject();
+    await importArchive(page, "a6-existing.zsx.json", canonical);
+    await expect(page.getByTestId("studio-view")).toBeVisible();
+    await page.evaluate(() => {
       const originalSetItem = Storage.prototype.setItem;
       const originalIdbPut = IDBObjectStore.prototype.put;
       (window as unknown as { __a6RestoreStorage?: () => void }).__a6RestoreStorage = () => {
@@ -372,10 +383,10 @@ test.describe("A6 production Web <-> Desktop round-trip, compatibility and failu
         throw new DOMException("quota", "QuotaExceededError");
       };
     });
-    await page.goto("/");
-    const canonical = buildCanonicalProject();
-    await importArchive(page, "a6-quota.zsx.json", canonical);
-    await expect(page.getByTestId("studio-view")).toBeVisible();
+    // An import that cannot be saved must not replace the last open project.
+    await importArchive(page, "a6-quota.zsx.json", { ...canonical, id: "unsaved-import", name: "unsaved import" });
+    await expect(page.getByTestId("studio-import-error-toast")).toBeVisible();
+    await expect(page.getByTestId("studio-project-title")).toContainText("双人雨夜红伞镜头");
 
     // Saving must fail and surface memory-only warning with retry/backup actions.
     await page.getByTestId("studio-save-project-btn").click();

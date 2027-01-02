@@ -11,26 +11,30 @@ import {
 } from "./region-analysis.js";
 import {
   buildRefinePlanMessages,
+  isRefineResponsePart,
   type RefinePlanRequest,
 } from "./ai-refine-client.js";
-import type { DesktopAiRefineAdapter } from "./platform-bridge.js";
+import { isDesktopNativeRuntime, type DesktopAiRefineAdapter } from "./platform-bridge.js";
 import type { AiRefineSettings } from "./user-settings.js";
 
 // Accept either a chat completion or the raw analysis JSON handled by the caller.
-function readCompletionText(text: string): string {
+function readCompletionText(text: string, locale: "zh-CN" | "en-US" = "zh-CN"): string {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
     return text;
   }
-  if (!parsed || typeof parsed !== "object" || !("choices" in parsed) || !Array.isArray(parsed.choices)) return text;
+  if (!parsed || typeof parsed !== "object" || !("choices" in parsed)) return text;
+  const invalid = () => new Error(locale === "en-US"
+    ? "Invalid or failed reverse inference response."
+    : "反推服务返回错误或无效响应。");
+  if (!isRefineResponsePart(parsed) || !Array.isArray(parsed.choices)) throw invalid();
   const choice: unknown = parsed.choices[0];
-  if (!choice || typeof choice !== "object" || !("message" in choice)) return text;
-  const { message } = choice;
-  return message && typeof message === "object" && "content" in message && typeof message.content === "string"
-    ? message.content
-    : text;
+  if (!isRefineResponsePart(choice)) throw invalid();
+  const message = choice["message"];
+  if (!isRefineResponsePart(message) || typeof message["content"] !== "string") throw invalid();
+  return message["content"];
 }
 
 export interface ReverseInferenceSource {
@@ -125,6 +129,7 @@ export function parseReverseInferenceResponse(input: {
 }
 
 export interface ReverseInferenceRunResult {
+  readonly requestKey?: string | undefined;
   readonly ok: boolean;
   readonly analysis?: RegionAnalysis | undefined;
   readonly changes?: StructuredChange[] | undefined;
@@ -138,6 +143,7 @@ export interface ReverseInferenceRunResult {
  * On any failure (network/stream/parse/D4), returns the original baseline untouched with an error.
  */
 export async function runReverseInference(input: {
+  readonly requestKey?: string | undefined;
   readonly baselinePrompt: string;
   readonly uri?: string | undefined;
   readonly timecodeSec?: number | undefined;
@@ -150,6 +156,13 @@ export async function runReverseInference(input: {
   readonly signal?: AbortSignal | undefined;
   readonly locale?: "zh-CN" | "en-US" | undefined;
 }): Promise<ReverseInferenceRunResult> {
+  const ownership = { preservedBaseline: input.baselinePrompt, requestKey: input.requestKey };
+  if (input.signal?.aborted) {
+    return { ok: false, error: "Reverse inference cancelled.", ...ownership };
+  }
+  if (isDesktopNativeRuntime() && !input.desktopAdapter) {
+    return { ok: false, error: "Desktop controlled AI adapter unavailable.", ...ownership };
+  }
   const hasChannel =
     Boolean(input.desktopAdapter) ||
     input.aiSettings.mode === "proxy" ||
@@ -166,10 +179,13 @@ export async function runReverseInference(input: {
       analysis: fixture.analysis,
       changes: fixture.changes,
       source: "fixture",
-      preservedBaseline: input.baselinePrompt,
+      ...ownership,
     };
   }
   try {
+    if (input.desktopAdapter && !await input.desktopAdapter.isAvailable()) {
+      throw new Error("Desktop controlled AI adapter unavailable.");
+    }
     const regionMessages = buildReverseInferenceRequest({
       mode: "region_analysis",
       baselinePrompt: input.baselinePrompt,
@@ -191,6 +207,7 @@ export async function runReverseInference(input: {
       targetModelLabel: input.targetModelLabel,
     });
     const call = async (systemPrompt: string, userPrompt: string): Promise<string> => {
+      input.signal?.throwIfAborted();
       if (input.desktopAdapter) {
         const res = await input.desktopAdapter.request({
           baseUrl: input.aiSettings.directBaseUrl.trim(),
@@ -198,6 +215,10 @@ export async function runReverseInference(input: {
           systemPrompt,
           userPrompt,
         });
+        input.signal?.throwIfAborted();
+        if (res.status < 200 || res.status >= 300 || !res.content.trim()) {
+          throw new Error("Invalid desktop reverse inference response.");
+        }
         return res.content;
       }
       if (input.aiSettings.mode === "proxy") {
@@ -213,7 +234,7 @@ export async function runReverseInference(input: {
           ...(input.signal ? { signal: input.signal } : {}),
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return readCompletionText(await res.text());
+        return readCompletionText(await res.text(), input.locale);
       }
       const res = await fetch(`${input.aiSettings.directBaseUrl.trim().replace(/\/+$/, "")}/chat/completions`, {
         method: "POST",
@@ -232,9 +253,10 @@ export async function runReverseInference(input: {
         ...(input.signal ? { signal: input.signal } : {}),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return readCompletionText(await res.text());
+      return readCompletionText(await res.text(), input.locale);
     };
     const analysisRaw = await call(regionMessages.systemPrompt, regionMessages.userPrompt);
+    input.signal?.throwIfAborted();
     const parsedAnalysis = parseReverseInferenceResponse({
       mode: "region_analysis",
       raw: analysisRaw,
@@ -244,17 +266,18 @@ export async function runReverseInference(input: {
       return {
         ok: false,
         error: parsedAnalysis.ok ? "Empty analysis." : parsedAnalysis.error,
-        preservedBaseline: input.baselinePrompt,
+        ...ownership,
       };
     }
     const refineRaw = await call(refineMessages.systemPrompt, refineMessages.userPrompt);
+    input.signal?.throwIfAborted();
     const parsedChanges = parseReverseInferenceResponse({ mode: "refine", raw: refineRaw });
     if (!parsedChanges.ok || !parsedChanges.changes) {
       return {
         ok: false,
         analysis: parsedAnalysis.analysis,
         error: parsedChanges.ok ? "Empty changes." : parsedChanges.error,
-        preservedBaseline: input.baselinePrompt,
+        ...ownership,
       };
     }
     return {
@@ -262,13 +285,13 @@ export async function runReverseInference(input: {
       analysis: parsedAnalysis.analysis,
       changes: parsedChanges.changes,
       source: input.desktopAdapter ? "desktop" : "llm",
-      preservedBaseline: input.baselinePrompt,
+      ...ownership,
     };
   } catch (err) {
     return {
       ok: false,
       error: err instanceof Error ? err.message : String(err),
-      preservedBaseline: input.baselinePrompt,
+      ...ownership,
     };
   }
 }

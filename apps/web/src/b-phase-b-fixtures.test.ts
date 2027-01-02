@@ -1,3 +1,4 @@
+import { createOrReuseGenerationRecord as freezeWorkflowRequest } from "./utils/generation-records.js";
 import { ProjectSchema } from "@zsx/spec";
 import { describe, expect, it, vi } from "vitest";
 import { runReverseInference } from "./utils/reverse-inference.js";
@@ -116,7 +117,12 @@ describe("B3/T15 workflow fixtures and schema compatibility", () => {
     expect(imported.record.replayApprovedAt).toBeUndefined();
     const approved = approveWorkflowReplay(imported.project, imported.record.id, "2026-12-25T00:00:00.000Z");
     expect(approved.ok).toBe(true);
-    const backfilled = backfillWorkflowResult(approved.project, {
+    const frozen = freezeWorkflowRequest(approved.project, {
+      project: approved.project, shot: project.shots[0]!, prompt: "红围巾橘猫穿过雪巷",
+      inputMode: "t2v", targetModel: "kling", routedModel: "kling", createdAt: "2026-12-24T11:00:00Z",
+    });
+    const backfilled = backfillWorkflowResult(frozen.project, {
+      recordId: frozen.record.id,
       workflowImportId: imported.record.id,
       shotId: project.shots[0]!.id,
       mediaUri: TINY_PNG_URI,

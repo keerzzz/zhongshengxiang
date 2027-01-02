@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { createOrReuseGenerationRecord as freezeWorkflowRequest } from "./utils/generation-records.js";
 import type { Project } from "@zsx/spec";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
@@ -47,7 +48,13 @@ function SemanticHarness() {
 }
 
 function WorkflowHarness() {
-  const [project, setProject] = useState<Project>(() => createDefaultStudioProject());
+  const [project, setProject] = useState<Project>(() => {
+    const project = createDefaultStudioProject();
+    return freezeWorkflowRequest(project, {
+      id: "workflow-request", project, shot: project.shots[0]!, prompt: "红围巾橘猫穿过雪巷",
+      inputMode: "t2v", targetModel: "kling", routedModel: "kling", createdAt: "2026-12-24T11:00:00Z",
+    }).project;
+  });
   return (
     <WorkflowImportPanel
       locale="zh-CN"
@@ -232,6 +239,8 @@ describe("B3/T15 semantic layers and workflow import UI", () => {
     await waitFor(() => {
       expect(screen.getByTestId(`workflow-import-policy-${recordId}`).textContent).toBe("approved_contract_replay");
     });
+    expect((screen.getByTestId("workflow-backfill-btn-" + recordId) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByTestId("workflow-backfill-record-" + recordId), { target: { value: "workflow-request" } });
     // Backfill result
     fireEvent.change(screen.getByTestId(`workflow-backfill-uri-${recordId}`), { target: { value: TINY_PNG_URI } });
     fireEvent.change(screen.getByTestId(`workflow-backfill-note-${recordId}`), { target: { value: "seed 丢失" } });

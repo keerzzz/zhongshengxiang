@@ -2463,6 +2463,9 @@ describe("@zsx/compiler Phase 1C sequence compiler & exporters", () => {
           elements: ["D2.SCENE.CN_OLD_TOWN.stone_alley_lanterns", "D2.TIME.NIGHT.light_snow"],
         },
       ],
+      mediaAssets: [{
+        id: "control-origin", kind: "image", uri: "https://cdn.example.com/shot1_first.png", license_status: "verified",
+      }],
       styleBibleIds: ["D3.LIGHT.PRACTICAL.lantern_warm"],
       defaultSpecs: {
         input_mode: "t2v",
@@ -2532,6 +2535,7 @@ describe("@zsx/compiler Phase 1C sequence compiler & exporters", () => {
           },
           {
             id: "node_valid_first_frame",
+            license_status: "verified",
             kind: "image",
             label: "Shot 2 First Frame",
             imageUri: "https://cdn.example.com/shot2_first.png",
@@ -2588,6 +2592,8 @@ describe("@zsx/compiler Phase 1C sequence compiler & exporters", () => {
         role: "first_frame",
         uri: "https://cdn.example.com/shot2_first.png",
         label: "Shot 2 First Frame",
+        id: "node_valid_first_frame",
+        licenseStatus: "verified",
       },
     ]);
     expect(s2.compileResult.prompt).toContain("今晚的雪真安静");

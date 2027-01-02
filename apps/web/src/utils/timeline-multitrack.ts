@@ -38,6 +38,7 @@ export interface CompiledMultiTrack {
   readonly label: string;
   readonly clips: readonly {
     readonly shotId: string;
+    readonly clipId?: string;
     readonly trackIndex: number;
     readonly startSec: number;
     readonly endSec: number;
@@ -109,6 +110,7 @@ export function compileMultiTrackTimeline(project: Project): MultiTrackCompileRe
         (clip.subtitleTrackIndex ?? index);
       return {
         shotId: clip.shotId,
+        ...(clip.clipId ? { clipId: clip.clipId } : {}),
         startSec,
         endSec,
         startFrame: timing?.timelineStartFrame ?? secondsToFrames(startSec, tb),
@@ -153,8 +155,12 @@ export function compileMultiTrackTimeline(project: Project): MultiTrackCompileRe
 }
 
 /** Reads the effective multi-track indices for a single shot. */
-export function resolveShotTrackIndices(project: Project, shotId: string): Record<MultiTrackKind, number> {
-  const clip = project.timeline.clips.find((c) => c.shotId === shotId);
+export function resolveShotTrackIndices(project: Project, shotId: string, clipId?: string): Record<MultiTrackKind, number> {
+  const placements = project.timeline.clips.filter(c => clipId ? c.clipId === clipId : c.shotId === shotId);
+  const clip = placements[0];
+  if (placements.length > 1 || (clipId && clip?.shotId !== shotId)) {
+    throw new Error("Select one matching timeline clip.");
+  }
   return {
     clip: clip?.clipTrackIndex ?? clip?.trackIndex ?? 0,
     action: clip?.actionTrackIndex ?? 1,

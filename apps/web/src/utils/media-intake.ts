@@ -357,7 +357,8 @@ export function evaluateLocalMediaIntake(input: {
 }): MediaIntakeEvaluation {
   const maxBytes = input.maxBytes ?? MAX_LOCAL_MEDIA_FILE_BYTES;
   const mime = input.mimeType.toLowerCase();
-  if (!["image/png", "image/jpeg", "image/webp", "image/gif"].includes(mime)) {
+  const clip = ["video/mp4", "video/webm", "audio/wav", "audio/x-wav", "audio/mpeg"].includes(mime);
+  if (!clip && !["image/png", "image/jpeg", "image/webp", "image/gif"].includes(mime)) {
     return { ok: false, issue: { code: "unsupported_type", message: "Unsupported media type.", manualFallbackRequired: true } };
   }
   if (input.sizeBytes > maxBytes) {
@@ -366,6 +367,25 @@ export function evaluateLocalMediaIntake(input: {
   const decoded = decodeDataUrlBytes(input.uri);
   if (!decoded || decoded.bytes.byteLength === 0) {
     return { ok: false, issue: { code: "corrupt", message: "Image data is corrupt.", manualFallbackRequired: true } };
+  }
+  if (decoded.bytes.length > maxBytes) {
+    return { ok: false, issue: { code: "file_too_large", message: "File exceeds size limit.", manualFallbackRequired: true } };
+  }
+  if (clip) {
+    const bytes = decoded.bytes;
+    const header = String.fromCharCode(...bytes.subarray(0, 12));
+    const matches = mime === "video/mp4" ? header.slice(4, 8) === "ftyp"
+      : mime === "video/webm" ? header.startsWith("\x1a\x45\xdf\xa3")
+      : mime === "audio/mpeg" ? header.startsWith("ID3") || (bytes[0] === 255 && ((bytes[1] ?? 0) & 224) === 224)
+      : header.startsWith("RIFF") && header.endsWith("WAVE");
+    if (!matches || bytes.length < 16 || decoded.mimeType !== mime || (input.expectedMimeType && input.expectedMimeType !== mime)) {
+      return { ok: false, issue: { code: "format_mismatch", message: "Media header and type do not match.", manualFallbackRequired: true } };
+    }
+    return { ok: true, candidate: {
+      uri: input.uri, origin: input.origin, mimeType: mime, assetSlot: input.assetSlot ?? "reference",
+      licenseStatus: input.licenseStatus ?? "unknown", sizeBytes: bytes.length,
+      sha256: contentSha256OfDataUrl(input.uri),
+    } };
   }
   const meta = detectImageMetadataFromBytes(decoded.bytes);
   if (meta.format === "unknown") {
@@ -406,7 +426,7 @@ export function mediaAssetFromCandidate(
   const id = options.id ?? `media-${candidate.assetSlot}-${(candidate.sha256 ?? sha256Hex(candidate.uri)).slice(0, 12)}`;
   return {
     id,
-    kind: candidate.mimeType === "video/mp4" ? "video" : "image",
+    kind: candidate.mimeType?.startsWith("video/") ? "video" : candidate.mimeType?.startsWith("audio/") ? "audio" : "image",
     uri: candidate.uri,
     role: "other",
     ...(candidate.licenseStatus === "verified" ? { license_verified: true } : {}),
@@ -447,6 +467,10 @@ export function addProjectMediaAsset(
       (asset.slot ?? "reference") === candidate.assetSlot,
   );
   if (existing) {
+    if (candidate.licenseStatus === "restricted" && existing.license_status !== "restricted") {
+      const next = updateProjectMediaAsset(project, existing.id, { license_status: "restricted", license_verified: false });
+      return { project: next, added: false, asset: next.mediaAssets!.find(a => a.id === existing.id)!, duplicateOf: existing.id };
+    }
     return { project, added: false, asset: existing, duplicateOf: existing.id };
   }
   const asset = mediaAssetFromCandidate(candidate, options);
@@ -466,7 +490,10 @@ export function updateProjectMediaAsset(
   if (!assets.some((asset) => asset.id === assetId)) return project;
   return ProjectSchema.parse({
     ...project,
-    mediaAssets: assets.map((asset) => (asset.id === assetId ? { ...asset, ...patch } : asset)),
+    mediaAssets: assets.map((asset) => (asset.id === assetId ? {
+      ...asset, ...patch,
+      ...(patch.license_status ? { license_verified: patch.license_status === "verified" } : {}),
+    } : asset)),
   });
 }
 

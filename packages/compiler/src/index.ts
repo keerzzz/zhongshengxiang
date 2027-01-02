@@ -45,6 +45,7 @@ export {
   RETIRED_LIFECYCLE_FALLBACK,
   VERSION_GATES,
   isActiveTargetModel,
+  resolveModelVersion,
   routeModel,
 } from "./pipeline/route.js";
 export {
@@ -70,8 +71,11 @@ export {
 } from "./pipeline/rules.js";
 export { getModelAdapter, listModelAdapters, MODEL_ADAPTERS } from "./adapters/index.js";
 
-export { createCompiler, renderModel } from "./compile.js";
+export { createCompiler, renderModel, reviewRefinedPrompt } from "./compile.js";
+export { MODE_REQUIRED_ROLES, productionFailure, renderedTextIssue } from "./pipeline/production.js";
+export { RECIPE_INPUT_SLOTS, RECIPE_MEDIA_ROLES, type RecipeInputSlot } from "./pipeline/recipe-inputs.js";
 export {
+  selectSequenceShots,
   buildProductionManifest,
   buildShotCompileInput,
   buildSubjectGroupFromCharacterPack,
@@ -89,6 +93,7 @@ export {
   resolveEffectiveShotAspectRatio,
   resolveEffectiveShotSpecs,
   resolveShotContinuityFrameUri,
+  resolveShotInputMode,
   toBasicFcpxml,
   toBatchPromptsText,
   toDirectorShotSheetCsv,

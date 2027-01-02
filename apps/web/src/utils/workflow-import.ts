@@ -3,12 +3,14 @@ import {
   sha256Hex,
   utf8ByteLength,
   type GenerationCandidate,
+  type GenerationCost,
+  type GenerationExternalModifications,
+  classifyProjectMediaUri,
   type Project,
   type WorkflowImportRecord,
 } from "@zsx/spec";
 import {
   addManualGenerationCandidate,
-  createOrReuseGenerationRecord,
   startGenerationBatch,
   type ManualCandidateStatus,
 } from "./generation-records.js";
@@ -480,6 +482,11 @@ export function approveWorkflowReplay(
 }
 
 export interface BackfillWorkflowResultOptions {
+  readonly recordId?: string | undefined;
+  readonly clipId?: string | undefined;
+  readonly receiptId?: string | undefined;
+  readonly cost?: GenerationCost | undefined;
+  readonly externalModifications?: GenerationExternalModifications | undefined;
   readonly workflowImportId: string;
   readonly shotId: string;
   readonly mediaUri: string;
@@ -504,53 +511,40 @@ export function backfillWorkflowResult(
   readonly candidateId?: string | undefined;
   readonly reason?: string | undefined;
 } {
-  const imports = project.workflowImports ?? [];
-  const importRecord = imports.find((item) => item.id === options.workflowImportId);
-  if (!importRecord) {
-    return { ok: false, project, reason: "Workflow import not found." };
-  }
+  const sources = project.workflowImports?.filter(item => item.id === options.workflowImportId);
+  const importRecord = sources?.length === 1 ? sources[0] : undefined;
+  if (!importRecord) return { ok: false, project, reason: "Select a unique workflow import." };
   const now = options.now ?? new Date().toISOString();
-  const shot = project.shots.find((item) => item.id === options.shotId);
-  if (!shot) {
-    return { ok: false, project, reason: "Shot not found." };
+  const record = project.generationRecords?.find(item => item.id === options.recordId);
+  if (!record || record.shotId !== options.shotId || record.request.clipId !== options.clipId ||
+      !record.request.prompt.trim()) {
+    return { ok: false, project, reason: "Select the original frozen request for this shot and clip." };
   }
-  const targetModel = shot.targetModel ?? "kling";
-  const recordRes = createOrReuseGenerationRecord(project, {
-    project,
-    shot,
-    targetModel,
-    routedModel: targetModel,
-    inputMode: shot.specs?.input_mode ?? "t2v",
-    prompt: shot.freeText?.zh ?? shot.freeText?.en ?? "",
-    shotSnapshot: shot,
-    createdAt: now,
-  });
-  let working = startGenerationBatch(recordRes.project, recordRes.record.id, {
-    createdAt: now,
-    source: "import",
-    note: `workflow:${options.workflowImportId}`,
-  });
-  const latestBatchId =
-    working.generationRecords?.find((r) => r.id === recordRes.record.id)?.batches.at(-1)?.id;
-  const added = addManualGenerationCandidate(
-    working,
-    recordRes.record.id,
-    latestBatchId,
-    {
-      ...(options.candidateId !== undefined ? { id: options.candidateId } : {}),
-      mediaUri: options.mediaUri,
-      ...(options.mediaKind !== undefined ? { mediaKind: options.mediaKind } : {}),
-      status: options.status ?? "generated",
-      source: "import",
-      workflowImportId: options.workflowImportId,
-      ...(options.lossNote !== undefined ? { failureReason: options.lossNote } : {}),
-      createdAt: now,
-      updatedAt: now,
-    },
-    { now },
-  );
-  working = added.project;
-  const candidate = added.candidate;
+  if (!options.mediaUri.trim() || classifyProjectMediaUri(options.mediaUri).category !== "portable") {
+    return { ok: false, project, reason: "Use portable media without local paths or credentials." };
+  }
+  const receiptId = options.receiptId?.trim() || "manual-" + sha256Hex(JSON.stringify([
+    record.id, importRecord.id, options.mediaUri.trim(), options.candidateId,
+  ]));
+  const cost = options.cost ?? { known: false };
+  let candidate: GenerationCandidate;
+  let working: Project;
+  try {
+    const started = startGenerationBatch(project, record.id, {
+      createdAt: now, source: "import", billId: receiptId, cost, note: "workflow:" + options.workflowImportId,
+    });
+    const added = addManualGenerationCandidate(started, record.id, undefined, {
+      id: options.candidateId, receiptId, mediaUri: options.mediaUri, mediaKind: options.mediaKind,
+      status: options.status ?? "generated", source: "import", workflowImportId: options.workflowImportId,
+      externalModifications: options.externalModifications ?? (options.lossNote ? { note: options.lossNote } : undefined),
+      cost, createdAt: now, updatedAt: now,
+    }, { now });
+    candidate = added.candidate;
+    if (added.duplicate) return { ok: true, project, recordId: record.id, candidateId: candidate.id };
+    working = added.project;
+  } catch (error) {
+    return { ok: false, project, reason: error instanceof Error ? error.message : String(error) };
+  }
   const lossNotes = [...importRecord.lossNotes];
   const lossNote =
     options.lossNote ?? "External workflow replay: result media was backfilled manually; seed/params may be unknown.";
@@ -562,14 +556,14 @@ export function backfillWorkflowResult(
         ? {
             ...item,
             resultBackfilledAt: now,
-            generationRecordId: recordRes.record.id,
+            generationRecordId: record.id,
             candidateId: candidate.id,
             lossNotes,
           }
         : item,
     ),
   });
-  return { ok: true, project: nextProject, recordId: recordRes.record.id, candidateId: candidate.id };
+  return { ok: true, project: nextProject, recordId: record.id, candidateId: candidate.id };
 }
 
 export function removeWorkflowImport(project: Project, workflowImportId: string): Project {

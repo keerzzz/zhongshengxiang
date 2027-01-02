@@ -201,7 +201,7 @@ export function ShotFocusDialog({
         </div>
       }
     >
-      <div data-testid="shot-focus-dialog-body" className="flex flex-col gap-4">
+      <fieldset disabled={shot.finalized} data-testid="shot-focus-dialog-body" className="flex min-w-0 flex-col gap-4">
         {/* Title & Core Model/Specs Grid */}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="flex flex-col gap-1 sm:col-span-2">
@@ -467,7 +467,7 @@ export function ShotFocusDialog({
             {compileResult?.prompt || t("shotFocusEmptyPrompt")}
           </pre>
         </div>
-      </div>
+      </fieldset>
     </NativeDialog>
   );
 }

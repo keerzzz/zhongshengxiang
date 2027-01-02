@@ -13,6 +13,7 @@ import type { DesktopTaskQueueSubmitPayload } from "./platform-bridge.js";
 export interface OfflineInput {
   project: Project;
   shot: Shot;
+  clipId?: string | undefined;
   preflight: ModePreflightResult;
   compiledLexicon: LexiconMetadata;
   hasReferences: boolean;
@@ -28,7 +29,7 @@ export function prepareOfflineDispatch(input: OfflineInput) {
   const { compiled, effectiveVersion: version, mode } = preflight;
   const { params, model, negative } = compiled;
   const prompt = refinement?.prompt ?? compiled.prompt;
-  if (preflight.compileStatus !== "compiled" || !applyPreflightActionGate(preflight, "exportProduction").allowed || compiled.blocked.length ||
+  if (preflight.compileStatus !== "compiled" || compiled.blocked.length ||
       !prompt.trim() || detectD4LeakInFreeText(prompt) || detectD4LeakInFreeText(negative)) {
     return { error: "blocked" } as const;
   }
@@ -39,6 +40,15 @@ export function prepareOfflineDispatch(input: OfflineInput) {
       preflight.requestedMode !== mode || compiled.routedFromModel || !project.shots.includes(shot)) {
     return { error: "route" } as const;
   }
+  const placements = project.timeline.clips.filter((item) => item.shotId === shot.id);
+  const matches = input.clipId === undefined ? placements
+    : placements.filter((item) => item.clipId === input.clipId);
+  const clip = matches[0];
+  if (matches.length > 1 || (input.clipId !== undefined && !clip) ||
+      (clip?.clipId !== undefined && project.timeline.clips.filter((item) => item.clipId === clip.clipId).length !== 1)) {
+    return { error: "target" } as const;
+  }
+  const clipId = clip?.clipId;
   if (input.hasReferences || shot.controlPack || shot.videoIntent?.keepOriginalClip || shot.derivedFromGeneration?.mediaUri ||
       shot.keyframes.some((frame) => frame.imageUri) || shot.videoAnalysis?.keyframes.some((frame) => frame.imageUri) ||
       shot.semanticLayers?.some((layer) => !layer.hidden && (layer.referenceAssetId || layer.referenceUri)) ||
@@ -46,9 +56,9 @@ export function prepareOfflineDispatch(input: OfflineInput) {
       /(?:https?:|file:|data:|blob:|oss:|sk-[\w-]{6,}|bearer\s|api[_-]?key|access[_-]?token|signature[=:]|[\\/]home[\\/])/i.test(canonicalJson([prompt, negative, params]))) {
     return { error: "media" } as const;
   }
+  if (!applyPreflightActionGate(preflight, "exportProduction").allowed) return { error: "blocked" } as const;
   const { duration, resolution, ratio, seed, size } = params;
   const seconds = typeof duration === "number" ? duration : 0;
-  const clip = project.timeline.clips.find((item) => item.shotId === shot.id);
   const [width = 0, height = 0] = typeof size === "string" ? size.split("*").map(Number) : [];
   // Qwen's official limit is expressed in provider tokens, which this offline
   // client cannot count. Keep a local 1300 UTF-16-code-unit ceiling so the
@@ -82,10 +92,10 @@ export function prepareOfflineDispatch(input: OfflineInput) {
   const source = { ...project, lexiconRef: toProjectLexiconRef(input.compiledLexicon) };
   const request = {
     provider: "aliyun-bailian", region: "cn-beijing", version, mode, language: input.language,
-    projectId: project.id, shotId: shot.id, model, body,
-    revision: computeShotRevision(source, shot, { targetModel: model, modelVersion: version }),
+    projectId: project.id, shotId: shot.id, clipId, model, body,
+    revision: computeShotRevision(source, shot, { targetModel: model, modelVersion: version, clipId }),
     layers: sha256Hex(canonicalJson(shot.semanticLayers ?? [])),
-    refinementId: refinement?.id, timing: video ? resolveShotMediaTimingParams(project, shot) : undefined,
+    refinementId: refinement?.id, timing: video ? resolveShotMediaTimingParams(project, shot, { clipId }) : undefined,
     scope: "offline_text_only", operator: "user", allowedMedia: [], copies, budgetFen, quoteFen, currency: "CNY",
     allowNetwork: false, allowPaid: false,
   } as const;

@@ -66,7 +66,7 @@ function extractPixverseCameraMove(ctx: RoutedContext): string | undefined {
 export const pixverseAdapter: ModelAdapter = {
   id: "pixverse",
   modality: "video",
-  defaultVersion: "V6",
+  defaultVersion: "v6-max",
   preferredLanguage: "en",
   maxLengthChars: 5000,
   negativeMode: "dedicated_field",

@@ -318,12 +318,15 @@ export function WorkflowImportPanel({ locale, project, onProjectChange }: Workfl
   const [rawDraft, setRawDraft] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [backfillShot, setBackfillShot] = useState<string>(project.shots[0]?.id ?? "");
-  const [backfillUri, setBackfillUri] = useState("");
-  const [backfillNote, setBackfillNote] = useState("");
   const imports = project.workflowImports ?? [];
 
-  const handleImportText = (rawText: string, fileName?: string) => {
+  const save = async (updater: (prev: Project) => Project) => {
+    const result = await onProjectChange(updater);
+    if (result === false || (result && typeof result === "object" && "durable" in result && !result.durable)) {
+      throw new Error(isEn ? "Save failed. Previous version retained." : "未能保存，已保留上一版本。");
+    }
+  };
+  const handleImportText = async (rawText: string, fileName?: string) => {
     setError(null);
     setNotice(null);
     try {
@@ -333,13 +336,12 @@ export function WorkflowImportPanel({ locale, project, onProjectChange }: Workfl
         createdId = res.record.id;
         return res.project;
       };
-      void Promise.resolve(onProjectChange(updater)).then(() => {
-        setNotice(
+      await save(updater);
+      setNotice(
           isEn
             ? `Imported workflow ${createdId ?? ""} in parse-only mode (never auto-executed).`
             : `已导入工作流 ${createdId ?? ""}，仅解析诊断（不会自动执行）。`,
         );
-      });
       setRawDraft("");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -350,7 +352,7 @@ export function WorkflowImportPanel({ locale, project, onProjectChange }: Workfl
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result === "string") handleImportText(reader.result, file.name);
+      if (typeof reader.result === "string") void handleImportText(reader.result, file.name);
     };
     reader.onerror = () => setError(isEn ? "Failed to read workflow file." : "无法读取工作流文件。");
     reader.readAsText(file);
@@ -373,35 +375,6 @@ export function WorkflowImportPanel({ locale, project, onProjectChange }: Workfl
       globalThis.setTimeout(() => URL.revokeObjectURL(url), 60_000);
     }
     setNotice(isEn ? `Exported workflow diagnostics for ${name}.` : `已导出工作流诊断记录 ${name}。`);
-  };
-
-  const handleBackfill = (importId: string) => {
-    setError(null);
-    setNotice(null);
-    try {
-      let result: ReturnType<typeof backfillWorkflowResult> | undefined;
-      const updater = (prev: Project): Project => {
-        result = backfillWorkflowResult(prev, {
-          workflowImportId: importId,
-          shotId: backfillShot || prev.shots[0]?.id || "",
-          mediaUri: backfillUri.trim(),
-          ...(backfillNote.trim() ? { lossNote: backfillNote.trim() } : {}),
-        });
-        if (!result.ok) throw new Error(result.reason ?? "Backfill failed.");
-        return result.project;
-      };
-      void Promise.resolve(onProjectChange(updater)).then(() => {
-        setNotice(
-          isEn
-            ? `Backfilled candidate ${result?.candidateId ?? ""} with loss note; result linked to workflow import.`
-            : `已回填候选 ${result?.candidateId ?? ""} 并记录丢失说明，结果已关联工作流导入。`,
-        );
-        setBackfillUri("");
-        setBackfillNote("");
-      });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
   };
 
   return (
@@ -548,9 +521,9 @@ export function WorkflowImportPanel({ locale, project, onProjectChange }: Workfl
                       try {
                         const updater = (prev: Project) =>
                           approveWorkflowReplay(prev, record.id, new Date().toISOString()).project;
-                        void Promise.resolve(onProjectChange(updater)).then(() =>
+                        void save(updater).then(() =>
                           setNotice(isEn ? "Approved contract replay (still requires explicit run)." : "已批准按契约重放（仍需显式运行）。"),
-                        );
+                        ).catch(err => setError(String(err)));
                       } catch (err) {
                         setError(err instanceof Error ? err.message : String(err));
                       }
@@ -562,62 +535,194 @@ export function WorkflowImportPanel({ locale, project, onProjectChange }: Workfl
                     variant="ghost"
                     size="xs"
                     data-testid={`workflow-import-remove-${record.id}`}
-                    onClick={() => void onProjectChange((prev) => removeWorkflowImport(prev, record.id))}
+                    onClick={() => void save(prev => removeWorkflowImport(prev, record.id)).catch(err => setError(String(err)))}
                   >
                     <Trash2 className="h-3 w-3" aria-hidden="true" />
                     <span>{isEn ? "Remove" : "移除"}</span>
                   </Button>
                 </div>
-                {record.resultBackfilledAt ? (
+                {record.resultBackfilledAt && (
                   <div data-testid={`workflow-import-backfilled-${record.id}`} className="zsx-mono text-[10px] text-[var(--zsx-support-native)]">
                     {isEn ? "Result backfilled: " : "结果已回填："}
                     {record.candidateId} @ {record.generationRecordId}
                   </div>
-                ) : (
-                  <div className="flex flex-wrap items-center gap-1">
-                    <select
-                      data-testid={`workflow-backfill-shot-${record.id}`}
-                      value={backfillShot}
-                      onChange={(e) => setBackfillShot(e.target.value)}
-                      className="rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-canvas)] px-1 py-0.5 text-[10px]"
-                    >
-                      {project.shots.map((shot) => (
-                        <option key={shot.id} value={shot.id}>
-                          {typeof shot.name === "string" ? shot.name : (isEn ? shot.name?.en : shot.name?.zh) ?? shot.id}
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      data-testid={`workflow-backfill-uri-${record.id}`}
-                      value={backfillUri}
-                      onChange={(e) => setBackfillUri(e.target.value)}
-                      placeholder={isEn ? "result media data URL / URI" : "结果媒体 data URL / URI"}
-                      className="min-w-0 flex-1 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-canvas)] px-1 py-0.5 text-[10px]"
-                    />
-                    <input
-                      data-testid={`workflow-backfill-note-${record.id}`}
-                      value={backfillNote}
-                      onChange={(e) => setBackfillNote(e.target.value)}
-                      placeholder={isEn ? "loss note" : "丢失说明"}
-                      className="min-w-0 flex-1 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-canvas)] px-1 py-0.5 text-[10px]"
-                    />
-                    <Button
-                      variant="outline"
-                      size="xs"
-                      data-testid={`workflow-backfill-btn-${record.id}`}
-                      disabled={!backfillUri.trim()}
-                      onClick={() => handleBackfill(record.id)}
-                    >
-                      <span>{isEn ? "Backfill result" : "回填结果"}</span>
-                    </Button>
-                  </div>
                 )}
+                <WorkflowBackfillForm
+                  key={JSON.stringify([project.id, record.id])}
+                  locale={locale}
+                  project={project}
+                  workflowImportId={record.id}
+                  onSave={save}
+                />
               </div>
             );
           })}
         </div>
       )}
     </section>
+  );
+}
+
+function WorkflowBackfillForm({ locale, project, workflowImportId, onSave }: {
+  readonly locale: Locale;
+  readonly project: Project;
+  readonly workflowImportId: string;
+  readonly onSave: (updater: (prev: Project) => Project) => Promise<void>;
+}) {
+  const isEn = locale === "en-US";
+  const [backfillShot, setBackfillShot] = useState(project.shots[0]?.id ?? "");
+  const [selectedRecordId, setSelectedRecordId] = useState("");
+  const [receipt, setReceipt] = useState("");
+  const [amount, setAmount] = useState("");
+  const [currency, setCurrency] = useState("");
+  const [backfillUri, setBackfillUri] = useState("");
+  const [backfillNote, setBackfillNote] = useState("");
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const frozen = (project.generationRecords ?? []).filter(
+    (item) => item.projectId === project.id && item.shotId === backfillShot,
+  );
+  const selected = frozen.find((item) => item.id === selectedRecordId);
+
+  const clearResultDraft = () => {
+    setReceipt("");
+    setAmount("");
+    setCurrency("");
+    setBackfillUri("");
+    setBackfillNote("");
+    setNotice(null);
+    setError(null);
+  };
+
+  const handleBackfill = async () => {
+    setError(null);
+    setNotice(null);
+    try {
+      let result: ReturnType<typeof backfillWorkflowResult> | undefined;
+      const updater = (prev: Project): Project => {
+        result = backfillWorkflowResult(prev, {
+          workflowImportId,
+          shotId: backfillShot,
+          recordId: selected?.id,
+          clipId: selected?.request.clipId,
+          receiptId: receipt,
+          cost: amount.trim()
+            ? { known: true, amount: Number(amount), currency: currency.trim().toUpperCase() }
+            : { known: false },
+          mediaUri: backfillUri.trim(),
+          ...(backfillNote.trim() ? { lossNote: backfillNote.trim() } : {}),
+        });
+        if (!result.ok) throw new Error(result.reason ?? (isEn ? "Backfill failed." : "回填失败。"));
+        return result.project;
+      };
+      await onSave(updater);
+      setNotice(
+        isEn
+          ? `Backfilled candidate ${result?.candidateId ?? ""} with loss note; result linked to workflow import.`
+          : `已回填候选 ${result?.candidateId ?? ""} 并记录丢失说明，结果已关联工作流导入。`,
+      );
+      setBackfillUri("");
+      setBackfillNote("");
+      setReceipt("");
+      setAmount("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex flex-wrap items-center gap-1">
+        <select
+          data-testid={`workflow-backfill-shot-${workflowImportId}`}
+          value={backfillShot}
+          onChange={(e) => {
+            setBackfillShot(e.target.value);
+            setSelectedRecordId("");
+            clearResultDraft();
+          }}
+          className="rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-canvas)] px-1 py-0.5 text-[10px]"
+        >
+          {project.shots.map((shot) => (
+            <option key={shot.id} value={shot.id}>
+              {typeof shot.name === "string" ? shot.name : (isEn ? shot.name?.en : shot.name?.zh) ?? shot.id}
+            </option>
+          ))}
+        </select>
+        <select
+          data-testid={`workflow-backfill-record-${workflowImportId}`}
+          value={selectedRecordId}
+          onChange={(event) => {
+            setSelectedRecordId(event.target.value);
+            clearResultDraft();
+          }}
+          className="max-w-full rounded border bg-[var(--zsx-bg-canvas)] p-1"
+        >
+          <option value="">{isEn ? "Choose the frozen request" : "选择原始固化请求"}</option>
+          {frozen.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.request.clipId ?? item.shotId} · {item.request.placement?.durationSec}s · {item.createdAt} · {item.fingerprint.slice(0, 10)}
+            </option>
+          ))}
+        </select>
+        {selected && <p className="max-w-full truncate" title={selected.request.prompt}>{selected.request.prompt}</p>}
+        <input
+          data-testid={`workflow-backfill-receipt-${workflowImportId}`}
+          placeholder={isEn ? "Receipt ID" : "回执编号"}
+          value={receipt}
+          onChange={(e) => setReceipt(e.target.value)}
+        />
+        <input
+          type="number"
+          min={0}
+          value={amount}
+          placeholder={isEn ? "Cost · blank if unknown" : "费用，未知留空"}
+          onChange={(event) => setAmount(event.target.value)}
+          className="w-32"
+        />
+        <input
+          value={currency}
+          placeholder={isEn ? "Currency" : "币种"}
+          className="w-16"
+          onChange={(event) => setCurrency(event.target.value)}
+        />
+        <input
+          data-testid={`workflow-backfill-uri-${workflowImportId}`}
+          value={backfillUri}
+          onChange={(e) => setBackfillUri(e.target.value)}
+          placeholder={isEn ? "result media data URL / URI" : "结果媒体 data URL / URI"}
+          className="min-w-0 flex-1 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-canvas)] px-1 py-0.5 text-[10px]"
+        />
+        <input
+          data-testid={`workflow-backfill-note-${workflowImportId}`}
+          value={backfillNote}
+          onChange={(e) => setBackfillNote(e.target.value)}
+          placeholder={isEn ? "loss note" : "丢失说明"}
+          className="min-w-0 flex-1 rounded border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-canvas)] px-1 py-0.5 text-[10px]"
+        />
+        <Button
+          variant="outline"
+          size="xs"
+          data-testid={`workflow-backfill-btn-${workflowImportId}`}
+          disabled={!selected || !backfillUri.trim() || (!!amount.trim() && (!currency.trim() || Number(amount) < 0)) ||
+            project.shots.find((shot) => shot.id === backfillShot)?.finalized}
+          onClick={handleBackfill}
+        >
+          <span>{isEn ? "Backfill result" : "回填结果"}</span>
+        </Button>
+      </div>
+      {error && (
+        <div role="alert" data-testid={`workflow-backfill-error-${workflowImportId}`} className="flex items-center gap-1.5 rounded border border-[var(--zsx-danger)] bg-[var(--zsx-danger-soft)] px-2 py-1 text-[10px] text-[var(--zsx-danger)]">
+          <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+          <span>{error}</span>
+        </div>
+      )}
+      {notice && (
+        <div role="status" data-testid={`workflow-backfill-notice-${workflowImportId}`} className="rounded border border-[var(--zsx-accent)]/50 bg-[var(--zsx-accent-soft)] px-2 py-1 text-[10px]">
+          {notice}
+        </div>
+      )}
+    </div>
   );
 }
 

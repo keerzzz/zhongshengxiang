@@ -3,6 +3,7 @@ import {
   createCompiler,
   getElementAssetRole,
   listModelAdapters,
+  resolveModelVersion,
   RETIRED_LIFECYCLE_FALLBACK,
   type CompileInput,
   type CompileResult,
@@ -15,6 +16,7 @@ import type { LexiconQuery, LexiconRegistry } from "@zsx/lexicon";
 import {
   CanonicalPromptSchema,
   ElementDimensionSchema,
+  RecipeInputsSchema,
   SpatialSubjectDirectiveSchema,
   SpecSchema,
   TierSchema,
@@ -195,6 +197,7 @@ export const CompilePromptArgsSchema = z.object({
   subjectGroups: z.array(SubjectGroupInputSchema).optional(),
   spatialDirectives: z.array(SpatialSubjectDirectiveSchema).optional(),
   recipeIds: z.array(z.string().trim().min(1)).optional(),
+  recipeInputs: RecipeInputsSchema.optional(),
   specs: StrictSpecInputSchema,
   targetModel: z.string().trim().min(1),
   modelVersion: z.string().trim().min(1).optional(),
@@ -355,6 +358,12 @@ export const MCP_TOOL_DEFINITIONS: readonly Tool[] = [
               gazeIntent: { type: "string", enum: ["to_camera", "off_camera", "partner"] },
             },
           },
+        },
+        recipeInputs: {
+          type: "object",
+          description: "Confirmed text values for the selected recipes. Media belongs in references.",
+          properties: Object.fromEntries(Object.keys(RecipeInputsSchema.shape).map(key => [key, { type: "string" }])),
+          additionalProperties: false,
         },
         recipeIds: {
           type: "array",
@@ -673,6 +682,7 @@ function normalizeCompileInput(
     ...(parsed.spatialDirectives !== undefined
       ? { spatialDirectives: parsed.spatialDirectives }
       : {}),
+    ...(parsed.recipeInputs !== undefined ? { recipeInputs: parsed.recipeInputs } : {}),
     ...(parsed.recipeIds !== undefined ? { recipeIds: parsed.recipeIds } : {}),
     ...(parsed.modelVersion !== undefined ? { modelVersion: parsed.modelVersion } : {}),
     ...(mergedOverrides !== undefined ? { canonicalOverrides: mergedOverrides } : {}),
@@ -709,6 +719,8 @@ function forwardCompileResult(
 
   return {
     model: result.model,
+    ...(result.modelVersion !== undefined ? { modelVersion: result.modelVersion } : {}),
+    ...(result.productionIssues !== undefined ? { productionIssues: result.productionIssues } : {}),
     ...(result.routedFromModel !== undefined
       ? { routedFromModel: result.routedFromModel }
       : {}),
@@ -833,7 +845,7 @@ export function createMcpToolHandlers(registry: LexiconRegistry): McpToolHandler
             ...(profile?.vendor !== undefined ? { vendor: profile.vendor } : {}),
             ...(profile?.name !== undefined ? { name: profile.name } : {}),
             lifecycle,
-            defaultVersion: adapter.defaultVersion,
+            defaultVersion: resolveModelVersion(registry, adapter.id),
             ...(profile?.versions !== undefined ? { versions: profile.versions } : {}),
             language: profile?.language ?? buildLanguageFallback(adapter.preferredLanguage),
             maxLengthChars: adapter.maxLengthChars,

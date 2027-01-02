@@ -23,6 +23,7 @@ import {
   CANVAS_PORT_LABELS,
   CANVAS_PORT_TYPES,
   applyCanvasEdgeWithCardinality,
+  clearRemovedFrameBindings,
   validateCanvasConnection,
   validateDropElementOnShot,
   type CanvasPortType,
@@ -32,12 +33,14 @@ import {
 } from "../rules.js";
 import {
   DEFAULT_GRID_COLUMNS,
+  canvasBindingsForValidation,
   computeGroupedShotLayout,
   computeShotOrderDiff,
   computeSpatialShotOrder,
   computeSwimlaneAssetPosition,
   computeSwimlaneShotPosition,
   createStoryboardStore,
+  protectedCanvasNodes,
   useStoryboardStore,
   type CanvasEdgeRecord,
   type CanvasGuardrailAlert,
@@ -173,6 +176,7 @@ function StoryboardCanvasInner({
   const fallbackStoreRef = useRef<StoryboardStoreApi | null>(null);
   if (!fallbackStoreRef.current) {
     fallbackStoreRef.current = createStoryboardStore({
+      defaultSpecs,
       shots: controlledShots ?? [],
       sharedAssets: controlledAssets ?? [],
       edges: controlledEdges ?? [],
@@ -191,6 +195,10 @@ function StoryboardCanvasInner({
   const activeShots = controlledShots ?? storeShots;
   const activeAssets = controlledAssets ?? storeAssets;
   const activeEdges = controlledEdges ?? storeEdges;
+  const canvasBindings = useMemo(
+    () => canvasBindingsForValidation(activeAssets, activeEdges),
+    [activeAssets, activeEdges],
+  );
   const activeSelectedShotId =
     controlledSelectedShotId !== undefined ? controlledSelectedShotId : storeSelectedShotId;
 
@@ -267,6 +275,7 @@ function StoryboardCanvasInner({
   }, [groupedLayout.groups]);
 
   const flowNodes = useMemo<StoryboardFlowNode[]>(() => {
+    const protectedIds = protectedCanvasNodes(activeShots, activeEdges);
     const sceneGroupNodes: StoryboardFlowNode[] = groupedLayout.groups.map((group) => ({
       id: `scene-group:${group.id}`,
       type: "scene_group",
@@ -300,6 +309,7 @@ function StoryboardCanvasInner({
       return {
         id: asset.id,
         type: asset.kind,
+        deletable: !protectedIds.has(asset.id),
         position,
         selected: asset.id === selectedAssetId,
         initialWidth: 220,
@@ -344,6 +354,7 @@ function StoryboardCanvasInner({
       return {
         id: shot.id,
         type: "shot",
+        deletable: !protectedIds.has(shot.id),
         position,
         selected: shot.id === activeSelectedShotId,
         initialWidth: 300,
@@ -355,6 +366,7 @@ function StoryboardCanvasInner({
     return [...sceneGroupNodes, ...assetNodes, ...shotNodes];
   }, [
     activeAssets,
+    activeEdges,
     activeShots,
     activeSelectedShotId,
     connectedPortsByShot,
@@ -377,14 +389,15 @@ function StoryboardCanvasInner({
         source: edge.source,
         target: edge.target,
         sourceHandle: edge.sourceHandle ?? "source",
-        targetHandle: edge.targetHandle ?? edge.portType,
+        targetHandle: edge.portType,
+        deletable: !shotById.get(edge.target)?.finalized,
         label: locale === "en-US" ? portLabel.en : portLabel.zh,
         style: { stroke, strokeWidth: 1.75 },
         labelStyle: { fill: "var(--zsx-text-secondary)", fontSize: 10 },
         labelBgStyle: { fill: "var(--zsx-bg-panel)" },
       };
     });
-  }, [activeEdges, locale]);
+  }, [activeEdges, locale, shotById]);
 
   const handleDropElement = useCallback(
     (shotId: string, elementId: string) => {
@@ -397,21 +410,9 @@ function StoryboardCanvasInner({
         return;
       }
 
-      if (controlledShots === undefined) {
-        const verdict = activeStore.getState().addElementToShot(shotId, trimmedId, registry);
-        if (!verdict.allowed) {
-          onGuardrailBlocked?.({
-            ruleId: verdict.ruleId ?? "GUARDRAIL_BLOCKED",
-            message: verdict.reason ?? "Blocked by guardrail.",
-          });
-          return;
-        }
-        onAddElementToShot?.(shotId, trimmedId);
-        onShotsChange?.(activeStore.getState().shots);
-        return;
-      }
-
-      const verdict = validateDropElementOnShot(trimmedId, targetShot, registry);
+      const verdict = validateDropElementOnShot(trimmedId, targetShot, registry, {
+        defaultSpecs, canvasBindings,
+      });
       if (!verdict.allowed) {
         const alert: CanvasGuardrailAlert = {
           ruleId: verdict.ruleId ?? "GUARDRAIL_BLOCKED",
@@ -429,12 +430,15 @@ function StoryboardCanvasInner({
           ? { ...shot, elements: [...shot.elements, trimmedId] }
           : shot,
       );
+      if (controlledShots === undefined) activeStore.setState({ shots: nextShots });
       onShotsChange?.(nextShots);
     },
     [
       activeShots,
       activeStore,
+      canvasBindings,
       controlledShots,
+      defaultSpecs,
       onAddElementToShot,
       onGuardrailBlocked,
       onShotsChange,
@@ -483,16 +487,12 @@ function StoryboardCanvasInner({
         ...(targetShot ? { targetShot } : {}),
         ...(defaultSpecs ? { defaultSpecs } : {}),
         portType: connection.targetHandle,
-        existingEdges: activeEdges.map((e) => ({
-          source: e.source,
-          target: e.target,
-          targetHandle: e.targetHandle ?? e.portType,
-        })),
+        canvasBindings,
         ...(registry ? { registry } : {}),
       });
       return verdict.valid;
     },
-    [activeEdges, assetElementMap, assetRecipeMap, defaultSpecs, nodeKindMap, registry, shotById],
+    [assetElementMap, assetRecipeMap, canvasBindings, defaultSpecs, nodeKindMap, registry, shotById],
   );
 
   const handleConnect = useCallback(
@@ -527,11 +527,7 @@ function StoryboardCanvasInner({
         ...(targetShot ? { targetShot } : {}),
         ...(defaultSpecs ? { defaultSpecs } : {}),
         portType,
-        existingEdges: activeEdges.map((e) => ({
-          source: e.source,
-          target: e.target,
-          targetHandle: e.targetHandle ?? e.portType,
-        })),
+        canvasBindings,
         ...(registry ? { registry } : {}),
       });
 
@@ -569,6 +565,7 @@ function StoryboardCanvasInner({
       activeStore,
       assetElementMap,
       assetRecipeMap,
+      canvasBindings,
       controlledEdges,
       defaultSpecs,
       nodeKindMap,
@@ -685,16 +682,18 @@ function StoryboardCanvasInner({
       if (removedIds.size === 0) {
         return;
       }
-      if (controlledEdges === undefined) {
-        for (const edgeId of removedIds) {
-          activeStore.getState().removeEdge(edgeId);
-        }
-        onEdgesChange?.(activeStore.getState().edges);
-      } else {
-        onEdgesChange?.(activeEdges.filter((edge) => !removedIds.has(edge.id)));
+      const edges = activeEdges.filter(edge => !removedIds.has(edge.id));
+      const shots = clearRemovedFrameBindings(activeShots, activeEdges, edges);
+      if (controlledEdges === undefined || controlledShots === undefined) {
+        activeStore.setState({
+          ...(controlledEdges === undefined ? { edges } : {}),
+          ...(controlledShots === undefined ? { shots } : {}),
+        });
       }
+      if (shots.some((shot, index) => shot !== activeShots[index])) onShotsChange?.(shots);
+      onEdgesChange?.(edges);
     },
-    [activeEdges, activeStore, controlledEdges, onEdgesChange, readOnly],
+    [activeEdges, activeShots, activeStore, controlledEdges, controlledShots, onEdgesChange, onShotsChange, readOnly],
   );
 
   const handleAddShot = useCallback(() => {
@@ -841,6 +840,7 @@ function StoryboardCanvasInner({
       readOnly,
       showSemanticIds,
       defaultSpecs,
+      canvasBindings,
       registry,
       onRemoveElement: handleRemoveElement,
       onDropElement: handleDropElement,
@@ -850,6 +850,7 @@ function StoryboardCanvasInner({
       onOpenShotStage3D,
     }),
     [
+      canvasBindings,
       defaultSpecs,
       handleDropElement,
       handleRemoveElement,

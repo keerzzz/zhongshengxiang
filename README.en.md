@@ -47,7 +47,7 @@ This release provides these three alpha integrations as source only, with no pac
 
 ### Video Generation Models (10 Adapters)
 - [Kling 4.0 / 4.0 Flash](./docs/models/kling.md) · [Jimeng / Seedance 2.5](./docs/models/seedance.md) · [Hailuo / MiniMax H3](./docs/models/hailuo.md) · [Vidu Q3](./docs/models/vidu.md) · [Alibaba Wan 3.0](./docs/models/wan.md)
-- [PixVerse V6](./docs/models/pixverse.md) · [Google Veo 3.1](./docs/models/veo.md) · [Runway Gen-4.5](./docs/models/runway.md) · [Luma Ray 3.2](./docs/models/luma.md) · [Pika H3 Flex](./docs/models/pika.md)
+- [PixVerse V6-max / V6](./docs/models/pixverse.md) · [Google Veo 3.1](./docs/models/veo.md) · [Runway Gen-4.5](./docs/models/runway.md) · [Luma Ray 3.2](./docs/models/luma.md) · [Pika H3 Flex](./docs/models/pika.md)
 
 ### Image & Keyframe Models (6 Adapters)
 - [Midjourney v7](./docs/models/midjourney.md) · [Jimeng Seedream 4.0](./docs/models/seedream.md) · [Nano Banana (Gemini Image)](./docs/models/nano_banana.md) · [GPT Image (`gpt-image-1`)](./docs/models/gpt_image.md) · [FLUX (`flux-1.1-pro`)](./docs/models/flux.md) · [Qwen-Image](./docs/models/qwen_image.md)
@@ -106,6 +106,16 @@ zhongshengxiang/
 ```
 
 ---
+
+## Delivering and restoring a clip
+
+A shot can appear more than once on the timeline. Select a clip and check its effective model version, prompt, media rights and edit range. Older ComfyUI nodes look up shots by ID, so export one clip per shot in each file. To record an external result, select its original delivery and clip. Undo clears only that clip’s current selection.
+
+The compiler checks a proposed rewrite before you confirm the text for delivery. An interrupted or cancelled request keeps the last accepted version. Viewing the baseline only changes the preview. Restoring the baseline saves your choice. Derive a draft before editing a finalized shot.
+
+Backups have a 25 MiB limit. Projects that use features such as clip IDs, saved prompt selections or deduplicated embedded media use the v3 archive format. Keep the original file for older versions, which reject v3 archives they cannot read safely. See the [project compatibility and delivery rules](./docs/STANDARD.md#8-主体表情与兼容性补充a1a6-闭环升级).
+
+If IndexedDB is unavailable, only the tab with exclusive write access can save to localStorage. If your changes are in memory only, download a backup or close the other writing tab and retry.
 
 ## Quick Start
 

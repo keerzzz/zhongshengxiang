@@ -8,9 +8,10 @@ export const USER_SETTINGS_STORAGE_KEY = "zsx-user-settings";
 export const SESSION_API_KEY_STORAGE_KEY = "zsx-session-ai-api-key";
 
 export const MODEL_VERSIONS_BY_MODEL: Partial<Record<TargetModelId, readonly string[]>> = {
-  kling: ["4.0", "3.0"],
+  kling: ["4.0", "3.0", "4.0-flash"],
   veo: ["3.1", "3.0"],
-  seedance: ["2.5", "2.0"],
+  seedance: ["2.5", "2.0", "2.5-flash"],
+  pixverse: [DEFAULT_MODEL_VERSIONS.pixverse, "V6"],
   hailuo: ["H3", "2.3"],
   qwen_image: [DEFAULT_MODEL_VERSIONS.qwen_image, QWEN_TEXT_IMAGE],
   wan: [DEFAULT_MODEL_VERSIONS.wan, WAN_TEXT_VIDEO],
@@ -20,6 +21,7 @@ export const MULTI_VERSION_MODELS: readonly TargetModelId[] = [
   "kling",
   "veo",
   "seedance",
+  "pixverse",
   "hailuo",
   "qwen_image",
   "wan",
@@ -82,10 +84,16 @@ export function resolveModelVersion(
 ): string {
   const supported = getSupportedVersions(modelId);
   const configured = settings.modelVersions[modelId];
-  if (configured && supported.includes(configured)) {
+  if (configured && (supported.includes(configured) || isLegacyModelLabel(modelId, configured))) {
     return configured;
   }
   return supported[0] ?? DEFAULT_MODEL_VERSIONS[modelId];
+}
+
+// Preserve old combined labels for the compiler to explain a changed request before reuse.
+function isLegacyModelLabel(model: TargetModelId, value: string): boolean {
+  return (model === "kling" || model === "seedance" || model === "pixverse") &&
+    /\d/.test(value) && /[/(),…]/.test(value);
 }
 
 const MULTI_VERSION_MODEL_SET = new Set<TargetModelId>(MULTI_VERSION_MODELS);
@@ -160,7 +168,7 @@ export function readUserSettings(): UserSettings {
           continue;
         }
         const modelId = k as TargetModelId;
-        if (getSupportedVersions(modelId).includes(v)) {
+        if (getSupportedVersions(modelId).includes(v) || isLegacyModelLabel(modelId, v)) {
           modelVersions[modelId] = v;
         }
       }

@@ -1,18 +1,18 @@
 import type { Project, TargetModelId } from "@zsx/spec";
 import { Badge, Button, NativeDialog } from "@zsx/ui";
 import { AlertTriangle, Check, Image as ImageIcon, Lock, Play, RotateCcw, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Locale } from "../i18n.js";
 import { detectImageMetadataFromUri } from "../utils/media-intake.js";
 import type { DesktopAiRefineAdapter } from "../utils/platform-bridge.js";
 import {
+  applyStructuredChangesToBaseline,
   undoStructuredChange,
   updateStructuredChangeStatus,
   type RegionAnalysis,
   type StructuredChange,
 } from "../utils/region-analysis.js";
 import {
-  composePromptFromAcceptedChanges,
   resolveShotMediaForAnalysis,
   runFixtureReverseInference,
   runReverseInference,
@@ -20,6 +20,8 @@ import {
 import type { AiRefineSettings } from "../utils/user-settings.js";
 
 export interface ReverseInferenceAdoptPayload {
+  readonly requestKey?: string | undefined;
+  readonly baselinePrompt?: string | undefined;
   readonly refinedPrompt: string;
   readonly structuredChanges: StructuredChange[];
   readonly regionAnalysis: RegionAnalysis;
@@ -37,8 +39,14 @@ export interface ReverseInferenceDialogProps {
   readonly targetModelLabel: string;
   readonly aiSettings: AiRefineSettings;
   readonly desktopAdapter?: DesktopAiRefineAdapter | undefined;
+  readonly requestKey?: string | undefined;
+  readonly reviewCandidate?: ((raw: string) => {
+    prompt: string;
+    reasons: readonly string[];
+    requiresConfirmation: boolean;
+  }) | undefined;
   readonly onClose: () => void;
-  readonly onAdopt: (payload: ReverseInferenceAdoptPayload) => boolean | void;
+  readonly onAdopt: (payload: ReverseInferenceAdoptPayload) => boolean | void | Promise<boolean | void>;
 }
 
 /**
@@ -58,6 +66,8 @@ export function ReverseInferenceDialog({
   targetModelLabel,
   aiSettings,
   desktopAdapter,
+  requestKey,
+  reviewCandidate,
   onClose,
   onAdopt,
 }: ReverseInferenceDialogProps) {
@@ -68,13 +78,19 @@ export function ReverseInferenceDialog({
     initialTimecodeSec !== undefined ? String(initialTimecodeSec) : "",
   );
   const [userGoal, setUserGoal] = useState("");
-  const [analysis, setAnalysis] = useState<RegionAnalysis | null>(null);
-  const [changes, setChanges] = useState<StructuredChange[]>([]);
-  const [source, setSource] = useState<"fixture" | "llm" | "desktop" | "manual">("fixture");
+  const [savedAnalysis, setAnalysis] = useState<RegionAnalysis | null>(null);
+  const [savedChanges, setChanges] = useState<StructuredChange[]>([]);
+  const [savedSource, setSource] = useState<"fixture" | "llm" | "desktop" | "manual">("fixture");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [manualDraft, setManualDraft] = useState<string | null>(null);
   const [adoptError, setAdoptError] = useState<string | null>(null);
+  const [adopting, setAdopting] = useState(false);
+  const [confirmed, setConfirmed] = useState<string | null>(null);
+  type Request = { controller: AbortController; context: string; baselinePrompt: string;
+    requestKey: string | undefined; phase: "running" | "ready" | "adopting" };
+  const activeRequest = useRef<Request | null>(null);
+  const [owner, setOwner] = useState<Request | null>(null);
 
   const resolvedDefaultUri = useMemo(() => {
     if (uri.trim()) return uri.trim();
@@ -84,20 +100,82 @@ export function ReverseInferenceDialog({
   const metadata = useMemo(() => detectImageMetadataFromUri(resolvedDefaultUri), [resolvedDefaultUri]);
   const timecodeSec = timecode.trim() === "" ? undefined : Number(timecode);
 
-  const composedPrompt = useMemo(() => {
-    if (manualDraft !== null) return manualDraft;
-    return composePromptFromAcceptedChanges(baselinePrompt, changes);
-  }, [baselinePrompt, changes, manualDraft]);
-
-  const handleRunFixture = () => {
+  const context = JSON.stringify([project.id, requestKey, baselinePrompt, targetModel,
+    targetModelLabel, language, initialUri, initialTimecodeSec, resolvedDefaultUri, timecode, userGoal]);
+  const current = open && owner?.context === context && activeRequest.current === owner;
+  const analysis = current ? savedAnalysis : null;
+  const changes = useMemo(() => current ? savedChanges : [], [current, savedChanges]);
+  const source = current ? savedSource : "fixture";
+  const invalidate = useCallback(() => {
+    activeRequest.current?.controller.abort();
+    activeRequest.current = null;
+  }, []);
+  useLayoutEffect(() => {
+    invalidate();
+    setOwner(null);
+    setAnalysis(null);
+    setChanges([]);
+    setManualDraft(null);
+    setConfirmed(null);
+    setBusy(false);
+    setAdopting(false);
     setError(null);
     setAdoptError(null);
+    return invalidate;
+  }, [open, context, aiSettings.mode, aiSettings.model, aiSettings.directBaseUrl,
+    aiSettings.proxyEndpoint, aiSettings.apiKey, desktopAdapter, invalidate]);
+  useLayoutEffect(() => {
+    setUri(initialUri ?? "");
+    setTimecode(initialTimecodeSec === undefined ? "" : String(initialTimecodeSec));
+  }, [initialUri, initialTimecodeSec, requestKey, project.id]);
+
+  const merged = useMemo(() => applyStructuredChangesToBaseline(baselinePrompt, changes), [baselinePrompt, changes]);
+  const composedPrompt = current && manualDraft !== null ? manualDraft : merged.prompt;
+  const review = useMemo(() => {
+    if (!analysis || !reviewCandidate) return null;
+    try {
+      return reviewCandidate(composedPrompt);
+    } catch {
+      return { prompt: "", reasons: [isEn ? "Unable to verify the final prompt." : "最终正文复核失败。"], requiresConfirmation: false };
+    }
+  }, [analysis, reviewCandidate, composedPrompt, isEn]);
+  const finalPrompt = review?.prompt ?? composedPrompt;
+  const needsPlacement = merged.unresolvedChangeIds.length > 0;
+  const needsConfirmation = needsPlacement || manualDraft !== null || Boolean(review?.requiresConfirmation);
+  const confirmation = JSON.stringify([composedPrompt, finalPrompt, changes]);
+  const canAdopt = current && analysis && !busy && !adopting && Boolean(finalPrompt.trim()) &&
+    !review?.reasons.length && (!needsPlacement || (manualDraft !== null && manualDraft !== merged.prompt)) &&
+    (!needsConfirmation || confirmed === confirmation);
+
+  const begin = (): Request => {
+    invalidate();
+    const request: Request = { controller: new AbortController(), context, baselinePrompt, requestKey, phase: "running" };
+    activeRequest.current = request;
+    setOwner(request);
+    setAnalysis(null);
+    setChanges([]);
+    setManualDraft(null);
+    setConfirmed(null);
+    setError(null);
+    setAdoptError(null);
+    return request;
+  };
+  const handleClose = () => {
+    invalidate();
+    onClose();
+  };
+
+  const handleRunFixture = () => {
+    if (!open || activeRequest.current?.phase === "adopting") return;
+    const request = begin();
     const result = runFixtureReverseInference(baselinePrompt, {
       uri: resolvedDefaultUri || undefined,
       timecodeSec: Number.isFinite(timecodeSec) ? timecodeSec : undefined,
       userGoal,
       language,
     });
+    request.phase = "ready";
+    setBusy(false);
     setAnalysis(result.analysis);
     setChanges(result.changes);
     setSource("fixture");
@@ -105,71 +183,84 @@ export function ReverseInferenceDialog({
   };
 
   const handleRunControlled = async () => {
-    if (busy) return;
+    if (!open || activeRequest.current?.phase === "adopting") return;
+    const request = begin();
     setBusy(true);
-    setError(null);
-    setAdoptError(null);
-    const result = await runReverseInference({
-      baselinePrompt,
-      uri: resolvedDefaultUri || undefined,
-      timecodeSec: Number.isFinite(timecodeSec) ? timecodeSec : undefined,
-      language,
-      userGoal,
-      targetModel,
-      targetModelLabel,
-      aiSettings,
-      desktopAdapter,
-      locale,
-    });
-    setBusy(false);
-    if (!result.ok) {
-      setError(result.error ?? (isEn ? "Reverse inference failed; original draft preserved." : "反推失败，已保留原稿。"));
-      return;
+    try {
+      const result = await runReverseInference({
+        requestKey, baselinePrompt, uri: resolvedDefaultUri || undefined,
+        timecodeSec: Number.isFinite(timecodeSec) ? timecodeSec : undefined,
+        language, userGoal, targetModel, targetModelLabel, aiSettings, desktopAdapter, locale,
+        signal: request.controller.signal,
+      });
+      if (activeRequest.current !== request || request.controller.signal.aborted) return;
+      if (result.requestKey !== request.requestKey || result.preservedBaseline !== request.baselinePrompt) {
+        setError(isEn ? "The result belongs to a different request or baseline." : "结果的请求或底稿不匹配，请重新运行。");
+        return;
+      }
+      if (!result.ok) {
+        setError(result.error ?? (isEn ? "Reverse inference failed; original draft preserved." : "反推失败，已保留原稿。"));
+        return;
+      }
+      request.phase = "ready";
+      setAnalysis(result.analysis ?? null);
+      setChanges(result.changes ?? []);
+      setSource(result.source ?? "fixture");
+      setManualDraft(null);
+    } catch {
+      if (activeRequest.current === request) setError(isEn ? "Reverse inference failed; original draft preserved." : "反推失败，已保留原稿。");
+    } finally {
+      if (activeRequest.current === request) setBusy(false);
     }
-    setAnalysis(result.analysis ?? null);
-    setChanges(result.changes ?? []);
-    setSource(result.source ?? "fixture");
-    setManualDraft(null);
   };
 
   const setChangeStatus = (id: string, status: StructuredChange["status"]) => {
     setChanges((prev) => updateStructuredChangeStatus(prev, id, status));
     setManualDraft(null);
+    setConfirmed(null);
+    setAdoptError(null);
   };
 
   const handleUndo = (id: string) => {
     setChanges((prev) => undoStructuredChange(prev, id));
     setManualDraft(null);
+    setConfirmed(null);
+    setAdoptError(null);
   };
 
   const handleManualCorrection = () => {
     setManualDraft(composedPrompt);
   };
 
-  const handleAdopt = () => {
-    const trimmed = composedPrompt.trim();
-    if (!trimmed || !analysis) return;
-    const ok = onAdopt({
-      refinedPrompt: trimmed,
-      structuredChanges: changes,
-      regionAnalysis: analysis,
-      source: source === "llm" || source === "desktop" ? "llm" : "manual",
-    });
-    if (ok === false) {
-      setAdoptError(
-        isEn
-          ? "Adopted version failed deterministic compiler validation; review blocked issues."
-          : "采纳版本未通过确定性编译器校验，请检查拦截原因。",
-      );
-      return;
+  const handleAdopt = async () => {
+    const request = owner;
+    if (!canAdopt || !analysis || !request || activeRequest.current !== request || request.phase !== "ready") return;
+    request.phase = "adopting";
+    setAdopting(true);
+    setAdoptError(null);
+    try {
+      const ok = await onAdopt({
+        requestKey: request.requestKey, baselinePrompt: request.baselinePrompt,
+        refinedPrompt: finalPrompt, structuredChanges: changes, regionAnalysis: analysis,
+        source: source === "llm" || source === "desktop" ? "llm" : "manual",
+      });
+      if (activeRequest.current !== request) return;
+      if (ok !== false) {
+        handleClose();
+        return;
+      }
+    } catch {
+      if (activeRequest.current !== request) return;
     }
-    onClose();
+    request.phase = "ready";
+    setAdopting(false);
+    setAdoptError(isEn ? "Could not adopt this version. The previous prompt is unchanged." : "采纳失败，已保留原稿。");
   };
 
   return (
     <NativeDialog
       open={open}
-      onClose={onClose}
+      onClose={handleClose}
       closeLabel={isEn ? "Close" : "关闭"}
       maxWidthClassName="max-w-4xl"
       title={
@@ -185,15 +276,15 @@ export function ReverseInferenceDialog({
       }
       footer={
         <div className="flex w-full items-center justify-between gap-2">
-          <Button variant="ghost" size="sm" onClick={onClose}>
+          <Button variant="ghost" size="sm" onClick={handleClose}>
             {isEn ? "Close" : "关闭"}
           </Button>
           <Button
             variant="default"
             size="sm"
             data-testid="reverse-inference-adopt-btn"
-            disabled={!analysis || !composedPrompt.trim()}
-            onClick={handleAdopt}
+            disabled={!canAdopt}
+            onClick={() => void handleAdopt()}
           >
             <Check className="h-3.5 w-3.5" aria-hidden="true" />
             <span>{isEn ? "Adopt as candidate" : "采纳为候选版本"}</span>
@@ -201,7 +292,7 @@ export function ReverseInferenceDialog({
         </div>
       }
     >
-      <div data-testid="reverse-inference-body" className="flex flex-col gap-3 text-xs">
+      <fieldset disabled={adopting} data-testid="reverse-inference-body" className="flex flex-col gap-3 text-xs">
         <div className="grid gap-2 sm:grid-cols-2">
           <label className="flex flex-col gap-1 text-[11px] text-[var(--zsx-text-secondary)]">
             <span>{isEn ? "Image/video data URL or URI" : "图片/视频 Data URL 或地址"}</span>
@@ -436,6 +527,14 @@ export function ReverseInferenceDialog({
           </div>
         )}
 
+        {needsPlacement && (
+          <div role="alert" data-testid="reverse-inference-unresolved">
+            {isEn ? "These accepted changes need manual placement and confirmation" : "以下已接受修改无法自动定位，须手动改正并确认最终正文"}
+            <ul>{changes.filter((change) => merged.unresolvedChangeIds.includes(change.id)).map((change) => (
+              <li key={change.id}>{change.id} · {change.field}</li>
+            ))}</ul>
+          </div>
+        )}
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between gap-2">
             <span className="font-medium text-[var(--zsx-text-primary)]">
@@ -445,6 +544,7 @@ export function ReverseInferenceDialog({
               variant="outline"
               size="xs"
               data-testid="reverse-inference-manual-edit-btn"
+              disabled={!analysis || busy}
               onClick={handleManualCorrection}
             >
               <span>{isEn ? "Edit manually" : "手动改正"}</span>
@@ -452,6 +552,7 @@ export function ReverseInferenceDialog({
           </div>
           <textarea
             data-testid="reverse-inference-prompt-preview"
+            readOnly={!analysis || busy}
             value={composedPrompt}
             onChange={(e) => setManualDraft(e.target.value)}
             className="zsx-scroll h-28 w-full rounded-lg border border-[var(--zsx-border-subtle)] bg-[var(--zsx-bg-canvas)] p-2 text-xs text-[var(--zsx-text-primary)]"
@@ -463,6 +564,24 @@ export function ReverseInferenceDialog({
           </span>
         </div>
 
+        {review && review.prompt !== composedPrompt && (
+          <div>
+            <span>{isEn ? "Final reviewed prompt" : "复核后的最终正文"}</span>
+            <pre className="whitespace-pre-wrap" data-testid="reverse-inference-final-preview">{finalPrompt}</pre>
+          </div>
+        )}
+        {review && review.reasons.length > 0 && (
+          <ul role="alert" data-testid="reverse-inference-review-errors">
+            {review.reasons.map((reason, index) => <li key={index}>{reason}</li>)}
+          </ul>
+        )}
+        {analysis && needsConfirmation && (
+          <label>
+            <input type="checkbox" data-testid="reverse-inference-confirm" checked={confirmed === confirmation}
+              onChange={(event) => setConfirmed(event.target.checked ? confirmation : null)} />
+            {isEn ? "I reviewed the changes, protected content and final prompt shown above." : "我已核对修改、受保护内容和以上最终正文。"}
+          </label>
+        )}
         {adoptError && (
           <div
             role="alert"
@@ -472,7 +591,7 @@ export function ReverseInferenceDialog({
             {adoptError}
           </div>
         )}
-      </div>
+      </fieldset>
     </NativeDialog>
   );
 }

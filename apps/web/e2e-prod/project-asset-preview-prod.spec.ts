@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { parseProjectArchiveText } from "@zsx/spec";
 import { expect, test } from "@playwright/test";
 import { buildT17UmbrellaProject } from "../../../scripts/c-phase-c-fixtures.mjs";
 
@@ -32,6 +33,10 @@ test("checking media rights shows embedded card images without fetching remote r
     { ...project.scenes[0], id: "local", refs: ref("local-scene", image) },
     { ...project.scenes[0], id: "broken", refs: ref("broken", "data:image/png;base64,AAAA") },
   );
+  project.canvasBindings = {
+    assets: [{ id: "remote", kind: "image", label: "Linked", imageUri: "https://example.invalid/frame.png" }],
+    edges: [],
+  };
   project.mediaAssets = [
     {
       id: "patch",
@@ -70,7 +75,9 @@ test("checking media rights shows embedded card images without fetching remote r
     page.waitForEvent("download"),
     el("export-download-archive").click(),
   ]);
-  const saved = JSON.parse(readFileSync(await archive.path(), "utf8"));
+  const opened = parseProjectArchiveText(readFileSync(await archive.path(), "utf8"));
+  if (!opened.ok) throw new Error(opened.error);
+  const saved = opened.value.project;
   expect(saved.characters.map((item: { refs: unknown }) => item.refs)).toEqual(
     project.characters.map((item) => item.refs),
   );

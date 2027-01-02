@@ -48,7 +48,7 @@
 
 ### 视频生成模型（10 家）
 - [可灵 Kling 4.0 / 4.0 Flash](./docs/models/kling.md) · [即梦 / Seedance 2.5](./docs/models/seedance.md) · [海螺 Hailuo / MiniMax H3](./docs/models/hailuo.md) · [Vidu Q3](./docs/models/vidu.md) · [通义万相 Wan 3.0](./docs/models/wan.md)
-- [PixVerse V6](./docs/models/pixverse.md) · [Google Veo 3.1](./docs/models/veo.md) · [Runway Gen-4.5](./docs/models/runway.md) · [Luma Ray 3.2](./docs/models/luma.md) · [Pika H3 Flex](./docs/models/pika.md)
+- [PixVerse V6-max / V6](./docs/models/pixverse.md) · [Google Veo 3.1](./docs/models/veo.md) · [Runway Gen-4.5](./docs/models/runway.md) · [Luma Ray 3.2](./docs/models/luma.md) · [Pika H3 Flex](./docs/models/pika.md)
 
 ### 图片与首帧生成模型（6 家）
 - [Midjourney v7](./docs/models/midjourney.md) · [即梦图片 Seedream 4.0](./docs/models/seedream.md) · [Nano Banana (Gemini Image)](./docs/models/nano_banana.md) · [GPT Image (`gpt-image-1`)](./docs/models/gpt_image.md) · [FLUX (`flux-1.1-pro`)](./docs/models/flux.md) · [千问图像 Qwen-Image](./docs/models/qwen_image.md)
@@ -107,6 +107,16 @@ zhongshengxiang/
 ```
 
 ---
+
+## 按片段交付与恢复
+
+同一镜头可以在时间线上出现多次。先选片段，再核对生效模型版本、提示词、素材许可和剪辑范围。向只按镜头 ID 取值的旧版 ComfyUI 节点交付时，每个文件中同一镜头只选一段。回填时选原交付单和片段，撤销只清除本段的当前选择。
+
+优化候选经过重编译和确认后才用于交付。截断或取消会保留上次有效稿。查看底稿只切换预览，恢复底稿会保存选择。定版镜头须先派生草稿。
+
+备份上限为 25 MiB。包含片段标识、采纳选择或重复内嵌媒体等扩展的工程使用 v3 归档。请保留原文件供旧版使用，旧版会拒绝无法安全读取的 v3 文件。详见[工程兼容与交付规则](./docs/STANDARD.md#8-主体表情与兼容性补充a1a6-闭环升级)。
+
+浏览器无法写入 IndexedDB 时，只有取得独占写入权的标签页可保存到 localStorage。若提示仅保存在内存，请先下载备份，或在关闭其他写入页后重试。
 
 ## 快速开始
 

@@ -9,6 +9,7 @@ import type {
   DialogueLine,
   InputMode,
   Project,
+  ReferenceAsset,
   Shot,
   ShotControlPackRef,
   SpatialSubjectDirective,
@@ -16,6 +17,7 @@ import type {
   TargetModelId,
 } from "@zsx/spec";
 import {
+  containsPrivateDeliveryData,
   DEFAULT_MEDIA_FPS,
   formatTimecodeFrames,
   resolveTimebase,
@@ -25,12 +27,16 @@ import {
   type TimelineClip,
 } from "@zsx/spec";
 import { createCompiler } from "./compile.js";
+import { productionFailure } from "./pipeline/production.js";
+import { checkShotMedia } from "./pipeline/media.js";
+import { RECIPE_INPUT_SLOTS } from "./pipeline/recipe-inputs.js";
 import {
   EMPTY_ASSET_SELECTION_STATE,
   applyAssetAction,
   getElementAssetRole,
   type AssetSelectionState,
 } from "./pipeline/cardinality.js";
+import { routeModel } from "./pipeline/route.js";
 import { expandRecipes } from "./pipeline/expand-recipes.js";
 import { isExpressionElementId } from "./pipeline/subject-consistency.js";
 import type { CompileInput, CompileResult, CompileWarning, SubjectGroupInput } from "./types.js";
@@ -76,6 +82,7 @@ export function buildSubjectGroupFromCharacterPack(
 
 export interface BuildShotCompileInputOptions {
   readonly alignedDurationSec?: number | undefined;
+  readonly clipId?: string | undefined;
   readonly defaultTargetModel?: TargetModelId | undefined;
   readonly modelVersions?: Record<string, string> | undefined;
   readonly language?: "zh" | "en" | "bilingual" | undefined;
@@ -86,6 +93,7 @@ export interface BuildShotCompileInputOptions {
 }
 
 export interface BuiltShotCompileInput {
+  readonly controlPack?: ShotControlPackRef;
   readonly compileInput: CompileInput;
   readonly specs: Spec;
   readonly inputMode: InputMode;
@@ -128,6 +136,9 @@ export interface ShotCompleteness {
 }
 
 export interface CompiledSequenceShot {
+  readonly finalized?: boolean;
+  readonly clipId?: string;
+  readonly refineAdoptionId?: string;
   readonly shotId: string;
   readonly index: number;
   readonly name: string;
@@ -146,6 +157,7 @@ export interface CompiledSequenceShot {
   readonly controlPack?: ShotControlPackRef;
   readonly dialogue: DialogueLine[];
   readonly compileResult: CompileResult;
+  readonly unresolvedReferenceUris?: readonly string[];
   /** C3/T18: timeline/source media alignment shared by Web and Desktop. */
   readonly mediaTiming?: ShotMediaTiming | undefined;
 }
@@ -164,6 +176,7 @@ export interface ProjectSequenceDiagnostics {
 }
 
 export interface ProjectSequenceCompileResult {
+  readonly language?: "zh" | "en" | "bilingual";
   readonly projectId: string;
   readonly projectName: string;
   readonly shots: CompiledSequenceShot[];
@@ -173,6 +186,8 @@ export interface ProjectSequenceCompileResult {
 }
 
 export interface ProductionManifestShot {
+  readonly clipId?: string;
+  readonly refineAdoptionId?: string;
   readonly shotId: string;
   readonly index: number;
   readonly name: string;
@@ -194,6 +209,7 @@ export interface ProductionManifestShot {
   readonly controlPack?: ShotControlPackRef;
   readonly dialogue: DialogueLine[];
   readonly warnings: CompileResult["warnings"];
+  readonly mediaTiming?: ShotMediaTiming;
 }
 
 export interface ProductionManifest {
@@ -204,6 +220,7 @@ export interface ProductionManifest {
   readonly canExport: true;
   readonly diagnostics: ProjectSequenceDiagnostics;
   readonly shots: ProductionManifestShot[];
+  readonly timebase?: ResolvedTimebase;
 }
 
 export type ProductionManifestBuildResult =
@@ -556,33 +573,19 @@ export function resolveShotContinuityFrameUri(
   sourceShot: Shot,
   assetsById: ReadonlyMap<string, Pick<CanvasAssetSpec, "kind" | "imageUri">>,
   allEdges: readonly Pick<CanvasEdgeSpec, "source" | "target" | "portType">[],
+  effectiveMode = sourceShot.specs.input_mode,
 ): string | undefined {
-  // 1. Prefer source shot's latest explicitly bound last_frame edge over stale controlPack
-  for (let i = allEdges.length - 1; i >= 0; i -= 1) {
-    const edge = allEdges[i]!;
-    if (edge.target === sourceShot.id && edge.portType === "last_frame") {
-      const asset = assetsById.get(edge.source);
-      if (asset?.kind === "image" && isUsableImageUri(asset.imageUri)) {
-        return asset.imageUri.trim();
-      }
+  for (const [role, key] of [["last_frame", "lastFrameUri"], ["first_frame", "firstFrameUri"]] as const) {
+    if (effectiveMode && !isCanvasPortSupported(role, effectiveMode)) continue;
+    const sources = new Set(allEdges.filter(e => e.target === sourceShot.id && e.portType === role).map(e => e.source));
+    // An explicit, broken or competing binding must never expose a previous frame.
+    if (sources.size > 1) return undefined;
+    if (sources.size) {
+      const asset = assetsById.get([...sources][0]!);
+      return asset?.kind === "image" && isUsableImageUri(asset.imageUri) ? asset.imageUri.trim() : undefined;
     }
-  }
-  // 2. Fall back to source shot's controlPack lastFrameUri
-  if (isUsableImageUri(sourceShot.controlPack?.lastFrameUri)) {
-    return sourceShot.controlPack.lastFrameUri.trim();
-  }
-  // 3. Next prefer explicit first_frame edge over stale controlPack firstFrameUri
-  for (let i = allEdges.length - 1; i >= 0; i -= 1) {
-    const edge = allEdges[i]!;
-    if (edge.target === sourceShot.id && edge.portType === "first_frame") {
-      const asset = assetsById.get(edge.source);
-      if (asset?.kind === "image" && isUsableImageUri(asset.imageUri)) {
-        return asset.imageUri.trim();
-      }
-    }
-  }
-  if (isUsableImageUri(sourceShot.controlPack?.firstFrameUri)) {
-    return sourceShot.controlPack.firstFrameUri.trim();
+    const uri = sourceShot.controlPack?.[key];
+    if (isUsableImageUri(uri)) return uri.trim();
   }
   const lastKfUri = sourceShot.keyframes.at(-1)?.imageUri;
   if (isUsableImageUri(lastKfUri)) {
@@ -708,10 +711,12 @@ function formatDialogueSummary(dialogue: readonly DialogueLine[]): string {
 }
 
 function escapeMarkdownCell(value: string): string {
-  return value.replaceAll("|", "\\|").replaceAll("\r?\n", "<br/>").replaceAll("\n", "<br/>");
+  return value.replaceAll("\\", "\\\\").replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("|", "&#124;")
+    .replace(/\r\n|[\r\n\u2028\u2029]/g, "<br/>");
 }
 
-const CSV_FORMULA_PREFIX_RE = /^[=+\-@\t\r]/;
+const CSV_FORMULA_PREFIX_RE = /^(?:[\s\p{Cc}]*[=+\-@]|[\t\r\n])/u;
 const SAFE_NEGATIVE_NUMBER_RE = /^-\d+(?:\.\d+)?$/;
 
 function escapeCsvCell(value: string): string {
@@ -759,6 +764,35 @@ export function buildShotCompileInput(
   return buildAlignedShotCompileInput(project, shot, registry, timing, options);
 }
 
+/** Port display, connection checks and compilation must see the same ordered locks and route. */
+export function resolveShotInputMode(
+  project: Pick<Project, "defaultSpecs" | "timeline" | "canvasBindings">,
+  shot: Shot,
+  registry: LexiconRegistry,
+  options?: BuildShotCompileInputOptions,
+) {
+  const { specs, inputMode } = resolveEffectiveShotSpecs(project, shot, options?.alignedDurationSec);
+  const requestedModel = shot.targetModel ?? options?.defaultTargetModel ??
+    specs.model_compatibility?.primary_routed_model ?? "kling";
+  const modelVersion = shot.modelVersion ?? options?.modelVersions?.[requestedModel];
+  const recipeIds: string[] = shot.recipeId ? [shot.recipeId] : [];
+  pushUnique(recipeIds, shot.recipeIds);
+  const assets = new Map((options?.sharedCanvasAssets ?? project.canvasBindings?.assets ?? []).map(a => [a.id, a]));
+  for (const edge of options?.canvasEdges ?? project.canvasBindings?.edges ?? []) {
+    if (edge.target !== shot.id) continue;
+    const id = assets.get(edge.source)?.recipeId;
+    if (id) pushUnique(recipeIds, [id]);
+  }
+  const context = routeModel(expandRecipes({
+    elementIds: [], recipeIds, specs, targetModel: requestedModel,
+    ...(modelVersion !== undefined ? { modelVersion } : {}),
+  }, registry), registry);
+  return {
+    specs, recipeIds, inputMode: context.specs.input_mode ?? inputMode,
+    requestedModel, targetModel: context.model, modelVersion, effectiveVersion: context.modelVersion,
+  };
+}
+
 function buildAlignedShotCompileInput(
   project: Project,
   shot: Shot,
@@ -776,38 +810,14 @@ function buildAlignedShotCompileInput(
   );
   const allEdges = options?.canvasEdges ?? project.canvasBindings?.edges ?? [];
 
-  const { specs, inputMode: baseInputMode } = resolveEffectiveShotSpecs(project, shot, timing.timelineDurationSec);
-  const targetModel = (shot.targetModel ??
-    options?.defaultTargetModel ??
-    (specs.model_compatibility?.primary_routed_model as TargetModelId | undefined) ??
-    "kling") as TargetModelId;
-  const modelVersion = options?.modelVersions?.[targetModel];
+  const { specs, inputMode, recipeIds, requestedModel, targetModel, modelVersion, effectiveVersion } =
+    resolveShotInputMode(project, shot, registry, { ...options, alignedDurationSec: timing.timelineDurationSec });
   const incomingEdges = allEdges.filter((edge) => edge.target === shot.id);
-  // R07: determine recipe-locked effective input_mode BEFORE filtering canvas ports so a
-  // recipe FORCE_LOCK (e.g. RCP.009 locking t2v -> i2v) preserves first_frame / ref_image edges.
-  const preRecipeIds: string[] = [];
-  if (shot.recipeId) {
-    pushUnique(preRecipeIds, [shot.recipeId]);
-  }
-  for (const edge of incomingEdges) {
-    const asset = assetsById.get(edge.source);
-    if (asset?.recipeId) {
-      pushUnique(preRecipeIds, [asset.recipeId]);
-    }
-  }
-  const inputMode: InputMode =
-    preRecipeIds.length > 0
-      ? (expandRecipes(
-          { elementIds: [], recipeIds: preRecipeIds, specs, targetModel },
-          registry,
-        ).specs.input_mode ?? baseInputMode)
-      : baseInputMode;
 
   const elementIds: string[] = [];
   const packDerivedSubjectGroups: SubjectGroupInput[] = [];
   const packExpressionEntries: Array<{ rawId: string; canonicalId: string; packId: string }> = [];
   const elementSources: Record<string, "project" | "pack" | "shot" | "scene" | "canvas"> = {};
-  const recipeIds: string[] = [];
   const references: CanonicalReference[] = [];
   const freeTextPartsZh: string[] = [];
   const freeTextPartsEn: string[] = [];
@@ -819,9 +829,11 @@ function buildAlignedShotCompileInput(
   // 1. Project-wide style bible & shot elements / character packs / sceneSpecId
   const appliedCharacterIds = new Set<string>();
   const appliedSceneIds = new Set<string>();
-  const pushReferenceUnique = (ref: CanonicalReference) => {
-    if (!references.some((existing) => existing.role === ref.role && existing.uri === ref.uri)) {
+  const uses = new Map<CanonicalReference, CanvasAssetSpec | ReferenceAsset | undefined>();
+  const pushReferenceUnique = (ref: CanonicalReference, source?: CanvasAssetSpec | ReferenceAsset) => {
+    if (!references.some((existing) => existing.role === ref.role && existing.uri === ref.uri && uses.get(existing)?.id === source?.id)) {
       references.push(ref);
+      uses.set(ref, source);
     }
   };
   const applyCharacterPack = (charPack: Project["characters"][number]) => {
@@ -855,7 +867,7 @@ function buildAlignedShotCompileInput(
             uri: ref.uri.trim(),
             label: charLabel,
             keep: charLabel,
-          });
+          }, ref);
         }
       }
     }
@@ -906,9 +918,6 @@ function buildAlignedShotCompileInput(
     elementSources[shotElementId] = "shot";
   }
   pushUnique(elementIds, shot.elements);
-  if (shot.recipeId) {
-    pushUnique(recipeIds, [shot.recipeId]);
-  }
   if (shot.freeText?.zh?.trim()) {
     freeTextPartsZh.push(shot.freeText.zh.trim());
   }
@@ -962,8 +971,7 @@ function buildAlignedShotCompileInput(
         }
         const uri = asset.imageUri?.trim() ?? "";
         if (!isUsableImageUri(uri)) {
-          const badRef = uri || `canvas:${asset.id}`;
-          pushUnique(shotUnresolvedUris, [badRef]);
+          pushUnique(shotUnresolvedUris, [uri || "canvas:" + asset.id]);
           continue;
         }
         const role: CanonicalReference["role"] =
@@ -985,13 +993,11 @@ function buildAlignedShotCompileInput(
                 uri,
                 label: asset.label,
               },
+          asset,
         );
         continue;
       }
 
-      if (asset.recipeId) {
-        pushUnique(recipeIds, [asset.recipeId]);
-      }
       const linkedCharPack = charactersById.get(asset.characterPackId ?? asset.id);
       if (linkedCharPack) {
         applyCharacterPack(linkedCharPack);
@@ -1038,13 +1044,23 @@ function buildAlignedShotCompileInput(
           firstFrameShotHint = derivedHint;
         }
         if (isCanvasPortSupported("first_frame", inputMode)) {
-          const continuityUri = resolveShotContinuityFrameUri(sourceShot, assetsById, allEdges);
+          const upstreamFrame = compiledUpstream?.references.find(ref => ref.role === "last_frame")
+            ?? compiledUpstream?.references.find(ref => ref.role === "first_frame");
+          const unresolved = compiledUpstream?.compileResult.productionIssues?.some(
+            issue => issue.code === "FRAME_BINDING_UNRESOLVED",
+          );
+          const continuityUri = unresolved ? undefined : compiledUpstream
+            ? (compiledUpstream.references.find(ref => ref.role === "last_frame")?.uri ??
+               compiledUpstream.controlPack?.lastFrameUri ?? upstreamFrame?.uri ??
+               compiledUpstream.controlPack?.firstFrameUri ?? sourceShot.keyframes.at(-1)?.imageUri)
+            : resolveShotContinuityFrameUri(sourceShot, assetsById, allEdges,
+                resolveShotInputMode(project, sourceShot, registry, options).inputMode);
           if (continuityUri && !references.some((r) => r.role === "first_frame")) {
-            references.push({
+            pushReferenceUnique({
               role: "first_frame",
               uri: continuityUri,
               label: `continuity:${sourceShot.id}`,
-            });
+            }, upstreamFrame?.id && upstreamFrame.uri === continuityUri ? assetsById.get(upstreamFrame.id) : undefined);
           }
         }
       } else if (edge.portType === "canonical_prompt") {
@@ -1052,6 +1068,60 @@ function buildAlignedShotCompileInput(
       }
     }
   }
+
+  const controlPack = shot.controlPack && { ...shot.controlPack };
+  const bindingIssues: CompileWarning[] = [];
+  if (shotUnresolvedUris.length) {
+    bindingIssues.push({ code: "MEDIA_RELINK_REQUIRED", field: "references",
+      message: shot.id + (preferEn ? " · Relink the missing media." : " · 请重连缺失的媒体。") });
+  }
+  for (const id of appliedCharacterIds) {
+    const card = charactersById.get(id);
+    const tier = card?.specs?.rights_and_compliance?.commercial_license_tier;
+    if (card?.safety?.likeness || card?.safety?.nsfw ||
+        (tier && tier !== "commercial" && specs.rights_and_compliance?.commercial_license_tier === "commercial")) {
+      bindingIssues.push({ code: "CHARACTER_LICENSE_RESTRICTED", field: id,
+        message: shot.id + "/" + id + (preferEn ? " · Character use is restricted." : " · 角色授权不适用。") });
+    }
+  }
+  for (const [role, field] of [["first_frame", "firstFrameUri"], ["last_frame", "lastFrameUri"]] as const) {
+    // The draft retains inactive control frames. Only the effective mode can activate one.
+    if (!isCanvasPortSupported(role, inputMode)) {
+      if (controlPack) delete controlPack[field];
+      continue;
+    }
+    const bound = incomingEdges.filter(edge => edge.portType === role);
+    const current = references.find(ref => ref.role === role);
+    if (bound.length) {
+      if (controlPack) {
+        if (current) controlPack[field] = current.uri;
+        else delete controlPack[field];
+      }
+      if (!current || new Set(bound.map(edge => edge.source)).size > 1) {
+        bindingIssues.push({ code: "FRAME_BINDING_UNRESOLVED", field: role,
+          message: shot.id + "/" + role + (preferEn ? " · Select one valid frame." : " · 请明确选择一张有效帧。") });
+      }
+    } else if (isUsableImageUri(controlPack?.[field])) {
+      pushReferenceUnique({ role, uri: controlPack[field] });
+    }
+  }
+  for (const [slot, kind, role] of [["ref_video", "video", "reference_video"], ["audio", "audio", "reference_audio"]] as const) {
+    const id = shot.recipeMedia?.[slot];
+    if (!id || !recipeIds.some(recipe => RECIPE_INPUT_SLOTS[recipe]?.includes(slot))) continue;
+    const source = project.mediaAssets?.find(asset => asset.id === id);
+    if (source?.kind !== kind || !isUsableImageUri(source.uri) || source.missing_reason ||
+        (source.uri.startsWith("data:") && !source.uri.startsWith("data:" + kind + "/"))) {
+      bindingIssues.push({ code: "INVALID_RECIPE_MEDIA", field: slot,
+        message: shot.id + "/" + slot + (preferEn ? " · Relink the matching asset." : " · 请重连对应类型的素材。") });
+    } else pushReferenceUnique({ role, uri: source.uri }, source);
+  }
+  const media = checkShotMedia(project, shot, assetsList, uses, controlPack,
+    specs.rights_and_compliance?.commercial_license_tier === "commercial", preferEn ? "en" : "zh");
+  bindingIssues.push(...media.issues);
+  const protectedText = orderedSemanticLayers.flatMap(({ layer }) => {
+    const text = layer.prompt?.[preferEn ? "en" : "zh"]?.trim();
+    return layer.locked && text ? [text] : [];
+  });
 
   if (boundAssetIds.size > 0) {
     const superseded = new Set<string>();
@@ -1199,13 +1269,17 @@ function buildAlignedShotCompileInput(
 
   const compileInput: CompileInput = {
     elementIds,
+    ...(bindingIssues.length ? { bindingIssues } : {}),
+    ...(media.warnings.length ? { bindingWarnings: media.warnings } : {}),
+    ...(protectedText.length ? { protectedText } : {}),
     ...(effectiveSubjectGroups.length > 0 ? { subjectGroups: effectiveSubjectGroups } : {}),
     ...(options?.spatialDirectives && options.spatialDirectives.length > 0
       ? { spatialDirectives: options.spatialDirectives }
       : {}),
     ...(recipeIds.length > 0 ? { recipeIds } : {}),
+    ...(shot.recipeInputs ? { recipeInputs: shot.recipeInputs } : {}),
     specs,
-    targetModel,
+    targetModel: requestedModel,
     ...(modelVersion !== undefined ? { modelVersion } : {}),
     ...(Object.keys(canonicalOverrides).length > 0 ? { canonicalOverrides } : {}),
     ...(hasExplicitMediaTimingMetadata(project, shot)
@@ -1218,10 +1292,11 @@ function buildAlignedShotCompileInput(
 
   return {
     compileInput,
+    ...(controlPack ? { controlPack } : {}),
     specs,
     inputMode,
     targetModel,
-    ...(modelVersion !== undefined ? { modelVersion } : {}),
+    modelVersion: effectiveVersion,
     references,
     continuityDependencies,
     unresolvedReferenceUris: shotUnresolvedUris,
@@ -1323,12 +1398,13 @@ export function mediaTimingToParams(
 export function resolveShotMediaTiming(
   project: Pick<Project, "timeline"> & Partial<Pick<Project, "shots">>,
   shot: Shot,
-  options?: { readonly alignedDurationSec?: number | undefined },
+  options?: { readonly alignedDurationSec?: number | undefined; readonly clipId?: string | undefined },
 ): ShotMediaTiming {
   const { timeline, shots } = project;
   const clip = timeline.clips.length === 0 && shots
     ? alignTimelineShots({ timeline, shots }).find((c) => c.shot.id === shot.id)
-    : timeline.clips.find((c) => c.shotId === shot.id);
+    : timeline.clips.find((c) => c.shotId === shot.id && (!options?.clipId || c.clipId === options.clipId));
+  if (options?.clipId && clip?.clipId !== options.clipId) throw new Error("The selected clip is unavailable.");
   const durationSec = options?.alignedDurationSec ?? clip?.durationSec ?? shot.durationSec;
   const startSec = clip?.startSec ?? 0;
   return buildShotMediaTiming(
@@ -1341,7 +1417,7 @@ export function resolveShotMediaTiming(
 export function resolveShotMediaTimingParams(
   project: Pick<Project, "timeline"> & Partial<Pick<Project, "shots">>,
   shot: Shot,
-  options?: { readonly alignedDurationSec?: number | undefined },
+  options?: { readonly alignedDurationSec?: number | undefined; readonly clipId?: string | undefined },
 ): Record<string, unknown> {
   return mediaTimingToParams(resolveShotMediaTiming(project, shot, options));
 }
@@ -1391,9 +1467,6 @@ export function compileProjectSequence(
   const timebase = resolveProjectTimebase(project);
   const compiledShots: CompiledSequenceShot[] = [];
   const compiledShotsById = new Map<string, CompiledSequenceShot>();
-  const unresolvedReferenceUris: string[] = [];
-  const retiredModelFallbacks: string[] = [];
-  const distinctAspectRatios: string[] = [];
 
   for (let index = 0; index < alignedClips.length; index++) {
     const clip = alignedClips[index]!;
@@ -1414,14 +1487,12 @@ export function compileProjectSequence(
     const {
       specs,
       inputMode,
-      modelVersion,
       references,
       continuityDependencies,
       unresolvedReferenceUris: shotUnresolvedUris,
       dialogue,
       elementIds,
     } = built;
-    pushUnique(unresolvedReferenceUris, shotUnresolvedUris);
 
     const rawCompileResult = compiler.compile(built.compileInput);
 
@@ -1459,21 +1530,12 @@ export function compileProjectSequence(
           }
         : rawCompileResult;
 
-    if (compileResult.routedFromModel) {
-      pushUnique(retiredModelFallbacks, [
-        `${compileResult.routedFromModel} -> ${compileResult.model}`,
-      ]);
-    }
-
     const effectiveAspectRatio =
       (typeof compileResult.lockedSlots?.["aspect_ratio"] === "string"
         ? compileResult.lockedSlots["aspect_ratio"]
         : undefined) ??
       specs.aspect_ratio ??
       shot.controlPack?.aspectRatio;
-    if (effectiveAspectRatio) {
-      pushUnique(distinctAspectRatios, [effectiveAspectRatio]);
-    }
 
     const completeness = evaluateShotCompleteness(elementIds, dialogue, specs, registry);
     const shotName = resolveBilingualLabel(shot.name, shot.id, preferEn);
@@ -1484,6 +1546,8 @@ export function compileProjectSequence(
         : undefined) ?? inputMode;
 
     const compiledShot: CompiledSequenceShot = {
+      ...(shot.finalized ? { finalized: true } : {}),
+      ...(clip.clipId ? { clipId: clip.clipId } : {}),
       shotId: shot.id,
       index,
       name: shotName,
@@ -1493,37 +1557,54 @@ export function compileProjectSequence(
       ...(transitionIn !== undefined ? { transitionIn } : {}),
       ...(transitionOut !== undefined ? { transitionOut } : {}),
       targetModel: compileResult.model,
-      ...(modelVersion !== undefined ? { modelVersion } : {}),
+      ...(compileResult.modelVersion ? { modelVersion: compileResult.modelVersion } : {}),
       inputMode: effectiveInputMode,
       ...(effectiveAspectRatio !== undefined ? { aspectRatio: effectiveAspectRatio } : {}),
       completeness,
       references,
       continuityDependencies,
-      ...(shot.controlPack !== undefined ? { controlPack: shot.controlPack } : {}),
+      ...(built.controlPack !== undefined ? { controlPack: built.controlPack } : {}),
       dialogue,
       compileResult,
+      unresolvedReferenceUris: shotUnresolvedUris,
       mediaTiming: timing,
     };
     compiledShots.push(compiledShot);
     compiledShotsById.set(shot.id, compiledShot);
   }
 
-  const totalDurationSec = compiledShots.reduce((maxEnd, shot) => Math.max(maxEnd, shot.endSec), 0);
-  const shotCount = compiledShots.length;
-  const blockedShotCount = compiledShots.filter(
-    (s) => s.compileResult.blocked.length > 0,
+  return {
+    projectId: project.id,
+    projectName,
+    language: options?.language ?? "zh",
+    shots: compiledShots,
+    timebase,
+    diagnostics: sequenceDiagnostics(compiledShots),
+  };
+}
+
+function sequenceDiagnostics(shots: readonly CompiledSequenceShot[]): ProjectSequenceDiagnostics {
+  const unresolvedReferenceUris: string[] = [];
+  const retiredModelFallbacks: string[] = [];
+  const distinctAspectRatios: string[] = [];
+  for (const shot of shots) {
+    pushUnique(unresolvedReferenceUris, shot.unresolvedReferenceUris);
+    if (shot.aspectRatio) pushUnique(distinctAspectRatios, [shot.aspectRatio]);
+    if (shot.compileResult.routedFromModel) {
+      pushUnique(retiredModelFallbacks, [`${shot.compileResult.routedFromModel} -> ${shot.compileResult.model}`]);
+    }
+  }
+  const totalDurationSec = shots.reduce((maxEnd, shot) => Math.max(maxEnd, shot.endSec), 0);
+  const shotCount = shots.length;
+  const blockedShotCount = shots.filter(
+    (s) => Boolean(productionFailure(s.compileResult)),
   ).length;
-  const warningShotCount = compiledShots.filter(
+  const warningShotCount = shots.filter(
     (s) => s.compileResult.warnings.length > 0,
   ).length;
   const readyCount = shotCount - blockedShotCount;
 
   return {
-    projectId: project.id,
-    projectName,
-    shots: compiledShots,
-    timebase,
-    diagnostics: {
       totalDurationSec,
       shotCount,
       readyCount,
@@ -1534,8 +1615,28 @@ export function compileProjectSequence(
       unresolvedReferenceUris,
       retiredModelFallbacks,
       canExport: shotCount > 0 && blockedShotCount === 0,
-    },
   };
+}
+
+/** Keeps clip identity, absolute placement and request intact while recomputing selected diagnostics. */
+export function selectSequenceShots(
+  sequence: ProjectSequenceCompileResult,
+  shots: readonly CompiledSequenceShot[],
+): ProjectSequenceCompileResult {
+  const diagnostics = sequenceDiagnostics(shots);
+  // Older compiled results have only aggregate unresolved-reference diagnostics.
+  const unresolvedReferenceUris = [...diagnostics.unresolvedReferenceUris];
+  for (const shot of shots) {
+    if (shot.unresolvedReferenceUris !== undefined) continue;
+    pushUnique(unresolvedReferenceUris, sequence.diagnostics.unresolvedReferenceUris.filter(uri =>
+      shot.compileResult.warnings.some(w => w.code === "UNRESOLVED_REFERENCE_URI" && w.message.includes(uri))));
+  }
+  return { ...sequence, shots: [...shots], diagnostics: { ...diagnostics, unresolvedReferenceUris } };
+}
+
+function finalizedShotIds(sequence: ProjectSequenceCompileResult, project: Project): string[] {
+  const locked = new Set(project.shots.filter(s => s.finalized).map(s => s.id));
+  return sequence.shots.filter(item => item.finalized || locked.has(item.shotId)).map(item => item.shotId);
 }
 
 /**
@@ -1547,10 +1648,32 @@ export function buildProductionManifest(
   project: Project,
 ): ProductionManifestBuildResult {
   const blockedShotIds = sequence.shots
-    .filter((s) => s.compileResult.blocked.length > 0)
+    .filter((s) => productionFailure(s.compileResult))
     .map((s) => s.shotId);
+  const finalized = finalizedShotIds(sequence, project);
+  if (finalized.length) {
+    return { ok: false, blockedShotIds: finalized,
+      reason: "Derive an editable draft from each finalized shot before delivery." };
+  }
+  if (sequence.projectId !== project.id || containsPrivateDeliveryData(sequence)) {
+    return { ok: false, blockedShotIds: sequence.shots.map(shot => shot.shotId),
+      reason: "Confirm the source project and remove private data before delivery." };
+  }
+  const seenShotIds = new Set<string>();
+  const duplicateShotIds = new Set<string>();
+  for (const shot of sequence.shots) {
+    if (seenShotIds.has(shot.shotId)) duplicateShotIds.add(shot.shotId);
+    seenShotIds.add(shot.shotId);
+  }
+  if (duplicateShotIds.size) {
+    return {
+      ok: false,
+      blockedShotIds: [...new Set([...blockedShotIds, ...duplicateShotIds])],
+      reason: `Ambiguous shotId(s) [${[...duplicateShotIds].join(", ")}]. Select one timeline clip per shot before legacy delivery.`,
+    };
+  }
 
-  if (!sequence.diagnostics.canExport || blockedShotIds.length > 0) {
+  if (!sequence.shots.length || !sequence.diagnostics.canExport || blockedShotIds.length > 0) {
     const reason =
       sequence.shots.length === 0
         ? "Cannot export empty sequence (0 shots)."
@@ -1565,8 +1688,11 @@ export function buildProductionManifest(
     totalDurationSec: sequence.diagnostics.totalDurationSec,
     canExport: true,
     diagnostics: sequence.diagnostics,
+    ...(sequence.timebase ? { timebase: sequence.timebase } : {}),
     shots: sequence.shots.map((shot) => ({
       shotId: shot.shotId,
+      ...(shot.clipId ? { clipId: shot.clipId } : {}),
+      ...(shot.refineAdoptionId ? { refineAdoptionId: shot.refineAdoptionId } : {}),
       index: shot.index,
       name: shot.name,
       startSec: shot.startSec,
@@ -1591,6 +1717,7 @@ export function buildProductionManifest(
       ...(shot.controlPack !== undefined ? { controlPack: shot.controlPack } : {}),
       dialogue: shot.dialogue,
       warnings: shot.compileResult.warnings,
+      ...(shot.mediaTiming ? { mediaTiming: shot.mediaTiming } : {}),
     })),
   };
 
@@ -1619,21 +1746,24 @@ export function toDirectorShotSheetMarkdown(
   sequence: ProjectSequenceCompileResult,
   project: Project,
 ): string {
+  if (finalizedShotIds(sequence, project).length || containsPrivateDeliveryData(sequence)) return "";
   const { diagnostics } = sequence;
   const lines: string[] = [
-    `# 导演分镜表 / Director Shot Sheet — ${sequence.projectName} (${project.id})`,
+    `# 导演分镜表 / Director Shot Sheet — ${escapeMarkdownCell(sequence.projectName)} (${escapeMarkdownCell(project.id)})`,
     "",
     `- **总时长 / Total Duration**: ${diagnostics.totalDurationSec}s`,
     `- **镜头数 / Shots**: ${diagnostics.shotCount} (就绪 Ready: ${diagnostics.readyCount}, 警告 Warn: ${diagnostics.warningShotCount}, 拦截 Blocked: ${diagnostics.blockedShotCount})`,
     `- **画幅漂移 / Aspect Ratio Drift**: ${diagnostics.aspectRatioDrift ? `是 Yes (${diagnostics.distinctAspectRatios.join(", ")})` : `否 No (${diagnostics.distinctAspectRatios[0] ?? "N/A"})`}`,
     "",
-    "| # | 时间码 (Timecode) | 镜头 (Shot) | 模型 / 模式 (Model / Mode) | 画幅 / 时长 (Ratio / Dur) | 对白 (Dialogue) | 状态 (Status) | 提示词 (Prompt) |",
-    "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+    "表格及下方 JSON 用于核对片段与文字。执行请求的参数与引用另见完整生产清单。",
+    "",
+    "| # | 时间码 (Timecode) | 镜头 (Shot) | 模型 / 模式 (Model / Mode) | 画幅 / 时长 (Ratio / Dur) | 对白 (Dialogue) | 状态 (Status) | 提示词 (Prompt) | 负向 (Negative) | 片段 (Clip) | 模型版本 (Version) | 采用版本 (Adoption) |",
+    "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
   ];
 
   for (const shot of sequence.shots) {
     const status =
-      shot.compileResult.blocked.length > 0
+      productionFailure(shot.compileResult) !== undefined
         ? `BLOCKED (${shot.compileResult.blocked.map((b) => b.ruleId).join(", ")})`
         : shot.compileResult.warnings.length > 0
           ? `WARN (${shot.compileResult.warnings.length})`
@@ -1643,16 +1773,33 @@ export function toDirectorShotSheetMarkdown(
     const ratioDur = `${shot.aspectRatio ?? "-"} / ${shot.durationSec}s`;
     const dialogue = formatDialogueSummary(shot.dialogue);
     const promptText =
-      shot.compileResult.blocked.length > 0
+      productionFailure(shot.compileResult) !== undefined
         ? "(blocked — empty prompt)"
         : shot.compileResult.prompt || "-";
 
     lines.push(
-      `| ${shot.index + 1} | ${escapeMarkdownCell(timecode)} | ${escapeMarkdownCell(`${shot.name} (${shot.shotId})`)} | ${escapeMarkdownCell(modelMode)} | ${escapeMarkdownCell(ratioDur)} | ${escapeMarkdownCell(dialogue)} | ${escapeMarkdownCell(status)} | ${escapeMarkdownCell(promptText)} |`,
+      `| ${shot.index + 1} | ${escapeMarkdownCell(timecode)} | ${escapeMarkdownCell(`${shot.name} (${shot.shotId})`)} | ${escapeMarkdownCell(modelMode)} | ${escapeMarkdownCell(ratioDur)} | ${escapeMarkdownCell(dialogue)} | ${escapeMarkdownCell(status)} | ${escapeMarkdownCell(promptText)} | ${escapeMarkdownCell(shot.compileResult.negative ?? "")} | ${escapeMarkdownCell(shot.clipId ?? "")} | ${escapeMarkdownCell(shot.modelVersion ?? shot.compileResult.modelVersion ?? "")} | ${escapeMarkdownCell(shot.refineAdoptionId ?? "")} |`,
     );
   }
 
+  lines.push("", "```json", JSON.stringify({
+    format: "zsx-shot-sheet-v1",
+    projectId: project.id,
+    shots: sequence.shots.map(shotSheetDelivery),
+  }, null, 2), "```");
   return lines.join("\n");
+}
+
+function shotSheetDelivery(shot: CompiledSequenceShot) {
+  return {
+    shotId: shot.shotId, clipId: shot.clipId, index: shot.index,
+    modelVersion: shot.modelVersion ?? shot.compileResult.modelVersion,
+    refineAdoptionId: shot.refineAdoptionId,
+    startSec: shot.startSec, endSec: shot.endSec, durationSec: shot.durationSec,
+    targetModel: shot.targetModel, inputMode: shot.inputMode,
+    prompt: shot.compileResult.prompt, negative: shot.compileResult.negative,
+    mediaTiming: shot.mediaTiming,
+  };
 }
 
 /**
@@ -1660,9 +1807,15 @@ export function toDirectorShotSheetMarkdown(
  */
 export function toDirectorShotSheetCsv(
   sequence: ProjectSequenceCompileResult,
-  _project: Project,
+  project: Project,
+  options?: { readonly includeDeliveryMetadata?: boolean },
 ): string {
-  const header = [
+  if (finalizedShotIds(sequence, project).length || containsPrivateDeliveryData(sequence)) return "";
+  // Preserve the original 13-column shape for legacy, unidentified clips.
+  // Identified clips carry an additive JSON column that preserves exact text before CSV formula escaping.
+  const includeDeliveryMetadata = options?.includeDeliveryMetadata ??
+    sequence.shots.some(shot => shot.clipId !== undefined || shot.refineAdoptionId !== undefined);
+  const headers = [
     "index",
     "shotId",
     "name",
@@ -1676,11 +1829,13 @@ export function toDirectorShotSheetCsv(
     "dialogue",
     "prompt",
     "negative",
-  ].join(",");
+  ];
+  if (includeDeliveryMetadata) headers.push("deliveryJson");
+  const header = headers.join(",");
 
   const rows = sequence.shots.map((shot) => {
     const status =
-      shot.compileResult.blocked.length > 0
+      productionFailure(shot.compileResult) !== undefined
         ? "BLOCKED"
         : shot.compileResult.warnings.length > 0
           ? "WARN"
@@ -1700,6 +1855,9 @@ export function toDirectorShotSheetCsv(
       shot.compileResult.prompt,
       shot.compileResult.negative ?? "",
     ];
+    if (includeDeliveryMetadata) cells.push(JSON.stringify({
+      format: "zsx-shot-sheet-v1", projectId: project.id, ...shotSheetDelivery(shot),
+    }));
     return cells.map(escapeCsvCell).join(",");
   });
 
@@ -1714,10 +1872,11 @@ export function toBasicFcpxml(
   sequence: ProjectSequenceCompileResult,
   project: Project,
 ): string {
-  if (!sequence.diagnostics.canExport) {
-    const blockedIds = sequence.shots
-      .filter((s) => s.compileResult.blocked.length > 0)
-      .map((s) => s.shotId);
+  if (finalizedShotIds(sequence, project).length) throw new Error("Cannot export finalized shots. Derive a draft first.");
+  const blockedIds = sequence.shots
+    .filter((s) => productionFailure(s.compileResult))
+    .map((s) => s.shotId);
+  if (!sequence.diagnostics.canExport || sequence.shots.length === 0 || blockedIds.length > 0) {
     throw new Error(
       sequence.shots.length === 0
         ? "Cannot export FCPXML for empty sequence (0 shots)."
@@ -1727,30 +1886,62 @@ export function toBasicFcpxml(
   const timebase = sequence.timebase ?? resolveProjectTimebase(project);
   const { fps } = timebase;
   const frameAt = (seconds: number) => secondsToFrames(seconds, timebase);
+  const timeAt = (frames: number) => toFcpxmlRationalTime(frames, fps);
   // Subtract rounded endpoints so adjacent clips meet on the very same frame.
-  const clipDuration = (shot: CompiledSequenceShot) =>
-    toFcpxmlRationalTime(frameAt(shot.endSec) - frameAt(shot.startSec), fps);
-  const totalDuration = toFcpxmlRationalTime(frameAt(sequence.diagnostics.totalDurationSec), fps);
+  const clips = sequence.shots.map((shot, index) => {
+    const timing = shot.mediaTiming;
+    const sourceInSec = timing?.sourceInSec ?? 0;
+    return {
+      shot,
+      assetId: `r_asset_${index + 1}`,
+      offset: frameAt(shot.startSec),
+      duration: frameAt(shot.endSec) - frameAt(shot.startSec),
+      sourceIn: frameAt(sourceInSec),
+      sourceOut: frameAt(timing?.sourceOutSec ?? sourceInSec + shot.durationSec * (timing?.speed ?? 1)),
+      trackIndex: timing?.clipTrackIndex ?? timing?.trackIndex ?? DEFAULT_TRACK_INDICES.clip,
+    };
+  });
+  const totalDuration = timeAt(frameAt(sequence.diagnostics.totalDurationSec));
   const firstPack = sequence.shots.find((s) => s.controlPack)?.controlPack;
   const width = firstPack?.width ?? 1920;
   const height = firstPack?.height ?? 1080;
 
-  const assetLines = sequence.shots.map((shot, idx) => {
-    const assetId = `r_asset_${idx + 1}`;
-    const dur = clipDuration(shot);
+  const assetLines = clips.map(({ shot, assetId, sourceOut }) => {
     const src =
       shot.references.find((r) => r.role === "first_frame")?.uri ??
       shot.controlPack?.firstFrameUri ??
       shot.references[0]?.uri ??
       `zsx://shot/${shot.shotId}`;
-    return `    <asset id="${escapeXml(assetId)}" name="${escapeXml(shot.name)}" start="0s" duration="${dur}" hasVideo="1" format="r1">\n      <media-rep kind="original-media" src="${escapeXml(src)}"/>\n    </asset>`;
+    // The asset starts at zero and must cover the complete selected source range.
+    return `    <asset id="${escapeXml(assetId)}" name="${escapeXml(shot.name)}" start="0s" duration="${timeAt(sourceOut)}" hasVideo="1" format="r1">\n      <media-rep kind="original-media" src="${escapeXml(src)}"/>\n    </asset>`;
   });
 
-  const clipLines = sequence.shots.map((shot, idx) => {
-    const assetId = `r_asset_${idx + 1}`;
-    const offset = toFcpxmlRationalTime(frameAt(shot.startSec), fps);
-    const dur = clipDuration(shot);
-    return `            <asset-clip ref="${escapeXml(assetId)}" offset="${offset}" name="${escapeXml(shot.name)}" start="0s" duration="${dur}"/>`;
+  const clipLines = clips.map(({ shot, assetId, offset, duration, sourceIn, sourceOut, trackIndex }) => {
+    const lines = [
+      `              <asset-clip ref="${escapeXml(assetId)}" offset="${timeAt(offset)}" name="${escapeXml(shot.name)}" start="${timeAt(sourceIn)}" duration="${timeAt(duration)}" lane="${trackIndex + 1}">`,
+    ];
+    if (sourceOut - sourceIn !== duration) {
+      lines.push('                <timeMap frameSampling="floor">');
+      // Map the adjusted local clock, including the clip's start trim, to source time.
+      if (sourceIn > 0) {
+        lines.push('                  <timept time="0s" value="0s" interp="linear"/>');
+      }
+      lines.push(
+        `                  <timept time="${timeAt(sourceIn)}" value="${timeAt(sourceIn)}" interp="linear"/>`,
+        `                  <timept time="${timeAt(sourceIn + duration)}" value="${timeAt(sourceOut)}" interp="linear"/>`,
+        '                </timeMap>',
+      );
+    }
+    lines.push(
+      '                <metadata>',
+      `                  <md key="com.zsx.shotId" value="${escapeXml(shot.shotId)}"/>`,
+      `                  <md key="com.zsx.clipTrackIndex" value="${trackIndex}"/>`,
+    );
+    if (shot.clipId) {
+      lines.push(`                  <md key="com.zsx.clipId" value="${escapeXml(shot.clipId)}"/>`);
+    }
+    lines.push('                </metadata>', '              </asset-clip>');
+    return lines.join("\n");
   });
 
   return [
@@ -1766,7 +1957,10 @@ export function toBasicFcpxml(
     `      <project name="${escapeXml(sequence.projectName)}">`,
     `        <sequence format="r1" duration="${totalDuration}" tcStart="0s" tcFormat="NDF">`,
     "          <spine>",
+    // Connected lanes are one-based. A gap preserves absolute placement and overlap.
+    `            <gap name="Gap" offset="0s" start="0s" duration="${totalDuration}">`,
     ...clipLines,
+    "            </gap>",
     "          </spine>",
     "        </sequence>",
     "      </project>",
@@ -1781,9 +1975,9 @@ export function toBasicFcpxml(
  * Fail-closed: throws if any shot in the sequence is blocked.
  */
 export function toBatchPromptsText(sequence: ProjectSequenceCompileResult): string {
-  if (!sequence.diagnostics.canExport) {
+  if (!sequence.diagnostics.canExport || sequence.shots.some(s => s.finalized || productionFailure(s.compileResult))) {
     const blockedIds = sequence.shots
-      .filter((s) => s.compileResult.blocked.length > 0)
+      .filter((s) => s.finalized || productionFailure(s.compileResult))
       .map((s) => s.shotId);
     throw new Error(
       `Fail-closed batch prompt export blocked: ${blockedIds.length} shot(s) blocked [${blockedIds.join(", ")}].`,
@@ -1809,6 +2003,7 @@ export function formatSequenceExports(
     manifest: buildProductionManifest(sequence, project),
     markdown: toDirectorShotSheetMarkdown(sequence, project),
     csv: toDirectorShotSheetCsv(sequence, project),
-    fcpxml: sequence.diagnostics.canExport ? toBasicFcpxml(sequence, project) : "",
+    fcpxml: sequence.diagnostics.canExport && !finalizedShotIds(sequence, project).length && !containsPrivateDeliveryData(sequence)
+      ? toBasicFcpxml(sequence, project) : "",
   };
 }

@@ -25,6 +25,24 @@ export function joinNonEmpty(parts: readonly string[], separator: string): strin
     .join(separator);
 }
 
+/** The renderer and complete-body review must apply the same versioned budget. */
+export function resolvePromptLengthLimit(ctx: RoutedContext, defaultLimit: number): number {
+  switch (ctx.model) {
+    case "kling":
+      return ctx.ignoredParams.includes("negative_prompt")
+        ? resolvePromptLanguage("bilingual", ctx) === "en" ? 26000 : 11000
+        : 2500;
+    case "wan":
+      return ctx.modelVersion.includes("2.2") ? 800 : ctx.modelVersion.includes("2.6") ? 1500 : defaultLimit;
+    case "hailuo":
+      return ctx.ignoredParams.includes("audio") ? 2000 : defaultLimit;
+    case "vidu":
+      return ctx.modelVersion.toLowerCase().includes("q2") ? 5000 : defaultLimit;
+    default:
+      return defaultLimit;
+  }
+}
+
 /**
  * Checks whether the compiled prompt is in I2V mode with a first frame reference.
  */
